@@ -1,7 +1,7 @@
 use cma_core_store::transaction_terminal::terminal_rules::{
-    admission_cleanup, admitted_permit, cleanup_covered, command_outcome, guard_arming,
-    guard_release, kill_custody, member_admitted, member_mismatched, quarantine_capacity, quarantine_cleanup,
-    CommandOutcome, KillCustody, KillReply, MemberAdmission, SessionRelease,
+    admission_cleanup, admitted_permit, cleanup_covered, cleanup_permits, command_outcome, guard_arming,
+    guard_release, kill_custody, member_admission, member_admitted, member_mismatched, quarantine_capacity, quarantine_cleanup,
+    CommandOutcome, KillCustody, KillReply, MemberAdmission, QuarantineEnd, SessionRelease,
 };
 use vstd::prelude::*;
 
@@ -81,4 +81,27 @@ verus! {
         let valid = 1 <= size && size <= 64 && 1 <= nanos && nanos <= 10_000_000_000;
         assert((valid ==> accepted == Some((size, nanos as u64))) && (!valid ==> accepted is None) && empty is None && smallest == Some((1usize, 1u64)) && middle == Some((17usize, 250_000_001u64)) && largest == Some((64usize, 10_000_000_000u64)) && overflow is None && zero is None && late is None); // checks quarantine_capacity_rule with transaction_terminal_client::a_quarantine_keeps_both_limits in transaction_terminal::a_quarantine_refuses_zero_and_keeps_the_supplied_capacity
     }
+
+    pub fn an_empty_admission_never_reports_another_member(members: usize) {
+        let empty = member_admission(true, 0, false);
+        let others = member_admission(true, 2, false);
+        let own = member_admission(true, 1, true);
+        let foreign = member_admission(false, members, true);
+        let (silent, reported) = (member_mismatched(&empty), member_mismatched(&others));
+        let (admitted, refused) = (member_admitted(&own), member_admitted(&foreign));
+        assert(!silent && reported && admitted && !refused); // checks member_admission_rule with transaction_terminal_client::an_empty_admission_never_reports_another_member in transaction_terminal::admission_names_only_its_own_session_and_members
+    }
+
+    pub fn only_a_dropped_quarantine_carries_its_permits(first: u64, second: u64) {
+        let mut asked: Vec<u64> = Vec::new();
+        asked.push(first);
+        asked.push(second);
+        let mut left: Vec<u64> = Vec::new();
+        left.push(first);
+        left.push(second);
+        let requested = cleanup_permits(QuarantineEnd::Requested, asked);
+        let dropped = cleanup_permits(QuarantineEnd::Dropped, left);
+        assert(requested.released@ =~= seq![first, second] && requested.carried@.len() == 0 && dropped.carried@ =~= seq![first, second] && dropped.released@.len() == 0); // checks cleanup_permits_rule with transaction_terminal_client::only_a_dropped_quarantine_carries_its_permits in transaction_terminal::dropping_an_armed_quarantine_ends_only_its_session
+    }
+
 }

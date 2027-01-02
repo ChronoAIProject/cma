@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/authority/rules_spec.rs
++++ b/src/agent_capacity_recovery/authority/rules_spec.rs
+@@ -45,3 +45,2 @@
+         &&& lineage.ensures((current.lineage, granted.lineage), true)
+-        &&& shares.ensures((current.shares, granted.shares), true)
+     } else {

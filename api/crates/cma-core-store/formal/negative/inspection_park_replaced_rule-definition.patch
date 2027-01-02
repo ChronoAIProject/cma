@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -102,3 +102,3 @@
+                 &&& marker.step is Absent && marker.generation is Int64
+-                &&& marker.originating_fence matches ParkNumber::Int64(origin) && 1 <= origin <= fence
++                &&& marker.originating_fence is Int64
+                 &&& inspection_park_text(marker.derived_id, id@)

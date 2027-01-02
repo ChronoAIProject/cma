@@ -27,6 +27,7 @@ use crate::{
         scan_options::PHYSICAL_AGENT_LOG_BYTES,
         INTEGRITY_FIELD, INTEGRITY_HASH_BYTES as HASH_BYTES,
     },
+    agent_stop_evidence::rules::required_value,
 };
 use cma_kit_mongo::signed;
 use layer2_core::sandbox::{
@@ -40,10 +41,10 @@ use mongodb::{
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    activity_proof, anchor_allowance, audit_page, audit_step, audited_position, audited_row,
-    finishes_audit, measured_row, next_size_row, page_interval, permits_audit, progress_saved,
-    reads_stored_proof, resumes_audit, stored_audit_valid, ActivityProof, AuditPage, AuditState,
-    AuditStep, StoredAudit,
+    activity_proof, anchor_allowance, audit_page, audit_start, audit_step, audited_position,
+    audited_row, finishes_audit, measured_row, next_size_row, page_interval, permits_audit,
+    progress_saved, reads_stored_proof, resumes_audit, stored_audit_valid, ActivityProof,
+    AuditPage, AuditState, AuditStep, StoredAudit,
 };
 
 const PAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -56,16 +57,17 @@ pub type HeadActivity = fn(&Document, &Agent, &AgentLogEntry) -> SandboxAgentLog
 /// The filter that matches only this unchanged Agent row.
 pub type EnvelopeFilter = fn(&Agent, &Document) -> Result<Document, SandboxStoreError>;
 
-// formal: no decision — Start at zero with the identity of the observed Agent.
+// formal: core — Start at zero with the identity of the observed Agent. | SHA-2 | Digest the history of the same Agent and keep the caller's proof. Also decided by agent_log_storage::metadata::rules::history_digest_input. | agent_log_storage::inactivity::audit::rules::audit_start
 pub fn start_progress(agent: &Agent, integrity: Option<Digest>) -> Progress {
+    let start = audit_start((agent.revision, agent.conversation.last_seq));
     Progress {
-        revision: agent.revision,
-        head: agent.conversation.last_seq,
+        revision: start.revision,
+        head: start.head,
         lineage: history_identity(agent),
-        through: 0,
-        bytes: 0,
-        tail_hash: [0; HASH_BYTES],
-        state: Preparation::Pending,
+        through: start.through,
+        bytes: start.bytes,
+        tail_hash: start.tail,
+        state: start.state,
         integrity,
     }
 }
@@ -421,7 +423,7 @@ async fn read_page<A: Sync, P: ReadPort>(
     Ok(())
 }
 
-// formal: blocked — Read one named row with its digest and encoded length. | MongoDB driver, raw BSON and SHA-2 | The same snapshot has measured the row before, so an absent one is refused as damaged. | certified_legacy_inactivity_refuses_same_length_tail_damage
+// formal: core — Read one named row with its digest and encoded length. | MongoDB driver | An absent row is refused like one of another Agent or position. A present row is decided by agent_log_storage::inactivity::audit::rules::audited_row. | agent_stop_evidence::rules::required_value
 async fn read_raw<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -434,8 +436,8 @@ async fn read_raw<A: Sync, P: ReadPort>(
         .find_one(doc! { "_id": log_id(&agent.id, seq), "agent_id": agent.id.as_str() })
         .session(session)
         .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(invalid)?;
+        .map_err(TransactionLogError::Driver)?;
+    let raw = required_value(raw, invalid())?;
     let entry = decode(&raw, agent, seq)?;
     Ok((entry, hash_raw(raw.as_bytes()), raw.as_bytes().len()))
 }

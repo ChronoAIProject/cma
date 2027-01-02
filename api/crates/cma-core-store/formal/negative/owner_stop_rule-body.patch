@@ -1,0 +1,8 @@
+--- a/src/agent_stop_evidence/rules.rs
++++ b/src/agent_stop_evidence/rules.rs
+@@ -146,4 +146,4 @@
+         Some(conversation) => !conversation.is_empty(),
+-        None => false,
++        None => true,
+     };
+     if named

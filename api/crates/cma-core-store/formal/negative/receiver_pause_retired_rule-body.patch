@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -537,3 +537,2 @@
+         && parent.suspended.is_none()
+-        && !native
+ }

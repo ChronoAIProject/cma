@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -134,3 +134,3 @@
+             ResourceOwner::Person { subject: named } => subject.as_str() == named.as_str(),
+-            ResourceOwner::Organization { .. } => false,
++            ResourceOwner::Organization { subject: named } => subject.as_str() == named.as_str(),
+         },

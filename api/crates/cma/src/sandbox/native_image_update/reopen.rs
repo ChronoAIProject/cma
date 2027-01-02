@@ -1,3 +1,4 @@
+use crate::store::ImageUpdateRows;
 use std::time::{Duration, SystemTime};
 
 use super::{adapter_error, store_error, ImageUpdateBoot, ImageUpdateReceipt, NativeImageUpdate};
@@ -210,7 +211,8 @@ impl NativeImageUpdate {
             .ok_or(PhaseBError::Fatal)?;
         let inputs = self
             .store
-            .read_image_update_participants(ctx)
+            .core()
+            .read_image_update_participants(self.store.as_ref(), ctx)
             .await
             .map_err(store_error)?
             .ok_or(PhaseBError::CustodyLost)?;
@@ -228,7 +230,8 @@ impl NativeImageUpdate {
             .map_err(store_error)?;
         let lease = self
             .store
-            .read_image_update_live_lease(ctx)
+            .core()
+            .read_image_update_live_lease(&ImageUpdateRows, ctx)
             .await
             .map_err(store_error)?
             .filter(|lease| lease.renews(&inputs.lease))
@@ -303,7 +306,8 @@ impl NativeImageUpdate {
         };
         match self
             .store
-            .confirm_image_update_batch_dispatch(ctx, &dispatch)
+            .core()
+            .confirm_image_update_batch_dispatch(&ImageUpdateRows, ctx, &dispatch)
             .await
             .map_err(store_error)?
         {

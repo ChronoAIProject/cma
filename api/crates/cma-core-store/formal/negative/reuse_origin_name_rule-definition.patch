@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse/rules_spec.rs
++++ b/src/agent_admission/reuse/rules_spec.rs
+@@ -55,3 +55,3 @@
+     match origin {
+-        CandidateOrigin::Any => name is None,
++        CandidateOrigin::Any => true,
+         CandidateOrigin::Profile => name is Some && name->Some_0@ == "workspace_profile"@,

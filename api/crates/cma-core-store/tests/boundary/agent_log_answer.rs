@@ -1,10 +1,9 @@
-use std::sync::Mutex;
+use std::{future::Future, sync::Mutex};
 
 use cma_core_store::agent_log_segments::{
     answer::{read, FinalAnswerRead},
     evidence::EvidenceRecord,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentTranscriptRole,
     AgentTurnOutcome,
@@ -45,7 +44,7 @@ impl FinalAnswerRead for Reader {
         &'a self,
         expected: &'a Agent,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(Agent, bool), SandboxStoreError>> {
+    ) -> impl Future<Output = Result<(Agent, bool), SandboxStoreError>> + Send + 'a {
         self.record(Read::Source, session);
         Box::pin(async move { Ok((expected.clone(), self.segmented)) })
     }
@@ -54,7 +53,7 @@ impl FinalAnswerRead for Reader {
         &'a self,
         agent: &'a Agent,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Self::Source, SandboxStoreError>> {
+    ) -> impl Future<Output = Result<Self::Source, SandboxStoreError>> + Send + 'a {
         self.record(Read::Capture, session);
         Box::pin(async move { Ok(agent.clone()) })
     }
@@ -68,7 +67,7 @@ impl FinalAnswerRead for Reader {
         source: &'a Self::Source,
         sequences: &'a [u64],
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Vec<AgentLogEntry>, SandboxStoreError>> {
+    ) -> impl Future<Output = Result<Vec<AgentLogEntry>, SandboxStoreError>> + Send + 'a {
         self.record(Read::Points(sequences.into()), session);
         let row = |seq, kind, appended_at: &str| AgentLogEntry {
             agent_id: source.id.clone(),
@@ -111,7 +110,7 @@ impl FinalAnswerRead for Reader {
         kind: &'a str,
         key: &'a str,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<EvidenceRecord>, SandboxStoreError>> {
+    ) -> impl Future<Output = Result<Option<EvidenceRecord>, SandboxStoreError>> + Send + 'a {
         self.record(Read::Evidence(kind.into(), key.into()), session);
         let record = match (kind, key) {
             ("message", "5") => EvidenceRecord::Message {

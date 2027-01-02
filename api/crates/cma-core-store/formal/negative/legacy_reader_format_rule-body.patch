@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -294,3 +294,3 @@
+@@ -297,3 +297,3 @@
  pub fn reads_legacy<T>(format: Option<&T>) -> bool {
 -    format.is_none()
 +    format.is_some()

@@ -1,6 +1,0 @@
---- a/src/agent_log_segments/capture_budget/rules_spec.rs
-+++ b/src/agent_log_segments/capture_budget/rules_spec.rs
-@@ -34,3 +34,2 @@
-     &&& (point.head_revision.0@, point.head_revision.1) == ("head.revision"@, head)
--    &&& (point.agent_revision.0@, point.agent_revision.1) == ("agent_revision"@, revision)
- }

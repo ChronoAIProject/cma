@@ -1,7 +1,6 @@
 //! Fresh lifecycle operations check majority control and capacity before the
 //! single-document insert. Recovery never repeats this admission check.
 
-use super::winner::WINNER_READ_LIMIT;
 use super::*;
 use crate::agent_lifecycle::payload_digest;
 use crate::store::credit_admission_rules::{
@@ -12,6 +11,7 @@ use crate::store::released_runtimes::{LaneFence, MongoReleasedRuntimes};
 use crate::store::sandbox_mongo as transaction;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::warm_pools_v2::selection::SelectedPool;
+use cma_core_store::agent_lifecycle_operations::winner::{CREATE_ROUTE, WINNER_READ_LIMIT};
 use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
 use layer2_core::operation_keys::{sandbox_shard_id, DeterministicKeyTree};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -30,8 +30,6 @@ type CapturedRelease<'a> = (
     &'a layer3_adapter::ReleasedRuntime,
     layer2_core::released_runtime::ReleasedLane,
 );
-
-pub(super) const CREATE_ROUTE: &str = "create_agent_lifecycle";
 
 pub(super) async fn ensure_scope_index(
     operations: &Collection<LifecycleRecord>,

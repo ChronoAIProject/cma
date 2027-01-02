@@ -102,6 +102,42 @@ pub fn lifecycle_credit_parent_row<D, E>(read: Result<Option<D>, E>) -> Result<R
     }
 }
 
+/// What the first effect of a Restart still needs from its Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum FirstEffectCredit<R> {
+    /// No credit service is installed.
+    Unasked,
+    MissingParent,
+    ForeignParent,
+    /// Judge the owner of this Sandbox.
+    Check(R),
+}
+
+/// Rule — With an installed credit service, a first effect needs the actual Sandbox, and the owner of the Agent has to own it.
+#[cfg_attr(verus_keep_ghost, verus_spec(asked =>
+    ensures first_effect_credit_rule(installed, parent, owner, asked)
+))]
+pub fn first_effect_credit<R>(
+    installed: bool,
+    parent: Option<(R, &str)>,
+    owner: &str,
+) -> FirstEffectCredit<R> {
+    if !installed {
+        return FirstEffectCredit::Unasked;
+    }
+    match parent {
+        None => FirstEffectCredit::MissingParent,
+        Some((parent, payer)) => {
+            if payer == owner {
+                FirstEffectCredit::Check(parent)
+            } else {
+                FirstEffectCredit::ForeignParent
+            }
+        }
+    }
+}
+
 /// Rule — A canary preflight needs fresh material and no known redemption.
 #[cfg_attr(verus_keep_ghost, verus_spec(read =>
     ensures canary_credit_preflight_rule(fresh, redemption, read)

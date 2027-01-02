@@ -24,7 +24,7 @@ use crate::{
         writer_projection,
         writer_reconcile::rules::receipt_lookup,
     },
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
 };
 use layer2_core::sandbox::{
     AgentLogProjectionState, AgentLogTurnFacts, AgentStatus, ConversationState,
@@ -142,7 +142,7 @@ pub(super) async fn assemble<A: Sync, P: ReadPort>(
         &input.operation.key,
     );
     let lookup = receipt_lookup(&id, false);
-    if let Some(row) = find_with_proof_budget(
+    if let Some(row) = find_in_session(
         &store.segments.publications,
         doc! { (lookup.id_field): lookup.id },
         scope.session(),
@@ -366,7 +366,7 @@ async fn certify_evidence<I>(
         let id = after.get_str("_id").map_err(|_| corrupt())?;
         let kind = after.get_str("kind").map_err(|_| corrupt())?;
         let key = after.get_str("entity_key").map_err(|_| corrupt())?;
-        let before = find_with_proof_budget(evidence, doc! {"_id":id}, &mut *session, false)
+        let before = find_in_session(evidence, doc! {"_id":id}, &mut *session, false)
             .await
             .map_err(TransactionLogError::Driver)?;
         let record = before

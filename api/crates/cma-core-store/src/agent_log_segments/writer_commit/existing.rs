@@ -14,7 +14,8 @@ use crate::agent_log_segments::{
 
 #[derive(Clone)]
 pub struct Recorded {
-    database: String,
+    /// The database that holds the publication. In another one it never matches.
+    pub database: String,
     pub operation: PublicationIdentity,
     pub publication: Publication,
     pub next: Agent,
@@ -55,7 +56,7 @@ impl Recorded {
 
 /// Domain validation and other aggregate writes may follow scope release. Any
 /// failure must abort this same transaction; the root alone commits it.
-// formal: no decision — Capture the current source in the caller's transaction and publish on it.
+// formal: core — Capture the current source in the caller's transaction and publish on it. | agent_log_segments::writer_commit::rules::adoption_fits
 pub async fn publish_existing<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
@@ -68,7 +69,7 @@ pub async fn publish_existing<A: Sync, P: ReadPort>(
 
 /// Reuse a caller's already captured source without repeating its bounded reads.
 /// Preparation still proves that it belongs to this exact transaction scope.
-// formal: no decision — Publish on the supplied capture without an adoption.
+// formal: core — Publish on the supplied capture without an adoption. | agent_log_segments::writer_commit::rules::adoption_fits
 pub async fn publish_captured<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     scope: &mut impl CaptureScope<Identity = TransactionIdentity>,

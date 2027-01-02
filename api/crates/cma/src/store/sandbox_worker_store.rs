@@ -1,5 +1,6 @@
 //! Mongo work discovery, lease claims, and terminal sandbox purge.
 
+use cma_core_store::turn_timeout_purge;
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxWorkerStore, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
@@ -334,14 +335,17 @@ pub(super) async fn purge_in_transaction(
         return Err(PurgeError::Conflict);
     }
     let sandbox = read_sandbox(&aggregate).map_err(|_| PurgeError::Conflict)?;
-    let agent_documents = super::turn_timeouts::purge::load_purgeable_agents(store, id, session)
-        .await
-        .map_err(|error| match error {
-            super::turn_timeouts::purge::PurgeAgentsError::Conflict => PurgeError::Conflict,
-            super::turn_timeouts::purge::PurgeAgentsError::Driver(error) => {
-                PurgeError::Driver(error)
-            }
-        })?;
+    let agent_documents = turn_timeout_purge::load_purgeable_agents(
+        store.core(),
+        id,
+        session,
+        super::agents::read_agent,
+    )
+    .await
+    .map_err(|error| match error {
+        turn_timeout_purge::PurgeAgentsError::Conflict => PurgeError::Conflict,
+        turn_timeout_purge::PurgeAgentsError::Driver(error) => PurgeError::Driver(error),
+    })?;
     if sandbox.retirement_archive_pending()
         || sandbox.status != SandboxStatus::Retired
         || !purge_due(&sandbox, now)

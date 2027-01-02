@@ -37,7 +37,7 @@ pub(super) async fn current(
     let text_floor = request
         .permits_observed_output_advance()
         .then(|| {
-            crate::store::cancel_output_revisions::floor(
+            cma_core_store::cancel_output_revisions::floor(
                 &agent_row,
                 &agent,
                 request.target.turn_sequence,
@@ -48,7 +48,7 @@ pub(super) async fn current(
     let presentation = request
         .permits_cancel_output_advance()
         .then(|| {
-            crate::store::cancel_output_revisions::presentation_floor(
+            cma_core_store::cancel_output_revisions::presentation_floor(
                 &agent_row,
                 &agent,
                 request.target.turn_sequence,

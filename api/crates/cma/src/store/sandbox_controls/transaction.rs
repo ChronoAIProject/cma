@@ -2,12 +2,13 @@ use super::super::sandbox_mongo::MongoSandboxStore;
 use super::super::{resource_access, sandbox_events, sandboxes};
 use super::atomic_pause_revive::{conflict, corrupt, guarded_error, numeric_matches};
 use super::{preparation, records, ApplyError, Change};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_credit_admission_rules::control_credit_target;
-use crate::store::agent_log_segments::transaction_scope::{SandboxControlScope, TransactionScope};
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use cma_core_store::credit_standing::CreditPreflight;
+use cma_core_store::guarded::lifecycle_admission_filter;
+use cma_core_store::sandbox_control_storage::authority::{self, ControlProof, ResourceSteps};
 use layer2_core::sandbox::control::*;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
@@ -46,7 +47,7 @@ pub(super) async fn apply(
     let next = match change {
         Change::Reject(_, reason) => record.rejected(*reason, &at)?,
         Change::Apply(_, proof, credit) => {
-            let current = scope.fence_sandbox_control(store, record, proof).await?;
+            let current = prove(store, record, proof, scope.session()).await?;
             if let Some(reason) = record.execution_refusal(&current, &at)? {
                 record.rejected(reason, &at)?
             } else {
@@ -176,6 +177,35 @@ fn lifecycle_error(error: RetainedApplyError) -> ApplyError {
     }
 }
 
+// formal: no decision — The core store proves the authority. This only lends it the resource reads and fences of this store.
+async fn prove(
+    store: &MongoSandboxStore,
+    record: &SandboxControlRecord,
+    proof: &SandboxControlAuthorization,
+    session: &mut ClientSession,
+) -> Result<Sandbox, ApplyError> {
+    let proof = ControlProof {
+        authorization: proof,
+        request: SandboxControlAuthorization::envelope,
+        permits: |proof, resource| proof.validate_snapshot(resource).is_ok(),
+    };
+    let steps = ResourceSteps {
+        read: |store, target, session| {
+            Box::pin(async move {
+                let read = resource_access::read_execution_snapshot(store, target, session).await;
+                read.map_err(ApplyError::from)
+            })
+        },
+        fence: |store, resource, session| {
+            Box::pin(async move {
+                let fenced = resource_access::fence_lineage(store, resource, session).await;
+                fenced.map_err(ApplyError::from)
+            })
+        },
+    };
+    authority::prove(store, record, proof, steps, session).await
+}
+
 // formal: blocked — Reserve one replay-safe Sandbox command under the authorized snapshot. | MongoDB driver | Apply control_credit_target to the same-session command and parent status before a new insertion. | durable_revive_reservation_checks_fresh_credit_after_exact_replay
 async fn reserve(
     store: &MongoSandboxStore,
@@ -192,12 +222,7 @@ async fn reserve(
     if record.admission_audit != proof.audit().map_err(|_| SandboxControlError::Conflict)? {
         return Err(SandboxControlError::Conflict.into());
     }
-    let snapshot =
-        resource_access::read_execution_snapshot(store, &record.envelope.target(), session).await?;
-    proof
-        .validate_snapshot(&snapshot)
-        .map_err(|_| SandboxControlError::Conflict)?;
-    resource_access::fence_lineage(store, &snapshot, session).await?;
+    let current = prove(store, record, proof, session).await?;
     if let Some(previous) = store
         .sandbox_controls
         .find_one(doc! { "scope": record.envelope.scope(), "key_sha256": &record.key_sha256 })
@@ -207,7 +232,7 @@ async fn reserve(
         return Ok(record.replay(records::read(&previous)?)?);
     }
     new_commitment.map_err(SandboxControlError::from)?;
-    if record.envelope.expected_revision != snapshot.lineage.sandbox.revision
+    if record.envelope.expected_revision != current.revision
         || record.expired(&layer2_core::now_rfc3339())?
     {
         return Err(SandboxControlError::Conflict.into());
@@ -230,10 +255,9 @@ async fn reserve(
     {
         return Err(SandboxControlError::Conflict.into());
     }
-    let parent = &snapshot.lineage.sandbox;
-    if control_credit_target(record.envelope.command, parent.status) {
+    if control_credit_target(record.envelope.command, current.status) {
         store
-            .check_fresh_runtime_credit(session, parent, credit)
+            .check_fresh_runtime_credit(session, &current, credit)
             .await?
             .map_err(|error| match error {
                 SandboxStoreError::CreditRestricted => SandboxControlError::CreditRestricted,

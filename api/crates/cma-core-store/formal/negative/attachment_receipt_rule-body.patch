@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -295,3 +295,3 @@
+                 && created_at == claimed.created_at
+-                && request == claimed.request
++                && request == claimed.operation
+                 && matches!(stored.epoch, Some(epoch) if epoch == claimed.epoch)

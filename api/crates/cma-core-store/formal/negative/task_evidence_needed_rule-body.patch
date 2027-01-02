@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/rules.rs
++++ b/src/agent_task_status/rules.rs
+@@ -45,3 +45,3 @@
+ pub fn evidence_needed(status: AgentStatus, activity: bool) -> bool {
+-    activity || matches!(status, AgentStatus::Ready)
++    activity || !matches!(status, AgentStatus::Working)
+ }

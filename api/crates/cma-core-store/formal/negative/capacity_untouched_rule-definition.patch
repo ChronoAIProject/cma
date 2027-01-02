@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -94,3 +94,3 @@
+     untouched <==> {
+-        &&& stored.lifecycle_origin && !stored.ready
++        &&& stored.lifecycle_origin
+         &&& p.receipts@.len() == 0 && stored.debts@.len() == 0

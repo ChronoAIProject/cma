@@ -3,7 +3,8 @@
 use super::MongoSandboxStore;
 use cma_access::credit_interrupt::credit_preflight_allowed;
 use cma_core_store::credit_standing::{
-    CreditAdmission, CreditPreflight, CreditStart, CreditStopAction, CreditStopTarget,
+    CheckParentCredit, CreditAdmission, CreditPreflight, CreditStart, CreditStopAction,
+    CreditStopTarget,
 };
 use futures_util::TryStreamExt;
 use layer2_core::{
@@ -17,6 +18,12 @@ use mongodb::{
 };
 
 const PAGE_LIMIT: i64 = 100;
+
+/// Lend the standing of this store to an admission of the core store.
+pub(in crate::store) const CHECK_PARENT_CREDIT: CheckParentCredit<MongoSandboxStore> =
+    |store, session, parent, preflight| {
+        Box::pin(store.check_parent_credit(session, parent, preflight))
+    };
 
 #[cfg(test)]
 mod tests;
@@ -182,9 +189,10 @@ impl MongoSandboxStore {
                 }
             };
             let Some(runtime_generation) = credit_target_generation(
-                sandbox.runtime.and_then(|runtime| runtime.provision_generation),
-            )
-            else {
+                sandbox
+                    .runtime
+                    .and_then(|runtime| runtime.provision_generation),
+            ) else {
                 continue;
             };
             targets.push(CreditStopTarget {

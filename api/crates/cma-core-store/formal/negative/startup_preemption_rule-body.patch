@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules.rs
++++ b/src/agent_worker_store/startup_claim/rules.rs
+@@ -182,3 +182,3 @@
+     match outcome {
+-        PreemptionOutcome::Applied { fence: written } => written == fence,
++        PreemptionOutcome::Applied { fence: written } => written >= fence,
+         PreemptionOutcome::Superseded | PreemptionOutcome::StaleFence => false,

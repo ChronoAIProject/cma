@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules_spec.rs
+@@ -26,3 +26,3 @@
+             && (stored.checkout matches Some(held) && same_checkout.ensures((held,), true)),
+-        Some(evidence) => !at_open && (evidence is Reservation <==> ended is Purged) && stored.checkout is None
++        Some(evidence) => !at_open && (evidence is Reservation <==> ended is Purged)
+             && (stored.reservation matches StoredReservation::Held(held) && same_reservation.ensures((held,), true)),

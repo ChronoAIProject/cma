@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules_spec.rs
++++ b/src/agent_restart_dispatch/rules_spec.rs
+@@ -72,3 +72,3 @@
+             &&& earlier && sealed.ensures((), true) && proved.ensures((), true)
+-            &&& relay.key@ == effect.key@ && relay.request@ == effect.attachment_request@
++            &&& relay.key@ == effect.key@
+         },

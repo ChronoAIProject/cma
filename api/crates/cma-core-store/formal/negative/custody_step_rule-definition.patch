@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_custody/rules_spec.rs
+@@ -43,3 +43,3 @@
+             CustodyStep::Renew => same.ensures((stored, incumbent), true),
+-            CustodyStep::Refuse => same.ensures((stored, incumbent), false),
++            CustodyStep::Refuse => true,
+         },

@@ -1,7 +1,7 @@
 --- a/src/sandbox_storage/admission_replay/rules.rs
 +++ b/src/sandbox_storage/admission_replay/rules.rs
-@@ -337,3 +337,3 @@
-     match reference {
--        Some((expected_id, expected_revision)) => id == expected_id && revision == expected_revision,
-+        Some((expected_id, expected_revision)) => id == expected_id || revision == expected_revision,
-         None => true,
+@@ -338,3 +338,3 @@
+         Some((expected_id, expected_revision)) => {
+-            id == expected_id && revision == expected_revision
++            id == expected_id || revision == expected_revision
+         }

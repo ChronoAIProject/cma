@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
++++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
+@@ -53,3 +53,3 @@
+     } else if last == u64::MAX {
+-        numbers is LogFull
++        numbers is LogFull || numbers is RevisionFull
+     } else {

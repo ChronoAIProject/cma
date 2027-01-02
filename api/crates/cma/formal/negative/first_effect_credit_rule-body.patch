@@ -1,0 +1,13 @@
+--- a/src/store/credit_admission_rules.rs
++++ b/src/store/credit_admission_rules.rs
+@@ -130,9 +130,5 @@
+         None => FirstEffectCredit::MissingParent,
+         Some((parent, payer)) => {
+-            if payer == owner {
+-                FirstEffectCredit::Check(parent)
+-            } else {
+-                FirstEffectCredit::ForeignParent
+-            }
++            FirstEffectCredit::Check(parent)
+         }
+     }

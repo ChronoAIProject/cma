@@ -81,7 +81,7 @@ impl<C: Clock> CooperativeBudget<C> {
             self.execution.resume(self.execution.now());
         }
     }
-    // formal: no decision — Return the sections and the pauses.
+    // formal: core — Return the sections and the pauses. | agent_log_storage::scan_telemetry::rules::replaces_longest
     pub fn finish(&mut self) -> (SectionStats, u64) {
         (self.execution.finish(), self.yields)
     }

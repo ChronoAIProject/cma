@@ -22,7 +22,7 @@ pub(super) struct PrefetchedFields {
     pub active_proof: Option<Option<Document>>,
 }
 
-// formal: no decision — Read the source without prefetched rows.
+// formal: core — Read the source without prefetched rows. | agent_log_segments::capture::rules::uses_certificate
 pub(super) async fn read<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,

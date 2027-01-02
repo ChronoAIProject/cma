@@ -1,0 +1,7 @@
+--- a/src/agent_log_store/rules.rs
++++ b/src/agent_log_store/rules.rs
+@@ -38,3 +38,3 @@
+ pub fn position_in_log(sequence: u64, head: u64) -> bool {
+-    sequence != 0 && sequence <= head
++    sequence <= head
+ }

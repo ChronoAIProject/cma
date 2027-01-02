@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn restart_order_rule(stored: Option<u64>, recorded: Option<u64>, kept: bool) -> bool {
+-    kept <==> (recorded matches Some(recorded) ==> (stored matches Some(stored) && stored >= recorded))
++    kept <== (recorded matches Some(recorded) ==> (stored matches Some(stored) && stored >= recorded))
+ }

@@ -1,6 +1,7 @@
-use super::legacy_receipts::sandbox;
+use super::{agent_log_legacy_proof::LentStore, legacy_receipts::sandbox};
 use cma_core_store::ledger_collection_progress::{
-    progress_start, read, retention_required, rules::*, stored_marker, MARKER,
+    progress, progress_start, read, retain, retention_required, rules::*, stored_marker, update,
+    MARKER,
 };
 use layer2_core::sandbox::{
     store::{
@@ -9,6 +10,7 @@ use layer2_core::sandbox::{
     },
     Sandbox, SandboxHome,
 };
+use layer2_core::SandboxId;
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest};
 use mongodb::bson::{self, doc, Bson, Document};
 
@@ -176,4 +178,41 @@ fn a_hold_starts_with_a_first_progress() {
     );
     assert!(progress_changes(&claimed, &progress, same));
     assert!(!progress_changes(&progress, &progress, same));
+}
+
+#[tokio::test]
+async fn an_unread_parent_is_never_held_or_changed() {
+    let store = LentStore::new(true).await;
+    let (parents, unread) = (&store.agents, |_: &Document| {
+        unreachable!("no parent arrives")
+    });
+    let same = |filter: Document| filter;
+    let id = SandboxId("sbx_ledger".into());
+    let unavailable = |error| matches!(error, SandboxStoreError::Unavailable(_));
+    assert!(unavailable(
+        progress(parents, unread, &id).await.unwrap_err()
+    ));
+    let claim = || LedgerCollectorMutation::Claim {
+        holder_sha256: "c".repeat(64),
+        now: 20,
+        expires_at: 30,
+    };
+    let last = i64::MAX as u64;
+    for revision in [7, last] {
+        let held = retain(parents, unread, [same; 2], &id, revision, first()).await;
+        assert!(unavailable(held.unwrap_err()));
+        let changed = update(parents, unread, same, &id, revision, 1, claim()).await;
+        assert!(unavailable(changed.unwrap_err()));
+    }
+    // A revision that no row can store is refused before the first read.
+    let refused = |error: SandboxStoreError, name: &str| match error {
+        SandboxStoreError::Corrupt(text) => assert!(text.contains(name), "{text}"),
+        other => panic!("{other:?}"),
+    };
+    let held = retain(parents, unread, [same; 2], &id, last + 1, first()).await;
+    refused(held.unwrap_err(), "collector parent revision");
+    let changed = update(parents, unread, same, &id, last + 1, 1, claim()).await;
+    refused(changed.unwrap_err(), "collector parent revision");
+    let changed = update(parents, unread, same, &id, 7, last + 1, claim()).await;
+    refused(changed.unwrap_err(), "collector revision");
 }

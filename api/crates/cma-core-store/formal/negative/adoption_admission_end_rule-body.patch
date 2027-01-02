@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules.rs
+@@ -114,3 +114,3 @@
+             admitted: false,
+-            count: Some((Stage::Blocked, Outcome::KnownAbort)),
++            count: Some((Stage::Blocked, Outcome::Unknown)),
+         },

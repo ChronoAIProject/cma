@@ -210,4 +210,19 @@ proof fn turn_current_returns_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
 {
 }
 
+fn only_proved_rows_are_used_again() {
+    let (pending, proved, full) = (SharedTail::<u8, u64>::Pending(2), SharedTail::<u8, u64>::Verified(3), SharedTail::<u8, u64>::OverBudget);
+    let first = tail_read(&pending);
+    let later = tail_read(&proved);
+    let alone = tail_read(&full);
+    assert(first == TailRead::<&u8, &u64>::Collect(&2u8) && later == TailRead::<&u8, &u64>::Reuse(&3u64) && alone is Alone); // checks command_evidence_tail_rule with command_evidence_client::only_proved_rows_are_used_again in agent_log_command_evidence::an_audit_tail_is_shared_only_after_its_proof
+}
+
+fn a_failed_visit_shares_nothing() {
+    let proved = shared_tail::<u8, u64, bool>(Ok(()), Some(3));
+    let full = shared_tail::<u8, u64, bool>(Ok(()), None);
+    let failed = shared_tail::<u8, u64, bool>(Err(true), Some(3));
+    assert(proved == Ok::<SharedTail<u8, u64>, bool>(SharedTail::Verified(3u64)) && full == Ok::<SharedTail<u8, u64>, bool>(SharedTail::OverBudget) && failed == Err::<SharedTail<u8, u64>, bool>(true)); // checks command_evidence_share_rule with command_evidence_client::a_failed_visit_shares_nothing in agent_log_command_evidence::a_failed_visit_shares_nothing
+}
+
 }

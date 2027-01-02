@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/transition_permit_rules_spec.rs
 +++ b/src/retained_provider_readback/transition_permit_rules_spec.rs
-@@ -39,3 +39,3 @@
+@@ -41,3 +41,3 @@
  ) -> bool {
 -    allowed == (resource is Sandbox && claimed@ == observed@
 +    allowed == (resource is Sandbox && claimed@ =~= claimed@

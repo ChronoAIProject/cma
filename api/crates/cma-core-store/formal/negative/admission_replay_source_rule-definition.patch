@@ -1,0 +1,7 @@
+--- a/src/agent_admission_replay_source/rules_spec.rs
++++ b/src/agent_admission_replay_source/rules_spec.rs
+@@ -5,3 +5,3 @@
+         ReplaySourcePlan::Transaction => read == ReplayRead::Transaction,
+-        ReplaySourcePlan::SnapshotQuarantine => read == ReplayRead::Snapshot,
++        ReplaySourcePlan::SnapshotQuarantine => read == ReplayRead::Snapshot || read == ReplayRead::UncertainSnapshot,
+         ReplaySourcePlan::SnapshotReportOnly => read == ReplayRead::UncertainSnapshot,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules_spec.rs
+@@ -12,3 +12,3 @@
+         EndedReceiver::Checkout { on_purge } => {
+-            refusal == if on_purge || cause is EffectRefused { None } else { Some(ProofRefusal::OtherCause) }
++            on_purge ==> refusal is None
+         },

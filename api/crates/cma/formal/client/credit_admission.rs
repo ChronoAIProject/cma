@@ -67,6 +67,18 @@ fn check_lifecycle_credit_parent_row(read: Result<Option<u32>, u32>) {
     assert(missing == Ok(Err(())) && exact == Ok(Ok(7u32)) && failed == Err(19u32)); // checks lifecycle_credit_parent_row_rule with check_lifecycle_credit_parent_row in lifecycle_session_rejects_missing_parent_and_keeps_driver_error
 }
 
+fn check_first_effect_credit(installed: bool, parent: Option<(u32, &str)>, owner: &str) {
+    proof { reveal_strlit("owner"); reveal_strlit("other"); }
+    let actual = first_effect_credit(installed, parent, owner);
+    assert(actual matches FirstEffectCredit::Check(row) ==>
+        installed && (parent matches Some((read, payer)) && read == row && payer@ == owner@));
+    let disabled = first_effect_credit(false, Some((7u32, "other")), "owner");
+    let missing = first_effect_credit::<u32>(true, None, "owner");
+    let foreign = first_effect_credit(true, Some((7u32, "other")), "owner");
+    let own = first_effect_credit(true, Some((7u32, "owner")), "owner");
+    assert(disabled is Unasked && missing is MissingParent && foreign is ForeignParent && own == FirstEffectCredit::Check(7u32)); // checks first_effect_credit_rule with check_first_effect_credit in a_first_effect_is_judged_for_the_owner_of_its_sandbox
+}
+
 fn check_canary_credit_preflight(fresh: Option<u32>, redemption: Option<Result<Option<u32>, u32>>) {
     let actual = canary_credit_preflight(fresh, redemption);
     assert(actual ==> fresh is Some && !(redemption matches Some(Ok(Some(_)))));

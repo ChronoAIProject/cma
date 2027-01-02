@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/due_work/rules.rs
++++ b/src/agent_worker_store/due_work/rules.rs
+@@ -36,3 +36,3 @@
+ pub fn search_is_empty(startups: StartupReach, cooldowns: bool, known_empty: bool) -> bool {
+-    search_unrestricted(startups, cooldowns) && known_empty
++    search_unrestricted(startups, cooldowns) || known_empty
+ }

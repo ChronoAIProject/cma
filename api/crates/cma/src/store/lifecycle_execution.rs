@@ -1,14 +1,46 @@
+use cma_core_store::lifecycle_execution::cleanup::CleanupRestoreRecords;
+use cma_core_store::sandbox_transactions::ApplyError;
+use futures_util::future::BoxFuture;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{
     AgentConversationStore, AgentMessageSnapshot, Page, PageRequest, ReopenRefusalFence,
     SandboxCheckpointMutation, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
     SandboxStoreError,
 };
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::{Agent, Sandbox};
+use mongodb::bson::Document;
 
 use super::mongo_read_telemetry::Read;
 use super::sandbox_mongo::MongoSandboxStore;
-mod cleanup;
+
+impl CleanupRestoreRecords for MongoSandboxStore {
+    fn publication_scoped(&self) -> bool {
+        super::work_publication::is_scoped()
+    }
+
+    fn fence<'a>(
+        &'a self,
+        session: &'a mut mongodb::ClientSession,
+    ) -> BoxFuture<'a, Result<(), ApplyError>> {
+        use super::work_publication::{fence_transaction, FenceError};
+        Box::pin(async move {
+            fence_transaction(self, session)
+                .await
+                .map_err(|error| match error {
+                    FenceError::Domain(error) => ApplyError::Domain(error),
+                    FenceError::Driver(error) => ApplyError::Driver(error),
+                })
+        })
+    }
+
+    fn decode_sandbox(&self, row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        super::sandboxes::read_sandbox(row)
+    }
+
+    fn versioned(&self, filter: Document) -> Document {
+        super::work_schema::query(filter)
+    }
+}
 
 #[async_trait::async_trait]
 impl SandboxLifecycleExecutionStore for MongoSandboxStore {
@@ -16,14 +48,20 @@ impl SandboxLifecycleExecutionStore for MongoSandboxStore {
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<layer2_core::sandbox::store::RetiredRuntimeCleanupPlan, SandboxStoreError> {
-        cleanup::paths(self, sandbox).await
+        self.core()
+            .retired_runtime_cleanup_plan(self, sandbox)
+            .await
     }
 
     async fn retired_agent_runtime_paths(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<Vec<layer2_core::sandbox::store::RetiredAgentRuntimePaths>, SandboxStoreError> {
-        Ok(cleanup::paths(self, sandbox).await?.agents)
+        let plan = self
+            .core()
+            .retired_runtime_cleanup_plan(self, sandbox)
+            .await?;
+        Ok(plan.agents)
     }
 
     async fn sandbox_agents(

@@ -77,7 +77,7 @@ async fn every_non_int64_bson_type_is_refused_outside_the_requested_page() {
         // requested here and outside capture's active-tail scan.
         let mut visits = 0;
         let result = crate::store::agent_log_store::visit_page(
-            &store,
+            store.logs(),
             &agent.id,
             0,
             2,

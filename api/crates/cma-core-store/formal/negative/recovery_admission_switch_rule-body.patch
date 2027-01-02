@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/transactions/rules.rs
++++ b/src/agent_capacity_recovery/transactions/rules.rs
+@@ -28,3 +28,3 @@
+ pub fn admission_switch(enabled: bool) -> Result<(), Closed> {
+-    if enabled {
++    if true {
+         Ok(())

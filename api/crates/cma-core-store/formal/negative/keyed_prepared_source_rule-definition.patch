@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/keyed/rules_spec.rs
 +++ b/src/agent_log_segments/keyed/rules_spec.rs
-@@ -30,3 +30,3 @@
+@@ -39,3 +39,3 @@
          PreparedSource::Stage(used) => permit == Some(used),
 -        PreparedSource::Segmented => permit is None && kind is Rollover,
 +        PreparedSource::Segmented => permit is None,

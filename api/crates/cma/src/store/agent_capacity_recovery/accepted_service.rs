@@ -1,9 +1,6 @@
 //! Accepted background work freshly authorized by its exact publication.
-use super::{
-    accepted_authority, settlement, transactions,
-    worker::{self, AcceptedWork},
-    RecoveryService,
-};
+use super::{accepted_authority, authority, settlement, transactions, RecoveryService};
+use cma_core_store::agent_capacity_recovery::worker::{self, AcceptedWork};
 use layer2_core::sandbox::agent_capacity_recovery::{
     activation::RecoveryActivation,
     ports::{CapacityRecoveryRuntime, ClaimOutcome, CommitOutcome, RecoveryError},
@@ -44,7 +41,8 @@ impl AcceptedWork for DurableAcceptedWork<'_> {
     ) -> Result<ClaimOutcome, RecoveryError> {
         let authorized = accepted_authority::authorize(&self.0.store, request).await?;
         transactions::claim(
-            &self.0.store,
+            &authority::store(&self.0.store),
+            settlement::live_agents,
             settlement::ClaimRequest {
                 authorized: &authorized,
                 request,
@@ -62,7 +60,15 @@ impl AcceptedWork for DurableAcceptedWork<'_> {
         now: &str,
     ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
         let authorized = accepted_authority::authorize(&self.0.store, &claim.work.request).await?;
-        transactions::complete(&self.0.store, &authorized, claim, confirmation, now).await
+        transactions::complete(
+            &authority::store(&self.0.store),
+            settlement::live_agents,
+            &authorized,
+            claim,
+            confirmation,
+            now,
+        )
+        .await
     }
     async fn retry(
         &self,
@@ -71,14 +77,22 @@ impl AcceptedWork for DurableAcceptedWork<'_> {
         retry_at: &str,
     ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
         let authorized = accepted_authority::authorize(&self.0.store, &claim.work.request).await?;
-        transactions::retry(&self.0.store, &authorized, claim, now, retry_at).await
+        transactions::retry(
+            &authority::store(&self.0.store),
+            settlement::live_agents,
+            &authorized,
+            claim,
+            now,
+            retry_at,
+        )
+        .await
     }
     async fn reconcile(
         &self,
         expected: &RecoveryWork,
     ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
         let authorized = accepted_authority::authorize(&self.0.store, &expected.request).await?;
-        transactions::reconcile(&self.0.store, &authorized, expected).await
+        transactions::reconcile(&authority::store(&self.0.store), &authorized, expected).await
     }
     async fn activation(
         &self,

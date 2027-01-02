@@ -1,10 +1,8 @@
 //! Bind the ordinary-work envelope to the worker's operation types and the store switches.
 
 use crate::sandbox::worker::execution::persisted_sandbox_status;
-use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
 use cma_core_store::work_schema::envelope;
-use cma_core_store::work_schema::numbered_phase::{self, SandboxPhaseContext};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::Document;
@@ -12,9 +10,10 @@ use mongodb::bson::Document;
 pub(crate) use admitted::ActiveReceiverPurpose;
 pub(super) use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
 pub(super) use envelope::{
-    add_runtime_generation, for_collection, query, read, require, runtime_generation_matches,
-    sandbox_version, take_record, versions, MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION,
-    RENEWED_VERSION, RUNTIME_IMAGE_ORIGIN_VERSION, RUNTIME_MIGRATION_VERSION, SANDBOX_VERSIONS,
+    add_runtime_generation, for_collection, listed_versions, query, read, require,
+    runtime_generation_matches, sandbox_version, take_record, versions,
+    MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION,
+    RUNTIME_IMAGE_ORIGIN_VERSION, RUNTIME_MIGRATION_VERSION,
 };
 
 pub(super) mod admitted;
@@ -22,6 +21,15 @@ pub(crate) mod credential_maintenance;
 pub(super) mod floor;
 #[cfg(test)]
 mod settled_rollback_tests;
+
+/// Widen a filter for a caller that knows only the name of its collection.
+pub(super) fn for_named(collection: &str, filter: Document) -> Document {
+    if envelope::rules::collection_has_envelope(collection) {
+        query(filter)
+    } else {
+        filter
+    }
+}
 
 pub(super) fn sandbox_operation_lease(
     document: &Document,
@@ -41,27 +49,7 @@ pub(super) fn hydrate_sandbox_operation(
     )
 }
 
-pub(super) fn sandbox_phase_filter(
-    status: &str,
-    ctx: &OperationContext,
-    phase: OpExecPhase,
-    require_lease: bool,
-) -> Result<Document, SandboxStoreError> {
-    numbered_phase::sandbox_phase_filter(
-        status,
-        &SandboxPhaseContext {
-            is_sandbox: matches!(&ctx.resource, OperationResource::Sandbox),
-            sandbox_id: &ctx.sandbox_id,
-            lease: &ctx.lease,
-            owner_epoch: ctx.owner_epoch,
-            runtime_generation: ctx.runtime_generation,
-            attempt: ctx.attempt,
-            quiescence_target: &ctx.quiescence_target,
-        },
-        phase,
-        require_lease,
-    )
-}
+pub(super) use cma_core_store::work_schema::numbered_phase::operation_phase_filter as sandbox_phase_filter;
 
 impl super::sandbox_mongo::MongoSandboxStore {
     pub(crate) fn with_renewable_work(mut self, enabled: bool) -> Self {

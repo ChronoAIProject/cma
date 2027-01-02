@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -62,3 +62,3 @@
+ pub fn takeover_allowed(holder: &str, successor: &str, fence: i64) -> bool {
+-    holder != successor && fence != i64::MAX
++    holder != successor
+ }

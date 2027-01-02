@@ -115,7 +115,7 @@ async fn sealed_pages_and_audit_units_have_bounded_work_as_history_grows() {
                 // Exercise the production streaming port without retaining a
                 // page Vec, while setup may construct arbitrary fixture history.
                 crate::store::agent_log_store::visit_page(
-                    &store,
+                    store.logs(),
                     &agent.id,
                     0,
                     200,
@@ -270,7 +270,7 @@ async fn global_history_exceeds_physical_segment_budget_without_a_lifetime_vecto
     );
     let mut seen = Vec::new();
     crate::store::agent_log_store::visit_page(
-        &store,
+        store.logs(),
         &agent.id,
         19_999,
         20_002,

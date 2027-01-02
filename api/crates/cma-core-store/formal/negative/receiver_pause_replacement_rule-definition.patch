@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -30,3 +30,3 @@
+         Some(Replacement::ImageUpdate) => ended && lease.kind is UpdateSandboxImage,
+-        None => !(ended && (lease.kind is ReviveSandbox || lease.kind is UpdateSandboxImage)),
++        None => !(ended && lease.kind is ReviveSandbox),
+     }

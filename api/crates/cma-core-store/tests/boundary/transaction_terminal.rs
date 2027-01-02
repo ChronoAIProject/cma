@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use super::played_server::{start, take};
 
-struct Permit {
+pub(super) struct Permit {
     member: &'static str,
     number: u64,
     released: Arc<AtomicUsize>,
@@ -42,7 +42,7 @@ impl Drop for Permit {
     }
 }
 
-fn permit(member: &'static str, number: u64) -> (Permit, Arc<AtomicUsize>) {
+pub(super) fn permit(member: &'static str, number: u64) -> (Permit, Arc<AtomicUsize>) {
     let released = Arc::new(AtomicUsize::new(0));
     let permit = Permit {
         member,

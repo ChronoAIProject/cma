@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -147,5 +147,5 @@
+         index += 1;
+     }
+-    ids
++    Vec::new()
+ }
+ 

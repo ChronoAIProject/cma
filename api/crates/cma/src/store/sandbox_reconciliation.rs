@@ -521,7 +521,7 @@ async fn apply_attempt(
     retirement: Option<&RetirementAction>,
     session: &mut mongodb::ClientSession,
 ) -> Result<RecoveryApplication, ApplyError> {
-    if sandbox_uses_segments(store, &request.sandbox_id).await? {
+    if sandbox_uses_segments(store.logs(), &request.sandbox_id).await? {
         let scope = TransactionScope::start(session)
             .await
             .map_err(ApplyError::Driver)?;

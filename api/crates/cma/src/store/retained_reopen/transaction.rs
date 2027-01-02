@@ -1,5 +1,5 @@
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use cma_core_store::credit_standing::CreditPreflight;
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
@@ -129,7 +129,7 @@ pub(super) async fn apply_with_credit(
         apply_retained_reopen(&current, request, lease.clone()).map_err(ApplyError::Domain)?;
     for agent in &current.retained.agents {
         crate::store::agent_capacity_recovery::source::fence_agent(
-            store,
+            store.logs(),
             agent,
             "sandbox_recovery_fence",
             session,
@@ -263,7 +263,7 @@ fn admission_fields(
         Some(Bson::Int64(value)) if *value == i64::from(shard) => {}
         _ => return Err(conflict()),
     }
-    let epoch = crate::store::receiver_incarnation::read_epoch(row)
+    let epoch = cma_core_store::sandbox_transactions::receiver_incarnation::read_epoch(row)
         .map_err(ApplyError::Domain)?
         .map(|observed| receiver_epoch(row, current, &lease.owner_member, observed))
         .transpose()

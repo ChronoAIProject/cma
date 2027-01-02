@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_rule_spec.rs
++++ b/src/sandbox/live_agents/input_rule_spec.rs
+@@ -158,3 +158,3 @@
+ ) -> bool {
+-    matches == (generation == Some(attachment_generation) && conversation@ =~= attachment_conversation@)
++    matches ==> (generation == Some(attachment_generation) && conversation@ =~= attachment_conversation@)
+ }

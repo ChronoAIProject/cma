@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -181,3 +181,3 @@
+         2 => 4,
+-        3 => 8,
++        3 => 6,
+         _ => 16,

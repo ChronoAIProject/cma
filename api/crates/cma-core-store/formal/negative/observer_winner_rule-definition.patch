@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules_spec.rs
++++ b/src/agent_observation_lease/acquisition/rules_spec.rs
+@@ -21,3 +21,3 @@
+         &&& result is Ok
+-        &&& result->Ok_0 <==> lease.expires > membership.now_ms
++        &&& result->Ok_0 ==> lease.expires > membership.now_ms
+             && !crate::agent_observation_lease::custody_rules::serving_member_rule(membership, lease.instance_id, None)

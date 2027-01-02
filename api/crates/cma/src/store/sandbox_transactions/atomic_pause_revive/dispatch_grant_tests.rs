@@ -4,7 +4,7 @@ use crate::agent_manager::takeover::{
     MongoOperationGrant, ReceiverGrantStore, SandboxOperationAuthority,
 };
 use crate::sandbox::native_prepared::worker_v2::tests::test_routing;
-use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget;
 use layer3_adapter::owner_protocol::{
     SandboxOwnerRecord, SandboxOwnerWatermark, SandboxReceiverLease,
 };
@@ -146,7 +146,7 @@ async fn startup_revive_refreshes_the_committed_grant_and_preserves_its_hard_sto
             .sandboxes
             .update_one(
                 doc! { "_id": id },
-                doc! { "$set": { "op_lease": bson::serialize_to_document(&ctx.lease).unwrap() } },
+                doc! { "$set": { "op_lease": mongodb::bson::serialize_to_document(&ctx.lease).unwrap() } },
             )
             .await
             .unwrap();

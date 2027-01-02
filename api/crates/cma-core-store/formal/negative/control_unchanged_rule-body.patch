@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -235,3 +235,3 @@
+         Some(Err(error)) => Attempt::UnconfirmedAbort(BodyError::Driver(error)),
+-        None => Attempt::UnconfirmedAbort(BodyError::Domain(late)),
++        None => Attempt::Finished(Err(BodyError::Domain(late))),
+     }

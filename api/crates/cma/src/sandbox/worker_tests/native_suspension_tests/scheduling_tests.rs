@@ -48,13 +48,13 @@ async fn owner_restart_after_rollback_and_multiple_legacy_revives_preserves_conv
 
 async fn owner_restart_after_pause_revive(rollback: bool, rounds: usize) {
     use crate::sandbox::agent_process_proof::RestartObservation;
-    use crate::store::{MongoOperationStore, MongoSandboxStore};
+    use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentStopRequest};
     use layer2_core::sandbox::{AgentRestartControl, AgentRestartService, AgentStopReason};
     use layer2_core::{Authorization, Caller, Capability};
 
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
-    MongoOperationStore::open_for_test(database.client(), database.name())
+    crate::store::open_operation_ledger(database.client(), database.name())
         .await
         .unwrap();
     let store = store

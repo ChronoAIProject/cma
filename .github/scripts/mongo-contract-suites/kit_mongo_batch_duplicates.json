@@ -1,0 +1,5 @@
+{
+  "package": "cma-kit-mongo",
+  "binary": "mongo_agreement",
+  "test": "duplicate_insert_many_and_bulk_write_keep_driver_kinds"
+}

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_execution/cleanup_rules_spec.rs
++++ b/src/lifecycle_execution/cleanup_rules_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn removal_evidence_rule(read: RemovalRead, evidence: RemovalEvidence) -> bool {
+-    forall |row: StoredRemoval, sandbox: Seq<char>| #[trigger] evidence_selected(evidence, row, sandbox) <==> removal_retained(read, row, sandbox)
++    forall |row: StoredRemoval, sandbox: Seq<char>| #[trigger] evidence_selected(evidence, row, sandbox) ==> removal_retained(read, row, sandbox)
+ }

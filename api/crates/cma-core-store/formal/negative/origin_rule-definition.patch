@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules_spec.rs
++++ b/src/agent_restart_dispatch/rules_spec.rs
+@@ -7,3 +7,3 @@
+         &&& origin.sandbox@ == stop.sandbox@
+-        &&& origin.generation == stop.generation
++        &&& origin.generation <= stop.generation + 1
+         &&& origin.home@ == stop.home@

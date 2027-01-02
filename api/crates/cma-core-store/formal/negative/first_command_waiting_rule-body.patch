@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -272,3 +272,3 @@
+     match status {
+-        Some(status) => status == "pending_startup",
++        Some(status) => status != "pending_startup",
+         None => false,

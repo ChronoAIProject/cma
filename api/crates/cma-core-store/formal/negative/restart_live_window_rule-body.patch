@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/live_window.rs
++++ b/src/agent_restart_dispatch/live_window.rs
+@@ -18,3 +18,3 @@
+     RestartLiveWindow {
+-        conjunction: "$and",
++        conjunction: "$or",
+         comparison: "$gt",

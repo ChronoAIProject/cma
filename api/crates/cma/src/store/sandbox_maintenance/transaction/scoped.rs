@@ -123,7 +123,7 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
     failure_policy: IntegrityFailurePolicy,
 ) -> Result<MaintenanceReceipt, ApplyError> {
     let capture_segments = matches!(request, MaintenanceRequest::Inactivity(_))
-        && sandbox_uses_segments(store, request.sandbox_id()).await?;
+        && sandbox_uses_segments(store.logs(), request.sandbox_id()).await?;
     let rotation_credit = rotation_credit_preflight(store, request).await;
     let mut scope = TransactionScope::start(session)
         .await

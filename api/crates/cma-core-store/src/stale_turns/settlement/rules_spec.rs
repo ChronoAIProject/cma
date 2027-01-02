@@ -16,12 +16,11 @@ pub open spec fn settlement_source_rule<'a, D, E: Fn(&'a D, &'a D) -> bool>(sour
     open <==> agree(source.command) && !(source.has_receipt || source.is_sealed)
 }
 
-pub open spec fn settlement_failure_rule(failure: ApplyFailure, remaining: Option<i64>, answer: ApplyAnswer) -> bool {
-    &&& (answer is SpentBudget <==> remaining == Some(0i64))
-    &&& (remaining != Some(0i64) ==> match failure {
+pub open spec fn settlement_failure_rule(failure: ApplyFailure, answer: ApplyAnswer) -> bool {
+    match failure {
         ApplyFailure::Refused => answer is Refusal,
         ApplyFailure::Driver { transient } => if transient { answer is Conflict } else { answer is Unavailable },
-    })
+    }
 }
 
 pub open spec fn settlement_revision_rule(revision: u64, interrupted: bool, settled: Option<u64>) -> bool {
@@ -30,48 +29,8 @@ pub open spec fn settlement_revision_rule(revision: u64, interrupted: bool, sett
     &&& (settled is Some ==> settled->0 == next)
 }
 
-pub open spec fn settlement_length_rule(turn: u64, head: u64, limit: u64, length: Option<u64>) -> bool {
-    let events = head - turn + 1;
-    &&& (length is Some <==> 1 <= events <= limit)
-    &&& (length is Some ==> length->0 == events)
-}
-
-/// The events that begin or end a turn, or break the history.
-pub open spec fn is_turn_border(kind: Seq<char>) -> bool {
-    ||| kind == "turn_started"@
-    ||| kind == "turn_completed"@
-    ||| kind == "turn_failed"@
-    ||| kind == "turn_interrupted"@
-    ||| kind == "conversation_gap"@
-}
-
-pub open spec fn settlement_event_rule(kind: &str, offset: usize, step: ApprovalStep) -> bool {
-    if offset == 0 {
-        (step is Keep <==> kind@ == "turn_started"@) && (step is Refuse <==> kind@ != "turn_started"@)
-    } else {
-        &&& (kind@ == "approval_requested"@ ==> step is Open)
-        &&& (step is Open ==> kind@ == "approval_requested"@)
-        &&& (step is Close <==> kind@ == "approval_resolved"@ && kind@ != "approval_requested"@)
-        &&& (step is Refuse <==> is_turn_border(kind@) && kind@ != "approval_requested"@ && kind@ != "approval_resolved"@)
-    }
-}
-
 pub open spec fn settlement_terminal_rule(event: LogEvent, turn: u64, interrupted: bool, ends: bool) -> bool {
     ends <==> event == if interrupted { LogEvent::TurnInterrupted(turn) } else { LogEvent::TurnFailed(turn) }
-}
-
-/// A later event answers this request.
-pub open spec fn approval_answers(later: ApprovalEvent<'_>, request: ApprovalEvent<'_>) -> bool {
-    later.step is Close && later.approval@ == request.approval@
-}
-
-/// The event at this place is no request, or a later event answers it.
-pub open spec fn approval_is_answered(event: ApprovalEvent<'_>, events: &[ApprovalEvent<'_>], at: int) -> bool {
-    event.step is Open ==> exists |j: int| at < j < events@.len() && approval_answers(#[trigger] events@[j], event)
-}
-
-pub open spec fn settlement_approvals_rule(events: &[ApprovalEvent<'_>], answered: bool) -> bool {
-    answered <==> forall |i: int| 0 <= i < events@.len() ==> approval_is_answered(#[trigger] events@[i], events, i)
 }
 
 pub open spec fn settlement_end_rule(events: &[LogEvent], turn: u64, interrupted: bool, at: Option<usize>) -> bool {

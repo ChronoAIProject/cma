@@ -210,6 +210,7 @@ impl SandboxReconciler {
         };
         if !publisher
             .store
+            .core()
             .dispatched_revive_rollback_due(sandbox, lease)
             .await?
         {

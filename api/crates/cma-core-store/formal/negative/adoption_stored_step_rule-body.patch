@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -49,3 +49,3 @@
+             State::Published => StoredStep::Replay,
+-            State::Admitted if !segmented => StoredStep::Restage,
++            State::Admitted => StoredStep::Restage,
+             _ => StoredStep::Refuse,

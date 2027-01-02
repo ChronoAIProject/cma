@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules.rs
++++ b/src/agent_worker_transaction/contention/rules.rs
+@@ -36,3 +36,3 @@
+         RefusalSource::Validation { lease_held } => {
+-            if lease_held {
++            if !lease_held {
+                 None

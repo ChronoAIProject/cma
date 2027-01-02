@@ -48,8 +48,19 @@ async fn agent_row<A: Sync, P: ReadPort>(
         .map_err(driver)
 }
 
+// formal: core — Keep the latest turn whose start stands at its own position. | Agent log entry | Report another position as a sequence conflict. | agent_log_storage::append_readback::rules::turn_start_valid
+fn note_turn(latest: &mut Option<u64>, entry: &AgentLogEntry) -> Result<(), SandboxStoreError> {
+    if let Some(start) = turn_start(entry) {
+        if !turn_start_valid(start.sequence, entry.seq) {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        *latest = Some(start.sequence);
+    }
+    Ok(())
+}
+
 /// The linear-message preflight shares the transactional dispatch proof.
-// formal: core — Find the latest turn of exactly the expected Agent. | Agent and MongoDB driver | Use the trusted checkpoint when there is one, else scan the whole log in the same snapshot. | agent_log_storage::append_readback::rules::turn_start_valid
+// formal: core — Find the latest turn of exactly the expected Agent. | Agent and MongoDB driver | Use the trusted checkpoint when there is one, else scan the whole log in the same snapshot. The checkpoint and each row name their own rules. | agent_log_segments::writer_commit::rules::stored_exactly
 pub async fn latest_turn<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     expected: &Agent,
@@ -75,15 +86,7 @@ pub async fn latest_turn<A: Sync, P: ReadPort>(
         return Ok(summary.semantic().and_then(AgentLogCheckpoint::latest_turn));
     }
     let mut latest = None;
-    let visit = |entry: AgentLogEntry| {
-        if let Some(start) = turn_start(&entry) {
-            if !turn_start_valid(start.sequence, entry.seq) {
-                return Err(SandboxStoreError::SequenceConflict);
-            }
-            latest = Some(start.sequence);
-        }
-        Ok(())
-    };
+    let visit = |entry: AgentLogEntry| note_turn(&mut latest, &entry);
     let through = agent.conversation.last_seq;
     let options = CompleteScanOptions {
         snapshot: true,
@@ -102,8 +105,26 @@ pub async fn latest_turn<A: Sync, P: ReadPort>(
     Ok(latest)
 }
 
+// formal: core — Keep the stored row only when it is exactly the appended entry. | Agent log entry | Pass other positions and report a changed entry as a sequence conflict. | agent_log_storage::append_readback::rules::append_step
+fn find_append(
+    found: &mut Option<AgentLogEntry>,
+    entry: AgentLogEntry,
+    expected: &AgentLogEntry,
+) -> Result<(), SandboxStoreError> {
+    match append_step(
+        (entry.seq, expected.seq),
+        (&entry, expected),
+        <AgentLogEntry as PartialEq>::eq,
+    ) {
+        AppendStep::Other => {}
+        AppendStep::Found => *found = Some(entry),
+        AppendStep::Changed => return Err(SandboxStoreError::SequenceConflict),
+    }
+    Ok(())
+}
+
 /// Exact single-row reconciliation in the pinned commit snapshot.
-// formal: core — Recognize an append only by its exact stored entry. | BSON and MongoDB driver | Read the Agent and its proof at the pinned time, then the single row or the whole log. | agent_log_storage::append_readback::rules::append_step
+// formal: core — Recognize an append only when the Agent has reached its position. | BSON and MongoDB driver | Read the Agent and its proof at the pinned time, then the single row or the whole log. The row names its own rule. | agent_log_storage::append_readback::rules::append_is_stored
 pub async fn reconcile_append<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     expected: &AgentLogEntry,
@@ -132,18 +153,7 @@ pub async fn reconcile_append<A: Sync, P: ReadPort>(
         return exact_row(store, expected, &mut session).await;
     }
     let mut found = None;
-    let visit = |entry: AgentLogEntry| {
-        match append_step(
-            (entry.seq, expected.seq),
-            (&entry, expected),
-            <AgentLogEntry as PartialEq>::eq,
-        ) {
-            AppendStep::Other => {}
-            AppendStep::Found => found = Some(entry),
-            AppendStep::Changed => return Err(SandboxStoreError::SequenceConflict),
-        }
-        Ok(())
-    };
+    let visit = |entry: AgentLogEntry| find_append(&mut found, entry, expected);
     let options = CompleteScanOptions {
         snapshot: true,
         failure_policy: IntegrityFailurePolicy::Quarantine,

@@ -2,7 +2,7 @@ use super::agent_log_legacy_proof::{agent_at, LentStore};
 use cma_core_store::{
     agent_log_segment_reads::{
         is_capacity_refusal, output_source, page, projected_transcript, projected_usage,
-        range_transaction, range_with_snapshot, reply_preview, rules::*, selected,
+        range_transaction, range_with_snapshot, reply_preview, rules::*, selected, transcript,
         transcript_format, transcript_page, AnswerReader, LegacyPages,
     },
     agent_log_segments::{
@@ -326,4 +326,19 @@ fn only_a_full_read_is_a_capacity_refusal() {
         &[("AgentLogCapacityExceeded", "true")],
         "false",
     );
+}
+
+#[test]
+fn a_page_measures_the_bytes_of_its_encoded_value() {
+    assert_eq!(
+        transcript::encoded(&"é\""),
+        Ok(6),
+        "encoded, not raw, bytes"
+    );
+    assert_eq!(transcript::encoded(&Vec::<u8>::new()), Ok(2));
+    let unencodable = std::collections::BTreeMap::from([((1, 2), 3)]);
+    assert!(matches!(
+        transcript::encoded(&unencodable),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -222,3 +222,3 @@
+     if previous < i64::MAX as u64 {
+-        Some(previous + 1)
++        Some(previous)
+     } else {

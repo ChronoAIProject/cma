@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/transactions/rules.rs
++++ b/src/agent_capacity_recovery/transactions/rules.rs
+@@ -57,3 +57,3 @@
+ pub fn repeated_completion(phase: ResultPhase, recorded: bool) -> bool {
+-    recorded && matches!(phase, ResultPhase::Completed)
++    recorded
+ }

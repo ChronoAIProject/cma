@@ -224,6 +224,7 @@ impl Supervisor {
         result
     }
 
+    // formal: blocked — Refuse mutation admission or settlement when any admitted session is superseded. | async and watch guards | The watch boundary supplies each sample to observed_session_step. The existing async selection still races the effect and cleans up a superseded slot. | supervisor::guards::mutation_tests::superseded_inflight_mutation_aborts_promptly_to_unblock_takeover_confirm
     async fn dispatch_admitted<P, R>(
         &self,
         meta: AdmittedMeta<'_>,
@@ -235,7 +236,7 @@ impl Supervisor {
     where
         R: DeserializeOwned + Serialize,
     {
-        if meta.sessions.iter().any(|session| session.is_superseded()) {
+        if sessions_superseded(meta.sessions) {
             return Err(crate::manager_ownership::refused());
         }
         self.mutations.require_serving().await?;
@@ -281,7 +282,7 @@ impl Supervisor {
             self.cleanup_superseded_slots(&rt_op_id).await;
             return Err(crate::manager_ownership::refused());
         };
-        if meta.sessions.iter().any(|session| session.is_superseded()) {
+        if sessions_superseded(meta.sessions) {
             self.cleanup_superseded_slots(&rt_op_id).await;
             return Err(crate::manager_ownership::refused());
         }
@@ -373,6 +374,13 @@ struct AdmittedMeta<'a> {
     fence: u64,
     sessions: &'a [&'a OwnerSession],
     shared_writer: bool,
+}
+
+// formal: blocked — Read admitted sessions in order until the first supersession. | watch read lock | The indexed observer calls observed_owner_supersedes once at each requested position. observed_session_step decides when to stop. | supervisor::guards::mutation_tests::superseded_inflight_mutation_aborts_promptly_to_unblock_takeover_confirm
+fn sessions_superseded(sessions: &[&OwnerSession]) -> bool {
+    cma_runtime::observed_owner::any_observed_session_superseded(sessions, |_, session| {
+        session.is_superseded()
+    })
 }
 
 async fn wait_any_superseded(sessions: &[&OwnerSession]) {

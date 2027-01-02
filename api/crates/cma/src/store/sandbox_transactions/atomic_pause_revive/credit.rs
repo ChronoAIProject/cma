@@ -11,6 +11,7 @@ use cma_core_store::credit_standing::owner_pause::{
     CreditPauseCohortMember, CreditPauseCoordinates, CreditPauseSnapshot, OwnerPauseCause,
 };
 use cma_core_store::credit_standing::CreditStopTarget;
+use cma_core_store::sandbox_transactions::lost_revive::LifecycleCommandReceipt;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -31,7 +32,7 @@ use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as 
 
 use super::super::transaction::validate_retained_admission;
 use super::admission::PauseCohortStage;
-use super::command::{retained_command_epoch, LifecycleCommandReceipt};
+use super::command::retained_command_epoch;
 use super::{
     conflict, corrupt, db_unavailable, domain_error, ApplyError, RetainedPause, RetainedPauseCause,
 };

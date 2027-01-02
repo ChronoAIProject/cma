@@ -100,4 +100,11 @@ fn only_a_command_proof_reads_its_whole_log_in_one_batch() {
     assert(command == Some(9u32) && admission is None && window is None); // checks scan_batch_rule with scan_telemetry_client::only_a_command_proof_reads_its_whole_log_in_one_batch in agent_log_scan_telemetry::only_a_command_proof_reads_its_whole_log_in_one_batch
 }
 
+pub fn a_measured_time_stops_at_the_largest_counter() {
+    let short = counted_micros(1_999_999);
+    let last = counted_micros(0xffff_ffff_ffff_ffff);
+    let over = counted_micros(0x1_0000_0000_0000_0000);
+    assert(short == 1_999_999 && last == 0xffff_ffff_ffff_ffff && over == 0xffff_ffff_ffff_ffff); // checks scan_micros_rule with scan_telemetry_client::a_measured_time_stops_at_the_largest_counter in agent_log_scan_telemetry::a_measured_time_stops_at_the_largest_counter
+}
+
 }

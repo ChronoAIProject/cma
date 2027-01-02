@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
+@@ -4,5 +4,5 @@
+     capturing: bool, next_captures: bool, begins: bool,
+ ) -> bool {
+-    !begins == (capturing || !next_captures)
++    !begins == !next_captures
+ }
+ 

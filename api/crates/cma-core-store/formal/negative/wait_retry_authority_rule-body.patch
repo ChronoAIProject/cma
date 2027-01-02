@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules.rs
++++ b/src/agent_worker_store/work_claim/rules.rs
+@@ -22,3 +22,3 @@
+ pub fn retry_held(current: bool, member: &str, holder: &str) -> bool {
+-    current && member == holder
++    current || member == holder
+ }

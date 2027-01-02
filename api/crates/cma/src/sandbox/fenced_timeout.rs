@@ -1,6 +1,6 @@
 //! Application binding for the fenced operation driver.
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+pub(crate) use cma_core_store::sandbox_transactions::operation_phase_rules::confirmed_transition;
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub(super) use cma_operation_runner::fenced_timeout::native_retry_published;
@@ -17,19 +17,10 @@ pub(crate) type FencedTimeoutGuard<'a> =
 pub(crate) type PhaseBError =
     cma_operation_runner::fenced_timeout::PhaseBError<std::time::Duration, tokio::time::Instant>;
 
-/// Report a guarded transition as the confirmation of its operation.
-// formal: no decision — Copy the guarded-write outcome tag into the matching Runner receipt variant.
-pub(crate) fn confirmed_transition(outcome: TransitionOutcome) -> Confirmed<()> {
-    match outcome {
-        TransitionOutcome::Applied => Confirmed::Applied(()),
-        TransitionOutcome::StaleFence => Confirmed::StaleFence,
-        TransitionOutcome::Superseded => Confirmed::Superseded,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{confirmed_transition, Confirmed, TransitionOutcome};
+    use super::{confirmed_transition, Confirmed};
+    use cma_core_store::guarded::TransitionOutcome;
 
     #[test]
     fn guarded_transition_confirmation_preserves_each_store_outcome() {

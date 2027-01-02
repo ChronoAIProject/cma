@@ -16,7 +16,7 @@ pub(in crate::store) async fn validate_and_fence_begin_scoped(
     {
         return Ok(());
     }
-    let workspaces = lineage::workspaces(store, &current.id, scope)
+    let workspaces = lineage::workspaces(store.core(), &current.id, scope)
         .await
         .map_err(log_error)?;
     validate_checkpoint_capture_work(current, agents, &workspaces)
@@ -39,7 +39,7 @@ pub(in crate::store) async fn validate_and_fence_begin_scoped(
     validate_checkpoint_capture_quiet(current, &activities, &next.updated_at)
         .map_err(LifecycleLoadError::Domain)?;
     for agent in agents {
-        let filter = fence_filter_scoped(store, agent, scope)
+        let filter = fence_filter_scoped(store.logs(), agent, scope)
             .await
             .map_err(log_error)?;
         let result = scope

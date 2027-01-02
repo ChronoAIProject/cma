@@ -1,0 +1,8 @@
+--- a/src/agent_observation_lease/rules_spec.rs
++++ b/src/agent_observation_lease/rules_spec.rs
+@@ -23,4 +23,3 @@
+         &&& observation_lease_identity_rule(times.0, times.1, times.2, agent_bytes, instance_bytes, true)
+-        &&& dated
+-        &&& observation_lease_refresh_rule(times.2, times.1, true)
++        &&& dated || observation_lease_refresh_rule(times.2, times.1, true)
+     }

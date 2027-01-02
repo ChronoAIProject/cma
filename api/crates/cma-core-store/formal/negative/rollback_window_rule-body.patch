@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -16,5 +16,5 @@
+ pub fn rollback_window(phase: OpExecPhase) -> Option<&'static str> {
+     match phase {
+-        OpExecPhase::FencingRollback => Some("$gte"),
++        OpExecPhase::FencingRollback => Some("$lt"),
+         OpExecPhase::Executing => None,
+     }

@@ -3,10 +3,10 @@ use super::super::bulk_batch::RetirementWriteBatch;
 use super::MongoSandboxStore;
 use crate::store::agent_log_segments::transaction_scope::RetiredAgentScope;
 use crate::store::outbox_debts::Origin;
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
+use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
+use cma_core_store::sandbox_storage::retirement_prefetch::{
     SegmentedAgentPrefetch, PREFETCH_AGENT_LIMIT,
 };
-use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use mongodb::bson::{doc, Document};

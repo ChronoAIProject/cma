@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -217,3 +217,3 @@
+ pub fn parent_unchanged(observed: i64, envelope: Option<i64>, record: Option<i64>) -> bool {
+-    envelope == Some(observed) && record == Some(observed)
++    envelope == Some(observed)
+ }

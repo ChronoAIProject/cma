@@ -149,6 +149,19 @@ pub fn version_is_supported(version: Option<i64>) -> bool {
     }
 }
 
+// Rule — A query lists exactly the versions that a reader supports, in rising order.
+#[cfg_attr(verus_keep_ghost, verus_spec(versions => ensures listed_versions_rule(versions)))]
+pub fn listed_versions() -> [i64; 6] {
+    [
+        ORDINARY_VERSION,
+        RENEWED_VERSION,
+        PREPARED_VERSION,
+        RUNTIME_MIGRATION_VERSION,
+        RUNTIME_IMAGE_ORIGIN_VERSION,
+        MANAGED_MACHINE_ORIGIN_VERSION,
+    ]
+}
+
 // Rule — Only the renewed protocol is known. Any other stored value is refused with the envelope.
 #[cfg_attr(verus_keep_ghost, verus_spec(protocol => ensures stored_protocol_rule(value, protocol)))]
 pub fn stored_protocol(value: Option<&str>) -> StoredProtocol {

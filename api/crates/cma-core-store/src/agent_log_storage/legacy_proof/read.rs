@@ -49,7 +49,7 @@ pub async fn scan_complete_log_with_session<A: Sync, P: ReadPort>(
 }
 
 #[doc(hidden)]
-// formal: no decision — Check a row against the lineage of its Agent.
+// formal: core — Check a row against the lineage of its Agent. | agent_log_reader_rules::creation_lineage
 pub fn check_creation(agent: &Agent, entry: &AgentLogEntry) -> Result<(), SandboxStoreError> {
     check_creation_in(entry, &agent.workspace_id, agent.creation_worktree_id())
 }
@@ -104,7 +104,7 @@ pub async fn read_proven_agent<A: Sync, P: ReadPort>(
     Ok(Some((agent, prefix_proved)))
 }
 
-// formal: no decision — Prove the prefix on the caller's snapshot.
+// formal: core — Prove the prefix on the caller's snapshot. | agent_log_storage::legacy_proof::rules::disclosure
 pub async fn legacy_proof<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -137,7 +137,7 @@ pub async fn legacy_proof_for_context<A: Sync, P: ReadPort>(
     }
 }
 
-// formal: no decision — Check the prefix within the caller's preview budget.
+// formal: core — Check the prefix within the caller's preview budget. | agent_log_storage::legacy_proof::rules::prefix_admission
 pub async fn preview_legacy_proof<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,

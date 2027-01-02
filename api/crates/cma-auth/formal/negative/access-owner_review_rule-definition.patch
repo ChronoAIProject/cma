@@ -1,6 +1,6 @@
 --- a/src/account_access_rules_spec.rs
 +++ b/src/account_access_rules_spec.rs
-@@ -132,3 +132,3 @@
+@@ -137,3 +137,3 @@
  pub open spec fn owner_review_rule(link_current: bool, confirmed: Option<bool>, missing: bool, result: OwnerReview) -> bool {
 -    &&& result is Begin ==> link_current && confirmed == Some(true) && missing
 +    &&& result is Begin ==> link_current && confirmed == Some(true)

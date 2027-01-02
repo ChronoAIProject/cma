@@ -14,4 +14,9 @@ pub open spec fn dns_label_rule(bytes: Seq<u8>) -> bool {
             lower_alphanumeric(#[trigger] bytes[i]) || bytes[i] == 45
 }
 
+pub open spec fn dns_label_list_rule(values: Seq<&str>, accepted: bool) -> bool {
+    accepted == (forall |i: int| 0 <= i < values.len()
+        ==> dns_label_rule((#[trigger] values[i]).spec_bytes()))
+}
+
 }

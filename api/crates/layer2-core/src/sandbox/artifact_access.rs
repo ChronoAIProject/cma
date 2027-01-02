@@ -2,8 +2,9 @@
 
 use async_trait::async_trait;
 use cma_documents::agent_artifacts::{
-    AgentArtifactPage, ArtifactAccess, ArtifactAncestry, ArtifactAudit, ArtifactAuditFields,
-    ArtifactSnapshot, ArtifactStoreFailure, ArtifactWorktree,
+    select_artifact_store_failure, AgentArtifactPage, ArtifactAccess, ArtifactAncestry,
+    ArtifactAudit, ArtifactAuditFields, ArtifactSnapshot, ArtifactStoreFailure,
+    ArtifactStoreFailureCases, ArtifactWorktree,
 };
 
 use super::store::Page;
@@ -202,16 +203,20 @@ impl ArtifactAudit for RetainedArtifactAudit {
 }
 
 impl From<ArtifactStoreFailure> for ResourceAccessStoreError {
+    // formal: core — Preserve the artifact failure category when returning a resource access error. | cma_documents::agent_artifacts::select_artifact_store_failure
     fn from(error: ArtifactStoreFailure) -> Self {
-        match error {
-            ArtifactStoreFailure::NotFound => Self::NotFound,
-            ArtifactStoreFailure::Conflict => Self::Conflict,
-            ArtifactStoreFailure::Corrupt => Self::Corrupt,
-            ArtifactStoreFailure::Unavailable => Self::Unavailable,
-            ArtifactStoreFailure::Capacity => Self::Capacity,
-            ArtifactStoreFailure::Invalid => Self::Invalid,
-            ArtifactStoreFailure::IdempotencyConflict => Self::IdempotencyConflict,
-        }
+        select_artifact_store_failure(
+            error,
+            ArtifactStoreFailureCases {
+                not_found: Self::NotFound,
+                conflict: Self::Conflict,
+                corrupt: Self::Corrupt,
+                unavailable: Self::Unavailable,
+                capacity: Self::Capacity,
+                invalid: Self::Invalid,
+                idempotency_conflict: Self::IdempotencyConflict,
+            },
+        )
     }
 }
 

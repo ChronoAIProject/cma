@@ -31,7 +31,7 @@ async fn every_segmented_page_refuses_source_before_sequence_one_without_repair(
             let mut delivered = 0;
             assert!(matches!(
                 crate::store::agent_log_store::visit_page(
-                    &store,
+                    store.logs(),
                     &agent.id,
                     after,
                     through,

@@ -4,7 +4,7 @@ use crate::agent_log_segments::log_store::AgentLogs;
 use crate::agent_log_segments::read_observation::ReadPort;
 use layer2_core::{sandbox::AgentLogKind, AgentId};
 
-// formal: core — Replay one recorded entry only for its original request. | BSON and MongoDB driver | Read the receipt, the head and the single row in one snapshot session. | agent_log_segments::writer_reconcile::rules::keyed_request_matches
+// formal: blocked — Replay one recorded entry only for its original request. | BSON and MongoDB driver | Read the receipt, the head and the single row in one snapshot session. Decided by agent_log_segments::writer_reconcile::rules::keyed_range and agent_log_segments::writer_reconcile::rules::keyed_request_matches. | agent_log_segment_readback::an_unanswered_read_never_settles_a_publication
 pub async fn replay<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     id: &AgentId,

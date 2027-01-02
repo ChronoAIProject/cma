@@ -198,6 +198,15 @@ pub fn new_row(origin: Option<&str>, fingerprint: Option<&[u8]>) -> Result<NewRo
     }
 }
 
+/// Rule — A row without its admission and a damaged fingerprint are reported in their own words.
+#[cfg_attr(verus_keep_ghost, verus_spec(text => ensures new_row_refusal_rule(refusal, text)))]
+pub fn new_row_refusal_text(refusal: NewRowRefusal) -> &'static str {
+    match refusal {
+        NewRowRefusal::NeedsAdmission => "origin-bound sandboxes require atomic admission",
+        NewRowRefusal::Fingerprint => "sandbox admission fingerprint is invalid",
+    }
+}
+
 /// Rule — A row is replaced without a retirement archive or with a verified one, and never while its verification is missing.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures replacement_row_rule(archive, allowed)))]
 pub fn replacement_row_allowed<E>(archive: Option<Option<&E>>) -> bool {

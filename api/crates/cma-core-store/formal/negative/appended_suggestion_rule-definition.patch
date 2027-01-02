@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/appended_event/rules_spec.rs
++++ b/src/agent_log_storage/appended_event/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn appended_suggestion_rule(event: AppendedEvent, enqueues: bool) -> bool {
+-    enqueues == (event is TurnCompleted)
++    enqueues ==> event is TurnCompleted
+ }

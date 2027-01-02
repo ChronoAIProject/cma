@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn inspection_park_readable_rule(version: ParkNumber, id_is_uuid: bool, runtime: Seq<u8>, result: bool) -> bool {
+-    result <==> (version == ParkNumber::Int32(1) || version == ParkNumber::Int64(1)) && id_is_uuid && runtime.len() > 0
++    result <==> (version == ParkNumber::Int32(1) || version == ParkNumber::Int64(1)) && runtime.len() > 0
+ }

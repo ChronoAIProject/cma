@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/title_history/rules.rs
++++ b/src/agent_worker_transaction/title_history/rules.rs
+@@ -76,3 +76,3 @@
+     let next = cursor.saturating_add(size as u64);
+-    if next < through {
++    if next <= through {
+         Some(next)

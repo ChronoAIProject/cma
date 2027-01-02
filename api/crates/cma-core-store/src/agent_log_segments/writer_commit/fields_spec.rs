@@ -89,12 +89,18 @@ pub open spec fn publication_agent_guard_rule(captured: CapturedAgent, guard: Ag
     &&& guard.absent@[2]@ == "agent_log_integrity_quarantine_v1"@
 }
 
-pub open spec fn publication_write_failure_rule(unresolved: bool, duplicate: bool, failure: WriteFailure) -> bool {
+pub open spec fn agent_log_write_failure_rule(unresolved: bool, duplicate: bool, failure: WriteFailure) -> bool {
     (failure is Conflict) == (duplicate && !unresolved)
 }
 
 pub open spec fn publication_queued_write_rule<P>(permit: Option<&P>, queued: bool) -> bool {
     queued == (permit is None)
+}
+
+pub open spec fn publication_field_term_rule<T>(place: FieldPlace, planned: Option<T>, term: FieldTerm<T>) -> bool {
+    &&& (planned matches Some(value) ==> term == FieldTerm::Value(value))
+    &&& (planned is None && place is NextRow ==> term is Omitted)
+    &&& (planned is None && place is Guard ==> term is MustBeAbsent)
 }
 
 }

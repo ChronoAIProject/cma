@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -37,3 +37,3 @@
+         &&& skill_stored_shard(row.stored_shard) == Some(row.shard as int)
+-        &&& row.lease != Some(false)
++        &&& row.lease == Some(true)
+     }

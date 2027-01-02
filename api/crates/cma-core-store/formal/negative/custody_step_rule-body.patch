@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules.rs
++++ b/src/agent_worker_transaction/startup_custody/rules.rs
+@@ -99,3 +99,3 @@
+         Some(incumbent) => {
+-            if same(stored, incumbent) {
++            if !same(stored, incumbent) {
+                 CustodyStep::Renew

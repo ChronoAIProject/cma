@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules_spec.rs
++++ b/src/trigger_first_messages/execution/rules_spec.rs
+@@ -56,3 +56,3 @@
+     same <==> {
+-        ||| owner matches ResourceOwner::Person { subject: left } && named matches ResourceOwner::Person { subject: right } && left.0@ == right.0@
++        ||| owner matches ResourceOwner::Person { .. } && named matches ResourceOwner::Person { .. }
+         ||| owner matches ResourceOwner::Organization { subject: left } && named matches ResourceOwner::Organization { subject: right } && left.0@ == right.0@

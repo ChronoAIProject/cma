@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules.rs
+@@ -52,5 +52,5 @@
+             },
+         ) => {
+-            if allocation_id.as_str() == sandbox_id {
++            if allocation_id.as_str() != sandbox_id {
+                 Some(claim)
+             } else {

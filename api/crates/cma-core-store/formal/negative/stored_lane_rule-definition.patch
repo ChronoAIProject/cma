@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -154,3 +154,3 @@
+@@ -230,3 +230,3 @@
      match lane {
 -        Some(lane) => name@ == lane_name(lane),
 +        Some(lane) => true,

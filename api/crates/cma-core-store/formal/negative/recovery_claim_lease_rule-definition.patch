@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement/rules_spec.rs
++++ b/src/agent_capacity_recovery/settlement/rules_spec.rs
+@@ -9,3 +9,3 @@
+         Lease::Granted(granted) => claim == Some(granted),
+-        Lease::Waiting => claim is None,
++        Lease::Waiting => true,
+     }

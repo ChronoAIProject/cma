@@ -14,7 +14,10 @@ use mongodb::{
     Collection,
 };
 
-use crate::{agent_access_requests::worker_rules::exactly_one_match, DOCUMENT_SCHEMA_VERSION};
+use crate::{
+    agent_access_requests::worker_rules::exactly_one_match,
+    agent_stop_evidence::rules::required_value, DOCUMENT_SCHEMA_VERSION,
+};
 use cma_kit_mongo::{record_bson, signed};
 use rules::{
     hold_step, progress_changes, retention_held, starts_collection, usable_marker, HoldStep,
@@ -184,7 +187,7 @@ pub async fn update(
     Ok(next)
 }
 
-// formal: blocked — Read the matching parent and decode it. | MongoDB driver | Report another or an absent parent as a conflict. | collector_two_workers_use_parent_and_progress_cas_and_preserve_restart_identity
+// formal: core — Read the matching parent and decode it. | MongoDB driver | Another or an absent parent is a conflict. | agent_stop_evidence::rules::required_value
 async fn parent_at(
     sandboxes: &Collection<Document>,
     read_sandbox: ReadSandbox,
@@ -194,8 +197,8 @@ async fn parent_at(
     let document = sandboxes
         .find_one(query(filter))
         .await
-        .map_err(unavailable)?
-        .ok_or(SandboxStoreError::Conflict)?;
+        .map_err(unavailable)?;
+    let document = required_value(document, SandboxStoreError::Conflict)?;
     read_sandbox(&document)?;
     Ok(document)
 }

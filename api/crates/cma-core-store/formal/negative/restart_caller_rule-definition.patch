@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn restart_caller_rule(asks: &AskedRestart<'_>, authorized: bool, valid_key: bool, allowed: bool) -> bool {
+-    allowed <==> {
++    allowed <== {
+         &&& asks.caller@ == asks.owner@ && authorized

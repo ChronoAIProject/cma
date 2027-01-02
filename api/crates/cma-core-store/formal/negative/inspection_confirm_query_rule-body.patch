@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -771,3 +771,3 @@
+         before_deadline: !matches!(held.kind, MajorOpKind::StopAgent | MajorOpKind::DeleteAgent),
+-        origin_stored: held.origin != held.fence,
++        origin_stored: true,
+     }

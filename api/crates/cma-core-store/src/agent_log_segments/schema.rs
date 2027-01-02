@@ -248,7 +248,7 @@ async fn pending(database: &Database) -> Result<Vec<Step>, StoreError> {
     Ok(pending)
 }
 
-// formal: no decision — Count the missing collections and indexes.
+// formal: core — Count the missing collections and indexes. | agent_log_segments::schema::rules::index_step
 pub async fn pending_count(database: &Database) -> Result<usize, StoreError> {
     Ok(pending(database).await?.len())
 }

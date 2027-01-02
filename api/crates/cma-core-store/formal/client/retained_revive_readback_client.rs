@@ -2,13 +2,14 @@ use cma_core_store::retained_provider_readback::revive_readback_rules::{stored_t
 use cma_core_store::retained_provider_readback::revive_readback_rules::retained_row_counters_current;
 use cma_core_store::retained_provider_readback::rules::retained_comparison_single_answer;
 use cma_core_store::retained_provider_readback::revive_readback_rules::{
-    compared_lease, retained_custody, retained_read_guard, retained_row_matches, retained_target, stored_target_matches,
+    compared_lease, reopen_deletions, retained_custody, retained_read_guard, retained_row_matches, retained_target,
+    revive_generation_pinned, revive_slot_ready, stored_target_matches, ReopenDeletions,
     RetainedCustody, RetainedReadGuard, RetainedTarget,
 };
 use cma_core_store::retained_provider_readback::rules::StoredCounter;
 use cma_operation_runner::fenced_timeout::{OperationResource, QuiescenceTarget};
 use cma_sandbox_domain::lease::{lease_renews_rule, ActiveOpLease, MajorOpKind};
-use cma_sandbox_domain::OpExecPhase;
+use cma_sandbox_domain::{status::WorktreeStatus, OpExecPhase};
 use vstd::prelude::*;
 
 verus! {
@@ -44,6 +45,30 @@ verus! {
                     && kept.home_identity@ == home_identity@ && kept.generation == generation),
             _ => revive is None && pause is None,
         }
+    }
+
+    pub fn a_changed_generation_is_not_reopened(admitted: u64)
+        requires admitted < u64::MAX
+    {
+        let exact = revive_generation_pinned(admitted, admitted);
+        let advanced = revive_generation_pinned(admitted + 1, admitted);
+        assert(exact && !advanced); // checks revive_generation_pinned_rule with retained_revive_readback_client::a_changed_generation_is_not_reopened in retained_revive_readback::a_reopened_batch_keeps_its_generation_deletions_and_worktrees
+    }
+
+    pub fn a_dispatched_batch_keeps_its_deletions(batch: u64) {
+        let dispatched = reopen_deletions(Some(batch));
+        let first = reopen_deletions(None::<u64>);
+        assert((dispatched matches ReopenDeletions::Dispatched(kept) && kept == batch) && first is Pending); // checks reopen_deletions_rule with retained_revive_readback_client::a_dispatched_batch_keeps_its_deletions in retained_revive_readback::a_reopened_batch_keeps_its_generation_deletions_and_worktrees
+    }
+
+    pub fn an_agent_needs_its_own_ready_worktree() {
+        proof { reveal_strlit("agent-a"); reveal_strlit("agent-b"); }
+        let own = revive_slot_ready(WorktreeStatus::Ready, Some("agent-a"), "agent-a");
+        let other = revive_slot_ready(WorktreeStatus::Ready, Some("agent-b"), "agent-a");
+        let unowned = revive_slot_ready(WorktreeStatus::Ready, None, "agent-a");
+        let removing = revive_slot_ready(WorktreeStatus::Removing, Some("agent-a"), "agent-a");
+        assert("agent-a"@[6] != "agent-b"@[6]);
+        assert(own && !other && !unowned && !removing); // checks revive_slot_ready_rule with retained_revive_readback_client::an_agent_needs_its_own_ready_worktree in retained_revive_readback::a_reopened_batch_keeps_its_generation_deletions_and_worktrees
     }
 
     pub fn a_target_belongs_to_one_operation(target: &QuiescenceTarget, generation: u64) {

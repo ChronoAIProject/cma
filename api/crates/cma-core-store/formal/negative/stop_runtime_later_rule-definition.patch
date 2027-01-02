@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn stop_runtime_later_rule(runtime: &EffectRuntime<'_>, previous: &EffectRuntime<'_>, later: bool) -> bool {
+-    later <==> later_start(runtime, previous)
++    later ==> later_start(runtime, previous)
+ }

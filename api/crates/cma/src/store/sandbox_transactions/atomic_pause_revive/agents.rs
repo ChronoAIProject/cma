@@ -2,7 +2,7 @@ use crate::store::agent_log_segments::read_format;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     preempt_with_fence, transition_with_fence_where, PreemptionOutcome, TransitionOutcome,
 };
 use cma_core_store::retained_revive_agents::{

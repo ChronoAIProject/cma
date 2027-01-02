@@ -1,210 +1,100 @@
 //! Gap-free Mongo log for agent conversation and tool events.
 
-use super::agent_log_integrity::{
-    prepare_append, trusted_summary, AppendCapacity, TransactionLogError,
-};
+use super::agent_log_integrity::TransactionLogError;
 pub(super) use super::agent_log_integrity::{
     scan_complete_log_with_session, scan_complete_log_with_snapshot_session,
 };
 use super::agent_log_reads::{read_window, snapshot_session, Window};
 use super::agent_log_segment_reads::{transcript_page, AnswerReader, LEGACY_PAGES};
 use super::agent_log_segments::capture::CaptureMode;
-use super::agents::read_agent;
-use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, require_version, signed, start_transaction,
-    wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
-};
+use super::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
 use crate::store::agent_log_telemetry::ScanCaller;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::telemetry::work::published;
 pub(super) use cma_core_store::agent_log_codec::{log_document, log_id, read_entry};
-use cma_core_store::{agent_log_segments::answer, agent_log_storage::append_readback};
+use cma_core_store::{
+    agent_log_segments::answer,
+    agent_log_storage::{
+        append::{self, Appended},
+        append_readback,
+    },
+};
+use futures_util::future::BoxFuture;
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{AgentLogStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
-use mongodb::bson::{doc, Document};
-use mongodb::options::ReadConcern;
+use mongodb::ClientSession;
+use std::slice::from_ref;
 mod indexes;
-pub(super) mod keyed;
+pub(super) mod keyed {
+    //! Bind the shared keyed append to the writer lock and the suggestions of the application.
+    use super::{enqueue_suggestions, MongoSandboxStore};
+    use cma_core_store::agent_log_segments::keyed as shared;
+    use layer2_core::{
+        ids::AgentId,
+        sandbox::{
+            store::{AgentLogPublicationIdentity, SandboxStoreError},
+            AgentLogEntry, AgentLogKind,
+        },
+    };
+
+    #[cfg(test)]
+    pub(in crate::store) use shared::{after_unknown, Attempt};
+
+    // formal: no decision — Supply the application's writer lock and its suggestions.
+    pub(super) async fn append(
+        store: &MongoSandboxStore,
+        id: &AgentId,
+        identity: &AgentLogPublicationIdentity,
+        kind: AgentLogKind,
+    ) -> Result<AgentLogEntry, SandboxStoreError> {
+        let writer = store.agent_writes.lock(id);
+        shared::append(
+            store.logs(),
+            writer,
+            id,
+            identity,
+            &kind,
+            enqueue_suggestions,
+        )
+        .await
+    }
+}
 #[cfg(test)]
 mod receipt_tests;
 #[cfg(test)]
 pub(super) use indexes::agent_log_indexes;
 pub(super) use indexes::ensure_indexes;
 
+// formal: no decision — Queue suggestions with the application's own policy.
+fn enqueue_suggestions<'a>(
+    store: &'a MongoSandboxStore,
+    agent: &'a Agent,
+    logs: &'a [AgentLogEntry],
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Result<(), TransactionLogError>> {
+    Box::pin(super::suggestions::enqueue(store, agent, logs, session))
+}
+
+/// The shared append in a transaction that its test ends.
+#[cfg(test)]
 pub(in crate::store) async fn append_in_transaction(
     store: &MongoSandboxStore,
-    session: &mut mongodb::ClientSession,
-    agent_id: &AgentId,
+    session: &mut ClientSession,
+    id: &AgentId,
     appended_at: String,
     kind: AgentLogKind,
 ) -> Result<AgentLogEntry, TransactionLogError> {
-    let aggregate = store
-        .agents
-        .find_one(doc! {
-            "_id": agent_id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        })
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
-    let Some(aggregate) = aggregate else {
-        let exists = store
-            .agents
-            .find_one(doc! { "_id": agent_id.as_str() })
-            .projection(doc! { "_id": 1 })
-            .session(session)
-            .await
-            .map_err(TransactionLogError::Driver)?
-            .is_some();
-        return Err(TransactionLogError::Domain(if exists {
-            SandboxStoreError::SequenceConflict
-        } else {
-            SandboxStoreError::NotFound
-        }));
-    };
-    require_version(&aggregate)
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(TransactionLogError::Domain)?;
-    let agent = read_agent(&aggregate).map_err(TransactionLogError::Domain)?;
-    let previous = agent.conversation.last_seq;
-    let (complete, semantic) = match trusted_summary(
+    let (at, enqueue) = (appended_at.as_str(), enqueue_suggestions);
+    append::append_in_transaction(
         store.logs(),
-        &agent,
-        &aggregate,
         ScanCaller::Other,
         session,
-        false,
+        id,
+        at,
+        &kind,
+        enqueue,
     )
-    .await?
-    {
-        Some(summary) => {
-            let semantic = summary.semantic().cloned().ok_or_else(|| {
-                TransactionLogError::Domain(SandboxStoreError::Corrupt(
-                    "trusted Agent log metadata has no semantic checkpoint".into(),
-                ))
-            })?;
-            (summary, semantic)
-        }
-        None => {
-            let mut entries = Vec::new();
-            let summary = scan_complete_log_with_session(
-                ScanCaller::Other,
-                store,
-                agent_id,
-                previous,
-                session,
-                |entry| {
-                    entries.push(entry);
-                    Ok(())
-                },
-            )
-            .await?;
-            let semantic = crate::store::agent_log_integrity::audit_checkpoint(
-                store.logs(),
-                &agent,
-                &entries,
-                session,
-            )
-            .await?;
-            (summary, semantic)
-        }
-    };
-    let seq = previous.checked_add(1).ok_or(TransactionLogError::Domain(
-        SandboxStoreError::SequenceConflict,
-    ))?;
-    let entry = AgentLogEntry {
-        agent_id: agent_id.clone(),
-        seq,
-        appended_at,
-        kind,
-    };
-
-    let mut next_agent = agent.clone();
-    next_agent.conversation.last_seq = seq;
-    let semantic = semantic
-        .after_append(std::slice::from_ref(&entry), &next_agent)
-        .map_err(TransactionLogError::Domain)?;
-    let integrity = prepare_append(
-        &agent,
-        &complete,
-        std::slice::from_ref(&entry),
-        agent.revision,
-        semantic,
-        AppendCapacity::Normal,
-    )
-    .map_err(TransactionLogError::Domain)?;
-    let previous = signed(previous, "agent log sequence").map_err(SandboxStoreError::Corrupt)?;
-    let next = signed(seq, "agent log sequence").map_err(SandboxStoreError::Corrupt)?;
-    let mut fields = doc! {
-        "last_seq": next,
-        "record.conversation.last_seq": next,
-        "agent_log_integrity_v1": integrity.integrity,
-    };
-    if !matches!(
-        entry.kind,
-        AgentLogKind::AgentMessage { .. } | AgentLogKind::AgentMessageDelta { .. }
-    ) {
-        super::agent_conversation_store::carry_checkpoint_fields(
-            &aggregate,
-            &agent,
-            &next_agent,
-            &mut fields,
-        )?;
-    }
-    let advanced = store
-        .agents
-        .update_one(
-            doc! {
-                "_id": agent_id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "last_seq": previous,
-                "record.conversation.last_seq": previous,
-                "channel_history_seal": { "$exists": false },
-            },
-            doc! { "$set": fields },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
-    if advanced.matched_count != 1 {
-        return Err(SandboxStoreError::SequenceConflict.into());
-    }
-    store
-        .agent_log
-        .clone_with_type::<mongodb::bson::RawDocumentBuf>()
-        .insert_one(&integrity.documents[0])
-        .session(&mut *session)
-        .await
-        .map_err(|error| {
-            if is_duplicate_key(&error) {
-                TransactionLogError::Domain(SandboxStoreError::SequenceConflict)
-            } else {
-                TransactionLogError::Driver(error)
-            }
-        })?;
-    if matches!(entry.kind, AgentLogKind::TurnCompleted { .. }) {
-        let row = store
-            .agents
-            .find_one(doc! {"_id":agent_id.as_str()})
-            .session(&mut *session)
-            .await
-            .map_err(TransactionLogError::Driver)?
-            .ok_or(TransactionLogError::Domain(SandboxStoreError::NotFound))?;
-        let agent = read_agent(&row).map_err(TransactionLogError::Domain)?;
-        super::suggestions::enqueue(store, &agent, std::slice::from_ref(&entry), session).await?;
-    }
-    Ok(entry)
-}
-
-// formal: no decision — Name the caller of the shared single-entry reconciliation.
-async fn reconcile_append_after_unknown(
-    store: &MongoSandboxStore,
-    expected: &AgentLogEntry,
-    at: mongodb::bson::Timestamp,
-) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
-    append_readback::reconcile_append(store.logs(), expected, at, ScanCaller::UnknownCommitProof)
-        .await
+    .await
 }
 
 #[async_trait::async_trait]
@@ -231,96 +121,29 @@ impl AgentLogStore for MongoSandboxStore {
         kind: AgentLogKind,
     ) -> Result<AgentLogEntry, SandboxStoreError> {
         self.prepare_fleet_log(agent_id).await;
-        let mut last_transient = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            if attempt > 0 {
-                tokio::task::yield_now().await;
-            }
-            let mut session = match self.client.start_session().await {
-                Ok(session) => session,
-                Err(error) if is_transient(&error) => {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-            };
-            if let Err(error) = start_transaction(&mut session).await {
-                if is_transient(&error) {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-            let entry = match append_in_transaction(
-                self,
-                &mut session,
-                agent_id,
-                appended_at.clone(),
-                kind.clone(),
-            )
-            .await
+        let (at, enqueue) = (appended_at.as_str(), enqueue_suggestions);
+        let unknown =
+            match append::append(self.logs(), ScanCaller::Other, agent_id, at, &kind, enqueue)
+                .await?
             {
-                Ok(entry) => entry,
-                Err(TransactionLogError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(TransactionLogError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(TransactionLogError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => {
-                    crate::telemetry::work::published(std::slice::from_ref(&entry), "committed");
+                Appended::Stored(entry) => {
+                    published(from_ref(&entry), "committed");
                     return Ok(entry);
                 }
-                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-                CommitOutcome::Unknown(error) => {
-                    let snapshot_time = session.operation_time().ok_or_else(|| {
-                        SandboxStoreError::Unavailable(format!(
-                            "agent log commit remained unknown without an operation time: {error}"
-                        ))
-                    })?;
-                    let commit_error = error.to_string();
-                    let unresolved_error = commit_error.clone();
-                    let store = self.clone();
-                    return wait_for_reconciliation("agent log commit", async move {
-                        let confirmed =
-                            reconcile_append_after_unknown(&store, &entry, snapshot_time)
-                                .await?
-                                .ok_or_else(|| {
-                                    SandboxStoreError::Unavailable(format!(
-                                        "agent log commit remained unknown: {unresolved_error}"
-                                    ))
-                                })?;
-                        crate::telemetry::work::published(
-                            std::slice::from_ref(&confirmed),
-                            "reconciled",
-                        );
-                        Ok(confirmed)
-                    })
-                    .await
-                    .map_err(|deadline| {
-                        SandboxStoreError::Unavailable(format!(
-                            "{deadline}; ambiguous commit: {commit_error}"
-                        ))
-                    })?;
-                }
-                CommitOutcome::Failed(error) => {
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            }
-        }
-        Err(SandboxStoreError::Unavailable(format!(
-            "agent log transaction exhausted its retry budget: {}",
-            last_transient.unwrap_or_else(|| "no driver result".into())
-        )))
+                Appended::Unknown(unknown) => unknown,
+            };
+        let commit_error = unknown.error.clone();
+        let store = self.clone();
+        wait_for_reconciliation("agent log commit", async move {
+            let proof = ScanCaller::UnknownCommitProof;
+            let confirmed = unknown.read_back(store.logs(), proof).await?;
+            published(from_ref(&confirmed), "reconciled");
+            Ok(confirmed)
+        })
+        .await
+        .map_err(|deadline| {
+            SandboxStoreError::Unavailable(format!("{deadline}; ambiguous commit: {commit_error}"))
+        })?
     }
 
     async fn agent_log(
@@ -363,7 +186,7 @@ impl AgentLogStore for MongoSandboxStore {
         agent_id: &AgentId,
         sequence: u64,
     ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
-        super::agent_log_store::point(self, agent_id, sequence).await
+        super::agent_log_store::point(self.logs(), agent_id, sequence).await
     }
 
     async fn visit_agent_log_range(
@@ -374,8 +197,16 @@ impl AgentLogStore for MongoSandboxStore {
         limit: u16,
         visit: &mut (dyn FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send),
     ) -> Result<(), SandboxStoreError> {
-        super::agent_log_store::visit_page(self, agent_id, after, through, limit, false, visit)
-            .await
+        super::agent_log_store::visit_page(
+            self.logs(),
+            agent_id,
+            after,
+            through,
+            limit,
+            false,
+            visit,
+        )
+        .await
     }
 
     async fn visit_agent_log_page_with_predecessor(
@@ -386,7 +217,16 @@ impl AgentLogStore for MongoSandboxStore {
         limit: u16,
         visit: &mut (dyn FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send),
     ) -> Result<(), SandboxStoreError> {
-        super::agent_log_store::visit_page(self, agent_id, after, through, limit, true, visit).await
+        super::agent_log_store::visit_page(
+            self.logs(),
+            agent_id,
+            after,
+            through,
+            limit,
+            true,
+            visit,
+        )
+        .await
     }
 
     async fn visit_agent_log_page_with_tail(
@@ -397,7 +237,16 @@ impl AgentLogStore for MongoSandboxStore {
         limit: u16,
         visit: &mut (dyn FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send),
     ) -> Result<(), SandboxStoreError> {
-        super::agent_log_store::visit_page(self, agent_id, after, through, limit, true, visit).await
+        super::agent_log_store::visit_page(
+            self.logs(),
+            agent_id,
+            after,
+            through,
+            limit,
+            true,
+            visit,
+        )
+        .await
     }
 
     async fn agent_log_prefix_with_tail(
@@ -414,13 +263,7 @@ impl AgentLogStore for MongoSandboxStore {
         agent: &Agent,
         binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        super::agent_log_reads::read_bound_prefix(
-            self.logs(),
-            agent,
-            binding,
-            super::agent_log_reads::verify_command,
-        )
-        .await
+        super::agent_log_reads::read_bound_prefix(self.logs(), agent, binding).await
     }
 
     async fn agent_log_prefix(

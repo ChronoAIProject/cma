@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -141,3 +141,3 @@
+ pub open spec fn retry_stored_rule(stored: StoredRetry<'_>, operation: &str, origin: u64, sequence: i64, result: bool) -> bool {
+-    result == {
++    result ==> {
+         &&& stored.operation matches Some(named) && named@ == operation@

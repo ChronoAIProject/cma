@@ -13,8 +13,8 @@ use super::workspace_admission::{
     ApplyError, TRANSACTION_ATTEMPTS,
 };
 use super::workspaces::read_workspace;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
+use cma_core_store::guarded::lifecycle_admission_filter;
 use cma_core_store::workspace_prepare_recovery::{
     admit_prepare_recovery, RecoveryAdmission, RecoveryPort,
 };

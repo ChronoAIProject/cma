@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -345,3 +345,3 @@
+         RowChange::Ask(approval) => open_after(approvals, approval, true),
+-        RowChange::Answer(approval) => open_after(approvals, approval, false),
++        RowChange::Answer(approval) => open_after(tools, approval, false),
+     }

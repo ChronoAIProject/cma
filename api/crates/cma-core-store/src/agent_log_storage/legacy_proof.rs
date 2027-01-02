@@ -76,7 +76,7 @@ pub async fn validate_summary<A: Sync, P: ReadPort>(
 }
 
 /// Shared proof only: no audit, metadata write, or transaction lifecycle effects.
-// formal: no decision — Check the prefix without a preview budget.
+// formal: core — Check the prefix without a preview budget. | agent_log_storage::legacy_proof::rules::prefix_admission
 pub async fn read_only_summary<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -87,7 +87,7 @@ pub async fn read_only_summary<A: Sync, P: ReadPort>(
     read_only_summary_budgeted(store, agent, row, session, snapshot, None).await
 }
 
-// formal: no decision — Check the prefix and return its summary without the tail.
+// formal: core — Check the prefix and return its summary without the tail. | agent_log_storage::legacy_proof::rules::prefix_admission
 async fn read_only_summary_budgeted<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,

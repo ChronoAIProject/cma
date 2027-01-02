@@ -19,6 +19,15 @@ pub open spec fn keyed_attempt_fence_rule(stored: StoredFence, next: Option<i64>
     }
 }
 
+pub open spec fn keyed_admission_kind_rule(rollover: Option<bool>, kind: Option<AdmissionKind>) -> bool {
+    match kind {
+        Some(AdmissionKind::Activation) => rollover is None,
+        Some(AdmissionKind::Rollover) => rollover == Some(true),
+        Some(AdmissionKind::CapacityRecovery) => false,
+        None => rollover == Some(false),
+    }
+}
+
 pub open spec fn keyed_index_check_rule(kind: AdmissionKind, checks: bool) -> bool {
     checks == (kind is Activation)
 }

@@ -8,7 +8,6 @@ use super::{
     Head, TransactionLogError,
 };
 use crate::agent_log_storage::agent_log_document;
-use futures_util::future::BoxFuture;
 use layer2_core::{
     dependency_diagnostics::response_integrity::Branch,
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
@@ -17,7 +16,7 @@ use mongodb::{
     bson::{doc, Binary, Document},
     ClientSession, Collection, Database,
 };
-use std::sync::atomic::AtomicBool;
+use std::{future::Future, sync::atomic::AtomicBool};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -46,7 +45,7 @@ pub trait LegacyPointContext: Sync {
         row: &'a Document,
         session: &'a mut ClientSession,
         snapshot: bool,
-    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>>;
+    ) -> impl Future<Output = Result<bool, SandboxStoreError>> + Send + 'a;
 }
 
 #[allow(clippy::too_many_arguments)]

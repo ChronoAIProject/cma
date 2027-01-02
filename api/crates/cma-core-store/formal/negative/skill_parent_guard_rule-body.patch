@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -326,3 +326,3 @@
+         owner,
+-        status: "active",
++        status: "paused",
+         absent: ["retirement_seal", "native_retirement_action_v1"],

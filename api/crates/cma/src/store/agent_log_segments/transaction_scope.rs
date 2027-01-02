@@ -5,17 +5,13 @@ use mongodb::{bson::Document, Collection};
 
 use crate::store::agent_log_integrity::TransactionLogError;
 
-pub(in crate::store) mod create_publication;
 mod credit_standing;
 mod retired_agent;
 mod retirement;
-mod sandbox_control;
 
-pub(in crate::store) use create_publication::CreateScope;
 pub(in crate::store) use credit_standing::CreditScope;
 pub(in crate::store) use retired_agent::RetiredAgentScope;
 pub(in crate::store) use retirement::RetirementScope;
-pub(in crate::store) use sandbox_control::SandboxControlScope;
 pub(super) use scope::TransactionIdentity;
 pub(crate) use scope::TransactionScope;
 
@@ -38,10 +34,7 @@ pub(in crate::store) trait StoreScope {
         collection: &Collection<Document>,
         id: &str,
         fence: u64,
-    ) -> Result<
-        cma_am_mongo_primitives::guarded::FenceCheck,
-        cma_am_mongo_primitives::guarded::GuardedWriteError,
-    >;
+    ) -> Result<cma_core_store::guarded::FenceCheck, cma_core_store::guarded::GuardedWriteError>;
 
     async fn publish_sandbox_terminal(
         &mut self,
@@ -145,24 +138,6 @@ pub(in crate::store) trait StoreScope {
         at: &str,
     ) -> Result<(), TransactionLogError>;
 
-    async fn settle_owner_stop_budget(
-        &mut self,
-        store: &crate::store::MongoSandboxStore,
-        current: &layer2_core::sandbox::Agent,
-        at: &str,
-    ) -> Result<(), TransactionLogError>;
-
-    async fn record_legacy_agent_control(
-        &mut self,
-        store: &crate::store::MongoSandboxStore,
-        row: &Document,
-        input: super::writer_commit::PublicationInput<'_>,
-        update: super::writer_commit::AggregateUpdate,
-    ) -> Result<
-        Option<crate::store::agent_control_transaction::restart_publication::RecordedRestart>,
-        crate::store::agent_control_transaction::restart_publication::PublicationError,
-    >;
-
     async fn finish_agent_delete(
         &mut self,
         store: &crate::store::MongoSandboxStore,
@@ -222,11 +197,9 @@ impl StoreScope for TransactionScope<'_> {
         collection: &Collection<Document>,
         id: &str,
         fence: u64,
-    ) -> Result<
-        cma_am_mongo_primitives::guarded::FenceCheck,
-        cma_am_mongo_primitives::guarded::GuardedWriteError,
-    > {
-        cma_am_mongo_primitives::guarded::check_fence(collection, self.session(), id, fence).await
+    ) -> Result<cma_core_store::guarded::FenceCheck, cma_core_store::guarded::GuardedWriteError>
+    {
+        cma_core_store::guarded::check_fence(collection, self.session(), id, fence).await
     }
 
     async fn publish_sandbox_terminal(
@@ -379,41 +352,6 @@ impl StoreScope for TransactionScope<'_> {
         at: &str,
     ) -> Result<(), TransactionLogError> {
         crate::store::budget::settle_runtime_loss(store, current, change, at, self.session()).await
-    }
-
-    async fn settle_owner_stop_budget(
-        &mut self,
-        store: &crate::store::MongoSandboxStore,
-        current: &layer2_core::sandbox::Agent,
-        at: &str,
-    ) -> Result<(), TransactionLogError> {
-        use crate::store::agent_conversation_store::ApplyError;
-        crate::store::budget::settle_owner_stop(store, current, at, self.session())
-            .await
-            .map_err(|error| match error {
-                ApplyError::Driver(error) => TransactionLogError::Driver(error),
-                ApplyError::Domain(error) => TransactionLogError::Domain(error),
-            })
-    }
-
-    async fn record_legacy_agent_control(
-        &mut self,
-        store: &crate::store::MongoSandboxStore,
-        row: &Document,
-        input: super::writer_commit::PublicationInput<'_>,
-        update: super::writer_commit::AggregateUpdate,
-    ) -> Result<
-        Option<crate::store::agent_control_transaction::restart_publication::RecordedRestart>,
-        crate::store::agent_control_transaction::restart_publication::PublicationError,
-    > {
-        crate::store::agent_control_transaction::restart_publication::record_legacy(
-            store,
-            self.session(),
-            row,
-            input,
-            update,
-        )
-        .await
     }
 
     async fn finish_agent_delete(

@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const origin = 'http://127.0.0.1:4692';
+const outDir = 'node_modules/.cache/authorized-query-preview';
 
 export default defineConfig({
   testDir: '.',
@@ -17,9 +18,12 @@ export default defineConfig({
   reporter: 'list',
   outputDir: '../node_modules/.cache/authorized-query-browser',
   webServer: {
-    command: 'npm run dev:fixtures -- --host 127.0.0.1 --port 4692 --strictPort',
+    command:
+      `npm run build -- --config e2e/authorized-query.vite.mjs --outDir ${outDir} && ` +
+      `npm run preview -- --outDir ${outDir} --host 127.0.0.1 --port 4692 --strictPort`,
     cwd: fileURLToPath(new URL('../', import.meta.url)),
     url: origin,
+    timeout: 180_000,
     reuseExistingServer: false,
   },
   use: {

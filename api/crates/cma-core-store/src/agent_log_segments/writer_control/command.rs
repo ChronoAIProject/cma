@@ -14,9 +14,10 @@ pub struct Command {
 
 // formal: core — Claim only the three exact gate commands. | Standard library | Look at the first argument. | agent_log_segments::writer_control::rules::gate_flag
 pub fn is_command(arguments: &[String]) -> bool {
-    arguments
-        .first()
-        .is_some_and(|flag| gate_flag(flag).is_some())
+    let Some(argument) = arguments.first() else {
+        return false;
+    };
+    gate_flag(argument).is_some()
 }
 
 // formal: core — Read one exact gate command with its explicit revision. | Standard library | Refuse another form before any file is opened and read a policy file up to one byte past its limit. | agent_log_segments::writer_control::rules::gate_request

@@ -1,4 +1,5 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::connection_recovery_activity::{self, COMPLETED};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, SandboxAgentActivity};
 use mongodb::bson::doc;
@@ -6,7 +7,6 @@ use mongodb::ClientSession;
 
 use super::super::agent_capacity_recovery::source::{self, capture_segmented, fence_agent};
 use super::super::agent_log_integrity::{scan_complete_log_with_policy, IntegrityFailurePolicy};
-use super::super::connection_recovery_activity::{self, COMPLETED};
 use super::super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::transaction::ApplyError;
 
@@ -90,7 +90,7 @@ pub(super) mod legacy_log_budget {
             |agent| sources.is_some_and(|sources| sources.contains(agent)),
             |store, agent, session| {
                 Box::pin(async move {
-                    capture_segmented(store, agent, session).await?;
+                    capture_segmented(store.logs(), agent, session).await?;
                     Ok(())
                 })
             },
@@ -110,10 +110,10 @@ pub(super) async fn capture_activities(
     scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
 ) -> Result<CapturedActivities, ApplyError> {
     use crate::store::agent_capacity_recovery::{lineage, source::capture_segmented_scoped};
-    let agents = lineage::agents(store, id, scope).await?;
+    let agents = lineage::agents(store.core(), id, scope, crate::store::agents::read_agent).await?;
     CapturedActivities::capture(store, agents, scope, |store, agent, scope| {
         Box::pin(async move {
-            Ok(capture_segmented_scoped(store, agent, scope)
+            Ok(capture_segmented_scoped(store.logs(), agent, scope)
                 .await?
                 .map(|source| source.latest_entry().cloned()))
         })
@@ -224,7 +224,7 @@ pub(super) async fn live_activities_with_sources(
             // This entry has no scoped proof. A v2 envelope refuses before the
             // legacy scan; it cannot silently select a lifetime fallback.
             if !log_validation.legacy_formats_checked {
-                capture_segmented(store, agent, session).await?;
+                capture_segmented(store.logs(), agent, session).await?;
             }
             scan_complete_log_with_policy(
                 ScanCaller::InactivityProof,
@@ -324,7 +324,7 @@ pub(super) async fn fence_agents(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     for agent in agents {
-        fence_agent(store, agent, "sandbox_maintenance_fence", session).await?;
+        fence_agent(store.logs(), agent, "sandbox_maintenance_fence", session).await?;
     }
     Ok(())
 }

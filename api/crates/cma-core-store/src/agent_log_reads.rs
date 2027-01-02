@@ -8,9 +8,9 @@ use crate::{
         TransactionLogError,
     },
     agent_log_storage::activation_telemetry::{record, Event},
+    agent_log_store::verify_command_at,
 };
 use cma_kit_mongo::signed;
-use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::AgentId,
     sandbox::{
@@ -37,15 +37,7 @@ use rules::{
     window_bounds, window_complete, window_source, WindowSource,
 };
 
-/// Verify the command's fence and turn at the captured head.
-pub type VerifyCommand<S> = for<'a> fn(
-    &'a S,
-    &'a CommandOutputBinding,
-    &'a ReadHead,
-    &'a mut ClientSession,
-) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
-
-// formal: no decision — Read a window with the shared prepared proof.
+// formal: core — Read a window with the shared prepared proof. | agent_log_reads::rules::permits_window
 pub async fn read_window<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
@@ -54,7 +46,7 @@ pub async fn read_window<A: Sync, P: ReadPort>(
     read_with_integrity(store, agent_id, window, &PreparedIntegrity).await
 }
 
-// formal: no decision — Read the captured Agent's complete prefix.
+// formal: core — Read the captured Agent's complete prefix. | agent_log_reads::rules::permits_window
 pub async fn read_prefix_with_tail<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -70,12 +62,11 @@ pub async fn read_prefix_with_tail<A: Sync, P: ReadPort>(
     .await
 }
 
-// formal: core — Refuse a foreign or later command before the snapshot is opened. | MongoDB driver and the application's command evidence | Verify the command at the captured head before the prefix is read. | agent_log_reads::rules::command_in_prefix
+// formal: core — Refuse a foreign or later command before the snapshot is opened. | MongoDB driver and the command evidence of this log | Verify the command at the captured head before the prefix is read. | agent_log_reads::rules::command_in_prefix
 pub async fn read_bound_prefix<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
     binding: &CommandOutputBinding,
-    verify: VerifyCommand<A>,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let through = agent.conversation.last_seq;
     if !command_in_prefix(
@@ -91,7 +82,7 @@ pub async fn read_bound_prefix<A: Sync, P: ReadPort>(
         .read_head(&store, &agent.id, &mut session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
-    verify(store.application, binding, &head, &mut session).await?;
+    verify_command_at(store, binding, &head, &mut session).await?;
     read_captured_window(
         store,
         &agent.id,
@@ -177,7 +168,21 @@ async fn read_captured_window<A: Sync, P: ReadPort>(
     Ok(entries)
 }
 
-// formal: core — Keep only the requested rows of a complete scan. | MongoDB driver | Check the creation lineage of every row, also outside the window. | agent_log_reads::rules::keeps_row
+// formal: core — Keep only the requested rows of a complete scan. | Creation lineage of the captured head | Check the lineage of every row, also outside the window. | agent_log_reads::rules::keeps_row
+fn retain_row(
+    head: &ReadHead,
+    window: Window,
+    entries: &mut Vec<AgentLogEntry>,
+    entry: AgentLogEntry,
+) -> Result<(), SandboxStoreError> {
+    head.validate_lineage(&entry)?;
+    if keeps_row(window, entry.seq, entries.len() as u64) {
+        entries.push(entry);
+    }
+    Ok(())
+}
+
+// formal: blocked — Pass every row of the complete scan to the window. | MongoDB driver | No choice here. Decided by agent_log_reads::rules::keeps_row. | agent_log_window::a_scanned_window_checks_every_row_and_keeps_its_own
 async fn scan_window<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
@@ -186,13 +191,7 @@ async fn scan_window<A: Sync, P: ReadPort>(
     session: &mut ClientSession,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let mut entries = Vec::new();
-    let visit = |entry: AgentLogEntry| {
-        head.validate_lineage(&entry)?;
-        if keeps_row(window, entry.seq, entries.len() as u64) {
-            entries.push(entry);
-        }
-        Ok(())
-    };
+    let visit = |entry: AgentLogEntry| retain_row(head, window, &mut entries, entry);
     let log = (agent_id, head.last_seq);
     let scan = store.scan(
         ScanCaller::PublicWindowPrefix,
@@ -325,7 +324,7 @@ pub async fn snapshot_session<A, P>(
 }
 
 // formal: no decision — Report a driver error as unavailable.
-fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+pub(crate) fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 

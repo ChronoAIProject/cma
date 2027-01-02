@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/transition_permit_rules_spec.rs
 +++ b/src/retained_provider_readback/transition_permit_rules_spec.rs
-@@ -26,3 +26,3 @@
+@@ -28,3 +28,3 @@
      } else if purpose is ReviveRollback && kind is ReviveSandbox
 -        && phase is FencingRollback && generation == high_water {
 +        && phase is FencingRollback {

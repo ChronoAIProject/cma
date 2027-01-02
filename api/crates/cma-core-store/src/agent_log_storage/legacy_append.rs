@@ -2,8 +2,7 @@
 use super::{
     legacy_proof::trusted_summary_and_tail_at_head,
     metadata::{hash_raw, history_identity},
-    parse_integrity,
-    semantic_audit,
+    parse_integrity, semantic_audit,
     summary::LogSummary,
     LogIntegrity, INTEGRITY_FIELD, INTEGRITY_HASH_BYTES,
 };
@@ -29,14 +28,15 @@ use mongodb::{
 pub mod rules;
 use rules::{
     admits_append, append_digest, append_row, append_tip, carries_proof, carry_source,
-    charge_append, reopen_fits, AppendTip, CarriedAgent, CarriedProof, RowCharge,
+    charge_append, integrity_record, reopen_fits, AppendTip, CarriedAgent, CarriedProof,
+    MeasuredLog, RowCharge,
 };
 
 pub const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
 type History = [u8; INTEGRITY_HASH_BYTES];
 
-// formal: no decision — Audit the caller's completed history with its original collection and session.
+// formal: core — Audit the caller's completed history with its original collection and session. | agent_log_storage::semantic_audit::rules::audit_step
 pub async fn audit_checkpoint<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -46,7 +46,7 @@ pub async fn audit_checkpoint<A: Sync, P: ReadPort>(
     semantic_audit::audit_observed(store, agent, entries, session, None).await
 }
 
-// formal: no decision — Return the summary of the proved head without its last row.
+// formal: core — Return the summary of the proved head without its last row. | agent_log_storage::legacy_proof::rules::anchor_current
 pub async fn trusted_summary_at_head<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -63,20 +63,26 @@ pub fn empty_summary() -> LogSummary {
     LogSummary::default()
 }
 
-// formal: no decision — Store the caller's summary, revision and checkpoint in their original fields.
+// formal: core — Store the caller's summary, revision and checkpoint in their original fields. | BSON and SHA-2 | Digest the history of the same Agent and copy the record. Also decided by agent_log_storage::metadata::rules::history_digest_input. | agent_log_storage::legacy_append::rules::integrity_record
 pub fn integrity_document(
     agent: &Agent,
     summary: &LogSummary,
     bound_agent_revision: u64,
     semantic: AgentLogCheckpoint,
 ) -> Result<Document, SandboxStoreError> {
+    let measured = MeasuredLog {
+        entries: summary.entry_count,
+        bytes: summary.encoded_bytes,
+        hash: summary.head_hash,
+    };
+    let record = integrity_record(measured, bound_agent_revision, history_identity(agent));
     LogIntegrity {
-        head_seq: summary.entry_count,
-        entry_count: summary.entry_count,
-        encoded_bytes: summary.encoded_bytes,
-        head_hash: summary.head_hash,
-        bound_agent_revision,
-        history_identity: history_identity(agent),
+        head_seq: record.head_seq,
+        entry_count: record.entry_count,
+        encoded_bytes: record.encoded_bytes,
+        head_hash: record.head_hash,
+        bound_agent_revision: record.revision,
+        history_identity: record.history,
         semantic,
     }
     .to_document()
@@ -266,7 +272,7 @@ fn pending_bytes(appended: &[RawDocumentBuf]) -> Result<usize, SandboxStoreError
     Ok(pending)
 }
 
-// formal: no decision — Pass the summary of the retained log to the reopen check.
+// formal: core — Pass the summary of the retained log to the reopen check. | agent_log_storage::legacy_append::rules::reopen_fits
 pub fn ensure_reopen_capacity(summary: &LogSummary) -> Result<(), SandboxStoreError> {
     ensure_reopen_capacity_for(summary.entry_count, summary.encoded_bytes)
 }

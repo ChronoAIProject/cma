@@ -346,3 +346,50 @@ pub fn audit_outcome(mode: AuditMode, failure: EvidenceFailure) -> AuditOutcome 
         EvidenceFailure::Missing | EvidenceFailure::Contradiction => AuditOutcome::Corrupt,
     }
 }
+
+/// What an audit knows of the active rows that its commands selected.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum SharedTail<S, R> {
+    /// The selected rows, which no command has read yet.
+    Pending(S),
+    /// The rows of a whole range that passed its proof.
+    Verified(R),
+    /// The selected rows do not fit into the byte limit.
+    OverBudget,
+}
+
+/// How a command reads the active rows.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TailRead<S, R> {
+    /// Visit the whole range and keep the selected rows for the other commands.
+    Collect(S),
+    /// Check the index again and take the rows that were proved before.
+    Reuse(R),
+    /// Visit the whole range for this command alone.
+    Alone,
+}
+
+// Rule — Only proved rows are used without another visit of the range. The first command visits it for all of them, and when the rows do not fit, each command visits it alone.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures command_evidence_tail_rule(tail, read)))]
+pub fn tail_read<S, R>(tail: &SharedTail<S, R>) -> TailRead<&S, &R> {
+    match tail {
+        SharedTail::Pending(selected) => TailRead::Collect(selected),
+        SharedTail::Verified(rows) => TailRead::Reuse(rows),
+        SharedTail::OverBudget => TailRead::Alone,
+    }
+}
+
+// Rule — The selected rows are shared only after the whole range passed its proof. A failed visit shares nothing and keeps its error.
+#[cfg_attr(verus_keep_ghost, verus_spec(shared => ensures command_evidence_share_rule(visited, kept, shared)))]
+pub fn shared_tail<S, R, E>(
+    visited: Result<(), E>,
+    kept: Option<R>,
+) -> Result<SharedTail<S, R>, E> {
+    match (visited, kept) {
+        (Err(error), _) => Err(error),
+        (Ok(()), Some(rows)) => Ok(SharedTail::Verified(rows)),
+        (Ok(()), None) => Ok(SharedTail::OverBudget),
+    }
+}

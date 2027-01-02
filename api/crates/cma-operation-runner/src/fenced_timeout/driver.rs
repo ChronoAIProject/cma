@@ -70,14 +70,14 @@ pub trait RollbackConfirmation {
 }
 
 impl RollbackConfirmation for QuiescenceProof {
-    // formal: no decision — Return the proof's own answer for this context.
+    // formal: core — Return the proof's own answer for this context. | fenced_timeout::driver::quiescence_evidence_matches
     fn matches(&self, context: &OperationContext) -> bool {
         QuiescenceProof::matches(self, context)
     }
 }
 
 impl<T> RollbackConfirmation for (QuiescenceProof, T) {
-    // formal: no decision — Return the answer of the paired proof for this context.
+    // formal: core — Return the answer of the paired proof for this context. | fenced_timeout::driver::quiescence_evidence_matches
     fn matches(&self, context: &OperationContext) -> bool {
         self.0.matches(context)
     }

@@ -4,14 +4,12 @@ use crate::sandbox::native_retire::RetirementOutcome;
 use crate::sandbox::native_retire::{mark_home_released, RetireRequest};
 use crate::store::agent_log_segments::transaction_scope::{RetirementScope, TransactionScope};
 use crate::store::outbox_debts::{Origin, WriterError};
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
-    matches_migrated_debt, RetirePrefetch,
-};
 pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
 #[cfg(test)]
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::sandbox_storage::retirement_prefetch::{matches_migrated_debt, RetirePrefetch};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, RuntimeBinding, Sandbox, SandboxHome};
@@ -40,7 +38,8 @@ mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
 pub(in crate::store) use child_write::settle_retired_agent as record_agent_retirement_settlement;
-pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
+pub(super) use child_write::{fence_obligation, insert_child};
+pub(super) use cma_core_store::cleanup_admission::adds_obligation;
 pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
 use transaction::unavailable;
 pub(in crate::store) use transaction::{plan_workspaces_and_worktrees, slot_release_origin};

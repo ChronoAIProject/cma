@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules_spec.rs
+@@ -21,3 +21,2 @@
+         &&& seconds * 1_000 < held.until_ms
+-        &&& seconds * 1_000 < held.deadline_ms
+     }

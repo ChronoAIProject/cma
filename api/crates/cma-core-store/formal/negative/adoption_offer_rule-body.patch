@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules.rs
++++ b/src/agent_worker_transaction/publication_apply/rules.rs
+@@ -78,3 +78,3 @@
+     } else if unselected {
+-        Some(None)
++        Some(observed)
+     } else {

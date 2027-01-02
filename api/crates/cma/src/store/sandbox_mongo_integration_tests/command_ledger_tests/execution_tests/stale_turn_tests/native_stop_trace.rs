@@ -206,14 +206,15 @@ async fn native_stop_trace_recorder_ack_matches_a_fresh_checkpoint() {
     let candidate = Candidate::from_row(&row, future).unwrap();
     assert!(matches!(
         StaleTurnStore::new(peer.clone())
-            .observe(&candidate, future, &mut ProofBudget::default())
+            .observe(&candidate, future, &mut candidate.reading())
             .await
             .unwrap(),
         Observation::Hold("output_uncommitted")
     ));
     let scan = StaleTurnStore::new(writer);
+    let mut reading = candidate.reading();
     let Observation::Quiet { evidence, .. } = scan
-        .observe_for_terminal(&candidate, future, &mut ProofBudget::default())
+        .observe_for_terminal(&candidate, future, &mut reading)
         .await
         .unwrap()
     else {
@@ -266,9 +267,7 @@ async fn native_stop_trace_recorder_ack_matches_a_fresh_checkpoint() {
     owner
         .run(async {
             for _ in 0..2 {
-                scan.settle(&proof, &mut ProofBudget::default())
-                    .await
-                    .unwrap();
+                scan.settle(&proof, &reading).await.unwrap();
             }
         })
         .await

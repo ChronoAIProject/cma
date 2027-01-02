@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -488,3 +488,3 @@
+         Some(binding) => {
+-            binding.runtime == runtime && covered_generation(binding.generation, captured).is_some()
++            covered_generation(binding.generation, captured).is_some()
+         }

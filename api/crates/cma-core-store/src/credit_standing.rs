@@ -1,7 +1,11 @@
 //! Credit checks at the caller's durable admission and stop boundaries.
 
 use async_trait::async_trait;
-use layer2_core::SubjectId;
+use futures_util::future::BoxFuture;
+use layer2_core::{
+    sandbox::{store::SandboxStoreError, Sandbox},
+    SubjectId,
+};
 use mongodb::{error::Result, ClientSession};
 
 #[cfg(verus_keep_ghost)]
@@ -46,6 +50,21 @@ pub enum CreditAdmission {
     Allowed,
     Restricted,
     Unavailable,
+}
+
+/// Judge the owner of this stored Sandbox in the transaction of an admission. The application owns the standing.
+pub type CheckParentCredit<S> =
+    for<'a> fn(
+        &'a S,
+        &'a mut ClientSession,
+        &'a Sandbox,
+        Option<&'a CreditPreflight>,
+    ) -> BoxFuture<'a, Result<std::result::Result<(), SandboxStoreError>>>;
+
+/// The standing read before a transaction, with the check that judges it inside.
+pub struct ParentCredit<'a, S> {
+    pub preflight: Option<&'a CreditPreflight>,
+    pub check: CheckParentCredit<S>,
 }
 
 /// The composition supplies the standing owner. A caller holds its own transaction.

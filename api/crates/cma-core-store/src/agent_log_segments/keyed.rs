@@ -2,12 +2,15 @@
 use super::{publication::Publication, TransactionLogError};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 
+#[doc(hidden)]
+pub mod append;
 pub mod claim;
 mod preparation;
 #[doc(hidden)]
 pub mod rules;
 #[doc(hidden)]
 pub mod settlement;
+pub use append::append;
 pub use preparation::prepare;
 pub use settlement::after_unknown;
 

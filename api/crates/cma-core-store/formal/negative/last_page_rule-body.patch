@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -438,3 +438,3 @@
+@@ -571,3 +571,3 @@
  pub fn last_page(rows: usize) -> bool {
 -    rows < PAGE_ROWS as usize
 +    rows <= PAGE_ROWS as usize

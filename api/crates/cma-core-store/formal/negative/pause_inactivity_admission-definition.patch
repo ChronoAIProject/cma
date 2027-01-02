@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/pause_source_spec.rs
 +++ b/src/sandbox_transactions/pause_source_spec.rs
-@@ -15,3 +15,3 @@
+@@ -5,3 +5,3 @@
  ) -> bool {
 -    result == (requested_at is Some && eligible_at is Some
 +    (always_on == Some(true)) || result == (requested_at is Some && eligible_at is Some

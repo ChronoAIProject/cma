@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules_spec.rs
+@@ -12,3 +12,3 @@
+         (Some(held), Some(claimed)) => same.ensures((held, claimed), kept),
+-        (held, claimed) => kept == (held is None && claimed is None),
++        (held, claimed) => held is None && claimed is None ==> kept,
+     }

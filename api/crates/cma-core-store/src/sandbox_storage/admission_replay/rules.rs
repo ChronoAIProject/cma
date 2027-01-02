@@ -335,7 +335,9 @@ pub fn admitted_workspace_profile_identity(
         return false;
     }
     match reference {
-        Some((expected_id, expected_revision)) => id == expected_id && revision == expected_revision,
+        Some((expected_id, expected_revision)) => {
+            id == expected_id && revision == expected_revision
+        }
         None => true,
     }
 }

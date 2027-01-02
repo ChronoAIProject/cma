@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/rules_spec.rs
++++ b/src/agent_log_segments/keyed/rules_spec.rs
+@@ -23,3 +23,3 @@
+     match kind {
+-        Some(AdmissionKind::Activation) => rollover is None,
++        Some(AdmissionKind::Activation) => true,
+         Some(AdmissionKind::Rollover) => rollover == Some(true),

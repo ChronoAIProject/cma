@@ -43,7 +43,7 @@ pub fn quarantine_for(
 }
 
 #[doc(hidden)]
-// formal: blocked — Name one refusal for the quarantine rule. | MongoDB driver error and Layer 2 store error | Decided by rules::quarantine_action from this view. | agent_log_refusals::a_scan_and_an_audit_name_every_refusal
+// formal: blocked — Name one refusal for the quarantine rule. | MongoDB driver error and Layer 2 store error | Decided by agent_log_storage::complete_scan::rules::quarantine_action from this view. | agent_log_refusals::a_scan_and_an_audit_name_every_refusal
 pub fn scan_failure(error: &TransactionLogError) -> Failure {
     match error {
         TransactionLogError::Domain(SandboxStoreError::Corrupt(_)) => Failure::Corrupt,

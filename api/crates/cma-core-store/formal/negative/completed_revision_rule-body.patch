@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules.rs
++++ b/src/agent_capacity_recovery/worker/rules.rs
+@@ -99,3 +99,3 @@
+ pub fn completed_revision(claimed: u64) -> Option<u64> {
+-    claimed.checked_add(1)
++    claimed.checked_add(2)
+ }

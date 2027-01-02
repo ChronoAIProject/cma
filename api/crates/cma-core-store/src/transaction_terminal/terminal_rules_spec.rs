@@ -40,6 +40,14 @@ pub open spec fn admitted_permit_rule(
     found == if same_session { permit } else { None }
 }
 
+pub open spec fn member_admission_rule(
+    same_session: bool, members: usize, named: bool, evidence: MemberAdmission,
+) -> bool {
+    &&& evidence.same_session == same_session
+    &&& evidence.any_member == (members > 0)
+    &&& evidence.this_member == named
+}
+
 pub open spec fn member_admitted_rule(evidence: &MemberAdmission, admitted: bool) -> bool {
     admitted == (evidence.same_session && evidence.this_member)
 }
@@ -66,6 +74,13 @@ pub open spec fn quarantine_capacity_rule(
         Some((slots, nanos)) => slots == capacity && nanos as u128 == deadline_nanos
             && 1 <= slots && slots <= 64 && 1 <= nanos && nanos <= 10_000_000_000,
         None => capacity == 0 || capacity > 64 || deadline_nanos == 0 || deadline_nanos > 10_000_000_000,
+    }
+}
+
+pub open spec fn cleanup_permits_rule<P>(end: QuarantineEnd, permits: Vec<P>, split: CleanupPermits<P>) -> bool {
+    match end {
+        QuarantineEnd::Requested => split.released@ == permits@ && split.carried@.len() == 0,
+        QuarantineEnd::Dropped => split.carried@ == permits@ && split.released@.len() == 0,
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules.rs
++++ b/src/agent_worker_transaction/startup_custody/rules.rs
+@@ -155,3 +155,3 @@
+     status == "starting"
+-        && until > now
++        && until >= now
+         && stored.agent == expected.agent

@@ -18,7 +18,7 @@ use crate::{
         read_observation::ReadPort,
         Head, TransactionLogError,
     },
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
@@ -41,7 +41,7 @@ pub async fn verify_terminal_seal<A: Sync, P: ReadPort>(
     Ok(())
 }
 
-// formal: no decision — Supply the original namespace and index cache to the retained metadata reader.
+// formal: core — Supply the original namespace and index cache to the retained metadata reader. | agent_log_segments::reads::metadata::head::head_decision
 pub async fn read_head<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     aggregate: &Document,
@@ -51,7 +51,7 @@ pub async fn read_head<A: Sync, P: ReadPort>(
     read_head_with_prefetched(store, aggregate, session, snapshot, None).await
 }
 
-// formal: no decision — Forward the captured metadata and unchanged snapshot mode.
+// formal: core — Forward the captured metadata and unchanged snapshot mode. | agent_log_segments::reads::metadata::head::head_decision
 pub async fn read_head_with_prefetched<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     aggregate: &Document,
@@ -93,8 +93,7 @@ where
         end,
         head.active_start_seq as u64,
     ) {
-        let query =
-            find_with_proof_budget(store.agents, doc! {"_id":&head.agent_id}, session, snapshot);
+        let query = find_in_session(store.agents, doc! {"_id":&head.agent_id}, session, snapshot);
         let row = measure_evidence_read(EvidenceRead::Agent, query)
             .await
             .map_err(TransactionLogError::Driver)?

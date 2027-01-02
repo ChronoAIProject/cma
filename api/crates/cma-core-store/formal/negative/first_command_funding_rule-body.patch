@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -338,3 +338,3 @@
+         && funded.reserved_units != 0
+-        && (!waits || untouched)
++        && (waits || untouched)
+ }

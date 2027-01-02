@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -341,3 +341,3 @@
+     let binding = equal(current.binding, expected.binding);
+-    current.id != expected.id || (connection && binding && current.confirmed)
++    current.id != expected.id || current.confirmed
+ }

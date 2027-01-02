@@ -40,12 +40,13 @@ impl NativeFacts {
         scope: &mut TransactionScope<'_>,
         require_reopen: bool,
     ) -> Result<Self, ApplyError> {
-        let agents = lineage::agents(store, id, scope).await?;
-        let workspaces = lineage::workspaces(store, id, scope).await?;
+        let agents =
+            lineage::agents(store.core(), id, scope, crate::store::agents::read_agent).await?;
+        let workspaces = lineage::workspaces(store.core(), id, scope).await?;
         let mut rows = BTreeMap::new();
         let mut reopen = BTreeMap::new();
         for agent in &agents {
-            if let Some(source) = capture_segmented_scoped(store, agent, scope).await? {
+            if let Some(source) = capture_segmented_scoped(store.logs(), agent, scope).await? {
                 if require_reopen {
                     reopen.insert(
                         agent.id.clone(),

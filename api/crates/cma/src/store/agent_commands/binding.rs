@@ -1,8 +1,8 @@
 use crate::store::credit_admission_rules::command_credit_dispatch;
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use cma_core_store::credit_standing::owner_pause::{
     credit_dispatch_route, credit_dispatch_write_accepted, CreditDispatchRoute,
 };
+use cma_core_store::guarded::{check_fence, FenceCheck};
 use layer2_core::ids::{AgentId, SandboxId};
 use layer2_core::sandbox::agent_io::{
     bind_command_dispatch, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,

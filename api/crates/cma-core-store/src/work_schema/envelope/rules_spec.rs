@@ -18,6 +18,10 @@ pub open spec fn supported_version_rule(version: Option<i64>, supported: bool) -
     supported <==> (version matches Some(number) && 1 <= number <= 7 && number != 2)
 }
 
+pub open spec fn listed_versions_rule(versions: [i64; 6]) -> bool {
+    versions@ =~= seq![1i64, 3, 4, 5, 6, 7]
+}
+
 pub open spec fn stored_protocol_rule(value: Option<&str>, protocol: StoredProtocol) -> bool {
     &&& (protocol is Renewed <==> (value matches Some(text) && text@ == "renewed_v1"@))
     &&& !(protocol is Absent)

@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -353,3 +353,3 @@
+     result <==> {
+-        &&& owner is Some && owner->Some_0.agent@ == claimed@ && owner->Some_0.instance@ == held.4
++        &&& owner is Some && owner->Some_0.agent@ == claimed@
+         &&& held.0 != ""@ && 0 < origin <= held.2

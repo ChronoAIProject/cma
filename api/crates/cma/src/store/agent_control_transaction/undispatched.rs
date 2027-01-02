@@ -12,92 +12,24 @@ use crate::store::{
     },
     sandbox_mongo::record_bson,
 };
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, GuardedWriteError, TransitionOutcome,
+use cma_core_store::agent_control_lineage::EFFECT_WITNESSES;
+pub(in crate::store) use cma_core_store::agent_control_lineage::{
+    fence::{undispatched as qualifies, workspace_permits_stop},
+    no_open_record,
 };
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::AgentControlTarget,
-    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus,
-    Workspace, WorkspaceOrigin, Worktree, WorktreeStatus,
+    AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, SandboxStatus, Workspace, Worktree,
 };
-use mongodb::{
-    bson::{Bson, Document},
-    options::ReadConcern,
-};
+use mongodb::{bson::Bson, options::ReadConcern};
 use std::time::SystemTime;
 
 use super::{
     delete::{log_error, ChildDeleteFinality},
     restart_publication::RecordedRestart,
 };
-
-const EFFECT_WITNESSES: &[&str] = &[
-    "startup_open_payload",
-    "startup_open_provenance",
-    "startup_ready_receipt",
-    "startup_purge_reservation",
-    "startup_failure_receipt",
-    "owner_stop_acknowledgement",
-];
-
-/// Only the explicit lifecycle reservation and empty persisted journal prove
-/// absence. A borrowed runtime, missing binding, or unacknowledged Open does not.
-pub(in crate::store) fn no_open_record(row: &Document, agent: &Agent) -> bool {
-    agent.has_no_runtime_effects() && empty_effect_journal(row, agent)
-}
-
-pub(super) fn empty_effect_journal(row: &Document, agent: &Agent) -> bool {
-    agent.work.original_open.is_none()
-        && agent.work.worktree_recoveries.is_empty()
-        && agent.work.cleanup_not_before.is_none()
-        && agent.work.pre_restart_command_order.is_none()
-        && EFFECT_WITNESSES
-            .iter()
-            .all(|field| !row.contains_key(*field))
-        && row
-            .get_document("record")
-            .and_then(|record| record.get_document("work"))
-            .is_ok_and(|work| {
-                ["receipts", "cleanup_debt"]
-                    .into_iter()
-                    .all(|field| work.get_array(field).is_ok_and(Vec::is_empty))
-            })
-}
-
-pub(super) fn qualifies(snapshot: &ControlSnapshot) -> bool {
-    matches!((&snapshot.agent.origin, &snapshot.sandbox.origin),
-        (AgentOrigin::Lifecycle { operation_id: agent }, SandboxOrigin::Lifecycle { operation_id: parent }) if agent == parent)
-        && matches!(
-            snapshot.sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Active
-        )
-        && matches!(
-            snapshot.workspace.origin,
-            WorkspaceOrigin::SandboxProfile { .. }
-        )
-        && snapshot
-            .workspace
-            .origin_matches_sandbox_profile(&snapshot.sandbox)
-        && matches!(
-            snapshot.worktree.status,
-            WorktreeStatus::Creating | WorktreeStatus::Failed
-        )
-        && no_open_record(&snapshot.row, &snapshot.agent)
-}
-
-pub(in crate::store) fn workspace_permits_stop(
-    snapshot: &ControlSnapshot,
-    local_claim: bool,
-) -> bool {
-    use layer2_core::sandbox::WorkspaceStatus;
-    matches!(
-        snapshot.workspace.status,
-        WorkspaceStatus::Ready | WorkspaceStatus::Removing
-    ) || (local_claim
-        && snapshot.workspace.status == WorkspaceStatus::Preparing
-        && qualifies(snapshot))
-}
 
 pub(in crate::store) type ClaimedControl = (
     Agent,
@@ -402,7 +334,7 @@ async fn read_settled_stop(
         return Ok(false);
     }
     history
-        .verify(store, &mut session)
+        .verify(store.logs(), &mut session)
         .await
         .map_err(unavailable_store)?;
     Ok(true)

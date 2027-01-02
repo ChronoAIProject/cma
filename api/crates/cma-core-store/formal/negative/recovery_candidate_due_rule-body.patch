@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -117,3 +117,3 @@
+         && at_seconds.is_some()
+-        && !matches!(compare_key_bytes(at, now), Ordering::Greater)
++        && matches!(compare_key_bytes(at, now), Ordering::Less)
+ }

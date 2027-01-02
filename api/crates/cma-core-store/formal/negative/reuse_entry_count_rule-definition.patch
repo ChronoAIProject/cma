@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse_publication/rules_spec.rs
++++ b/src/agent_admission/reuse_publication/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn reuse_entry_count_rule(before: i64, last: i64, fits: bool) -> bool {
+-    fits <==> last <= before + 1
++    fits <==> last <= before + 2
+ }

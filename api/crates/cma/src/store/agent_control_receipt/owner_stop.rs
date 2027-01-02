@@ -1,61 +1,55 @@
 //! Qualify and persist the receiver acknowledgement for a retained Agent Stop.
 
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
 #[cfg(test)]
-use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+use cma_core_store::agent_worker_transaction::owner_stop::settlement_predicate;
+#[cfg(test)]
+use cma_core_store::guarded::{
+    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use cma_core_store::sandbox_transactions::stop_receipt_rules::{
-    stop_receipt_kept, StopOperation, StoppedRuntime,
-};
-use cma_core_store::sandbox_transactions::stop_settlement::{
-    stop_effect_matches, StopAuthority, StopEffect, StopWriteOverflow,
-};
-use cma_core_store::sandbox_transactions::stop_settlement_query::{self, StopWriteIdentity};
+#[cfg(test)]
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::store::{
-    AgentRuntimeLineage, AgentStopReceipt, SandboxStore, SandboxStoreError,
-};
-use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, Sandbox};
-use layer3_adapter::wire::v4::{MutationProvenance, StopAgentResponse};
+use layer2_core::sandbox::store::{AgentRuntimeLineage, SandboxStore, SandboxStoreError};
+use layer2_core::sandbox::{Agent, Sandbox};
+#[cfg(test)]
+use layer2_core::sandbox::{AgentStatus, AgentStopReason};
+use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentResponse, StopAgentResponse};
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
-use serde::{Deserialize, Serialize};
 
-use crate::store::agent_control_transaction::restart::plan::read_rollback_stop_evidence;
-use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
+use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 
-pub(in crate::store) const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
+use cma_core_store::agent_stop_evidence as stop_evidence;
+use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
 
-pub(in crate::store) fn matches_stop_effect(
-    agent: &Agent,
-    lease: &ActiveOpLease,
-    provenance: &MutationProvenance,
-    response: &StopAgentResponse,
-) -> bool {
-    let effect = lease
-        .effect_keys(agent.id.as_str())
-        .supervisor_operation_key("stop_agent");
-    stop_effect_matches(
-        StopAuthority {
-            sandbox: agent.sandbox_id.as_str(),
-            workspace: agent.workspace_id.as_str(),
-            origin_fence: lease.originating_fence(),
-            write_fence: lease.op_fence,
-            effect: effect.as_str(),
-            agent: agent.id.as_str(),
-        },
-        StopEffect {
-            sandbox: &provenance.runtime.sandbox_id,
-            workspace: provenance.workspace_id.as_deref(),
-            origin_fence: provenance.originating_fence,
-            authority_fence: response.authority_fence,
-            effect: &response.receipt.rt_op_id,
-            slot: response.receipt.slot.as_str(),
-            live_processes: response.receipt.live_processes,
-        },
-    )
+/// The acknowledgement keeps the receipt type of the runtime owner.
+pub(crate) type OwnerStopAcknowledgement =
+    stop_evidence::OwnerStopAcknowledgement<DurableAgentControlReceipt>;
+
+/// Borrow the reply of a stored Stop; a Restart receipt has none.
+pub(crate) fn stop_parts(
+    receipt: &DurableAgentControlReceipt,
+) -> Option<(&MutationProvenance, &StopAgentResponse)> {
+    match receipt {
+        DurableAgentControlReceipt::Stop {
+            provenance,
+            response,
+        } => Some((provenance, response)),
+        DurableAgentControlReceipt::Restart { .. } => None,
+    }
+}
+
+/// Borrow the reply of a stored Restart; a Stop receipt has none.
+pub(crate) fn restart_parts(
+    receipt: &DurableAgentControlReceipt,
+) -> Option<(&MutationProvenance, &RestartAgentResponse)> {
+    match receipt {
+        DurableAgentControlReceipt::Restart {
+            provenance,
+            response,
+        } => Some((provenance, response)),
+        DurableAgentControlReceipt::Stop { .. } => None,
+    }
 }
 
 pub(in crate::store) async fn observe_owner_stop_receipt(
@@ -69,79 +63,6 @@ pub(in crate::store) async fn observe_owner_stop_receipt(
     Ok(sandbox.is_some_and(|sandbox| {
         crate::sandbox::agent_process_proof::stop_matches_runtime(&acknowledgement.stop, &sandbox)
     }))
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct OwnerStopAcknowledgement {
-    pub stop: AgentStopReceipt,
-    pub worktree_id: layer2_core::WorktreeId,
-    pub conversation_id: String,
-    receipt: DurableAgentControlReceipt,
-}
-
-impl OwnerStopAcknowledgement {
-    // formal: blocked — Record the receipt of a Stop only for the operation that it answers. | cross-crate call | Core Store proves stop_receipt_kept. The comparison of the reply and the parse of the time stay here, and both are asked late. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
-    pub(crate) fn from_effect(
-        agent: &Agent,
-        lease: &ActiveOpLease,
-        acknowledgement: &DurableAgentControlReceipt,
-        completed_at: String,
-    ) -> Result<Self, SandboxStoreError> {
-        let DurableAgentControlReceipt::Stop {
-            provenance,
-            response,
-        } = acknowledgement
-        else {
-            return Err(SandboxStoreError::Conflict);
-        };
-        let runtime = &provenance.runtime;
-        if !stop_receipt_kept(
-            StopOperation {
-                kind: lease.op_kind,
-                phase: lease.phase,
-            },
-            StoppedRuntime {
-                generation: runtime.generation,
-                boot: &runtime.boot_id,
-                home: &runtime.home_identity,
-            },
-            || matches_stop_effect(agent, lease, provenance, response),
-            || layer2_core::seconds_from_rfc3339(&completed_at),
-        ) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(Self {
-            stop: AgentStopReceipt {
-                agent_id: agent.id.clone(),
-                workspace_id: agent.workspace_id.clone(),
-                runtime: AgentRuntimeLineage {
-                    sandbox_id: agent.sandbox_id.clone(),
-                    generation: runtime.generation,
-                    boot_id: runtime.boot_id.clone(),
-                    home_identity: runtime.home_identity.clone(),
-                },
-                operation_id: lease.op_id.clone(),
-                originating_fence: lease.originating_fence(),
-                completed_at,
-            },
-            worktree_id: agent.worktree_id.clone(),
-            conversation_id: agent
-                .conversation
-                .conversation_id
-                .as_ref()
-                .filter(|conversation| !conversation.trim().is_empty())
-                .cloned()
-                .ok_or(SandboxStoreError::Conflict)?,
-            receipt: acknowledgement.clone(),
-        })
-    }
-
-    /// Add the receipt to the update that settles this operation under its live fence.
-    pub(crate) fn settlement_fields(&self) -> Result<Document, SandboxStoreError> {
-        let acknowledgement = record_bson(self).map_err(SandboxStoreError::Corrupt)?;
-        Ok(doc! {(OWNER_STOP_ACKNOWLEDGEMENT): acknowledgement})
-    }
 }
 
 impl MongoSandboxStore {
@@ -203,9 +124,14 @@ impl MongoSandboxStore {
                 "owner Stop must retain the admitted lease".into(),
             ));
         }
-        let recorded =
-            OwnerStopAcknowledgement::from_effect(agent, lease, acknowledgement, completed_at)
-                .map_err(|error| GuardedWriteError::Invalid(error.to_string()))?;
+        let recorded = OwnerStopAcknowledgement::from_effect(
+            agent,
+            lease,
+            acknowledgement,
+            stop_parts,
+            completed_at,
+        )
+        .map_err(|error| GuardedWriteError::Invalid(error.to_string()))?;
         fields.extend(
             recorded
                 .settlement_fields()
@@ -271,50 +197,11 @@ impl MongoSandboxStore {
     }
 }
 
-pub(in crate::store) fn read_stop_evidence(
+fn read_stop_evidence(
     row: &Document,
     agent: &Agent,
 ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
-    if row.contains_key(OWNER_STOP_ACKNOWLEDGEMENT) {
-        return read_owner_stop_acknowledgement(row, agent);
-    }
-    let Some((stop, receipt)) = read_rollback_stop_evidence(row, agent)? else {
-        return Ok(None);
-    };
-    let conversation_id = agent
-        .conversation
-        .conversation_id
-        .clone()
-        .ok_or(SandboxStoreError::Conflict)?;
-    Ok(Some(OwnerStopAcknowledgement {
-        stop,
-        worktree_id: agent.worktree_id.clone(),
-        conversation_id,
-        receipt,
-    }))
-}
-
-pub(in crate::store) fn settlement_predicate(
-    agent: &Agent,
-    lease: &ActiveOpLease,
-) -> Result<Document, GuardedWriteError> {
-    stop_settlement_query::settlement_predicate(
-        StopWriteIdentity {
-            owner: agent.owner.as_str(),
-            workspace: agent.workspace_id.as_str(),
-            sandbox: agent.sandbox_id.as_str(),
-            worktree: agent.worktree_id.as_str(),
-        },
-        agent.revision,
-        lease,
-    )
-    .map_err(|overflow| {
-        let field = match overflow {
-            StopWriteOverflow::Revision => "owner Stop revision",
-            StopWriteOverflow::OriginFence => "originating Stop fence",
-        };
-        GuardedWriteError::Invalid(format!("{field} exceeds the BSON integer range"))
-    })
+    stop_evidence::read_stop_evidence(row, agent, stop_parts)
 }
 
 /// Qualify the Stop acknowledgement from the snapshot used for Restart admission.
@@ -322,33 +209,7 @@ pub(in crate::store) fn read_owner_stop_acknowledgement(
     row: &Document,
     agent: &Agent,
 ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
-    let Some(value) = row.get(OWNER_STOP_ACKNOWLEDGEMENT) else {
-        return Ok(None);
-    };
-    let evidence: OwnerStopAcknowledgement = mongodb::bson::deserialize_from_bson(value.clone())
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let Some(raw_lease) = row.get("op_lease") else {
-        return Err(SandboxStoreError::Conflict);
-    };
-    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(raw_lease.clone())
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if agent
-        .requested_stop_reason
-        .as_ref()
-        .or(agent.stop_reason.as_ref())
-        != Some(&AgentStopReason::Owner)
-        || (agent.status == AgentStatus::Stopped
-            && agent.stopped_at.as_deref() != Some(evidence.stop.completed_at.as_str()))
-        || OwnerStopAcknowledgement::from_effect(
-            agent,
-            &lease,
-            &evidence.receipt,
-            evidence.stop.completed_at.clone(),
-        )? != evidence
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(Some(evidence))
+    stop_evidence::read_owner_stop_acknowledgement(row, agent, stop_parts)
 }
 
 #[cfg(test)]
@@ -356,10 +217,18 @@ mod tests {
     use super::*;
     use crate::store::agent_access_fixtures::{admission, sandbox, workspace};
     use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::AgentStopReceipt;
     use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentReceipt};
     use layer3_adapter::wire::FencedReceipt;
     use layer3_adapter::AgentSlot;
     use mongodb::bson::serialize_to_bson;
+
+    fn read_rollback_stop_evidence(
+        row: &Document,
+        agent: &Agent,
+    ) -> Result<Option<(AgentStopReceipt, DurableAgentControlReceipt)>, SandboxStoreError> {
+        stop_evidence::read_rollback_stop_evidence(row, agent, stop_parts)
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]

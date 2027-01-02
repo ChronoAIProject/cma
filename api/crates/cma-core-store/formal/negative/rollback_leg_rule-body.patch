@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules.rs
++++ b/src/sandbox_transactions/image_update_permit_rules.rs
+@@ -186,5 +186,5 @@
+     if target_generation == u64::MAX
+         || leg.generation != target_generation + 1
+-        || leg.deadline_at_ms <= 0
++        || leg.deadline_at_ms < 0
+     {
+         Ok(false)

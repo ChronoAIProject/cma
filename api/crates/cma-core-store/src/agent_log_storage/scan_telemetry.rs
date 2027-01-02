@@ -19,7 +19,7 @@ pub use caller::ScanCaller;
 use caller::CALLERS;
 use cooperative_budget::{CooperativeBudget, Policy};
 use execution_sections::{Clock, MonotonicClock, SectionStats};
-use rules::{due_report, outcome_label, saturated_total, OutcomeLabel};
+use rules::{counted_micros, due_report, outcome_label, saturated_total, OutcomeLabel};
 
 #[derive(Default)]
 struct Totals {
@@ -86,7 +86,7 @@ impl<C: Clock> Scan<C> {
     {
         self.execution.observe(future, record_poll)
     }
-    // formal: no decision — Forward the checkpoint to the cooperative budget.
+    // formal: core — Forward the checkpoint to the cooperative budget. | agent_log_storage::scan_telemetry::rules::checkpoint_step
     pub async fn checkpoint(&mut self) {
         self.execution.checkpoint().await;
     }
@@ -105,7 +105,7 @@ impl<C: Clock> Scan<C> {
     }
 }
 impl<C: Clock> Drop for Scan<C> {
-    // formal: no decision — Record the work of this scan once, also after a failure or a cancellation.
+    // formal: blocked — Record the work of this scan once, also after a failure or a cancellation. | metrics facade and tracing | No choice here. Decided by agent_log_storage::scan_telemetry::rules::outcome_label, agent_log_storage::scan_telemetry::rules::counted_micros and agent_log_storage::scan_telemetry::rules::saturated_total. | agent_log_scan_telemetry::an_ended_scan_is_counted_once_under_its_outcome
     fn drop(&mut self) {
         let (execution, yields) = self.execution.finish();
         (self.counters.ended)(execution, yields);
@@ -127,7 +127,7 @@ impl<C: Clock> Drop for Scan<C> {
         add(&totals.bytes, self.bytes);
         add(
             &totals.duration_us,
-            self.started.elapsed().as_micros().min(u64::MAX as u128) as u64,
+            counted_micros(self.started.elapsed().as_micros()),
         );
         totals.changed.store(true, Ordering::Release);
     }
@@ -135,9 +135,16 @@ impl<C: Clock> Drop for Scan<C> {
 // formal: core — Add to a running total. | Rust atomics | A total stops at its largest value and zero changes nothing. | agent_log_storage::scan_telemetry::rules::saturated_total
 fn add(counter: &AtomicU64, delta: u64) {
     if delta != 0 {
-        let _ = counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-            Some(saturated_total(v, delta))
-        });
+        let mut stored = counter.load(Ordering::Relaxed);
+        loop {
+            let total = saturated_total(stored, delta);
+            let written =
+                counter.compare_exchange_weak(stored, total, Ordering::Relaxed, Ordering::Relaxed);
+            let Err(current) = written else {
+                break;
+            };
+            stored = current;
+        }
     }
 }
 impl Counters {
@@ -210,7 +217,7 @@ impl<C: Clock> LegacyScan for Scan<C> {
 }
 
 impl<C: Clock> CompleteScan for Scan<C> {
-    // formal: no decision — Observe the existing cooperative checkpoint after each original row.
+    // formal: core — Observe the existing cooperative checkpoint after each original row. | agent_log_storage::scan_telemetry::rules::checkpoint_step
     async fn checkpoint(&mut self) {
         Scan::checkpoint(self).await;
     }

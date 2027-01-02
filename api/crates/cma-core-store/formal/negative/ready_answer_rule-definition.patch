@@ -1,0 +1,8 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -31,4 +31,3 @@
+         &&& ready_receipt_rule(*stored, *claimed, true)
+-        &&& same_agent
+-        &&& ready_serving_rule(status, opened, true)
++        &&& same_agent || ready_serving_rule(status, opened, true)
+     }

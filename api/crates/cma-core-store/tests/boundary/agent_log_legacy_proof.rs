@@ -1,4 +1,5 @@
 use super::{
+    agent_log_scan_telemetry::logged,
     played_server::{self, page, refused, take, Server},
     retained_decisions::agent,
 };
@@ -18,6 +19,7 @@ use cma_core_store::{
         LogIntegrity, INTEGRITY_FIELD, QUARANTINE_FIELD,
     },
     transaction_terminal::publication::start_transaction,
+    trigger_first_messages::bind_first_message,
 };
 use layer2_core::{
     ids::{AgentId, WorkspaceId},
@@ -27,7 +29,10 @@ use layer2_core::{
     },
 };
 use mongodb::{
-    bson::{deserialize_from_document, doc, serialize_to_document, Document, RawDocumentBuf},
+    bson::{
+        deserialize_from_bson, deserialize_from_document, doc, serialize_to_document, Document,
+        RawDocumentBuf,
+    },
     options::ClientOptions,
     Client, ClientSession, Collection, Database, SessionCursor,
 };
@@ -64,7 +69,8 @@ impl LentStore {
         (Self::on(client, played_server::DATABASE, bounded), server)
     }
 
-    fn on(client: Client, database: &str, bounded: bool) -> Self {
+    /// The same store on a client whose server answers.
+    pub(super) fn on(client: Client, database: &str, bounded: bool) -> Self {
         let database = client.database(database);
         Self {
             agents: database.collection("agents"),
@@ -77,9 +83,27 @@ impl LentStore {
         }
     }
 
+    /// The same store on another client. Both keep one list of effects.
+    pub(super) fn with_client(&self, client: &Client) -> Self {
+        let database = self.agents.namespace().db;
+        Self {
+            effects: Arc::clone(&self.effects),
+            ..Self::on(client.clone(), &database, self.bounded)
+        }
+    }
+
     pub(super) fn logs(&self) -> AgentLogs<'_, Self, FixtureReads> {
+        self.lend(self, |store, _| store.bounded)
+    }
+
+    /// Lend these handles to the application that holds this store.
+    pub(super) fn lend<'a, A, P>(
+        &'a self,
+        application: &'a A,
+        bounded: fn(&A, &AgentId) -> bool,
+    ) -> AgentLogs<'a, A, P> {
         AgentLogs {
-            application: self,
+            application,
             client: &self.client,
             agents: &self.agents,
             agent_log: &self.agent_log,
@@ -89,7 +113,7 @@ impl LentStore {
             cooperation: Policy::default(),
             counters: Arc::<Counters>::default,
             hash_head: hash_raw,
-            bounded: |store, _| store.bounded,
+            bounded,
             reads: PhantomData,
         }
     }
@@ -146,9 +170,19 @@ impl ReadPort for FixtureReads {
         Uncounted
     }
     fn evidence_lag(_: &'static str, _: i64, _: i64) {}
-    /// The row names the head and, where a test needs them, the conversation, its turn and a restart.
+    /// A stored record is decoded with the binding of its first message. Any other row names the
+    /// head and, where a test needs them, the conversation, its turn and a restart.
     fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-        let mut agent = agent_at(row.get_i64("last").unwrap() as u64);
+        if let Some(record) = row.get("record") {
+            let mut agent: Agent = deserialize_from_bson(record.clone())
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            bind_first_message(row, &mut agent)?;
+            return Ok(agent);
+        }
+        let last = row
+            .get_i64("last")
+            .map_err(|_| SandboxStoreError::Corrupt("Agent record missing".into()))?;
+        let mut agent = agent_at(last as u64);
         agent.conversation.conversation_id = row.get_str("conversation").ok().map(Into::into);
         agent.conversation.active_turn = row.get_i64("turn").ok().map(|turn| turn as u64);
         if row.contains_key("restarting") {
@@ -218,6 +252,23 @@ pub(super) fn integrity(agent: &Agent, head: u64, valid: bool) -> LogIntegrity {
         bound_agent_revision: agent.revision,
         history_identity: history_identity(agent),
         semantic,
+    }
+}
+
+/// The proof that an append stores for exactly this log.
+pub(super) fn proved(agent: &Agent, log: &[AgentLogEntry]) -> LogIntegrity {
+    let raw: Vec<_> = log
+        .iter()
+        .map(|entry| RawDocumentBuf::try_from(&log_document(entry).unwrap()).unwrap())
+        .collect();
+    LogIntegrity {
+        head_seq: log.len() as u64,
+        entry_count: log.len() as u64,
+        encoded_bytes: raw.iter().map(|raw| raw.as_bytes().len()).sum(),
+        head_hash: hash_raw(raw.last().unwrap().as_bytes()),
+        bound_agent_revision: agent.revision,
+        history_identity: history_identity(agent),
+        semantic: AgentLogCheckpoint::from_entries(agent, log).unwrap(),
     }
 }
 
@@ -586,4 +637,40 @@ fn a_prefix_check_has_four_results() {
     );
     let driver = TransactionLogError::Driver(mongodb::error::Error::custom("driver"));
     assert_eq!(proof_result::<u64>(&Err(driver)), ProofResult::Refused);
+}
+
+#[test]
+fn a_change_reports_every_activation_counter_once() {
+    use activation_telemetry::Event;
+    let events = [
+        (Event::Prepared, "prepared"),
+        (Event::Reused, "reused"),
+        (Event::Failed, "preparation_failed"),
+        (Event::Busy, "preparation_busy"),
+        (Event::Fallback, "fallback"),
+        (Event::Quarantined, "quarantined"),
+        (Event::QuarantineWritten, "quarantine_written"),
+        (Event::WriteScanAvoided, "write_scan_avoided"),
+        (Event::WindowScanAvoided, "window_scan_avoided"),
+    ];
+    // The counters belong to the process, so another test may take one report.
+    let report = |event| {
+        let lines = (0..100).map(|_| {
+            activation_telemetry::record(event);
+            logged(activation_telemetry::emit)
+        });
+        lines.into_iter().find(|lines| !lines.is_empty()).unwrap()
+    };
+    let value = |line: &str, name: &str| -> u64 {
+        assert!(line.contains(&format!("outcome=\"{name}\"")), "{line}");
+        let (_, value) = line.split_once("value=").unwrap();
+        value.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    for (index, (event, name)) in events.into_iter().enumerate() {
+        let (before, after) = (report(event), report(event));
+        assert_eq!((before.len(), after.len()), (events.len(), events.len()));
+        assert!(value(&after[index], name) > value(&before[index], name));
+    }
+    let silent = (0..100).any(|_| logged(activation_telemetry::emit).is_empty());
+    assert!(silent, "an unchanged counter is not reported again");
 }

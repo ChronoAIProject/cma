@@ -115,8 +115,9 @@ pub async fn complete<A: Sync, P: ReadPort>(
     Ok(Some(result))
 }
 
-// formal: blocked — Measure the encoded value. | Serde JSON encoder | The page bound counts exactly these bytes. | large_message_pages_shorten_without_losing_or_repeating_source_rows
-fn encoded(value: &impl serde::Serialize) -> Result<usize, SandboxStoreError> {
+#[doc(hidden)]
+// formal: blocked — Measure the encoded value. | serde_json | No choice here. Decided by agent_log_reader_rules::bounded_read_bytes from this size. | agent_log_segment_reads::a_page_measures_the_bytes_of_its_encoded_value
+pub fn encoded(value: &impl serde::Serialize) -> Result<usize, SandboxStoreError> {
     Ok(serde_json::to_vec(value).map_err(|_| corrupt())?.len())
 }
 
@@ -274,7 +275,7 @@ async fn turn_at<A: Sync, P: ReadPort>(
     Ok(*facts)
 }
 
-// formal: no decision — Read the captured points on the same snapshot.
+// formal: core — Read the captured points on the same snapshot. | agent_log_segments::capture::rules::snapshot_matches
 async fn points<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     source: &CapturedLog<TransactionIdentity>,

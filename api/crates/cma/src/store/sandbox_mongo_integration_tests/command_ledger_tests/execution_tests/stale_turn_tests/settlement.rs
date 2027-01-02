@@ -6,7 +6,10 @@ use crate::store::{
 };
 use layer2_core::{
     agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
-    sandbox::store::{AgentLogPublicationIdentity, SandboxStoreError, StaleTurnSettlement},
+    sandbox::{
+        store::{AgentLogPublicationIdentity, SandboxStoreError, StaleTurnSettlement},
+        MAX_AGENT_MESSAGE_BYTES,
+    },
 };
 use layer3_adapter::{
     stale_turn::{SealedOutput, StaleTurnSeal, SEAL_VERSION},
@@ -15,16 +18,28 @@ use layer3_adapter::{
 };
 
 mod competing;
+mod long_turn;
+mod longest_message;
 mod publication_diagnostics;
 mod requested_stop;
 mod unclear_send;
-use competing::{budget_turn, Competition, Race, SealProbe};
+use competing::{budget_turn, Competition, Race};
+
+/// What the log of the Agent holds before the turn.
+const EARLIER_ROWS: u64 = 6;
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn stale_turn_seal_settles_once_and_replays_after_checkpoint_advance() {
     for segmented in [false, true] {
-        Box::pin(exercise_settlement(segmented, None, None, false)).await;
+        Box::pin(exercise_settlement(
+            segmented,
+            EARLIER_ROWS,
+            None,
+            None,
+            false,
+        ))
+        .await;
     }
 }
 
@@ -32,25 +47,40 @@ async fn stale_turn_seal_settles_once_and_replays_after_checkpoint_advance() {
 #[ignore = "requires the failpoint URI of a disposable MongoDB replica set"]
 async fn stale_turn_seal_reconciles_an_unknown_commit() {
     let application = format!("stale-turn-commit-{}", uuid::Uuid::new_v4().simple());
-    Box::pin(exercise_settlement(false, Some(&application), None, true)).await;
+    Box::pin(exercise_settlement(
+        false,
+        EARLIER_ROWS,
+        Some(&application),
+        None,
+        true,
+    ))
+    .await;
 }
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn stale_turn_seal_loses_to_competing_writers() {
     for race in [Race::Canonical, Race::Interrupt, Race::Successor] {
-        Box::pin(exercise_settlement(true, None, Some(race), false)).await;
+        Box::pin(exercise_settlement(
+            true,
+            EARLIER_ROWS,
+            None,
+            Some(race),
+            false,
+        ))
+        .await;
     }
 }
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
-async fn stale_turn_seal_refuses_cumulative_evidence_over_budget() {
-    Box::pin(exercise_settlement(true, None, Some(Race::Oversize), false)).await;
+async fn stale_turn_seal_settles_behind_a_long_earlier_log() {
+    Box::pin(exercise_settlement(true, 10_000, None, None, false)).await;
 }
 
 async fn exercise_settlement(
     segmented: bool,
+    earlier_rows: u64,
     ambiguous: Option<&str>,
     race: Option<Race>,
     partial: bool,
@@ -68,7 +98,7 @@ async fn exercise_settlement(
         &name,
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
         parent,
-        Some((competing::history_rows(race), false)),
+        Some((earlier_rows, false)),
     )
     .await;
     if race == Some(Race::ConfirmedStop) {
@@ -91,9 +121,14 @@ async fn exercise_settlement(
         adopt(&client, &name, &original, &agent).await;
     }
     let ready = original.get_agent(&agent.id).await.unwrap().unwrap();
+    // The races measure their history alone, so their messages stay short.
+    let text = match race {
+        Some(_) => "Inspect this.".into(),
+        None => "x".repeat(MAX_AGENT_MESSAGE_BYTES),
+    };
     let first = record(
         original
-            .reserve_command(live_request(&ready, &parent, "seal-one"))
+            .reserve_command(asking(live_request(&ready, &parent, "seal-one"), &text))
             .await
             .unwrap(),
     );
@@ -110,10 +145,7 @@ async fn exercise_settlement(
     };
     assert_eq!(sends.load(Ordering::SeqCst), 1);
 
-    let seal_probe = (race == Some(Race::Predecessor)).then(SealProbe::default);
-    let writer = if let Some(probe) = &seal_probe {
-        probe.client().await
-    } else if let Some(application) = ambiguous {
+    let writer = if let Some(application) = ambiguous {
         let mut options =
             ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap())
                 .await
@@ -156,7 +188,7 @@ async fn exercise_settlement(
         update: Some(Box::new(update).into()),
     };
     let mut assembly = AgentMessageAssembly::default();
-    let mut final_cursor = 2;
+    let final_cursor = 2;
     owner
         .run(async {
             let boundary_effect = if partial {
@@ -193,60 +225,6 @@ async fn exercise_settlement(
                 )
                 .await
                 .unwrap();
-            if race == Some(Race::Oversize) {
-                let mut text = "a".repeat(220 * 1024);
-                for cursor in [3, 5] {
-                    recorder
-                        .record_update(
-                            &agent.id,
-                            1,
-                            &mut assembly,
-                            &output(
-                                cursor,
-                                ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
-                                    ContentChunk::new(ContentBlock::from(std::mem::take(
-                                        &mut text,
-                                    ))),
-                                )),
-                            ),
-                            layer2_core::now_rfc3339(),
-                        )
-                        .await
-                        .unwrap();
-                    recorder
-                        .record_update(
-                            &agent.id,
-                            1,
-                            &mut assembly,
-                            &output(
-                                cursor + 1,
-                                ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
-                                    AvailableCommandsUpdate::new(vec![]),
-                                )),
-                            ),
-                            layer2_core::now_rfc3339(),
-                        )
-                        .await
-                        .unwrap();
-                    text = "b".repeat(220 * 1024);
-                }
-                final_cursor = 7;
-                recorder
-                    .record_update(
-                        &agent.id,
-                        1,
-                        &mut assembly,
-                        &output(
-                            final_cursor,
-                            ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
-                                AvailableCommandsUpdate::new(vec![]),
-                            )),
-                        ),
-                        layer2_core::now_rfc3339(),
-                    )
-                    .await
-                    .unwrap();
-            }
         })
         .await
         .unwrap();
@@ -271,9 +249,9 @@ async fn exercise_settlement(
         )
         .await;
     }
-    let mut budget = ProofBudget::default();
+    let mut reading = candidate.reading();
     let Observation::Quiet { evidence, .. } = scan
-        .observe_for_terminal(&candidate, future, &mut budget)
+        .observe_for_terminal(&candidate, future, &mut reading)
         .await
         .unwrap()
     else {
@@ -338,15 +316,8 @@ async fn exercise_settlement(
             proof: &proof,
             source: source(final_cursor + 1),
             budget_before: budget_before.as_ref().unwrap(),
-            seal_probe,
         };
-        if race == Race::Oversize {
-            assert!(matches!(
-                scan.observe(&candidate, future, &mut budget).await.unwrap(),
-                Observation::Quiet { .. }
-            ));
-        }
-        Box::pin(result.run(race, &mut budget)).await;
+        Box::pin(result.run(race, &reading)).await;
         assert_eq!(sends.load(Ordering::SeqCst), 1);
         client.database(&name).drop().await.unwrap();
         return;
@@ -378,8 +349,7 @@ async fn exercise_settlement(
     owner
         .run(async {
             assert_eq!(
-                scan.settle(&stale_parent, &mut ProofBudget::default())
-                    .await,
+                scan.settle(&stale_parent, &reading).await,
                 Err(SandboxStoreError::Conflict)
             );
         })
@@ -387,20 +357,25 @@ async fn exercise_settlement(
         .unwrap();
     let proof = prepare(seal, changed).unwrap();
     assert_eq!(
-        scan.settle(&proof, &mut ProofBudget::default()).await,
+        scan.settle(&proof, &reading).await,
         Err(SandboxStoreError::Conflict)
     );
     publication_log.assert_empty();
     owner
         .run(async {
             if let Some(application) = ambiguous {
-                competing::settle_with_unknown_commit(&client, application, &scan, &proof).await;
+                competing::settle_with_unknown_commit(
+                    &client,
+                    application,
+                    &scan,
+                    &proof,
+                    &reading,
+                )
+                .await;
             } else {
-                let mut local_budget = ProofBudget::default();
-                let mut peer_budget = ProofBudget::default();
                 let (left, right) = tokio::join!(
-                    scan.settle(&proof, &mut local_budget),
-                    other.settle(&proof, &mut peer_budget)
+                    scan.settle(&proof, &reading),
+                    other.settle(&proof, &reading)
                 );
                 assert!(left.is_ok() || right.is_ok(), "{left:?}, {right:?}");
                 assert!(
@@ -438,10 +413,7 @@ async fn exercise_settlement(
                     .as_ref(),
                 Some(proof.checkpoint())
             );
-            other
-                .settle(&proof, &mut ProofBudget::default())
-                .await
-                .unwrap();
+            other.settle(&proof, &reading).await.unwrap();
         })
         .await
         .unwrap();
@@ -455,10 +427,17 @@ async fn exercise_settlement(
         assert_eq!(budget_turn(&peer, &current).await, expected);
     }
     publication_log
-        .assert_terminal(&peer, &agent.id, id, ambiguous.is_some())
+        .assert_terminal(&peer, &ready, id, ambiguous.is_some())
         .await;
     assert_eq!(sends.load(Ordering::SeqCst), 1);
     client.database(&name).drop().await.unwrap();
+}
+
+/// The same reservation for another message.
+fn asking(mut request: CommandReservation, text: &str) -> CommandReservation {
+    request.envelope.command = AgentCommand::message(text);
+    request.envelope.request_fingerprint = request.envelope.command.fingerprint().unwrap();
+    request
 }
 
 pub(super) async fn replica(client: &Client, name: &str) -> Arc<MongoSandboxStore> {

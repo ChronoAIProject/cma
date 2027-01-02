@@ -1,4 +1,13 @@
 --- a/src/retained_exclusions_spec.rs
 +++ b/src/retained_exclusions_spec.rs
-@@ -36,1 +35,0 @@
--        &&& alias ==> exclusion_bytes(rows.last()) == path@ + b"-linux"@
+@@ -42,1 +42,9 @@
+-    expanded_rows(paths@, result@)
++    if paths@.len() == 0 {
++        expanded_rows(paths@, result@)
++    } else {
++        let last_path = paths@.last();
++        let count = if retained_helper_rule(last_path@, true) { 2int } else { 1int };
++        &&& result@.len() >= count
++        &&& exclusion_bytes(result@[result@.len() - count]) == last_path@
++        &&& expanded_rows(paths@.drop_last(), result@.take(result@.len() - count))
++    }

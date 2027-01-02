@@ -100,4 +100,12 @@ pub open spec fn append_reopen_rule(retained: (u64, usize), limits: (u64, usize)
     room == (retained.0 + 64 <= limits.0 && retained.1 + 524_288 <= limits.1)
 }
 
+pub open spec fn append_integrity_rule<H>(
+    measured: MeasuredLog<H>, revision: u64, history: H, record: IntegrityRecord<H>,
+) -> bool {
+    &&& record.head_seq == measured.entries && record.entry_count == measured.entries
+    &&& record.encoded_bytes == measured.bytes && record.head_hash == measured.hash
+    &&& record.revision == revision && record.history == history
+}
+
 }

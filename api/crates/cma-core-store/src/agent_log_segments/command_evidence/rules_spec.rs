@@ -140,4 +140,21 @@ pub open spec fn command_evidence_audit_rule(mode: AuditMode, failure: EvidenceF
     &&& (outcome is Corrupt) == (failure is Missing || failure is Contradiction)
 }
 
+pub open spec fn command_evidence_tail_rule<S, R>(tail: &SharedTail<S, R>, read: TailRead<&S, &R>) -> bool {
+    match tail {
+        SharedTail::Pending(selected) => read == TailRead::<&S, &R>::Collect(selected),
+        SharedTail::Verified(rows) => read == TailRead::<&S, &R>::Reuse(rows),
+        SharedTail::OverBudget => read is Alone,
+    }
+}
+
+pub open spec fn command_evidence_share_rule<S, R, E>(visited: Result<(), E>, kept: Option<R>, shared: Result<SharedTail<S, R>, E>) -> bool {
+    match shared {
+        Err(error) => visited == Err::<(), E>(error),
+        Ok(SharedTail::Verified(rows)) => visited is Ok && kept == Some(rows),
+        Ok(SharedTail::OverBudget) => visited is Ok && kept is None,
+        Ok(SharedTail::Pending(_)) => false,
+    }
+}
+
 }

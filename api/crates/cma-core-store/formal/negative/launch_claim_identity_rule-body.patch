@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
+@@ -27,6 +27,5 @@
+         _ => false,
+     };
+-    current_generation == Some(claim_generation)
+-        && claim.name == authority.name
++    claim.name == authority.name
+         && claim.uid == authority.uid
+         && sandbox_matches

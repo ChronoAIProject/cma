@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -35,3 +35,3 @@
+             if same {
+-                equal.ensures((first, stored), true) && in_time
++                equal.ensures((first, stored), true)
+             } else {

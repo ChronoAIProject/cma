@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -257,3 +257,3 @@
+         claim: read,
+-        member_bound: true,
++        member_bound: false,
+     })

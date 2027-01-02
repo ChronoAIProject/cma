@@ -113,6 +113,7 @@ pub mod channel_usage;
 mod checkpoint;
 mod checkpoint_capture;
 pub mod colors;
+pub mod completed_turn_rules;
 pub mod control;
 mod conversation;
 mod conversation_fold;

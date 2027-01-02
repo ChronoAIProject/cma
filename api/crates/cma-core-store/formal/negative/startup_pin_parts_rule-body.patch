@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/startup_failure/reservation/rules.rs
++++ b/src/agent_log_segments/startup_failure/reservation/rules.rs
+@@ -23,4 +23,4 @@
+     match (request, receiver) {
+-        (None, None) => OpenPin::None,
+         (Some(request), Some(receiver)) => OpenPin::Stored(request, receiver),
++        (_, None) => OpenPin::None,
+         _ => OpenPin::Incomplete,

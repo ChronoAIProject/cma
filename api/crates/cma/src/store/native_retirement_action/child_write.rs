@@ -1,8 +1,6 @@
 use super::*;
 use crate::store::sandbox_mongo::is_duplicate_key;
-use cma_am_mongo_primitives::guarded::{
-    side_write_on_terminal, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{side_write_on_terminal, GuardedWriteError, TransitionOutcome};
 
 /// Low-level child creation follows the same parent fence as public admissions.
 pub(in crate::store) async fn insert_child(
@@ -92,13 +90,6 @@ pub(in crate::store) async fn settle_retired_agent(
             Err(ApplyError::Domain(SandboxStoreError::Conflict))
         }
     }
-}
-
-pub(in crate::store) fn adds_obligation(previous: &Agent, next: &Agent) -> bool {
-    next.work
-        .cleanup_debt
-        .iter()
-        .any(|debt| !previous.work.cleanup_debt.contains(debt))
 }
 
 /// Serialize publication of a new obligation with the deletion admission.

@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
 
-use super::*;
+use cma_core_store::operation_claims::OPERATIONS;
 
 fn claim(key: &str, fingerprint: u8, lease_expires_at: SystemTime) -> OperationClaim {
     OperationClaim::new(
@@ -44,10 +44,10 @@ async fn real_mongo_reserves_once_replays_and_reuses_expired_keys() {
         .expect("ignored test requires CHRONO_TEST_MONGODB_URI");
     let client = Client::with_uri_str(&uri).await.unwrap();
     let database_name = format!("chrono_operation_test_{}", uuid::Uuid::new_v4().simple());
-    let first = MongoOperationStore::open(&client, &database_name)
+    let first = crate::store::open_operation_ledger(&client, &database_name)
         .await
         .unwrap();
-    let second = MongoOperationStore::open(&client, &database_name)
+    let second = crate::store::open_operation_ledger(&client, &database_name)
         .await
         .unwrap();
 

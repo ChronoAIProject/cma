@@ -1,7 +1,8 @@
 use cma_core_store::sandbox_storage::sandbox_records::rules::{
-    new_row, nullable_text_matches, origin_key_admitted, replacement_row_allowed, row_route,
-    sandbox_identity_matches, sandbox_progress_matches, work_hint_matches, NewRow, NewRowRefusal,
-    RowRoute, SandboxIdentity, SandboxProgress, TextColumn,
+    new_row, new_row_refusal_text, nullable_text_matches, origin_key_admitted,
+    replacement_row_allowed, row_route, sandbox_identity_matches, sandbox_progress_matches,
+    work_hint_matches, NewRow, NewRowRefusal, RowRoute, SandboxIdentity, SandboxProgress,
+    TextColumn,
 };
 
 const WRONG: [TextColumn<'static>; 3] = [
@@ -215,6 +216,18 @@ fn an_origin_needs_a_valid_admission() {
     assert_eq!(new_row(None, Some(&digest)), Ok(NewRow::Plain));
     assert_eq!(new_row(key, Some(&digest)), Ok(NewRow::Admitted));
     assert_eq!(new_row(key, None), Err(NewRowRefusal::NeedsAdmission));
+    for (refusal, text) in [
+        (
+            NewRowRefusal::NeedsAdmission,
+            "origin-bound sandboxes require atomic admission",
+        ),
+        (
+            NewRowRefusal::Fingerprint,
+            "sandbox admission fingerprint is invalid",
+        ),
+    ] {
+        assert_eq!(new_row_refusal_text(refusal), text);
+    }
     for origin in [None, key] {
         for forged in [&digest[1..], &[b'A'; 64], &[b'g'; 64], &[b'a'; 65], &[]] {
             assert_eq!(

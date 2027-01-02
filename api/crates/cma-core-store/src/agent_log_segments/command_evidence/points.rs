@@ -1,6 +1,6 @@
 use super::rules::{
-    point_requested, point_source, points_complete, retain_point, retained_bytes, PointRetention,
-    PointSource, AUDIT_BYTES, COMMAND_BYTES,
+    point_requested, point_source, points_complete, retain_point, retained_bytes, shared_tail,
+    tail_read, PointRetention, PointSource, SharedTail, TailRead, AUDIT_BYTES, COMMAND_BYTES,
 };
 use super::*;
 use crate::agent_log_segments::log_store::AgentLogs;
@@ -13,11 +13,8 @@ use crate::agent_log_segments::{
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub enum AuditTail {
-    Pending(BTreeSet<u64>),
-    Verified(BTreeMap<u64, AgentLogEntry>),
-    OverBudget,
-}
+/// The active rows that the commands of one audit share.
+pub type AuditTail = SharedTail<BTreeSet<u64>, BTreeMap<u64, AgentLogEntry>>;
 
 impl AuditTail {
     // formal: no decision — Keep the distinct requested rows of the active segment.
@@ -29,7 +26,7 @@ impl AuditTail {
 /// Internal to one settlement call: no captured handle escapes the borrowed
 /// transaction. Authenticate selected closed points and visit the active tail
 /// once, retaining only the fixed set of original command facts.
-// formal: no decision — Read one command's points without a shared tail.
+// formal: core — Read one command's points without a shared tail. | agent_log_segments::command_evidence::rules::points_complete
 pub async fn read<A: Sync, P: ReadPort, const N: usize>(
     store: AgentLogs<'_, A, P>,
     head: &Head,
@@ -39,7 +36,7 @@ pub async fn read<A: Sync, P: ReadPort, const N: usize>(
     read_points(store, head, requested, None, session).await
 }
 
-// formal: no decision — Read one command's points and share the active tail of this audit.
+// formal: core — Read one command's points and share the active tail of this audit. | agent_log_segments::command_evidence::rules::points_complete
 pub async fn read_with_tail<A: Sync, P: ReadPort, const N: usize>(
     store: AgentLogs<'_, A, P>,
     head: &Head,
@@ -129,7 +126,29 @@ async fn sealed_point<A: Sync, P: ReadPort>(
     found.ok_or_else(|| corrupt().into())
 }
 
-// formal: core — Share the selected active rows only after the whole range passed its proof. | MongoDB driver and JSON size | Reuse verified rows with a current index check, and fall back to the full visit above the byte limit. | agent_log_segments::command_evidence::rules::retained_bytes
+// formal: core — Share a selected row while the shared rows stay within the byte limit. | JSON size | A row above the limit drops every shared row. | agent_log_segments::command_evidence::rules::retained_bytes
+fn share_row(
+    shared: &mut Option<BTreeMap<u64, AgentLogEntry>>,
+    bytes: &mut usize,
+    entry: AgentLogEntry,
+) {
+    let Some(rows) = shared.as_mut() else {
+        return;
+    };
+    let Ok(encoded) = serde_json::to_vec(&entry) else {
+        *shared = None;
+        return;
+    };
+    match retained_bytes(*bytes, encoded.len(), AUDIT_BYTES) {
+        Some(total) => {
+            *bytes = total;
+            rows.insert(entry.seq, entry);
+        }
+        None => *shared = None,
+    }
+}
+
+// formal: core — Share the selected active rows only after the whole range passed its proof. | MongoDB driver | Proved rows need a current index check first, and the first missing one is corrupt. A visited row goes to this command when it asked for it, and to the audit when the audit selected it. Also decided by agent_log_segments::command_evidence::rules::shared_tail, agent_log_segments::command_evidence::rules::point_source and agent_log_segments::command_evidence::rules::retained_bytes. | agent_log_segments::command_evidence::rules::tail_read
 async fn read_audit_tail<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     head: &Head,
@@ -139,8 +158,8 @@ async fn read_audit_tail<A: Sync, P: ReadPort>(
     tail: &mut AuditTail,
     retain: &mut (impl FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send),
 ) -> Result<()> {
-    match tail {
-        AuditTail::Verified(rows) => {
+    match tail_read(tail) {
+        TailRead::Reuse(rows) => {
             // The catalog is read outside the data snapshot. Keep checking
             // the index even when all selected rows came from the snapshot.
             source_keys::require_index_cached::<P>(
@@ -149,35 +168,29 @@ async fn read_audit_tail<A: Sync, P: ReadPort>(
                 None,
             )
             .await?;
-            for seq in requested.range((head.active_start_seq as u64)..) {
-                retain(rows.get(seq).ok_or_else(corrupt)?.clone())?;
+            for seq in requested {
+                let source = point_source(*seq, head.active_start_seq, head.last_seq);
+                if matches!(source, PointSource::Active) {
+                    retain(rows.get(seq).ok_or_else(corrupt)?.clone())?;
+                }
             }
             Ok(())
         }
-        AuditTail::OverBudget => visit_range(store, head, range, session, false, retain).await,
-        AuditTail::Pending(selected) => {
+        TailRead::Alone => visit_range(store, head, range, session, false, retain).await,
+        TailRead::Collect(selected) => {
             let mut shared = Some(BTreeMap::new());
             let mut bytes = 0;
-            visit_range(store, head, range, session, false, |entry| {
+            let visited = visit_range(store, head, range, session, false, |entry| {
                 if requested.contains(&entry.seq) {
                     retain(entry.clone())?;
                 }
-                if let Some(rows) = shared.as_mut().filter(|_| selected.contains(&entry.seq)) {
-                    let total = serde_json::to_vec(&entry)
-                        .ok()
-                        .and_then(|encoded| retained_bytes(bytes, encoded.len(), AUDIT_BYTES));
-                    if let Some(total) = total {
-                        bytes = total;
-                        rows.insert(entry.seq, entry);
-                    } else {
-                        shared = None;
-                    }
+                if selected.contains(&entry.seq) {
+                    share_row(&mut shared, &mut bytes, entry);
                 }
                 Ok(())
             })
-            .await?;
-            // Publish only after the entire range passes its original proof.
-            *tail = shared.map_or(AuditTail::OverBudget, AuditTail::Verified);
+            .await;
+            *tail = shared_tail(visited, shared)?;
             Ok(())
         }
     }

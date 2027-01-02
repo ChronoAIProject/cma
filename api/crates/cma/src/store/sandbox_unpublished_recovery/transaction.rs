@@ -273,7 +273,7 @@ async fn load_for_inspection(
             .flatten()
         {
             Some(facts) => Some(facts),
-            None => match capture_segmented(store, agent, session).await {
+            None => match capture_segmented(store.logs(), agent, session).await {
                 Ok(source) => source.map(|source| {
                     (
                         source.max_opened_generation(),
@@ -488,7 +488,7 @@ async fn apply_with_sources(
     // Actual writes to every child serialize native proof with dispatch, cleanup,
     // Workspace setup and lifecycle publication. Preserve every child byte.
     for agent in &current.agents {
-        fence_agent(store, agent, "sandbox_recovery_fence", session).await?;
+        fence_agent(store.logs(), agent, "sandbox_recovery_fence", session).await?;
     }
     for workspace in &current.workspaces {
         let result = store.workspaces.update_one(crate::store::work_schema::query(doc! {

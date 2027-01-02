@@ -33,13 +33,19 @@ fn revive_credential_renewal_preserves_optional_record_and_identity() {
         None,
     );
     assert_eq!(
-        ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": Bson::Null}, &sandbox)
-            .unwrap(),
+        ReviveCredentialRenewal::admitted(
+            &doc! {"op_revive_credential_renewal": Bson::Null},
+            &sandbox
+        )
+        .unwrap(),
         None,
     );
     assert_eq!(
-        ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": &record}, &sandbox)
-            .unwrap(),
+        ReviveCredentialRenewal::admitted(
+            &doc! {"op_revive_credential_renewal": &record},
+            &sandbox
+        )
+        .unwrap(),
         Some(8),
     );
     let mut stale = record.clone();
@@ -48,14 +54,20 @@ fn revive_credential_renewal_preserves_optional_record_and_identity() {
     wrong_scope.insert("scope_sha256", "foreign");
     for invalid in [stale, wrong_scope] {
         assert!(matches!(
-            ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": invalid}, &sandbox),
+            ReviveCredentialRenewal::admitted(
+                &doc! {"op_revive_credential_renewal": invalid},
+                &sandbox
+            ),
             Err(SandboxStoreError::Conflict)
         ));
     }
     let mut unknown = record;
     unknown.insert("unexpected", true);
     assert!(matches!(
-        ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": unknown}, &sandbox),
+        ReviveCredentialRenewal::admitted(
+            &doc! {"op_revive_credential_renewal": unknown},
+            &sandbox
+        ),
         Err(SandboxStoreError::Corrupt(_))
     ));
 }
@@ -96,8 +108,18 @@ fn settled_lost_revive_distinguishes_missing_evidence_and_decode_failure() {
         assert!(!settled_loss_rollback(&sandbox, &present_but_invalid).unwrap());
     }
 
-    sandbox.lifecycle.home_recovery.as_mut().unwrap().source_generation = 5;
-    sandbox.lifecycle.suspended_runtime.as_mut().unwrap().provision_generation = Some(5);
+    sandbox
+        .lifecycle
+        .home_recovery
+        .as_mut()
+        .unwrap()
+        .source_generation = 5;
+    sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_mut()
+        .unwrap()
+        .provision_generation = Some(5);
     let dispatch = doc! {
         "runtime_id": &source.runtime_id,
         "boot_id": "replacement",
@@ -123,11 +145,10 @@ fn settled_lost_revive_distinguishes_missing_evidence_and_decode_failure() {
     let mut invalid = dispatched;
     invalid.insert("op_revive_dispatch", Bson::Int32(1));
     invalid.insert("op_runtime_transition_permit", Bson::Null);
-    let dispatch_error = bson::deserialize_from_bson::<super::super::ReviveBatchDispatch>(
-        Bson::Int32(1),
-    )
-    .unwrap_err()
-    .to_string();
+    let dispatch_error =
+        bson::deserialize_from_bson::<super::super::ReviveBatchDispatch>(Bson::Int32(1))
+            .unwrap_err()
+            .to_string();
     assert!(matches!(
         settled_loss_rollback(&sandbox, &invalid),
         Err(SandboxStoreError::Corrupt(message)) if message == dispatch_error
@@ -199,7 +220,9 @@ async fn stopped_revive_source_requires_current_unlaunched_admission() {
     }
     let filter = doc! {"_id": sandbox.id.as_str()};
     let mut changed = ctx.clone();
-    let QuiescenceTarget::Allocation { claim: Some(claim), .. } = &mut changed.quiescence_target
+    let QuiescenceTarget::Allocation {
+        claim: Some(claim), ..
+    } = &mut changed.quiescence_target
     else {
         panic!("Revive must retain the native claim");
     };
@@ -1144,12 +1167,19 @@ async fn retained_agent_page_detects_valid_and_mixed_bson_overflow_in_scope() {
     store.agents.insert_one(malformed).await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert!(matches!(
-        store.try_retained_agents_in_scope(&mut scope, filter.clone()).await,
+        store
+            .try_retained_agents_in_scope(&mut scope, filter.clone())
+            .await,
         Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
     ));
     scope.release().abort_guarded().await.unwrap();
     assert_eq!(
-        store.agents.delete_one(doc! {"_id": 42}).await.unwrap().deleted_count,
+        store
+            .agents
+            .delete_one(doc! {"_id": 42})
+            .await
+            .unwrap()
+            .deleted_count,
         1,
     );
     store.agents.insert_many(expected.clone()).await.unwrap();

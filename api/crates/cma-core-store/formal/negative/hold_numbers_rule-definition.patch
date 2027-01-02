@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/query_rules_spec.rs
+@@ -69,3 +69,3 @@
+     &&& forall |field: HoldNumber| #[trigger] compares_number(columns@, field)
+-    &&& forall |i: int| 0 <= i < columns@.len() ==> number_column_rule(#[trigger] columns@[i])
++    &&& true
+     &&& forall |texts: &[usize], numbers: &crate::agent_failure_pacing::ownership::rules::HoldNumbers| texts@.len() == 0 && numbers.provision_generation is None ==>

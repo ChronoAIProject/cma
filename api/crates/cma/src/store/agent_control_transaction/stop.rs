@@ -11,7 +11,7 @@ use crate::store::agent_log_segments::{
     writer_commit::{AggregateUpdate, PublicationInput},
 };
 use crate::store::sandbox_mongo::record_bson;
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_core_store::guarded::lifecycle_admission_filter;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     lifecycle::{
@@ -79,9 +79,9 @@ pub(super) async fn schedule(
                 let reconcile_store = store.clone();
                 let reconciled = wait_for_reconciliation("Agent control admission", async move {
                     reconcile_control(
-                        &reconcile_store,
-                        &operation,
-                        result.agent(),
+                        (reconcile_store.logs(), reconcile_store.core()),
+                        READERS,
+                        (&operation, result.agent()),
                         &recorded,
                         operation_time,
                         error,
@@ -149,7 +149,9 @@ async fn apply_control(
         } else {
             admit(AdmissionState::new(current.sandbox.status), intent)
         };
-    let retirement_replay = operation.request.replays_retirement_stop(&current);
+    let retirement_replay = operation
+        .request
+        .replays_retirement_stop(&current.agent, &current.sandbox);
     if decision == AdmissionDecision::Idempotent || retirement_replay {
         if kind == MajorOpKind::DeleteAgent {
             return Ok((AgentControlResult::Existing(current.agent), Vec::new()));
@@ -268,7 +270,7 @@ async fn apply_control(
                 .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})),
         },
     )
-    .map_err(guard_error)?;
+    .map_err(ApplyError::from)?;
     let identity = PublicationIdentity {
         key: operation.id().to_owned(),
         fingerprint: publication::request_digest(&operation.request).map_err(storage_error)?,
@@ -289,7 +291,7 @@ async fn apply_control(
         AggregateUpdate { filter, fields },
     )
     .await
-    .map_err(restart_publication::PublicationError::into_control)?;
+    .map_err(ApplyError::from)?;
     scope
         .settle_agent_control_admission(store, &current, &next, &lease, request_at, admitted_at)
         .await?;
@@ -464,13 +466,6 @@ pub(in crate::store) fn seal_conversation(
         })
         .collect::<Result<Vec<_>, ApplyError>>()?;
     Ok((next, logs))
-}
-
-fn guard_error(error: GuardedWriteError) -> ApplyError {
-    match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(detail) => corrupt(detail),
-    }
 }
 
 fn storage_error(error: SandboxStoreError) -> ApplyError {

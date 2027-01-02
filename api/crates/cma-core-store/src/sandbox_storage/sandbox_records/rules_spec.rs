@@ -116,4 +116,9 @@ pub open spec fn admitted_profile_rule(named: bool, valid: bool, digest: bool, a
     agrees <==> named && valid && digest
 }
 
+pub open spec fn new_row_refusal_rule(refusal: NewRowRefusal, text: &str) -> bool {
+    &&& (refusal is NeedsAdmission ==> text@ == "origin-bound sandboxes require atomic admission"@)
+    &&& (refusal is Fingerprint ==> text@ == "sandbox admission fingerprint is invalid"@)
+}
+
 }

@@ -5,6 +5,8 @@ use layer2_core::sandbox::Sandbox;
 use mongodb::ClientSession;
 
 use super::*;
+#[cfg(test)]
+use crate::store::sandbox_mongo::start_transaction;
 use crate::store::{agent_commands, resource_access};
 
 const MARKER: &str = "last_command_revival";
@@ -319,7 +321,7 @@ impl MongoSandboxStore {
         sandbox: &Sandbox,
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
     ) -> layer2_core::sandbox::lifecycle::ActiveOpLease {
-        use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+        use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 
         let successor = lease
             .take_over("successor-member".into(), lease.lease_until_ms)

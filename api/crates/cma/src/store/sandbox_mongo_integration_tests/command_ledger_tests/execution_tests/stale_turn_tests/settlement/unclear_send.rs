@@ -5,6 +5,8 @@ use crate::sandbox::UnclearSendCheck;
 use layer2_core::agent_ownership::{Authority as Ownership, HEARTBEAT_INTERVAL_MS};
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandPolicy as _, CommandFailureCode,
+    QueuedCancellationReservation, QueuedCancellationTarget, QueuedInputOutcome,
+    QueuedInputReservation,
 };
 use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::AdapterError;
@@ -12,10 +14,10 @@ use std::time::{Duration, Instant};
 
 /// An Agent of this replica with a complete history. Its runtime has reported
 /// output before the message, as it does when a conversation opens.
-struct Owned {
+pub(super) struct Owned {
     client: Client,
     name: String,
-    store: Arc<MongoSandboxStore>,
+    pub(super) store: Arc<MongoSandboxStore>,
     manager: Arc<OwnershipCoordinator>,
     owner: Arc<Ownership>,
     agent: Agent,
@@ -25,10 +27,34 @@ struct Owned {
     heartbeat: tokio::task::JoinHandle<()>,
 }
 
+/// How the history of the Agent is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum History {
+    Rows,
+    Segments,
+    /// Segments whose active part has a certificate.
+    Certified,
+}
+
 impl Owned {
     async fn prepare(test: &str) -> Self {
+        Self::prepare_with(test, History::Rows).await
+    }
+
+    pub(super) async fn prepare_with(test: &str, history: History) -> Self {
         let (client, name) = database(test).await;
+        Self::prepare_in(client, name, history, vec![]).await
+    }
+
+    /// An Agent in this database, in a Sandbox with these install commands.
+    pub(super) async fn prepare_in(
+        client: Client,
+        name: String,
+        history: History,
+        install: Vec<String>,
+    ) -> Self {
         let mut parent = active_sandbox("sbx_stale_turn");
+        parent.profile.content.software_install_commands = install;
         parent.lifecycle.home = Some(Box::new(
             crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id),
         ));
@@ -51,7 +77,15 @@ impl Owned {
             )
             .await
             .unwrap();
-        let store = replica(&client, &name).await;
+        if history != History::Rows {
+            configure_metered(&original, &agent.owner).await;
+            adopt(&client, &name, &original, &agent).await;
+        }
+        let mut store = replica(&client, &name).await;
+        if history == History::Certified {
+            let plain = Arc::into_inner(store).unwrap();
+            store = Arc::new(plain.with_prepared_active_proof_for_test(&agent.id).await);
+        }
         let manager = OwnershipCoordinator::register(
             store.agent_ownership.as_ref().unwrap().clone(),
             Member {
@@ -114,13 +148,17 @@ impl Owned {
         }
     }
 
-    async fn finish(self) {
+    pub(super) async fn finish(self) {
         self.heartbeat.abort();
         assert!(self.heartbeat.await.unwrap_err().is_cancelled());
         self.client.database(&self.name).drop().await.unwrap();
     }
 
-    async fn check(&self, input: ConversationInputSender, automatic: bool) -> UnclearSendCheck {
+    pub(super) async fn check(
+        &self,
+        input: ConversationInputSender,
+        automatic: bool,
+    ) -> UnclearSendCheck {
         UnclearSendCheck::attach(
             self.store.clone(),
             self.manager.clone(),
@@ -134,7 +172,7 @@ impl Owned {
     }
 
     /// The production worker, which writes through the registry of the check.
-    fn worker(&self, check: &UnclearSendCheck) -> Arc<AgentCommandWorker> {
+    pub(super) fn worker(&self, check: &UnclearSendCheck) -> Arc<AgentCommandWorker> {
         let unused = ConversationInputSender::spawn(1, |_| async { Ok(()) });
         let (composed, _) =
             fixture_interruptible_command_execution(&self.store, &self.agent, unused);
@@ -150,18 +188,93 @@ impl Owned {
         AgentCommandWorker::new(self.store.clone(), execution, "sending-worker".into()).unwrap()
     }
 
+    pub(super) fn database(&self) -> mongodb::Database {
+        self.client.database(&self.name)
+    }
+
+    /// The output of the runtime at this position.
+    pub(super) fn output_at(&self, cursor: u64) -> RuntimeOutputSource {
+        RuntimeOutputSource {
+            cursor,
+            payload_sha256: format!("{cursor:064x}"),
+            ..self.output.clone()
+        }
+    }
+
+    /// Store what the runtime reports, through the recorder of production.
+    pub(super) async fn report(
+        &self,
+        assembly: &mut AgentMessageAssembly,
+        source: RuntimeOutputSource,
+        update: SessionUpdate,
+    ) {
+        let (acks, _unused) = tokio::sync::mpsc::channel(1);
+        self.owner
+            .run(
+                DurableAgentUpdateRecorder::new(self.store.clone()).record_update(
+                    &self.agent.id,
+                    1,
+                    assembly,
+                    &ConversationUpdate::RuntimeOutput {
+                        receipt: RuntimeOutputReceipt::new(source, acks),
+                        update: Some(Box::new(ConversationUpdate::Said(update)).into()),
+                    },
+                    layer2_core::now_rfc3339(),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
     async fn reserve(&self, key: &str) -> AgentCommandId {
+        self.reserve_text(key, "Inspect this.").await
+    }
+
+    pub(super) async fn reserve_text(&self, key: &str, text: &str) -> AgentCommandId {
         let agent = self.agent().await;
         let admitted = record(
             self.store
-                .reserve_command(live_request(&agent, &self.parent, key))
+                .reserve_command(asking(live_request(&agent, &self.parent, key), text))
                 .await
                 .unwrap(),
         );
         admitted.receipt.envelope.command_id
     }
 
-    async fn run(&self, worker: &AgentCommandWorker, id: &AgentCommandId) {
+    /// Replace the text of a waiting message. The original stays stored beside it.
+    pub(super) async fn edit(&self, id: &AgentCommandId, text: &str) {
+        let source = self.command(id).await;
+        let agent = self.agent().await;
+        let mut command = live_request(&agent, &self.parent, "edit");
+        command.envelope.command = AgentCommand::Interrupt;
+        command.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
+        command.response_id = None;
+        let mut audit =
+            super::super::super::super::audit_tests::personal_audit(&agent, &self.parent);
+        audit.capability = layer2_core::resource_access::ResourceCapability::OperateAgent;
+        audit.observations[0].capabilities = vec![audit.capability];
+        command.admission_audit = Some(audit);
+        let outcome = self
+            .store
+            .edit_queued_input(QueuedInputReservation {
+                cancellation: QueuedCancellationReservation {
+                    command,
+                    target: QueuedCancellationTarget {
+                        response_id: source.receipt.response_id.clone().unwrap(),
+                        source_command_id: id.clone(),
+                        expected_command_revision: source.revision,
+                    },
+                    observed_agent: agent.into(),
+                },
+                text: text.into(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(outcome, QueuedInputOutcome::Applied(_)));
+    }
+
+    pub(super) async fn run(&self, worker: &AgentCommandWorker, id: &AgentCommandId) {
         self.owner
             .run(worker.run_scheduled(id))
             .await
@@ -169,20 +282,20 @@ impl Owned {
             .unwrap();
     }
 
-    async fn agent(&self) -> Agent {
+    pub(super) async fn agent(&self) -> Agent {
         self.store.get_agent(&self.agent.id).await.unwrap().unwrap()
     }
 
-    async fn command(&self, id: &AgentCommandId) -> AdmittedAgentCommand {
+    pub(super) async fn command(&self, id: &AgentCommandId) -> AdmittedAgentCommand {
         self.store.get_command(id).await.unwrap().unwrap()
     }
 
-    async fn delivery(&self) -> AgentOperationDelivery {
+    pub(super) async fn delivery(&self) -> AgentOperationDelivery {
         self.agent().await.conversation.operation.unwrap().state
     }
 
     /// How long the turn of the message stays open from now on.
-    async fn until_closed(&self) -> Duration {
+    pub(super) async fn until_closed(&self) -> Duration {
         let started = Instant::now();
         while self.agent().await.conversation.active_turn.is_some() {
             assert!(
@@ -196,7 +309,7 @@ impl Owned {
     }
 
     /// The runtime proved that it never received the message.
-    async fn assert_not_received(&self, id: &AgentCommandId) {
+    pub(super) async fn assert_not_received(&self, id: &AgentCommandId) {
         let settled = self.agent().await;
         assert_eq!(settled.status, AgentStatus::Ready);
         assert!(settled.conversation.active_turn.is_none());
@@ -215,7 +328,9 @@ impl Owned {
 }
 
 /// A link that counts its writes and loses each one if it has an error for it.
-fn counted_writes(lost: Option<&'static str>) -> (ConversationInputSender, Arc<AtomicUsize>) {
+pub(super) fn counted_writes(
+    lost: Option<&'static str>,
+) -> (ConversationInputSender, Arc<AtomicUsize>) {
     let writes = Arc::new(AtomicUsize::new(0));
     let counted = writes.clone();
     let input = ConversationInputSender::spawn(2, move |_| {
@@ -308,7 +423,11 @@ async fn ends_on_proof(automatic_stops: bool) {
     case.finish().await;
 }
 
-async fn reserve_stop(case: &Owned, message: &AdmittedAgentCommand, turn: u64) -> AgentCommandId {
+pub(super) async fn reserve_stop(
+    case: &Owned,
+    message: &AdmittedAgentCommand,
+    turn: u64,
+) -> AgentCommandId {
     let current = case.agent().await;
     let mut command = live_request(&current, &case.parent, "unclear-stop");
     command.envelope.command = AgentCommand::Interrupt;

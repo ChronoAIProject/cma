@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules.rs
++++ b/src/agent_worker_transaction/owner_stop/rules.rs
+@@ -116,3 +116,3 @@
+         FenceCheck::Current => None,
+-        FenceCheck::StaleFence => Some(TransitionOutcome::StaleFence),
++        FenceCheck::StaleFence => Some(TransitionOutcome::Superseded),
+         FenceCheck::Superseded => Some(TransitionOutcome::Superseded),

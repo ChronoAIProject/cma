@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -47,5 +47,5 @@
+                 | (OpExecPhase::FencingRollback, OpExecPhase::FencingRollback)
+         )
+-        && held.member == proposed.member
++        && held.member == held.member
+ }
+ 

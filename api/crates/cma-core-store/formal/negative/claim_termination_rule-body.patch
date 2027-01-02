@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules.rs
++++ b/src/sandbox_transactions/operation_claim_rules.rs
+@@ -68,5 +68,5 @@
+ pub fn claim_termination<'a>(policy: ClaimPolicy, holder: &'a str) -> Option<&'a str> {
+     match policy {
+-        ClaimPolicy::TerminatedOwner => Some(holder),
++        ClaimPolicy::TerminatedOwner => None,
+         ClaimPolicy::Expired | ClaimPolicy::Unclaimed => None,
+     }

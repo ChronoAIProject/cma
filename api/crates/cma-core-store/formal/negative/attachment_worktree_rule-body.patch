@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -346,3 +346,3 @@
+             (Some(stored), Some(expected)) => stored == expected,
+-            _ => false,
++            _ => true,
+         }

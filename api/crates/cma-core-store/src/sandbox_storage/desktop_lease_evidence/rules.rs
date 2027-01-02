@@ -107,6 +107,29 @@ pub fn desktop_lease_shape(
     }
 }
 
+// Rule — Any current lease field changes the shape selected for the retained row.
+#[cfg_attr(verus_keep_ghost, verus_spec(shape => ensures desktop_lease_shape_from_fields_rule(version, current, stored_fields, fields@, shape)))]
+pub fn desktop_lease_shape_from_fields(
+    version: ObservedVersion,
+    current: i64,
+    stored_fields: Option<i32>,
+    fields: &[bool],
+) -> LeaseShape {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall |i: int| 0 <= i < index ==> !#[trigger] fields@[i],
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        if fields[index] {
+            return desktop_lease_shape(version, current, stored_fields, true);
+        }
+        index += 1;
+    }
+    desktop_lease_shape(version, current, stored_fields, false)
+}
+
 /// Confirm that the lease has expired according to both clocks. An exclusive
 /// lease must agree with the serialized expiry and cannot start in MongoDB's future.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_lease_expiry_rule(expiry, observed_at, database_now, authority, result)))]

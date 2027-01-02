@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -70,3 +70,3 @@
+     &&& result.repeats as int == if !counted { 0 }
+-        else if stored->0.repeats < 4 { stored->0.repeats + 1 }
++        else if stored->0.repeats < 4 { stored->0.repeats + 2 }
+         else { 4 }

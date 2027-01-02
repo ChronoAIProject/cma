@@ -50,7 +50,6 @@ mod agent_control;
 mod agent_restart;
 pub use agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
-    AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
     AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,
 };
 mod background_checkpoint;
@@ -143,9 +142,9 @@ mod missing_runtime_stop;
 mod retired_cleanup;
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
 pub use agent_work_validation::{
-    missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
-    retiring_sandbox_process_is_absent, validate_agent_work_mutation,
-    validate_agent_work_mutation_with_sandbox, validate_agent_workspace_binding,
+    missing_runtime_stop_is_eligible, retiring_sandbox_process_is_absent,
+    validate_agent_work_mutation, validate_agent_work_mutation_with_sandbox,
+    validate_agent_workspace_binding,
 };
 pub use retired_cleanup::{
     retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
@@ -179,6 +178,8 @@ mod agent_work_validation_tests;
 mod lifecycle_agent_validation;
 mod lifecycle_event_validation;
 mod lifecycle_execution_validation;
+#[cfg(test)]
+mod work_snapshot_tests;
 
 pub const MAX_PAGE_SIZE: u16 = {
     assert!(crate::MAX_PAGE_SIZE <= u16::MAX as u32);

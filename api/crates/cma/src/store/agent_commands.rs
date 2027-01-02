@@ -502,7 +502,7 @@ impl AgentCommandStore for MongoSandboxStore {
         else {
             return Ok(true);
         };
-        let (fence, turn) = super::agent_log_store::command_points(self, &binding)
+        let (fence, turn) = super::agent_log_store::command_points(self.logs(), &binding)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         Ok(binding.verify(fence.as_ref(), turn.as_ref()).is_ok())

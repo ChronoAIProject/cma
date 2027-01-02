@@ -5,12 +5,12 @@ use super::{
     evidence::EvidenceRecord,
     transcript_materialize::header::{metadata_matches, start_matches, Start},
 };
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::{AgentLogFinalAnswer, SandboxStoreError},
     Agent, AgentLogEntry, AgentTranscriptMessage, AgentTranscriptRole,
 };
 use mongodb::ClientSession;
+use std::future::Future;
 
 #[doc(hidden)]
 #[path = "answer_rules.rs"]
@@ -23,13 +23,13 @@ pub trait FinalAnswerRead: Sync {
         &'a self,
         expected: &'a Agent,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(Agent, bool), SandboxStoreError>>;
+    ) -> impl Future<Output = Result<(Agent, bool), SandboxStoreError>> + Send + 'a;
 
     fn capture<'a>(
         &'a self,
         agent: &'a Agent,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Self::Source, SandboxStoreError>>;
+    ) -> impl Future<Output = Result<Self::Source, SandboxStoreError>> + Send + 'a;
 
     fn through(source: &Self::Source) -> u64;
 
@@ -38,7 +38,7 @@ pub trait FinalAnswerRead: Sync {
         source: &'a Self::Source,
         sequences: &'a [u64],
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Vec<AgentLogEntry>, SandboxStoreError>>;
+    ) -> impl Future<Output = Result<Vec<AgentLogEntry>, SandboxStoreError>> + Send + 'a;
 
     fn evidence<'a>(
         &'a self,
@@ -46,7 +46,7 @@ pub trait FinalAnswerRead: Sync {
         kind: &'a str,
         key: &'a str,
         session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<EvidenceRecord>, SandboxStoreError>>;
+    ) -> impl Future<Output = Result<Option<EvidenceRecord>, SandboxStoreError>> + Send + 'a;
 }
 
 // formal: core — Resolve a final answer in its original snapshot. | MongoDB driver and Layer 2 events | Verify the indexed message and turn, select the start and terminal positions, then validate the original source rows and the answer text. | agent_log_segments::answer::rules::answer_points

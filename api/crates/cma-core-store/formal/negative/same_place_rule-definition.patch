@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn same_place_rule(left: Place<'_>, right: Place<'_>, same: bool) -> bool {
+-    same == (place_view(left) == place_view(right))
++    same == (left.owner@ == right.owner@ && left.sandbox@ == right.sandbox@)
+ }

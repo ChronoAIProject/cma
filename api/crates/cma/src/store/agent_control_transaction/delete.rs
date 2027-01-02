@@ -18,17 +18,18 @@ use crate::store::{
     outbox_debts::{DebtResource, DebtWriter, Origin, PendingIntent},
     sandbox_mongo::record_bson,
 };
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
-};
 use cma_core_store::delete_publication::{
     delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
     PurgeProvenance, PurgeReceipt, PurgeRequest,
 };
+use cma_core_store::guarded::{
+    lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
+};
+use cma_core_store::rules::{manual_startup_delete_allowed, ManualStartupEvidence, StartupOrigin};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::AgentControlTarget,
-    AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus, WorktreeStatus,
+    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, SandboxStatus, WorktreeStatus,
 };
 use layer3_adapter::wire::v4::{PurgeAgentSlotRequest, PurgeAgentSlotResponse};
 use mongodb::{bson::Bson, ClientSession};
@@ -411,51 +412,59 @@ fn matches_purge(
 
 /// A manual startup has no materialized Worktree only while its original
 /// numbered admission remains unclaimed and its durable effect journal is empty.
+// formal: blocked — Read the manual startup and retained journal on the guarded row. | MongoDB BSON, stored lease and Layer 2 AgentOrigin | manual_startup_delete_allowed decides the complete result from both lease records, the projected AgentOrigin and the original typed and BSON observations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_paused_delete_cascades_without_runtime
 pub(super) fn never_claimed_manual_start(snapshot: &ControlSnapshot) -> bool {
-    use layer2_core::sandbox::{AgentOrigin, WorkspaceStatus};
     let agent = &snapshot.agent;
-    agent.origin == AgentOrigin::Manual
-        && agent.status == AgentStatus::Starting
-        && snapshot.workspace.status == WorkspaceStatus::Removing
-        && snapshot.worktree.status == WorktreeStatus::Creating
-        && snapshot.worktree.agent_id.as_ref() == Some(&agent.id)
-        && agent.operation_lease().is_some_and(|lease| {
-            lease.lease_until_ms > 0
-                && ActiveOpLease::successor(
-                    None,
-                    crate::store::agents::startup_operation_id(
-                        &agent.origin,
-                        &agent.owner,
-                        &agent.creation_key,
-                    ),
-                    MajorOpKind::StartAgent,
-                    crate::store::agents::STARTUP_UNCLAIMED.to_owned(),
-                    lease.lease_until_ms,
-                )
-                .is_some_and(|mut admitted| {
-                    admitted.lease_until_ms = lease.lease_until_ms;
-                    admitted == *lease
-                })
-        })
-        && agent.work.receipts.is_empty()
-        && agent.work.cleanup_debt.is_empty()
-        && agent.work.resolved_skills.is_none()
-        && agent.work.warm_conversation_id.is_none()
-        && agent.work.live_skills.is_empty()
-        && agent.conversation.conversation_id.is_none()
-        && agent.conversation.runtime_generation.is_none()
-        && agent.conversation.active_turn.is_none()
-        && agent.conversation.operation.is_none()
-        && agent.conversation.queued_messages.is_empty()
-        && agent.ready_at.is_none()
-        && [
+    let lease = agent.operation_lease();
+    let admitted = lease.and_then(|stored| {
+        let mut admitted = ActiveOpLease::successor(
+            None,
+            crate::store::agents::startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key),
+            MajorOpKind::StartAgent,
+            crate::store::agents::STARTUP_UNCLAIMED.to_owned(),
+            stored.lease_until_ms,
+        )?;
+        admitted.lease_until_ms = stored.lease_until_ms;
+        Some(admitted)
+    });
+    let (retained_markers, work_arrays) = cma_core_store::agent_control_lineage::journal_observations(&snapshot.row, agent);
+    let evidence = ManualStartupEvidence {
+        origin: manual_startup_origin(&agent.origin),
+        agent_status: agent.status,
+        workspace_status: snapshot.workspace.status,
+        worktree_status: snapshot.worktree.status,
+        agent: agent.id.as_str(),
+        worktree_agent: snapshot.worktree.agent_id.as_ref().map(|id| id.as_str()),
+        receipt_count: agent.work.receipts.len(),
+        cleanup_debt_count: agent.work.cleanup_debt.len(),
+        resolved_skills: agent.work.resolved_skills.is_some(),
+        warm_conversation: agent.work.warm_conversation_id.is_some(),
+        live_skill_count: agent.work.live_skills.len(),
+        conversation: agent.conversation.conversation_id.is_some(),
+        runtime_generation: agent.conversation.runtime_generation.is_some(),
+        active_turn: agent.conversation.active_turn.is_some(),
+        operation: agent.conversation.operation.is_some(),
+        queued_messages: agent.conversation.queued_messages.len(),
+        ready: agent.ready_at.is_some(),
+        startup_markers: [
             "runtime_attachment",
             "agent_startup_claim_revision",
             "startup_receiver_epoch",
-        ]
-        .into_iter()
-        .all(|field| !snapshot.row.contains_key(field))
-        && super::undispatched::empty_effect_journal(&snapshot.row, agent)
+        ].map(|field| snapshot.row.contains_key(field)),
+        retained_markers,
+        work_arrays,
+    };
+    manual_startup_delete_allowed(&evidence, lease, admitted.as_ref())
+}
+
+// formal: blocked — Read the original Layer 2 Agent origin tag. | Layer 2 AgentOrigin | The foreign enum supplies one of four distinct tags to manual_startup_delete_allowed. | store::agent_control_transaction::delete::tests::manual_startup_origin_preserves_each_tag
+fn manual_startup_origin(origin: &AgentOrigin) -> StartupOrigin {
+    match origin {
+        AgentOrigin::Manual => StartupOrigin::Manual,
+        AgentOrigin::Lifecycle { .. } => StartupOrigin::Lifecycle,
+        AgentOrigin::WorkspaceProfile { .. } => StartupOrigin::WorkspaceProfile,
+        AgentOrigin::Trigger { .. } => StartupOrigin::Trigger,
+    }
 }
 
 fn guard_error(error: GuardedWriteError) -> SandboxStoreError {
@@ -484,5 +493,22 @@ pub(in crate::store) fn log_error(error: TransactionLogError) -> SandboxStoreErr
     match error {
         TransactionLogError::Domain(error) => error,
         TransactionLogError::Driver(error) => unavailable_store(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{manual_startup_origin, AgentOrigin, StartupOrigin};
+
+    #[test]
+    fn manual_startup_origin_preserves_each_tag() {
+        let lifecycle = AgentOrigin::Lifecycle { operation_id: "start".into() };
+        let workspace = AgentOrigin::WorkspaceProfile { index: 1 };
+        let trigger = AgentOrigin::Trigger { trigger_id: "trigger".into(), launch_id: "launch".into() };
+
+        assert!(matches!(manual_startup_origin(&AgentOrigin::Manual), StartupOrigin::Manual));
+        assert!(matches!(manual_startup_origin(&lifecycle), StartupOrigin::Lifecycle));
+        assert!(matches!(manual_startup_origin(&workspace), StartupOrigin::WorkspaceProfile));
+        assert!(matches!(manual_startup_origin(&trigger), StartupOrigin::Trigger));
     }
 }

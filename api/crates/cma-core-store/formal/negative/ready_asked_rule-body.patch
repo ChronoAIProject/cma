@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_publication/rules.rs
++++ b/src/agent_worker_transaction/startup_publication/rules.rs
+@@ -11,3 +11,3 @@
+ pub fn ready_asked(proved: bool, at: Option<u64>) -> bool {
+-    proved && at.is_some()
++    proved || at.is_some()
+ }

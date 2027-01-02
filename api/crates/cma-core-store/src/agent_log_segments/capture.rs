@@ -9,27 +9,23 @@ use super::{
     preview_budget::PreviewBudget,
     projection, read_format,
     read_observation::ReadPort,
-    reads::{self, metadata},
+    reads::metadata,
     snapshot, Head, TransactionLogError,
 };
 use crate::agent_log_segments::log_store::AgentLogs;
 use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::{
-    agent_log_storage::{
-        legacy_proof::{
-            read::{legacy_proof_for_context, preview_legacy_proof},
-            rules::{agent_unchanged, reads_legacy},
-        },
-        ACTIVE_PROOFS,
+    agent_log_storage::legacy_proof::{
+        read::{legacy_proof_for_context, preview_legacy_proof},
+        rules::{agent_unchanged, reads_legacy},
     },
+    agent_stop_evidence::rules::required_value,
     segment_response::IndexedCapture,
 };
-use cma_kit_mongo::majority_collection;
 use futures_util::future::BoxFuture;
 use layer2_core::{
     dependency_diagnostics::response_integrity::Branch,
-    ids::AgentId,
     sandbox::{
         store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState, AgentReplyPreview,
     },
@@ -166,7 +162,7 @@ pub async fn capture<A: Sync, P: ReadPort>(
     .await
 }
 
-// formal: no decision — Forward the Agent collection namespace and the caller session.
+// formal: core — Forward the Agent collection namespace and the caller session. | agent_log_segments::snapshot::rules::snapshot_cursor
 async fn read_snapshot<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -284,14 +280,7 @@ fn pending() -> TransactionLogError {
     .into()
 }
 
-pub struct PrefetchedSegmentedCapture {
-    pub head: Option<Document>,
-    pub projection: Option<Document>,
-    pub corrupt_audit: Option<Document>,
-    pub segments_empty: bool,
-    pub creation_entry: Option<Option<Document>>,
-    pub active_proof: Option<Option<Document>>,
-}
+pub use crate::sandbox_storage::retirement_prefetch::PrefetchedSegmentedCapture;
 
 /// Capture an already-loaded segmented Agent row in the exclusive transaction
 /// scope without repeating its `agents.find_one` read, reusing any prefetched
@@ -340,7 +329,7 @@ pub async fn capture_transaction_segmented_row<A: Sync, P: ReadPort>(
 }
 
 /// Only the exclusive scope can establish transaction identity.
-// formal: no decision — Capture without a named scan purpose.
+// formal: core — Capture without a named scan purpose. | agent_log_storage::legacy_proof::rules::agent_unchanged
 pub async fn capture_transaction<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -349,7 +338,7 @@ pub async fn capture_transaction<A: Sync, P: ReadPort>(
     capture_transaction_for(store, current, scope, ScanCaller::Other).await
 }
 
-// formal: blocked — Read the Agent row in the exclusive transaction and report an absent row as corrupt. | MongoDB driver | A failed read keeps its driver error. | agent_log_capture::a_capture_reads_its_source_within_its_own_bounds
+// formal: core — Read the Agent row in the exclusive transaction and report an absent row as corrupt. | MongoDB driver | The capture of a present row names its own rules. | agent_stop_evidence::rules::required_value
 pub async fn capture_transaction_for<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -359,8 +348,8 @@ pub async fn capture_transaction_for<A: Sync, P: ReadPort>(
     let row = scope
         .find_agent(store.agents, doc! {"_id":current.id.as_str()})
         .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(corrupt)?;
+        .map_err(TransactionLogError::Driver)?;
+    let row = required_value(row, corrupt())?;
     capture_transaction_row(store, current, &row, scope, caller).await
 }
 
@@ -389,31 +378,6 @@ pub async fn capture_transaction_row<A: Sync, P: ReadPort>(
         CaptureMode::Transaction,
         false,
         caller,
-    )
-    .await
-}
-
-/// Size the exact segment that the conversation writer will hash. Keep the
-/// source rows on the server until their total fits the caller's proof budget.
-// formal: core — Measure the original segment, with its certificate only when certificates are enabled. | MongoDB driver | Read the Head in the same transaction before the size plan. | agent_log_segments::capture_budget::rules::sizing_start
-pub async fn stale_turn_segment_bytes<A: Sync, P: ReadPort>(
-    store: AgentLogs<'_, A, P>,
-    id: &AgentId,
-    row: &Document,
-    remaining: i64,
-    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
-) -> Result<i64, TransactionLogError> {
-    let head = reads::certified::read_head(store, row, scope.session(), false).await?;
-    let proofs = store
-        .active_log_proofs
-        .then(|| majority_collection(&agent_database(store), ACTIVE_PROOFS));
-    super::capture_budget::stale_turn_segment_bytes(
-        store.agent_log,
-        proofs.as_ref().map(|proofs| (proofs, row)),
-        id,
-        &head,
-        remaining,
-        scope.session(),
     )
     .await
 }
@@ -496,21 +460,19 @@ pub async fn preview_points<A: Sync, P: ReadPort>(
 struct LegacyPoint<'a, A, P>(AgentLogs<'a, A, P>);
 
 impl<A: Sync, P: ReadPort> LegacyPointContext for LegacyPoint<'_, A, P> {
-    // formal: no decision — Use the original legacy integrity reader and session.
-    fn prove_legacy<'a>(
+    // formal: core — Use the original legacy integrity reader and session. | agent_log_storage::legacy_proof::rules::disclosure
+    async fn prove_legacy<'a>(
         &'a self,
         agent: &'a Agent,
         row: &'a Document,
         session: &'a mut ClientSession,
         snapshot: bool,
-    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
-        Box::pin(legacy_proof_for_context(
-            self.0, agent, row, session, snapshot,
-        ))
+    ) -> Result<bool, SandboxStoreError> {
+        legacy_proof_for_context(self.0, agent, row, session, snapshot).await
     }
 }
 
-// formal: no decision — Read the points without a preview budget.
+// formal: core — Read the points without a preview budget. | agent_log_segments::active_proof::readback::compare_heads
 async fn read_captured_points<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     captured: &CapturedLog<TransactionIdentity>,
@@ -521,7 +483,7 @@ async fn read_captured_points<A: Sync, P: ReadPort>(
     read_captured_points_budgeted(store, captured, sequences, session, snapshot, None).await
 }
 
-// formal: no decision — Supply the captured context and the original handles to the point reader.
+// formal: core — Supply the captured context and the original handles to the point reader. | agent_log_segments::active_proof::readback::compare_heads
 async fn read_captured_points_budgeted<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     captured: &CapturedLog<TransactionIdentity>,

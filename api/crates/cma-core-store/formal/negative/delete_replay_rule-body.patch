@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -243,3 +243,3 @@
+ ) -> bool {
+-    delete_continues(state, scheduled_from) && stop_outcome_unchanged(current, scheduled, same)
++    delete_continues(state, scheduled_from) || stop_outcome_unchanged(current, scheduled, same)
+ }

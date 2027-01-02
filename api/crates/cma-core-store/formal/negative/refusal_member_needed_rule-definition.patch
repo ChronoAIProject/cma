@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
++++ b/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
+@@ -20,5 +20,5 @@
+     match needed {
+         Some(member) => named && member == owner->0.member && separate.ensures((member,), true)
+-            && admitted.ensures((member,), false),
++            ,
+         None => !named || separate.ensures((owner->0.member,), false)
+             || (separate.ensures((owner->0.member,), true) && admitted.ensures((owner->0.member,), true)),

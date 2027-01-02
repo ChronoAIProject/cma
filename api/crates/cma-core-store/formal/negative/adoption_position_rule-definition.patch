@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules_spec.rs
+@@ -28,3 +28,2 @@
+             &&& stored.0 as int == revision as int
+-            &&& stored.1 as int == last_seq as int
+             &&& fence matches Some(held) && stored.2 as int == held as int

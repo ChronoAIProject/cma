@@ -1,5 +1,8 @@
-use super::{read_evidence, EvidenceRecord, Head};
-use cma_core_store::agent_log_segments::projection_output::{document, fold, tool_key};
+use super::{read_evidence, EvidenceRecord};
+use cma_core_store::agent_log_segments::{
+    projection_output::{document, fold, tool_key},
+    Head,
+};
 use layer2_core::sandbox::agent_output_index::{
     AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
 };

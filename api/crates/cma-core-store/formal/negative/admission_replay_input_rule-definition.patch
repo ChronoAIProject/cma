@@ -1,0 +1,7 @@
+--- a/src/agent_admission/rules_spec.rs
++++ b/src/agent_admission/rules_spec.rs
+@@ -38,3 +38,3 @@
+         Some(equal) => equal,
+-        None => input.requested matches Some(requested) ==> (input.retained matches Some(retained) && same_first_input(requested, retained)),
++        None => input.requested is Some ==> input.retained is Some,
+     }

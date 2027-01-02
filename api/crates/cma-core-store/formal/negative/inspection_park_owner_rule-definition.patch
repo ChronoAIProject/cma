@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -328,3 +328,3 @@
+     let held = lease_facts(lease);
+-    result <==> owner_agent@ == claimed@ && held.4 == instance@ && held.0 != ""@ && held.2 != 0
++    result <==> owner_agent@ == claimed@ && held.0 != ""@ && held.2 != 0
+ }

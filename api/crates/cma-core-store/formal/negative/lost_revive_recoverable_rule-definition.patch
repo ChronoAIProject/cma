@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules_spec.rs
++++ b/src/sandbox_transactions/lost_revive_rules_spec.rs
+@@ -4,5 +4,5 @@
+     paused: bool, runtime: bool, in_flight: bool, lease: Option<LostReviveLease>, recovers: bool,
+ ) -> bool {
+-    recovers == (paused && !runtime && !in_flight && lease is Some
++    recovers == (paused && !runtime && lease is Some
+         && lease->0.phase is FencingRollback && lease->0.runtime_lost)
+ }

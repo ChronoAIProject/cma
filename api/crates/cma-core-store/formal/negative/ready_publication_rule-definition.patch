@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -49,3 +49,3 @@
+     match kept {
+-        Ok(true) => settled && (named is None || named == Some(Ok::<bool, E>(true))),
++        Ok(true) => settled || (named is None || named == Some(Ok::<bool, E>(true))),
+         Ok(false) => !settled || named == Some(Ok::<bool, E>(false)),

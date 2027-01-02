@@ -1,0 +1,8 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -176,4 +176,4 @@
+ pub open spec fn control_last_error_rule<D, E>(previous: Option<BodyError<D, E>>, late: D, error: BodyError<D, E>) -> bool {
+     match previous {
+-        Some(last) => error == last,
++        Some(last) => true,
+         None => error == BodyError::<D, E>::Domain(late),

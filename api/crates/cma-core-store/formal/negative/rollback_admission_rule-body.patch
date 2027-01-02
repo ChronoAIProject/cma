@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -70,5 +70,5 @@
+     match (kind, evidence) {
+         (MajorOpKind::PauseSandbox, QuiescenceEvidence::RetainedRuntime { .. }) => Ok(()),
+-        (MajorOpKind::PauseSandbox, _) if reactivated => Err(RollbackRefusal::RuntimeNotRetained),
++        (MajorOpKind::PauseSandbox, _) if reactivated => Ok(()),
+         _ => Ok(()),
+     }

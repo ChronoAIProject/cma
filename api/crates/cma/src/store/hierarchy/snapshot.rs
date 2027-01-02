@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_task_status::{active_starts, batch};
 use cma_core_store::snapshot_hierarchy::{
     self, batch_needs_read, check_owner_page, retry_budget_exhausted, settle_attempt, TaskEvidence,
     WorkspaceRows, WorkspaceTaskReader,
@@ -14,7 +15,6 @@ use mongodb::{bson::Document, ClientSession, Collection};
 use std::collections::HashMap;
 
 use super::super::{
-    agent_task_status,
     agents::read_agent,
     read_transaction::{self, ReadStart},
     sandbox_mongo::{MongoSandboxStore, TRANSACTION_ATTEMPTS},
@@ -186,20 +186,7 @@ impl WorkspaceTaskReader for MongoSandboxStore {
         agents: &'a [Agent],
         session: &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<HashMap<AgentId, TaskEvidence>, SandboxStoreError>> {
-        Box::pin(async move {
-            let evidence = agent_task_status::read_workspace(self, agents, session).await?;
-            Ok(evidence
-                .into_iter()
-                .map(|(id, read)| {
-                    let evidence = TaskEvidence {
-                        observation: read.observation,
-                        activity_at: read.activity_at,
-                        task_started_at: read.task_started_at,
-                    };
-                    (id, evidence)
-                })
-                .collect())
-        })
+        Box::pin(batch::read_batch(self.core(), agents, session, true))
     }
 
     fn active_start<'a>(
@@ -207,8 +194,8 @@ impl WorkspaceTaskReader for MongoSandboxStore {
         agent: &'a Agent,
         session: &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<HashMap<AgentId, String>, SandboxStoreError>> {
-        Box::pin(agent_task_status::active_starts(
-            self,
+        Box::pin(active_starts(
+            self.core(),
             std::slice::from_ref(agent),
             session,
         ))

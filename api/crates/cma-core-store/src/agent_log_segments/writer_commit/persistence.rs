@@ -2,8 +2,9 @@
 //! requires aborting the whole transaction, including the caller's domain writes.
 use super::{
     fields::{
-        agent_guard, field_base, log_envelope, queues_writes, reserved_field,
-        supplied_field_agrees, write_failure, CapturedAgent, LogEnvelope, WriteFailure,
+        agent_guard, field_base, field_term, log_envelope, queues_writes, reserved_field,
+        supplied_field_agrees, write_failure, CapturedAgent, FieldPlace, FieldTerm, LogEnvelope,
+        WriteFailure,
     },
     rules::stored_exactly,
     *,
@@ -275,15 +276,13 @@ fn aggregate_update<I>(
     let head = &prepared.plan.head;
     fields.insert("last_seq", last);
     let after = log_envelope(SourceFormat::Segmented, &head.incarnation, head.revision);
-    fields.extend(envelope_fields(&after, |value| value));
+    fields.extend(envelope_fields(&after, FieldPlace::NextRow));
     let before = log_envelope(
         prepared.source,
         &prepared.before.incarnation,
         prepared.before.revision,
     );
-    let source_format = envelope_fields(&before, |value| {
-        Some(value.unwrap_or_else(|| Bson::Document(absent())))
-    });
+    let source_format = envelope_fields(&before, FieldPlace::Guard);
     let guard = agent_guard(CapturedAgent {
         id: current.id.as_str(),
         revision: i64::try_from(current.revision).map_err(|_| corrupt())?,
@@ -334,11 +333,9 @@ fn absent() -> Document {
     doc! {"$exists":false}
 }
 
-// formal: no decision — Encode the four planned log fields, with the caller's form of an absent one.
-fn envelope_fields(
-    envelope: &LogEnvelope<'_>,
-    absent: impl Fn(Option<Bson>) -> Option<Bson>,
-) -> Document {
+#[doc(hidden)]
+// formal: core — Encode the four planned log fields in their order. | BSON | Write each term of the rule in its BSON form. Also decided by agent_log_segments::writer_commit::fields::log_envelope. | agent_log_segments::writer_commit::fields::field_term
+pub fn envelope_fields(envelope: &LogEnvelope<'_>, place: FieldPlace) -> Document {
     [
         (envelope.version.0, Some(Bson::Int64(envelope.version.1))),
         (envelope.format.0, envelope.format.1.map(Bson::from)),
@@ -349,7 +346,14 @@ fn envelope_fields(
         (envelope.head.0, envelope.head.1.map(Bson::Int64)),
     ]
     .into_iter()
-    .filter_map(|(name, value)| Some((name.to_owned(), absent(value)?)))
+    .filter_map(|(name, planned)| {
+        let value = match field_term(place, planned) {
+            FieldTerm::Value(value) => value,
+            FieldTerm::MustBeAbsent => Bson::Document(absent()),
+            FieldTerm::Omitted => return None,
+        };
+        Some((name.to_owned(), value))
+    })
     .collect()
 }
 

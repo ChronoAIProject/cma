@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -356,3 +356,3 @@
+     Some(ServerLease {
+-        fence: fence as i64,
++        fence: 0,
+         purpose,

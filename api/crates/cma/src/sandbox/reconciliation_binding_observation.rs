@@ -15,7 +15,7 @@ use crate::{
         CommitOutcome, TRANSACTION_ATTEMPTS,
     },
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, side_write_with_generation, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::binding_diagnostics::{

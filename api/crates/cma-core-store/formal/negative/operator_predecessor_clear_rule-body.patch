@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules.rs
++++ b/src/sandbox_transactions/operator_retirement_rules.rs
+@@ -38,5 +38,5 @@
+     match retiring() {
+         Ok(false) => Ok(()),
+-        Ok(true) => Err(PredecessorRefusal::Conflict),
++        Ok(true) => Ok(()),
+         Err(error) => Err(PredecessorRefusal::Unreadable(error)),
+     }

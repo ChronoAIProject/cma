@@ -1,8 +1,22 @@
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+use crate::store::sandbox_mongo::start_transaction;
 use layer2_core::sandbox::store::AgentStore;
+use mongodb::{
+    bson::{doc, Timestamp},
+    options::ReadConcern,
+};
 
 const AT: &str = "2026-09-05T00:00:00Z";
+
+async fn reconcile_append_after_unknown(
+    store: &MongoSandboxStore,
+    expected: &AgentLogEntry,
+    at: Timestamp,
+) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
+    append_readback::reconcile_append(store.logs(), expected, at, ScanCaller::UnknownCommitProof)
+        .await
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules.rs
++++ b/src/agent_admission/records/rules.rs
+@@ -118,3 +118,3 @@
+     let shaped = match binding.version {
+-        Some(1) => !binding.has_publication,
++        Some(1) => true,
+         Some(2) => binding.has_publication,

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::store::work_publication::{workspace::classify_guard_miss, FenceError};
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use cma_core_store::workspace_numbered_renewal;
 use layer2_core::sandbox::store::WorkLeaseGrant;
 pub(in crate::store) use workspace_numbered_renewal::{

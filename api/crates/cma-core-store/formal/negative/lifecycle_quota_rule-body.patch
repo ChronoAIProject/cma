@@ -1,0 +1,10 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -57,3 +57,6 @@
+         }),
+-        Some(_) => None,
++        Some(_) => Some(QuotaRetry {
++            delay_ms: 10_000,
++            refusals: 2,
++        }),
+     }

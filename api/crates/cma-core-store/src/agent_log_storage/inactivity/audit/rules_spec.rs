@@ -162,4 +162,10 @@ pub open spec fn log_audit_row_rule(owner: &str, agent: &str, sequence: u64, exp
     audited == (owner@ == agent@ && sequence == expected)
 }
 
+pub open spec fn log_audit_start_rule<const N: usize>(current: (u64, u64), start: AuditStart<N>) -> bool {
+    &&& start.revision == current.0 && start.head == current.1
+    &&& start.through == 0 && start.bytes == 0 && start.state is Pending
+    &&& forall |i: int| 0 <= i < N ==> #[trigger] start.tail@[i] == 0
+}
+
 }

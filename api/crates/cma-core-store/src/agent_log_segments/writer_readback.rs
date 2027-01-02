@@ -37,7 +37,7 @@ use rules::{
 /// result against the latest lease. Related domain receipts are also checked by
 /// the caller before acknowledging its external effect/checkpoint.
 /// The caller supplies a snapshot session; this helper neither retries nor writes.
-// formal: no decision — Observe the duration and result of the reconciliation on the caller's snapshot.
+// formal: core — Name what the reconciliation found. | Process clock and metrics facade | Forward the caller's snapshot and return the result unchanged. The rows name their own rule. | agent_log_segments::telemetry::rules::work_outcome
 pub async fn reconcile<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     operation: &PublicationIdentity,
@@ -55,7 +55,7 @@ pub async fn reconcile<A: Sync, P: ReadPort>(
     result
 }
 
-// formal: no decision — Reconcile inside the caller's transaction.
+// formal: blocked — Reconcile inside the caller's transaction. | Boxed future and MongoDB driver | No choice here. Decided by agent_log_segments::writer_readback::rules::rows_settled. | agent_log_segment_readback::an_unanswered_read_never_settles_a_publication
 pub async fn reconcile_transaction<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     operation: &PublicationIdentity,
@@ -82,7 +82,24 @@ pub async fn reconcile_scoped<A: Sync, P: ReadPort>(
     reconcile_transaction(store, operation, expected, logs, result, scope.session()).await
 }
 
-// formal: core — Record an attempt only when its receipt, head and every original row are stored. | BSON and MongoDB driver | Read the receipt first, then the Agent, the head and the exact range on the same session. | agent_log_segments::writer_readback::rules::attempted_row
+// formal: core — Accept the next stored row only as the next attempted entry. | Agent log entry | Report another row as corrupt. | agent_log_segments::writer_readback::rules::attempted_row
+fn settle_row(
+    logs: &[AgentLogEntry],
+    offset: usize,
+    entry: &AgentLogEntry,
+) -> Result<usize, SandboxStoreError> {
+    attempted_row(logs, offset, entry, <AgentLogEntry as PartialEq>::eq).ok_or_else(corrupt)
+}
+
+// formal: core — Refuse a receipt whose Agent has no segmented log. | BSON | Read the stored format of the row. | agent_log_storage::legacy_proof::rules::reads_legacy
+fn require_segmented(row: &Document) -> Result<(), SandboxStoreError> {
+    if reads_legacy(read_format(row)?.as_ref()) {
+        return Err(corrupt());
+    }
+    Ok(())
+}
+
+// formal: core — Record an attempt only when every original row is stored. | BSON and MongoDB driver | Read the receipt first, then the Agent, the head and the exact range on the same session. The receipt, the format, the head and each row name their own rules. | agent_log_segments::writer_readback::rules::rows_settled
 async fn reconcile_mode<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     operation: &PublicationIdentity,
@@ -116,9 +133,7 @@ async fn reconcile_mode<A: Sync, P: ReadPort>(
         .await
         .map_err(driver)?
         .ok_or_else(corrupt)?;
-    if reads_legacy(read_format(&row)?.as_ref()) {
-        return Err(corrupt());
-    }
+    require_segmented(&row)?;
     let current = P::read_agent(&row)?;
     let head = read_head(store, &row, session, snapshot)
         .await
@@ -137,8 +152,7 @@ async fn reconcile_mode<A: Sync, P: ReadPort>(
             session,
             snapshot,
             |entry| {
-                offset = attempted_row(logs, offset, &entry, <AgentLogEntry as PartialEq>::eq)
-                    .ok_or_else(corrupt)?;
+                offset = settle_row(logs, offset, &entry)?;
                 Ok(())
             },
         )
@@ -208,7 +222,7 @@ pub async fn retained<A: Sync, P: ReadPort>(
     Ok(entries)
 }
 
-// formal: no decision — Supply the original seal collection to the receipt check.
+// formal: core — Supply the original seal collection to the receipt check. | agent_log_segments::writer_reconcile::rules::receipt_head
 async fn verify_head<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     receipt: &Publication,

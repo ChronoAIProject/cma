@@ -41,8 +41,84 @@ pub trait CompleteScan: LegacyScan {
     fn checkpoint(&mut self) -> impl Future<Output = ()> + Send;
 }
 
+/// The rows that one complete scan has consumed so far.
+struct ConsumedRows {
+    count: u64,
+    bytes: usize,
+    head_hash: [u8; INTEGRITY_HASH_BYTES],
+}
+
+impl ConsumedRows {
+    // formal: core — Accept only the next row of the captured log. | Raw BSON and the caller's visitor | Check the row's position and byte total before the visitor sees it, and hash the row at the head afterwards. The total and the head name their own rules. | agent_log_reader_rules::next_legacy_row
+    fn consume(
+        &mut self,
+        raw: &mongodb::bson::RawDocument,
+        (last_seq, max_bytes): (u64, usize),
+        hash_head: fn(&[u8]) -> [u8; INTEGRITY_HASH_BYTES],
+        visit: &mut impl FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
+    ) -> Result<(), SandboxStoreError> {
+        let document = Document::try_from(raw)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let entry = read_entry(&document)?;
+        if !next_legacy_row(self.count, entry.seq, last_seq) {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        self.charge(raw.as_bytes().len(), max_bytes)?;
+        let sequence = entry.seq;
+        visit(entry)?;
+        self.count = sequence;
+        self.close(raw, last_seq, hash_head);
+        Ok(())
+    }
+
+    // formal: core — Add the row to the byte total. | tracing | Report the measured sizes and refuse a total above the limit. | agent_log_reader_rules::bounded_read_bytes
+    fn charge(&mut self, document_bytes: usize, max_bytes: usize) -> Result<(), SandboxStoreError> {
+        let Some(total) = bounded_read_bytes(self.bytes, document_bytes, max_bytes) else {
+            tracing::warn!(
+                target: "cma::store::agent_log_integrity::scan",
+                limit_kind = "physical_bytes",
+                scanned_entries = self.count,
+                scanned_bytes = self.bytes,
+                document_bytes,
+                max_bytes,
+                "Agent log capacity rejected"
+            );
+            return Err(SandboxStoreError::AgentLogCapacityExceeded);
+        };
+        self.bytes = total;
+        Ok(())
+    }
+
+    // formal: core — Hash only the row at the captured head. | The caller's digest | Hash the exact stored bytes. | agent_log_segments::transcript_materialize::header::metadata_matches
+    fn close(
+        &mut self,
+        raw: &mongodb::bson::RawDocument,
+        last_seq: u64,
+        hash_head: fn(&[u8]) -> [u8; INTEGRITY_HASH_BYTES],
+    ) {
+        if metadata_matches(self.count, last_seq) {
+            self.head_hash = hash_head(raw.as_bytes());
+        }
+    }
+}
+
+// formal: core — Refuse a head above the physical limit before the first query. | tracing | Report the refused head. | agent_log_segments::capture_legacy::rules::admits_full_capture
+fn admit_head(last_seq: u64, max_entries: u64) -> Result<(), SandboxStoreError> {
+    if !admits_full_capture(last_seq, max_entries) {
+        tracing::warn!(
+            target: "cma::store::agent_log_integrity::scan",
+            limit_kind = "physical_entries",
+            existing_entries = last_seq,
+            max_entries,
+            "Agent log capacity rejected"
+        );
+        return Err(SandboxStoreError::AgentLogCapacityExceeded);
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
-// formal: core — Scan the original collection through the exact physical bounds. | Raw BSON, MongoDB driver and cooperative observer | Admit the head before the query, then check each row's sequence and byte total before the visitor and hash only the row at the head. | agent_log_reader_rules::next_legacy_row
+// formal: core — Accept a scan only when it reached the captured head. | Raw BSON, MongoDB driver and cooperative observer | Admit the head before the query and pass every row through the same checks in both cursor forms. The head, the cursor form and each row name their own rules. | agent_log_segments::transcript_materialize::header::metadata_matches
 pub async fn scan_rows<F, S: CompleteScan, P: ReadPort>(
     collection: &Collection<Document>,
     agent_id: &AgentId,
@@ -59,16 +135,7 @@ where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
 {
     let (max_entries, max_bytes) = options.limits;
-    if !admits_full_capture(last_seq, max_entries) {
-        tracing::warn!(
-            target: "cma::store::agent_log_integrity::scan",
-            limit_kind = "physical_entries",
-            existing_entries = last_seq,
-            max_entries,
-            "Agent log capacity rejected"
-        );
-        return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
-    }
+    admit_head(last_seq, max_entries)?;
     let mut read = P::find(collection.name());
     let raw_log = collection.clone_with_type::<RawDocumentBuf>();
     let find = legacy_source_rows(
@@ -78,9 +145,11 @@ where
         batch_size,
         options.snapshot,
     );
-    let mut entry_count = 0_u64;
-    let mut encoded_bytes = 0_usize;
-    let mut head_hash = [0_u8; INTEGRITY_HASH_BYTES];
+    let mut rows = ConsumedRows {
+        count: 0,
+        bytes: 0,
+        head_hash: [0; INTEGRITY_HASH_BYTES],
+    };
     // Keep row validation independent of cursor delivery so every path retains
     // the same sequence, capacity, hash and visitor failure boundaries.
     let mut consume = |raw: &mongodb::bson::RawDocument,
@@ -89,36 +158,8 @@ where
         let document_bytes = raw.as_bytes().len();
         observation.document(document_bytes);
         read.document(document_bytes);
-        let document = Document::try_from(raw).map_err(|error| {
-            TransactionLogError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-        })?;
-        let entry = read_entry(&document).map_err(TransactionLogError::Domain)?;
-        if !next_legacy_row(entry_count, entry.seq, last_seq) {
-            return Err(TransactionLogError::Domain(
-                SandboxStoreError::SequenceConflict,
-            ));
-        }
-        encoded_bytes = bounded_read_bytes(encoded_bytes, document_bytes, max_bytes)
-            .ok_or_else(|| {
-                tracing::warn!(
-                    target: "cma::store::agent_log_integrity::scan",
-                    limit_kind = "physical_bytes",
-                    scanned_entries = entry_count,
-                    scanned_bytes = encoded_bytes,
-                    document_bytes,
-                    max_bytes,
-                    "Agent log capacity rejected"
-                );
-                SandboxStoreError::AgentLogCapacityExceeded
-            })
-            .map_err(TransactionLogError::Domain)?;
-        let sequence = entry.seq;
-        visit(entry).map_err(TransactionLogError::Domain)?;
-        entry_count = sequence;
-        if metadata_matches(entry_count, last_seq) {
-            head_hash = hash_head(raw.as_bytes());
-        }
-        Ok(())
+        rows.consume(raw, (last_seq, max_bytes), hash_head, &mut visit)
+            .map_err(TransactionLogError::Domain)
     };
     // Both paths observe initial-find suspension, but only cursor advancement
     // contributes to driver-poll timing. Keep the session and query unchanged.
@@ -154,7 +195,7 @@ where
             observation.checkpoint().await;
         }
     }
-    if !metadata_matches(entry_count, last_seq) {
+    if !metadata_matches(rows.count, last_seq) {
         return Err(TransactionLogError::Domain(
             SandboxStoreError::SequenceConflict,
         ));
@@ -166,9 +207,9 @@ where
     }
     read.complete();
     Ok(LogSummary {
-        entry_count,
-        encoded_bytes,
-        head_hash,
+        entry_count: rows.count,
+        encoded_bytes: rows.bytes,
+        head_hash: rows.head_hash,
         semantic: None,
     })
 }

@@ -171,3 +171,50 @@ pub fn replay_proof<P>(facts: &ReplayFacts<'_, P>) -> ReplayProof {
         (Some(true), Some(Outcome::Unknown)) => ReplayProof::Unproved,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublicationRequest<'a, A, L, C, K> {
+    pub agent: &'a A,
+    pub logs: &'a L,
+    pub claim: &'a C,
+    pub revision: u64,
+    pub last_seq: u64,
+    pub generation: u64,
+    pub appended_at: &'a str,
+    pub capacity: bool,
+    pub checkpoint: Option<&'a K>,
+}
+
+/// Everything that the publication was asked to store, in the order of its digest.
+pub type RequestedFields<'a, A, L, C, K> = (
+    &'a A,
+    &'a L,
+    &'a C,
+    u64,
+    u64,
+    u64,
+    &'a str,
+    bool,
+    Option<&'a K>,
+);
+
+// Rule — A publication is named by the revision and the last entry that it expects, and its digest covers every requested field in the stored order.
+#[cfg_attr(verus_keep_ghost, verus_spec(named => ensures publication_request_rule(request, named)))]
+pub fn publication_request<'a, A, L, C, K>(
+    request: PublicationRequest<'a, A, L, C, K>,
+) -> ((u64, u64), RequestedFields<'a, A, L, C, K>) {
+    (
+        (request.revision, request.last_seq),
+        (
+            request.agent,
+            request.logs,
+            request.claim,
+            request.revision,
+            request.last_seq,
+            request.generation,
+            request.appended_at,
+            request.capacity,
+            request.checkpoint,
+        ),
+    )
+}

@@ -1,11 +1,11 @@
 --- a/src/memory_write.rs
 +++ b/src/memory_write.rs
-@@ -54,2 +54,4 @@
+@@ -53,2 +53,4 @@
      let expiry = paired.ordinary_expiry;
 +    let revision =
 +        next_revision(request.previous_revision).ok_or(MemoryWriteError::RevisionExhausted)?;
      let (fence, next_fence) = match ordinary_write(
-@@ -64,4 +66,2 @@
+@@ -63,4 +65,2 @@
      };
 -    let revision =
 -        next_revision(request.previous_revision).ok_or(MemoryWriteError::RevisionExhausted)?;

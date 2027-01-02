@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/telemetry/rules.rs
++++ b/src/agent_worker_transaction/retry_audit/telemetry/rules.rs
+@@ -105,3 +105,3 @@
+     match proof {
+-        None if stored.is_some() => "unsupported",
++        None if stored.is_none() => "unsupported",
+         None => "missing",

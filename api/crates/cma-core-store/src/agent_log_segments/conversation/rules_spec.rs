@@ -45,4 +45,14 @@ pub open spec fn conversation_receipt_rule<P>(facts: &ReplayFacts<'_, P>, proof:
     &&& (proof is Unproved <==> facts.mutation && read && facts.outcome->0 is Unknown)
 }
 
+pub open spec fn publication_request_rule<A, L, C, K>(
+    request: PublicationRequest<'_, A, L, C, K>, named: ((u64, u64), RequestedFields<'_, A, L, C, K>),
+) -> bool {
+    let (at, fields) = named;
+    &&& at == (request.revision, request.last_seq)
+    &&& fields.0 == request.agent && fields.1 == request.logs && fields.2 == request.claim
+    &&& fields.3 == request.revision && fields.4 == request.last_seq && fields.5 == request.generation
+    &&& fields.6 == request.appended_at && fields.7 == request.capacity && fields.8 == request.checkpoint
+}
+
 }

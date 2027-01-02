@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -54,3 +54,3 @@
+             "attaching",
+-            "work.lease.expires_at",
++            "work.ready_at",
+             "agent_capacity_recovery_expired",

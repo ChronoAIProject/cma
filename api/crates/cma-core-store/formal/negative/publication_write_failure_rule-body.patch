@@ -1,7 +1,7 @@
---- a/src/agent_log_segments/writer_commit/fields.rs
-+++ b/src/agent_log_segments/writer_commit/fields.rs
-@@ -191,3 +191,3 @@
- pub fn write_failure(unresolved: bool, duplicate: bool) -> WriteFailure {
--    if duplicate && !unresolved {
-+    if duplicate {
-         WriteFailure::Conflict
+--- a/src/lifecycle_transaction/publication_rules.rs
++++ b/src/lifecycle_transaction/publication_rules.rs
+@@ -35,3 +35,3 @@
+         PublicationRow::Aggregate => PublicationWriteFailure::Duplicate,
+-        PublicationRow::Log => PublicationWriteFailure::SequenceConflict,
++        PublicationRow::Log => PublicationWriteFailure::Duplicate,
+     }

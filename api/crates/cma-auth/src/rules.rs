@@ -1,7 +1,11 @@
 //! Rules over the parsed inputs used at authentication boundaries.
 
+use std::collections::HashSet;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::hash::hash_set_inv;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
@@ -38,6 +42,79 @@ pub fn browser_admission_wait_fits(waited_nanos: u128, allowance_nanos: u128) ->
 pub fn valid_provider_key_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     !bytes.is_empty() && bytes.len() <= 256 && valid_identifier_bytes(value)
+}
+
+// Rule — A key scope has at most 1000 distinct provider IDs and every ID is valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == scope_key_ids_rule(ids@)))]
+pub fn scope_key_ids_valid(ids: &[String]) -> bool {
+    if ids.len() > 1000 {
+        return false;
+    }
+    let mut seen = HashSet::<String>::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= ids.len(), ids.len() <= 1000,
+            hash_set_inv(&seen),
+            forall |key: Seq<char>| #[trigger] seen.deep_view().contains(key)
+                <==> exists |i: int| 0 <= i < index && (#[trigger] ids@[i])@ == key,
+            forall |i: int| 0 <= i < index ==> provider_key_id_rule(vstd::utf8::encode_utf8((#[trigger] ids@[i])@)),
+            forall |i: int, j: int| #![trigger ids@[i], ids@[j]]
+                0 <= i < j < index ==> ids@[i]@ != ids@[j]@,
+        decreases ids.len() - index,
+    ))]
+    while index < ids.len() {
+        let id = ids[index].as_str();
+        if !valid_provider_key_id(id) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!provider_key_id_rule(vstd::utf8::encode_utf8(ids@[index as int]@)));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost previous_keys = seen.deep_view(); }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(vstd::laws_eq::obeys_deep_eq::<String>()) by {
+                reveal(vstd::laws_eq::obeys_deep_eq);
+            }
+        }
+        let inserted = seen.insert(ids[index].clone());
+        if !inserted {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(previous_keys.contains(id@));
+                let earlier = choose |i: int| 0 <= i < index && (#[trigger] ids@[i])@ == id@;
+                assert(ids@[earlier]@ == ids@[index as int]@);
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert forall |key: Seq<char>| #[trigger] seen.deep_view().contains(key)
+                == (exists |i: int| 0 <= i <= index && (#[trigger] ids@[i])@ == key) by {
+                if key == id@ {
+                    assert(ids@[index as int]@ == key);
+                } else if seen.deep_view().contains(key) {
+                    assert(previous_keys.contains(key));
+                } else if exists |i: int| 0 <= i <= index && (#[trigger] ids@[i])@ == key {
+                    let i = choose |i: int| 0 <= i <= index && (#[trigger] ids@[i])@ == key;
+                    assert(i < index);
+                    assert(previous_keys.contains(key));
+                }
+            }
+            assert forall |i: int, j: int| 0 <= i < j <= index implies ids@[i]@ != ids@[j]@ by {
+                if j == index {
+                    if ids@[i]@ == id@ {
+                        assert(previous_keys.contains(id@));
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    true
 }
 
 /// Check the identifier alphabet independently of its use's length limit.

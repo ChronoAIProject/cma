@@ -13,7 +13,7 @@ use tokio::sync::Semaphore;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 
-mod credit_standing;
+pub(super) mod credit_standing;
 pub(in crate::store) use credit_standing::credit_result;
 mod handles;
 mod isolated;
@@ -28,8 +28,8 @@ use super::durability::majority_collection;
 use super::MongoCheckpointObjectStore;
 
 pub(super) use cma_core_store::transaction_terminal::publication::{
-    abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
-    start_read_first_transaction, start_transaction_with_phase, PrecommitRefusal, WorkFenceAbort,
+    abort_with_acknowledgment, confirm_precommit_abort, start_read_first_transaction,
+    start_transaction_with_phase, WorkFenceAbort,
 };
 pub(crate) use cma_core_store::transaction_terminal::publication::{
     commit_transaction, start_transaction, CommitOutcome,
@@ -142,7 +142,7 @@ pub struct MongoSandboxStore {
     pub(super) ownership_retry_hint_now: Option<mongodb::bson::DateTime>,
     pub(super) empty_discovery: super::empty_discovery::Policy,
     pub(super) agent_connection_observations:
-        Option<std::sync::Arc<super::agent_connection_observations::Observations>>,
+        Option<std::sync::Arc<cma_core_store::agent_connection_observations::Observations>>,
     pub(super) segment_logs: super::agent_log_segments::SegmentCollections,
     pub(super) source_keys_index_verified: Arc<std::sync::atomic::AtomicBool>,
     pub(super) global_sandbox_limit: u16,
@@ -164,7 +164,7 @@ pub struct MongoSandboxStore {
     pub(super) bounded_close_retries: bool,
     pub(super) retry_single_marker_enabled: bool,
     pub(super) retry_audits:
-        std::sync::Arc<super::agent_worker_transaction::retry_audit::RetryAudits>,
+        std::sync::Arc<cma_core_store::agent_worker_transaction::retry_audit::RetryAudits>,
     pub(super) scan_cooperation: super::cooperative_budget::Policy,
     pub(super) fleet_log_activation: std::sync::Arc<super::agent_log_integrity::fleet::Activation>,
     pub(super) bounded_admission_agents: std::collections::BTreeSet<layer2_core::AgentId>,
@@ -410,6 +410,11 @@ impl MongoSandboxStore {
         }
     }
 
+    pub(crate) fn with_agent_connection_observations(mut self, enabled: bool) -> Self {
+        self.agent_connection_observations = enabled.then(Default::default);
+        self
+    }
+
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {
         self.agent_control_write_coordination = enabled;
         self
@@ -520,7 +525,12 @@ impl MongoSandboxStore {
         .map_err(|error| unavailable("Agent access tool index", error))?;
         super::trigger_first_messages::ensure_indexes(store).await?;
         super::agent_log::ensure_indexes(&store.agent_log).await?;
-        super::agent_task_status::ensure_indexes(&store.agent_log).await?;
+        super::schema::startup_indexes(
+            &store.agent_log,
+            [cma_core_store::agent_task_status::index()],
+        )
+        .await
+        .map_err(|error| unavailable("agent task status index", error))?;
         super::suggestions::ensure_indexes(&store.suggestions).await?;
         super::agent_channel_usage::ensure_indexes(&store.channel_usage_events).await?;
         super::agent_commands::ensure_indexes(&store.agent_commands).await?;

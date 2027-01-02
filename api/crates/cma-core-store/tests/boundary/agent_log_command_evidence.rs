@@ -1,7 +1,20 @@
-use super::retained_decisions::agent;
-use cma_core_store::agent_log_segments::command_evidence::rules::*;
-use layer2_core::sandbox::Agent;
-use std::cell::Cell;
+use super::{
+    agent_log_legacy_proof::{agent_at, LentStore},
+    agent_log_segment_readback::published,
+    retained_decisions::agent,
+};
+use cma_core_store::agent_log_segments::{
+    command_evidence::{
+        points::{read_with_tail, AuditTail},
+        rules::*,
+    },
+    TransactionLogError,
+};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 #[test]
 fn a_command_settles_only_from_its_own_certified_facts() {
@@ -164,4 +177,63 @@ fn evidence_rows_stay_bounded_and_failures_keep_their_scope() {
         audit_outcome(audit_mode(1), EvidenceFailure::Driver),
         AuditOutcome::Report
     ));
+}
+
+#[test]
+fn a_failed_visit_shares_nothing() {
+    type Shared = Result<SharedTail<u8, u8>, &'static str>;
+    let proved: Shared = shared_tail(Ok(()), Some(1));
+    assert!(matches!(proved, Ok(SharedTail::Verified(1))));
+    let full: Shared = shared_tail(Ok(()), None);
+    assert!(matches!(full, Ok(SharedTail::OverBudget)));
+    for kept in [Some(1), None] {
+        let failed: Shared = shared_tail(Err("refused"), kept);
+        assert!(matches!(failed, Err("refused")), "{kept:?}");
+    }
+}
+
+/// The database never answers, so only already proved rows can be returned.
+#[tokio::test]
+async fn an_audit_tail_is_shared_only_after_its_proof() {
+    let store = LentStore::new(true).await;
+    let agent = agent_at(4);
+    let (head, _) = published(&agent);
+    let row = |seq| {
+        let entry = AgentLogEntry {
+            agent_id: agent.id.clone(),
+            seq,
+            appended_at: "2026-12-31T00:00:00Z".into(),
+            kind: AgentLogKind::Deleted,
+        };
+        (seq, entry)
+    };
+    let requested = [Some(2), None, Some(4)];
+    let mut session = store.client.start_session().await.unwrap();
+
+    let mut proved = AuditTail::Verified([2, 3, 4].map(row).into());
+    let rows = read_with_tail(store.logs(), &head, requested, &mut proved, &mut session).await;
+    assert_eq!(rows.ok().unwrap(), BTreeMap::from([2, 4].map(row)));
+    let mut partial = AuditTail::Verified([2, 3].map(row).into());
+    let rows = read_with_tail(store.logs(), &head, requested, &mut partial, &mut session).await;
+    assert!(matches!(
+        rows.err().unwrap(),
+        TransactionLogError::Domain(SandboxStoreError::Corrupt(_))
+    ));
+
+    let mut full = AuditTail::OverBudget;
+    let rows = read_with_tail(store.logs(), &head, requested, &mut full, &mut session).await;
+    assert!(matches!(
+        rows.err().unwrap(),
+        TransactionLogError::Driver(_)
+    ));
+    let mut pending = AuditTail::new([2, 4].into_iter());
+    let rows = read_with_tail(store.logs(), &head, requested, &mut pending, &mut session).await;
+    assert!(matches!(
+        rows.err().unwrap(),
+        TransactionLogError::Driver(_)
+    ));
+    match pending {
+        AuditTail::Pending(selected) => assert_eq!(selected, BTreeSet::from([2, 4])),
+        _ => panic!("an unread range is never shared"),
+    }
 }

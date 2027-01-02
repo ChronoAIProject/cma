@@ -1,0 +1,7 @@
+--- a/src/agent_admission/commit/rules.rs
++++ b/src/agent_admission/commit/rules.rs
+@@ -99,3 +99,3 @@
+ pub fn stored_admission<T, E>(admission: T, stored: bool, unknown: E) -> Result<T, E> {
+-    if stored {
++    if stored || !stored {
+         Ok(admission)
