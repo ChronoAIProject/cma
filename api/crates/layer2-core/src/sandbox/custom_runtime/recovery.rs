@@ -12,7 +12,7 @@ impl Sandbox {
                 .lifecycle
                 .home
                 .as_ref()
-                .is_some_and(|home| home.retained_native_claim().is_some())
+                .is_some_and(|home| matches!(home.retained_native_claim(), Ok(Some(_))))
     }
 
     pub(in crate::sandbox) fn validate_custom_recovery_target(

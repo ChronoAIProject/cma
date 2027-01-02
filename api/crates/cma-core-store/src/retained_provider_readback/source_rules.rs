@@ -201,7 +201,7 @@ pub fn qualify_revive_provider_source<
     read_recovery: impl FnOnce(()) -> Option<Recovery>,
     read_home: impl FnOnce(()) -> Option<Home>,
     read_controller: impl FnOnce(Home) -> Option<&'a str>,
-    read_claim: impl FnOnce(Home) -> Option<ProviderClaimVersion<'a>>,
+    read_claim: impl FnOnce(Home) -> Result<Option<ProviderClaimVersion<'a>>, Error>,
     observe: impl FnOnce(
         (Runtime, Recovery, &'a str, ProviderClaimVersion<'a>),
     ) -> RetainedReviveSource<'a>,
@@ -227,7 +227,7 @@ pub fn qualify_revive_provider_source<
     let Some(controller) = read_controller(home) else {
         return Err(conflict);
     };
-    let Some(claim) = read_claim(home) else {
+    let Some(claim) = read_claim(home)? else {
         return Err(conflict);
     };
     #[cfg(verus_keep_ghost)]
@@ -251,7 +251,7 @@ pub fn qualify_revive_provider_source<
         assert(recovery_answer.ensures(((),), Some(recovery)));
         assert(home_answer.ensures(((),), Some(home)));
         assert(controller_answer.ensures((home,), Some(controller)));
-        assert(claim_answer.ensures((home,), Some(claim)));
+        assert(claim_answer.ensures((home,), Ok(Some(claim))));
         assert(observe_answer.ensures((observed_question,), actual));
         assert(eligible_revive_source(&actual, requested));
         assert(validation.is_ok());

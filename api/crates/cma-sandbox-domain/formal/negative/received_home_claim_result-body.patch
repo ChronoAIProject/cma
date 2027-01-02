@@ -1,0 +1,5 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -217,1 +217,1 @@
+-        Some(Err(error)) => Err(error),
++        Some(Err(_)) => Ok(Refused),

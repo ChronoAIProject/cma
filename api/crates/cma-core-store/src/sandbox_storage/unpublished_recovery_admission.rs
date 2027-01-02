@@ -89,7 +89,10 @@ impl CoreStore {
             lifecycle
                 .home
                 .as_deref()
-                .and_then(|home| home.retained_native_claim()),
+                .map(|home| home.retained_native_claim())
+                .transpose()
+                .map_err(ApplyError::Domain)?
+                .flatten(),
             next_recovery_admission_generation(lifecycle.runtime_generation_high_water),
         )
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;

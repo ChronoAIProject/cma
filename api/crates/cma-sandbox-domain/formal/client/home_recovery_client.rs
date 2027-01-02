@@ -56,38 +56,39 @@ pub fn check_retained_claim(cleaned: bool, started: bool) {
 pub fn check_native_claim(pooled: u64, request: u64, from_receipt: u64) {
     let recorded = native_claim_source(Some((Some(pooled), request)),
         |claim: &u64, wanted: u64| -> (same: bool) ensures same == (*claim == wanted), { *claim == wanted },
-        || -> (claim: Option<u64>) requires false, { Some(from_receipt) });
+        || -> (claim: Result<Option<u64>, u8>) requires false, { Ok(Some(from_receipt)) });
     let unclaimed = native_claim_source(Some((None::<u64>, request)),
         |_claim: &u64, _wanted: u64| -> (same: bool) requires false, { true },
-        || -> (claim: Option<u64>) requires false, { Some(from_receipt) });
-    let read_receipt = || -> (claim: Option<u64>) ensures claim == Some(from_receipt), { Some(from_receipt) };
+        || -> (claim: Result<Option<u64>, u8>) requires false, { Ok(Some(from_receipt)) });
+    let read_receipt = || -> (claim: Result<Option<u64>, u8>) ensures claim == Ok(Some(from_receipt)), { Ok(Some(from_receipt)) };
     proof {
         assert(read_receipt.requires(()));
-        assert(read_receipt.ensures((), Some(from_receipt)));
-        assert forall |first: Option<u64>, second: Option<u64>|
+        assert(read_receipt.ensures((), Ok(Some(from_receipt))));
+        assert forall |first: Result<Option<u64>, u8>, second: Result<Option<u64>, u8>|
             #[trigger] read_receipt.ensures((), first) && #[trigger] read_receipt.ensures((), second)
             implies first == second by {}
     }
     let received = native_claim_source(None::<(Option<u64>, u64)>,
         |_claim: &u64, _wanted: u64| -> (same: bool) requires false, { true },
         read_receipt);
-    let ghost exact = (if pooled == request { recorded == Some(pooled) } else { recorded is None })
-        && unclaimed is None && received == Some(from_receipt);
+    let ghost exact = recorded == Ok(if pooled == request { Some(pooled) } else { None })
+        && unclaimed == Ok(None) && received == Ok(Some(from_receipt));
     assert(exact); // checks native_claim_rule with home_recovery_client::check_native_claim in home_recovery_cases::a_pool_record_decides_its_claim_before_the_receipt
     let vague_match = |_claim: &u64, _wanted: u64| -> (same: bool) ensures true, { true };
-    let vague_receipt = || -> (claim: Option<u64>) ensures true, { Some(from_receipt) };
+    let vague_receipt = || -> (claim: Result<Option<u64>, u8>) ensures true, { Ok(Some(from_receipt)) };
     proof {
         assert(vague_match.ensures((&pooled, request), true));
         assert(vague_match.ensures((&pooled, request), false));
-        assert(vague_receipt.ensures((), None::<u64>));
-        assert(vague_receipt.ensures((), Some(from_receipt)));
+        assert(vague_receipt.ensures((), Ok(None::<u64>)));
+        assert(vague_receipt.ensures((), Ok(Some(from_receipt))));
         assert(!native_claim_has_one_answer(Some((Some(pooled), request)), vague_match, read_receipt));
         assert(!native_claim_has_one_answer(None::<(Option<u64>, u64)>, vague_match, vague_receipt));
     }
 }
 
-proof fn native_claim_results_agree<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
-    pool: Option<(Option<C>, Q)>, same_request: F, received: G, first: Option<C>, second: Option<C>,
+proof fn native_claim_results_agree<C, Q, E, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Result<Option<C>, E>>(
+    pool: Option<(Option<C>, Q)>, same_request: F, received: G,
+    first: Result<Option<C>, E>, second: Result<Option<C>, E>,
 )
     requires
         native_claim_has_one_answer(pool, same_request, received),
@@ -159,4 +160,39 @@ proof fn revive_holds_home_has_one_answer<L, H, F: FnOnce(L, L) -> bool, G: FnOn
         one == other,
 {
 }
+
+pub fn check_observed_home_recovery(home: &str)
+    requires home@.len() > 0,
+{
+    let readable = observed_home_recovery(home, Some(Ok::<&str, u8>(home)), 4, 4, None);
+    let unreadable = observed_home_recovery(home, Some(Err::<&str, u8>(7)), 4, 4, None);
+    let missing = observed_home_recovery::<u8>(home, None, 4, 4, None);
+    assert(readable && !unreadable && !missing); // checks observed_home_recovery_result with home_recovery_client::check_observed_home_recovery in home_recovery_cases::home_recovery_refuses_unreadable_or_missing_attachment
+}
+
+pub fn check_home_quiescence() {
+    let missing = home_quiescence(None, 3u8);
+    let stopped = home_quiescence(Some((Ok(()), true)), 3u8);
+    let running = home_quiescence(Some((Ok(()), false)), 3u8);
+    let invalid = home_quiescence(Some((Err(7u8), true)), 3u8);
+    assert(missing == Ok(()) && stopped == Ok(()) && running == Err(3u8) && invalid == Err(7u8)); // checks home_quiescence_result with home_recovery_client::check_home_quiescence in home_recovery_cases::quiescence_keeps_the_original_record_error
+}
+
+pub fn check_received_home_claim(name: &str, uid: &str, version: &str, sandbox: &str)
+    requires name@.len() > 0, uid@.len() > 0, version@.len() > 0, sandbox@.len() > 0,
+{
+    let ok = Ok::<(), u8>(());
+    let invalid_receipt = Err::<(), u8>(7);
+    let invalid_request = Err::<(), u8>(8);
+    let view = Some(Some((9u8, name, uid, version, sandbox)));
+    let absent = received_home_claim::<u8, u8>(None, None, None);
+    let bad_receipt = received_home_claim(Some(&invalid_receipt), view, Some(&invalid_request));
+    let ask_authority = received_home_claim::<u8, u8>(Some(&ok), None, None);
+    let no_authority = received_home_claim::<u8, u8>(Some(&ok), Some(None), None);
+    let ask_request = received_home_claim(Some(&ok), view, None);
+    let bad_request = received_home_claim(Some(&ok), view, Some(&invalid_request));
+    let accepted = received_home_claim(Some(&ok), view, Some(&ok));
+    assert(absent == Ok(ReceivedHomeClaim::Refused) && bad_receipt is Err && *bad_receipt->Err_0 == 7u8 && ask_authority == Ok(ReceivedHomeClaim::ReadAuthority) && no_authority == Ok(ReceivedHomeClaim::Refused) && ask_request == Ok(ReceivedHomeClaim::ReadRequest(9u8)) && bad_request is Err && *bad_request->Err_0 == 8u8 && accepted == Ok(ReceivedHomeClaim::Accepted(9u8))); // checks received_home_claim_result with home_recovery_client::check_received_home_claim in home_recovery_cases::detached_claim_requires_both_validations_before_its_four_names
+}
+
 } // verus!

@@ -115,7 +115,7 @@ impl Sandbox {
         self.has_managed_runtime_image()
             && self.lifecycle.home.as_ref().is_some_and(|home| {
                 !home.released
-                    && home.retained_native_claim().is_some()
+                    && matches!(home.retained_native_claim(), Ok(Some(_)))
                     && home
                         .attachment()
                         .is_some_and(|attachment| attachment.request.policy.is_native_vct())

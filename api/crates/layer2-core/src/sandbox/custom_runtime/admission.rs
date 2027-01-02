@@ -95,7 +95,7 @@ impl Sandbox {
         }
         let home = self.lifecycle.home.as_ref().ok_or_else(invalid)?;
         let binding = self.retained_runtime_binding().ok_or_else(invalid)?;
-        if home.retained_native_claim().is_none()
+        if home.retained_native_claim().map_err(|_| invalid())?.is_none()
             || binding.runtime_version != request.expected_image
         {
             return Err(invalid());

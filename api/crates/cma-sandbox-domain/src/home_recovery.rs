@@ -58,25 +58,25 @@ pub fn claim_is_retained(released: bool, pool: Option<(bool, bool)>) -> bool {
     }
 }
 
-/// Rule — A pool record alone decides its claim, and only for its own request. Without a record the receipt decides.
+/// Rule — A pool record alone decides its claim, and only for its own request. Without a record keep the receipt's claim or error.
 #[cfg_attr(verus_keep_ghost, verus_spec(claim =>
     requires native_claim_has_one_answer(pool, same_request, received),
     ensures native_claim_rule(pool, same_request, received, claim)
 ))]
-pub fn native_claim_source<C, Q>(
+pub fn native_claim_source<C, Q, E>(
     pool: Option<(Option<C>, Q)>,
     same_request: impl FnOnce(&C, Q) -> bool,
-    received: impl FnOnce() -> Option<C>,
-) -> Option<C> {
+    received: impl FnOnce() -> Result<Option<C>, E>,
+) -> Result<Option<C>, E> {
     match pool {
         Some((Some(claim), request)) => {
             if same_request(&claim, request) {
-                Some(claim)
+                Ok(Some(claim))
             } else {
-                None
+                Ok(None)
             }
         }
-        Some((None, _)) => None,
+        Some((None, _)) => Ok(None),
         None => received(),
     }
 }
@@ -141,5 +141,81 @@ pub fn revive_holds_home<L, H>(
     match (lease.0, home.0) {
         (Some(held), Some(recorded)) => same_lease(held, lease.1) && same_home(recorded, home.1),
         _ => false,
+    }
+}
+
+/// Rule — A missing or unreadable attached Home cannot verify recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures
+    observed_home_recovery_result(recorded, attached, source_generation, high_water, notice, valid),
+))]
+pub fn observed_home_recovery<E>(
+    recorded: &str,
+    attached: Option<Result<&str, E>>,
+    source_generation: u64,
+    high_water: u64,
+    notice: Option<&str>,
+) -> bool {
+    match attached {
+        Some(Ok(attached)) => home_recovery_valid(
+            recorded,
+            Some(attached),
+            source_generation,
+            high_water,
+            notice,
+        ),
+        None | Some(Err(_)) => false,
+    }
+}
+
+/// Rule — Keep a stored validation error. A valid but unquiesced runtime uses the supplied stop refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    home_quiescence_result(recorded, not_stopped, result),
+))]
+pub fn home_quiescence<E>(
+    recorded: Option<(Result<(), E>, bool)>,
+    not_stopped: E,
+) -> Result<(), E> {
+    match unpublished_runtime_stopped(recorded) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(not_stopped),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceivedHomeClaim<C> {
+    Refused,
+    ReadAuthority,
+    ReadRequest(C),
+    Accepted(C),
+}
+
+/// Rule — Validate the receipt before native authority and the actual claim request before its names. Preserve the first validation error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    received_home_claim_result(receipt, authority, request, result),
+))]
+pub fn received_home_claim<'e, C, E>(
+    receipt: Option<&'e Result<(), E>>,
+    authority: Option<Option<(C, &str, &str, &str, &str)>>,
+    request: Option<&'e Result<(), E>>,
+) -> Result<ReceivedHomeClaim<C>, &'e E> {
+    use ReceivedHomeClaim::*;
+    match receipt {
+        None => return Ok(Refused),
+        Some(Err(error)) => return Err(error),
+        Some(Ok(())) => {}
+    }
+    let Some(authority) = authority else {
+        return Ok(ReadAuthority);
+    };
+    let Some((claim, name, uid, version, sandbox_uid)) = authority else {
+        return Ok(Refused);
+    };
+    match request {
+        None => Ok(ReadRequest(claim)),
+        Some(Err(error)) => Err(error),
+        Some(Ok(())) if received_claim_named(name, uid, version, sandbox_uid) => Ok(Accepted(claim)),
+        Some(Ok(())) => Ok(Refused),
     }
 }

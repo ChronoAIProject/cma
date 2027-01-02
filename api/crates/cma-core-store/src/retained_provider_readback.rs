@@ -331,10 +331,12 @@ pub fn check_revive_provider_source(
         |home| home.receipt.as_ref()
             .and_then(|receipt| receipt.native_authority.as_ref())
             .map(|native| native.sandbox_uid.as_str()),
-        |home| home.retained_native_claim().map(|claim| ProviderClaimVersion {
-            uid: &claim.uid,
-            resource_version: &claim.resource_version,
-        }),
+        |home| {
+            Ok(home.retained_native_claim()?.map(|claim| ProviderClaimVersion {
+                uid: &claim.uid,
+                resource_version: &claim.resource_version,
+            }))
+        },
         |(source, recovery, controller_uid, claim)| RetainedReviveSource {
             allocation_id: sandbox.id.as_str(),
             runtime_present: sandbox.runtime.is_some(),

@@ -5,7 +5,7 @@ use crate::seconds_from_rfc3339;
 impl SandboxCustomRuntimeOrigin {
     pub(super) fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let home = sandbox.lifecycle.home.as_ref().ok_or_else(invalid)?;
-        let claim = home.native_claim().ok_or_else(invalid)?;
+        let claim = home.native_claim().map_err(|_| invalid())?.ok_or_else(invalid)?;
         let authority = self
             .home
             .receipt

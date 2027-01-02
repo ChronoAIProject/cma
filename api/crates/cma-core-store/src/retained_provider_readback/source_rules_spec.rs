@@ -231,7 +231,7 @@ where
     RecoveryRead: FnOnce(()) -> Option<Recovery>,
     HomeRead: FnOnce(()) -> Option<Home>,
     Controller: FnOnce(Home) -> Option<&'a str>,
-    Claim: FnOnce(Home) -> Option<ProviderClaimVersion<'a>>,
+    Claim: FnOnce(Home) -> Result<Option<ProviderClaimVersion<'a>>, Error>,
     Observe: FnOnce((Runtime, Recovery, &'a str, ProviderClaimVersion<'a>)) -> RetainedReviveSource<'a>,
     Validate: FnOnce(Recovery) -> Result<(), ValidationError>,
     Stop: FnOnce(()) -> Result<(), QuiescenceError>,
@@ -244,7 +244,7 @@ where
                 &&& one_provider_answer(read_controller, home)
                 &&& (forall|controller: &'a str| #[trigger] read_controller.ensures((home,), Some(controller)) ==> {
                     &&& one_provider_answer(read_claim, home)
-                    &&& (forall|claim: ProviderClaimVersion<'a>| #[trigger] read_claim.ensures((home,), Some(claim)) ==> {
+                    &&& (forall|claim: ProviderClaimVersion<'a>| #[trigger] read_claim.ensures((home,), Ok(Some(claim))) ==> {
                         let question = (*runtime, recovery, controller, claim);
                         &&& one_provider_answer(observe, question)
                         &&& (forall|actual: RetainedReviveSource<'a>| #[trigger] observe.ensures((question,), actual)
@@ -290,7 +290,7 @@ where
     RecoveryRead: FnOnce(()) -> Option<Recovery>,
     HomeRead: FnOnce(()) -> Option<Home>,
     Controller: FnOnce(Home) -> Option<&'a str>,
-    Claim: FnOnce(Home) -> Option<ProviderClaimVersion<'a>>,
+    Claim: FnOnce(Home) -> Result<Option<ProviderClaimVersion<'a>>, Error>,
     Observe: FnOnce((Runtime, Recovery, &'a str, ProviderClaimVersion<'a>)) -> RetainedReviveSource<'a>,
     Validate: FnOnce(Recovery) -> Result<(), ValidationError>,
     Stop: FnOnce(()) -> Result<(), QuiescenceError>,
@@ -306,10 +306,11 @@ where
                         Some(home) => exists|recorded_controller: Option<&'a str>|
                             #[trigger] read_controller.ensures((home,), recorded_controller) && match recorded_controller {
                                 None => *result == Err(*conflict),
-                                Some(controller) => exists|recorded_claim: Option<ProviderClaimVersion<'a>>|
+                                Some(controller) => exists|recorded_claim: Result<Option<ProviderClaimVersion<'a>>, Error>|
                                     #[trigger] read_claim.ensures((home,), recorded_claim) && match recorded_claim {
-                                        None => *result == Err(*conflict),
-                                        Some(claim) => exists|actual: RetainedReviveSource<'a>|
+                                        Err(error) => *result == Err(error),
+                                        Ok(None) => *result == Err(*conflict),
+                                        Ok(Some(claim)) => exists|actual: RetainedReviveSource<'a>|
                                             #[trigger] observe.ensures(((runtime, recovery, controller, claim),), actual)
                                             && if eligible_revive_source(&actual, requested) {
                                                 revive_home_finality(recovery, conflict, validate, quiescence, result)

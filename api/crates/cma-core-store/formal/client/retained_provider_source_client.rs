@@ -309,20 +309,26 @@ spec fn original_claim() -> ProviderClaimVersion<'static> {
     ProviderClaimVersion { uid: "claim", resource_version: "version" }
 }
 
-fn read_claim(home: u8) -> (claim: Option<ProviderClaimVersion<'static>>)
-    ensures claim == if home == 13 { Some(original_claim()) } else { None },
+fn read_claim(home: u8) -> (claim: Result<Option<ProviderClaimVersion<'static>>, u8>)
+    ensures claim == Ok(if home == 13 { Some(original_claim()) } else { None }),
 {
     if home == 13 {
-        Some(ProviderClaimVersion { uid: "claim", resource_version: "version" })
+        Ok(Some(ProviderClaimVersion { uid: "claim", resource_version: "version" }))
     } else {
-        None
+        Ok(None)
     }
 }
 
-fn no_claim(_: u8) -> (claim: Option<ProviderClaimVersion<'static>>)
-    ensures claim is None,
+fn no_claim(_: u8) -> (claim: Result<Option<ProviderClaimVersion<'static>>, u8>)
+    ensures claim == Ok(None),
 {
-    None
+    Ok(None)
+}
+
+fn invalid_claim(_: u8) -> (claim: Result<Option<ProviderClaimVersion<'static>>, u8>)
+    ensures claim == Err(67u8),
+{
+    Err(67)
 }
 
 spec fn revive_observation(values: (u8, u8, &'static str, ProviderClaimVersion<'static>)) -> RetainedReviveSource<'static> {
@@ -371,8 +377,9 @@ pub fn revive_requires_original_source_and_quiescence() {
         assert(read_pause_home.ensures(((),), Some(11u8)));
         assert(read_claimed_home.ensures(((),), Some(13u8)));
         assert(read_controller.ensures((13u8,), Some("controller")));
-        assert(read_claim.ensures((13u8,), Some(claim)));
-        assert(no_claim.ensures((13u8,), None));
+        assert(read_claim.ensures((13u8,), Ok(Some(claim))));
+        assert(no_claim.ensures((13u8,), Ok(None)));
+        assert(invalid_claim.ensures((13u8,), Err(67u8)));
         assert(observe_revive.ensures((exact,), revive_observation(exact)));
         assert(observe_revive.ensures((foreign,), revive_observation(foreign)));
         assert(confirmed_quiescence.ensures(((),), Ok(())));
@@ -384,6 +391,7 @@ pub fn revive_requires_original_source_and_quiescence() {
         assert(one_provider_answer(read_controller, 13u8));
         assert(one_provider_answer(read_claim, 13u8));
         assert(one_provider_answer(no_claim, 13u8));
+        assert(one_provider_answer(invalid_claim, 13u8));
         assert(one_provider_answer(observe_revive, exact));
         assert(one_provider_answer(observe_revive, foreign));
         assert(one_provider_answer(confirmed_quiescence, ()));
@@ -396,6 +404,8 @@ pub fn revive_requires_original_source_and_quiescence() {
         read_controller, read_claim, observe_revive, check_pause_home, confirmed_quiescence);
     let missing = qualify_revive_provider_source(Ok(41u8), &requested, 29u8, read_pause_home, read_claimed_home,
         read_controller, no_claim, observe_revive, check_pause_home, confirmed_quiescence);
+    let malformed = qualify_revive_provider_source(Ok(41u8), &requested, 29u8, read_pause_home, read_claimed_home,
+        read_controller, invalid_claim, observe_revive, check_pause_home, confirmed_quiescence);
     let foreign = qualify_revive_provider_source(Ok(42u8), &requested, 29u8, read_pause_home, read_claimed_home,
         read_controller, read_claim, observe_revive, check_pause_home, confirmed_quiescence);
     let home = qualify_revive_provider_source(Ok(41u8), &requested, 29u8, read_pause_home, read_claimed_home,
@@ -410,7 +420,7 @@ pub fn revive_requires_original_source_and_quiescence() {
         assert(eligible_revive_source(&actual, &requested));
         assert(revive_home_finality(11u8, &29u8, check_pause_home, confirmed_quiescence, &Ok(())));
     }
-    assert(source == Err(47u8) && missing == Err(29u8) && foreign == Err(29u8) && home == Err(29u8) && unstopped == Err(29u8) && accepted.is_ok()); // checks revive_provider_source_result with retained_provider_source_client::revive_requires_original_source_and_quiescence in retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
+    assert(source == Err(47u8) && missing == Err(29u8) && malformed == Err(67u8) && foreign == Err(29u8) && home == Err(29u8) && unstopped == Err(29u8) && accepted.is_ok()); // checks revive_provider_source_result with retained_provider_source_client::revive_requires_original_source_and_quiescence in retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
 }
 
 fn unlaunched(values: (u8, u8)) -> (answer: Result<bool, u8>)

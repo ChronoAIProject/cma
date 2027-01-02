@@ -85,7 +85,7 @@ fn missing_runtime_parent_generation(sandbox: &Sandbox) -> Option<u64> {
     let generation = origin.claim.request.runtime_generation;
     (generation > 0
         && generation == lifecycle.runtime_generation_high_water
-        && home.retained_native_claim() == Some(&origin.claim))
+        && matches!(home.retained_native_claim(), Ok(Some(claim)) if claim == &origin.claim))
     .then_some(generation)
 }
 

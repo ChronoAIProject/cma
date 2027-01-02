@@ -1148,6 +1148,15 @@ fn a_revive_source_needs_a_retained_claim_and_a_valid_home() {
         let claim = home.native_pool.as_mut().unwrap().claim.as_mut().unwrap();
         claim.request.runtime_generation = 2
     });
+    let mut detached = sandbox.clone();
+    let home = detached.lifecycle.home.as_mut().unwrap();
+    home.native_pool = None;
+    let receipt = home.receipt.as_mut().unwrap();
+    receipt.request_sha256 = "invalid detached receipt".into();
+    assert!(matches!(
+        check_revive_provider_source(&detached, &row, &requested),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
     refused(|sandbox| {
         sandbox
             .lifecycle

@@ -118,7 +118,9 @@ impl RetainedRecoverySnapshot {
             .lifecycle
             .home
             .as_ref()
-            .filter(|home| home.retained_native_claim().is_some())
+            .ok_or(D::UnsupportedImageAuthority)?;
+        home.retained_native_claim()
+            .map_err(|_| D::AuthorityChanged)?
             .ok_or(D::UnsupportedImageAuthority)?;
         let attachment = home
             .attachment()

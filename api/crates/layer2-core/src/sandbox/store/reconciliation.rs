@@ -282,7 +282,10 @@ pub fn apply_sandbox_runtime_loss(
             .lifecycle
             .home
             .as_ref()
-            .is_some_and(|home| home.retained_native_claim().is_some())
+            .map(|home| home.retained_native_claim())
+            .transpose()?
+            .flatten()
+            .is_some()
     {
         sandbox.lifecycle.runtime_generation_high_water =
             crate::sandbox::next_replacement_runtime_generation(

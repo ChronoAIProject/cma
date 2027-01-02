@@ -74,7 +74,7 @@ impl ReviewedRetirementMember {
         };
         home.request.policy.is_native_vct()
             && self.runtime.runtime_id == format!("agent-sandbox:{name}:{}", origin.sandbox_uid)
-            && self.home.retained_native_claim().is_some_and(|claim| {
+            && matches!(self.home.retained_native_claim(), Ok(Some(claim)) if {
                 claim == &origin.claim
                     && claim.request.pool.spec.image.uri == self.runtime.runtime_version
             })

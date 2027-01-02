@@ -32,9 +32,9 @@ pub open spec fn retained_claim_rule(released: bool, pool: Option<(bool, bool)>,
     !retained <==> released || (pool matches Some((cleaned, cleanup_started)) && (cleaned || cleanup_started))
 }
 
-/// A populated record compares its held claim. Without a record, the receipt supplies the entire optional claim.
+/// A populated record compares its held claim. Without a record, keep the exact receipt result.
 #[verifier::prophetic]
-pub open spec fn native_claim_has_one_answer<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
+pub open spec fn native_claim_has_one_answer<C, Q, E, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Result<Option<C>, E>>(
     pool: Option<(Option<C>, Q)>, same_request: F, received: G,
 ) -> bool {
     match pool {
@@ -46,8 +46,8 @@ pub open spec fn native_claim_has_one_answer<C, Q, F: FnOnce(&C, Q) -> bool, G: 
         Some((None, _)) => true,
         None => {
             &&& received.requires(())
-            &&& exists |answer: Option<C>| #[trigger] received.ensures((), answer)
-            &&& forall |first: Option<C>, second: Option<C>|
+            &&& exists |answer: Result<Option<C>, E>| #[trigger] received.ensures((), answer)
+            &&& forall |first: Result<Option<C>, E>, second: Result<Option<C>, E>|
                 #[trigger] received.ensures((), first) && #[trigger] received.ensures((), second)
                     ==> first == second
         },
@@ -55,14 +55,14 @@ pub open spec fn native_claim_has_one_answer<C, Q, F: FnOnce(&C, Q) -> bool, G: 
 }
 
 #[verifier::prophetic]
-pub open spec fn native_claim_rule<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
-    pool: Option<(Option<C>, Q)>, same_request: F, received: G, claim: Option<C>,
+pub open spec fn native_claim_rule<C, Q, E, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Result<Option<C>, E>>(
+    pool: Option<(Option<C>, Q)>, same_request: F, received: G, claim: Result<Option<C>, E>,
 ) -> bool {
     match pool {
         None => received.ensures((), claim),
-        Some((None, _)) => claim is None,
+        Some((None, _)) => claim == Ok::<Option<C>, E>(None),
         Some((Some(held), request)) => exists|same: bool| #[trigger] same_request.ensures((&held, request), same)
-            && claim == (if same { Some(held) } else { None }),
+            && claim == Ok::<Option<C>, E>(if same { Some(held) } else { None }),
     }
 }
 
@@ -118,6 +118,52 @@ pub open spec fn revive_home_comparisons_one_answer<L, H, F: FnOnce(L, L) -> boo
             && !(same_home.ensures(home_pair, true) && same_home.ensures(home_pair, false)))
     } else {
         true
+    }
+}
+
+
+pub open spec fn observed_home_recovery_result<E>(
+    recorded: &str, attached: Option<Result<&str, E>>, source_generation: u64,
+    high_water: u64, notice: Option<&str>, valid: bool,
+) -> bool {
+    match attached {
+        Some(Ok(attached)) => home_recovery_rule(recorded, Some(attached), source_generation, high_water, notice, valid),
+        None | Some(Err(_)) => !valid,
+    }
+}
+
+pub open spec fn home_quiescence_result<E>(
+    recorded: Option<(Result<(), E>, bool)>, not_stopped: E, result: Result<(), E>,
+) -> bool {
+    match recorded {
+        None | Some((Ok(()), true)) => result == Ok::<(), E>(()),
+        Some((Ok(()), false)) => result == Err::<(), E>(not_stopped),
+        Some((Err(error), _)) => result == Err::<(), E>(error),
+    }
+}
+
+pub open spec fn received_home_claim_result<'e, C, E>(
+    receipt: Option<&'e Result<(), E>>, authority: Option<Option<(C, &str, &str, &str, &str)>>,
+    request: Option<&'e Result<(), E>>, result: Result<ReceivedHomeClaim<C>, &'e E>,
+) -> bool {
+    match receipt {
+        None => result == Ok::<ReceivedHomeClaim<C>, &E>(ReceivedHomeClaim::Refused),
+        Some(receipt) => match *receipt {
+            Err(error) => result is Err && *result->Err_0 == error,
+            Ok(_) => match authority {
+                None => result == Ok::<ReceivedHomeClaim<C>, &E>(ReceivedHomeClaim::ReadAuthority),
+                Some(None) => result == Ok::<ReceivedHomeClaim<C>, &E>(ReceivedHomeClaim::Refused),
+                Some(Some((claim, name, uid, version, sandbox_uid))) => match request {
+                    None => result == Ok::<ReceivedHomeClaim<C>, &E>(ReceivedHomeClaim::ReadRequest(claim)),
+                    Some(request) => match *request {
+                        Err(error) => result is Err && *result->Err_0 == error,
+                        Ok(_) if name@.len() > 0 && uid@.len() > 0 && version@.len() > 0 && sandbox_uid@.len() > 0 =>
+                            result == Ok::<ReceivedHomeClaim<C>, &E>(ReceivedHomeClaim::Accepted(claim)),
+                        Ok(_) => result == Ok::<ReceivedHomeClaim<C>, &E>(ReceivedHomeClaim::Refused),
+                    },
+                },
+            },
+        },
     }
 }
 

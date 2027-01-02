@@ -166,7 +166,9 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
         ImageSource::Custom(image) => Some(image.to_owned()),
         ImageSource::NativePool(image) => Some(pool_image(image)),
         ImageSource::RetainedClaim => home
-            .and_then(|home| home.retained_native_claim())
+            .map(|home| home.retained_native_claim_evidence())
+            .transpose()?
+            .flatten()
             .map(|claim| pool_image(&claim.request.pool.spec.image.uri)),
     };
     Ok(spec)

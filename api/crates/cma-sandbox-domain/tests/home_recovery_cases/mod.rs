@@ -1,5 +1,5 @@
-use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::home_recovery::*;
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 
 #[test]
 fn a_pause_notice_is_a_short_plain_text() {
@@ -52,17 +52,17 @@ fn a_claim_ends_with_release_or_cleanup() {
 
 #[test]
 fn a_pool_record_decides_its_claim_before_the_receipt() {
-    let from_pool = |pool: (Option<(&'static str, u8)>, u8)| {
+    let from_pool = |pool: (Option<(&'static str, u8)>, u8)| -> Result<_, &str> {
         native_claim_source(
             Some(pool),
             |claim, request| claim.1 == request,
             || panic!("the receipt was read"),
         )
     };
-    assert_eq!(from_pool((Some(("pool", 1)), 1)), Some(("pool", 1)));
-    assert_eq!(from_pool((Some(("pool", 1)), 2)), None);
-    assert_eq!(from_pool((None, 1)), None);
-    for received in [Some("receipt"), None] {
+    assert_eq!(from_pool((Some(("pool", 1)), 1)), Ok(Some(("pool", 1))));
+    assert_eq!(from_pool((Some(("pool", 1)), 2)), Ok(None));
+    assert_eq!(from_pool((None, 1)), Ok(None));
+    for received in [Ok(Some("receipt")), Ok(None), Err("invalid receipt")] {
         let claim = native_claim_source(
             None::<(Option<&str>, u8)>,
             |_, _| panic!("no pool claim was recorded"),
@@ -144,7 +144,94 @@ fn resume_permit_keeps_the_exact_stopped_home_observation() {
     use cma_sandbox_domain::home_recovery::retained_home_resume_permit_matches;
 
     let stopped = ("controller", "v3");
-    assert!(retained_home_resume_permit_matches(stopped, ("controller", "v3")));
-    assert!(!retained_home_resume_permit_matches(stopped, ("controller", "v4")));
-    assert!(!retained_home_resume_permit_matches(stopped, ("other", "v3")));
+    assert!(retained_home_resume_permit_matches(
+        stopped,
+        ("controller", "v3")
+    ));
+    assert!(!retained_home_resume_permit_matches(
+        stopped,
+        ("controller", "v4")
+    ));
+    assert!(!retained_home_resume_permit_matches(
+        stopped,
+        ("other", "v3")
+    ));
+}
+
+#[test]
+fn home_recovery_refuses_unreadable_or_missing_attachment() {
+    assert!(observed_home_recovery(
+        "home",
+        Some(Ok::<_, u8>("home")),
+        4,
+        4,
+        None
+    ));
+    assert!(!observed_home_recovery::<u8>("home", None, 4, 4, None));
+    assert!(!observed_home_recovery("home", Some(Err(7u8)), 4, 4, None));
+    assert!(!observed_home_recovery(
+        "home",
+        Some(Ok::<_, u8>("foreign")),
+        4,
+        4,
+        None
+    ));
+}
+
+#[test]
+fn quiescence_keeps_the_original_record_error() {
+    assert_eq!(home_quiescence(None, "not stopped"), Ok(()));
+    assert_eq!(home_quiescence(Some((Ok(()), true)), "not stopped"), Ok(()));
+    assert_eq!(
+        home_quiescence(Some((Ok(()), false)), "not stopped"),
+        Err("not stopped")
+    );
+    assert_eq!(
+        home_quiescence(Some((Err("invalid record"), true)), "not stopped"),
+        Err("invalid record")
+    );
+}
+
+#[test]
+fn detached_claim_requires_both_validations_before_its_four_names() {
+    use ReceivedHomeClaim::*;
+    let valid = Ok::<(), &str>(());
+    let invalid_receipt = Err::<(), &str>("invalid receipt");
+    let invalid_request = Err::<(), &str>("invalid request");
+    let view = Some(Some((9, "claim", "uid", "version", "sandbox")));
+    assert_eq!(
+        received_home_claim::<i32, _>(Some(&valid), None, None),
+        Ok(ReadAuthority)
+    );
+    assert_eq!(
+        received_home_claim(Some(&valid), view, None),
+        Ok(ReadRequest(9))
+    );
+    assert_eq!(
+        received_home_claim(Some(&invalid_receipt), view, Some(&invalid_request)),
+        Err(&"invalid receipt")
+    );
+    assert_eq!(
+        received_home_claim(Some(&valid), view, Some(&invalid_request)),
+        Err(&"invalid request")
+    );
+    assert_eq!(
+        received_home_claim(Some(&valid), view, Some(&valid)),
+        Ok(Accepted(9))
+    );
+    for (name, uid, version, sandbox) in [
+        ("", "uid", "version", "sandbox"),
+        ("claim", "", "version", "sandbox"),
+        ("claim", "uid", "", "sandbox"),
+        ("claim", "uid", "version", ""),
+    ] {
+        assert_eq!(
+            received_home_claim(
+                Some(&valid),
+                Some(Some((9, name, uid, version, sandbox))),
+                Some(&valid)
+            ),
+            Ok(Refused)
+        );
+    }
 }
