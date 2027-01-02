@@ -1663,3 +1663,6 @@ mod delete_settlement_rules;
 mod operation_step_rules;
 #[path = "boundary/sandbox_claim_rules.rs"]
 mod sandbox_claim_rules;
+
+#[path = "boundary/restart_observation_rules.rs"]
+mod restart_observation_rules;

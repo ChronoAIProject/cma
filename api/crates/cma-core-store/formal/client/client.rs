@@ -1,3 +1,4 @@
+mod restart_observation_rules_client;
 mod rules_answers_client;
 mod lost_create_rules_client;
 mod current_publication_client;
