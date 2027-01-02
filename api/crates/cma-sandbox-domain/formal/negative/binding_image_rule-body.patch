@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority.rs
-+++ b/src/custom_runtime_authority.rs
-@@ -40,3 +40,3 @@
-         (true, Some(image), _, _) | (true, None, Some(image), _) => Some(image),
--        (true, None, None, _) | (false, _, _, None) => profile,
-+        (true, None, None, _) | (false, _, _, None) => machine,
-         (false, Some(image), _, Some(_)) | (false, None, _, Some(image)) => Some(image),

@@ -132,3 +132,27 @@ pub fn sandbox_capture(
         && seconds_from_rfc3339(capture.ready_at).is_some()
         && sandbox_capture_lease(capture.lease, capture.next_fence)
 }
+
+// Rule — Check boot, require the original Home attachment when boot is present, then validate generation custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    requires generation_home_one_answer(runtime, attach),
+    ensures sandbox_runtime_generation_result(runtime, high_water, reservation, held, attach, valid),
+))]
+pub fn sandbox_runtime_generation<A>(
+    runtime: Option<&RuntimeBinding>,
+    high_water: u64,
+    reservation: Option<RuntimeReservation<'_>>,
+    held: Option<&LeaseObservation<'_>>,
+    attach: impl FnOnce() -> Option<A>,
+) -> bool {
+    match sandbox_boot_home(runtime) {
+        Err(()) => return false,
+        Ok(true) => {
+            if attach().is_none() {
+                return false;
+            }
+        }
+        Ok(false) => {}
+    }
+    sandbox_generation(runtime, high_water, reservation, held)
+}

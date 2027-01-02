@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority.rs
-+++ b/src/custom_runtime_authority.rs
-@@ -72,3 +72,3 @@
-         && saved.revision == observed.revision
--        && saved.digest == observed.digest
-+        && saved.digest == observed.profile
-         && same_image

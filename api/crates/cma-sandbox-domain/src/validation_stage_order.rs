@@ -19,29 +19,31 @@ pub fn validation_stage_order<S: Copy, E>(
         invariant
             index <= stages.len(),
             ordered_validation_has_one_answer(stages@, check),
-            forall |i: int| 0 <= i < index ==> #[trigger] check.ensures((stages@[i],), Ok::<(), E>(())),
+            forall |i: int| 0 <= i < index ==> #[trigger] stage_succeeded(check, stages@[i]),
         decreases stages.len() - index,
     ))]
     while index < stages.len() {
         let stage = stages[index];
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! { assert(stage_has_one_answer(check, stage)); }
-        let checked = check(stage);
-        if let Err(error) = checked {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(stage_refused(stages@, check, index as int, error));
-                assert(exists |stop: int| #[trigger] stage_refused(stages@, check, stop, error));
+        match check(stage) {
+            Ok(()) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(stage == stages@[index as int]);
+                    assert(stage_succeeded(check, stage));
+                    assert forall |i: int| 0 <= i <= index
+                        implies #[trigger] stage_succeeded(check, stages@[i]) by {}
+                }
             }
-            return Err(error);
-        }
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            assert(checked == Ok::<(), E>(()));
-            assert(stage == stages@[index as int]);
-            assert(check.ensures((stages@[index as int],), Ok::<(), E>(())));
-            assert forall |i: int| 0 <= i <= index
-                implies #[trigger] check.ensures((stages@[i],), Ok::<(), E>(())) by {}
+            Err(error) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(stage_refused(stages@, check, index as int, error));
+                    assert(exists |stop: int| #[trigger] stage_refused(stages@, check, stop, error));
+                }
+                return Err(error);
+            }
         }
         index += 1;
     }

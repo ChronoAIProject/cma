@@ -1,8 +1,8 @@
 --- a/src/validation_stage_order_spec.rs
 +++ b/src/validation_stage_order_spec.rs
-@@ -31,3 +31,4 @@
+@@ -36,3 +36,4 @@
      match result {
--        Ok(()) => forall |i: int| 0 <= i < stages.len() ==> #[trigger] check.ensures((stages[i],), Ok::<(), E>(())),
-+        Ok(()) => (forall |i: int| 0 <= i < stages.len() ==> #[trigger] check.ensures((stages[i],), Ok::<(), E>(())))
+-        Ok(()) => forall |i: int| 0 <= i < stages.len() ==> #[trigger] stage_succeeded(check, stages[i]),
++        Ok(()) => (forall |i: int| 0 <= i < stages.len() ==> #[trigger] stage_succeeded(check, stages[i]))
 +            || stages.len() == 1,
          Err(error) => exists |stop: int| #[trigger] stage_refused(stages, check, stop, error),

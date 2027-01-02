@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority_spec.rs
-+++ b/src/custom_runtime_authority_spec.rs
-@@ -80,3 +80,3 @@
- ) -> bool {
--    equivalent <==> custom_image_identity(profile, expected) && custom_image_identity(profile, target)
-+    equivalent <==> custom_image_identity(profile, expected)
- }

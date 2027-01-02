@@ -160,19 +160,9 @@ impl Sandbox {
 
     pub(super) fn validate_runtime_generation(&self) -> Result<(), SandboxModelError> {
         use cma_sandbox_domain::sandbox_runtime_validation::{
-            sandbox_boot_home, sandbox_generation, RuntimeReservation,
+            sandbox_runtime_generation, RuntimeReservation,
         };
 
-        if sandbox_boot_home(self.runtime.as_ref()).map_err(|()| invalid_generation())?
-            && self
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .is_none()
-        {
-            return Err(invalid_generation());
-        }
         let reservation = self
             .lifecycle
             .runtime_provision
@@ -181,13 +171,19 @@ impl Sandbox {
                 operation_id: &reservation.operation_id,
                 generation: reservation.generation,
             });
-        if !sandbox_generation(
+        if !sandbox_runtime_generation(
             self.runtime.as_ref(),
             self.lifecycle.runtime_generation_high_water,
             reservation,
             self.in_flight_operation()
                 .map(|lease| lease.observe())
                 .as_ref(),
+            || {
+                self.lifecycle
+                    .home
+                    .as_ref()
+                    .and_then(|home| home.attachment())
+            },
         ) {
             return Err(invalid_generation());
         }
