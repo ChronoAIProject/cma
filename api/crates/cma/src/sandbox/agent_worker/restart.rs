@@ -36,23 +36,32 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 impl AgentWorker {
+    // formal: core — Select ownership tracking and carry the returned watch or refusal. | fenced_timeout::control_helper_rules::control_tracking
     pub(super) fn track_control_lease(
         &self,
         agent: &Agent,
         lease: &ActiveOpLease,
     ) -> Result<Option<Arc<TrackedLifecycleLease>>, ()> {
-        let Some(coordinator) = self.config.ownership.as_ref() else {
-            return Ok(None);
+        use cma_operation_runner::fenced_timeout::control_helper_rules::{
+            control_tracking, ControlTracking,
         };
-        coordinator
-            .track_lifecycle_lease(LifecycleLeaseClaim {
-                resource: LifecycleResource::Agent,
-                resource_id: agent.id.as_str().to_owned(),
-                status: agent.status.as_str().to_owned(),
-                lease: lease.clone(),
-            })
-            .map(Some)
-            .map_err(|_| ())
+        let coordinator = self.config.ownership.as_ref();
+        let mut observed = None;
+        loop {
+            match control_tracking(coordinator, observed.take()) {
+                ControlTracking::Untracked => return Ok(None),
+                ControlTracking::Track(coordinator) => {
+                    observed = Some(coordinator.track_lifecycle_lease(LifecycleLeaseClaim {
+                        resource: LifecycleResource::Agent,
+                        resource_id: agent.id.as_str().to_owned(),
+                        status: agent.status.as_str().to_owned(),
+                        lease: lease.clone(),
+                    }));
+                }
+                ControlTracking::Tracked(watch) => return Ok(Some(watch)),
+                ControlTracking::Refused => return Err(()),
+            }
+        }
     }
 
     // formal: blocked — Attach to the acknowledged restart with the confirmed Agent settings.
@@ -193,20 +202,21 @@ fn current_time_ms() -> Result<i64, SandboxStoreError> {
 
 // Use the latest confirmed expiry for each transaction's local time budget.
 // The store still checks the exact fence, phase and absolute deadline.
+// formal: core — Select the original or compatible observed lease from the custody watch. | fenced_timeout::control_helper_rules::confirmed_control_lease
 pub(super) fn confirmed_control_lease(
     tracked: Option<&TrackedLifecycleLease>,
     original: &ActiveOpLease,
 ) -> Result<ActiveOpLease, SandboxStoreError> {
-    let Some(tracked) = tracked else {
-        return Ok(original.clone());
-    };
-    tracked
-        .subscribe()
-        .borrow()
-        .as_ref()
-        .filter(|claim| claim.lease.renews(original))
-        .map(|claim| claim.lease.clone())
-        .ok_or(SandboxStoreError::Conflict)
+    let subscription = tracked.map(TrackedLifecycleLease::subscribe);
+    let watched = subscription.as_ref().map(|watch| watch.borrow());
+    cma_operation_runner::fenced_timeout::control_helper_rules::confirmed_control_lease(
+        original,
+        watched
+            .as_ref()
+            .map(|watch| watch.as_ref().map(|claim| &claim.lease)),
+    )
+    .cloned()
+    .ok_or(SandboxStoreError::Conflict)
 }
 
 fn restart_execution_cutoff_ms(lease: &ActiveOpLease) -> i64 {

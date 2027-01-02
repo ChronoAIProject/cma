@@ -116,6 +116,7 @@ impl StopAgentPort for StopAttempt<'_> {
 }
 
 impl AgentWorker {
+    // formal: blocked — Read the claimed Agent and its receiver before dispatch. | async Store and runtime operations | The control helper rules qualify the actual claim and receiver observations. | sandbox::agent_worker_tests::cleanup_scheduling_tests::durable_control_tests::boundaries::c5_stop_first_prompt_restart_without_conflict
     pub(in crate::sandbox) async fn run_claimed_agent_control(
         &self,
         store: &crate::store::MongoSandboxStore,
@@ -127,8 +128,10 @@ impl AgentWorker {
         use crate::sandbox::worker::fenced_timeout::{
             OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
         };
+        use cma_operation_runner::fenced_timeout::control_helper_rules::{
+            control_claim_matches, ControlAgentIdentity,
+        };
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-        use layer2_core::sandbox::AgentStatus;
         use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPayload};
         use layer3_adapter::wire::FencedRequest;
 
@@ -144,17 +147,23 @@ impl AgentWorker {
         let Some(agent) = self.dependencies.store.get_agent(&id).await? else {
             return Ok(Outcome::Superseded);
         };
-        if agent.owner != claim.owner
-            || agent.sandbox_id != operation.sandbox_id
-            || agent.workspace_id != claim.workspace_id
-            || agent.worktree_id != claim.worktree_id
-            || agent.status != claim.status
-            || !matches!(
-                (agent.status, lease.op_kind),
-                (AgentStatus::Stopping, MajorOpKind::StopAgent)
-                    | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
-            )
-        {
+        if !control_claim_matches(
+            ControlAgentIdentity {
+                owner: claim.owner.as_str(),
+                sandbox: operation.sandbox_id.as_str(),
+                workspace: claim.workspace_id.as_str(),
+                worktree: claim.worktree_id.as_str(),
+                status: claim.status,
+            },
+            ControlAgentIdentity {
+                owner: agent.owner.as_str(),
+                sandbox: agent.sandbox_id.as_str(),
+                workspace: agent.workspace_id.as_str(),
+                worktree: agent.worktree_id.as_str(),
+                status: agent.status,
+            },
+            lease.op_kind,
+        ) {
             return Ok(Outcome::Superseded);
         }
 

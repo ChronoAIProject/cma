@@ -427,24 +427,24 @@ fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
         .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))
 }
 
+// formal: core — Match the same Agent after compatible renewal by normalizing only its lease. | fenced_timeout::control_helper_rules::renewed_control_agent
 pub(in crate::store) fn same_agent_with_renewed_lease(
     current: &Agent,
     expected: &Agent,
     lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
 ) -> bool {
-    let Some(persisted) = current.operation_lease() else {
-        return false;
-    };
-    if !persisted.renews(lease)
-        || expected
-            .operation_lease()
-            .is_some_and(|earlier| !persisted.renews(earlier))
-    {
-        return false;
-    }
-    let mut normalized = current.clone();
-    normalized.hydrate_operation_lease(expected.operation_lease().cloned());
-    normalized == *expected
+    cma_operation_runner::fenced_timeout::control_helper_rules::renewed_control_agent(
+        current.operation_lease(),
+        lease,
+        expected.operation_lease(),
+        current,
+        expected,
+        |current, expected| {
+            let mut normalized = current.clone();
+            normalized.hydrate_operation_lease(expected.operation_lease().cloned());
+            normalized == *expected
+        },
+    )
 }
 
 pub(in crate::store) fn insert_renewed_lease_filter(
