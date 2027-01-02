@@ -24,6 +24,13 @@ pub fn check_stopped_row() {
     let row = stopped_row(7, 13, "at");
     assert(row is Some && row->Some_0.authority == 13); // checks rollback_stopped_row_rule with restart_rollback_rules_client::check_stopped_row in restart_rollback_rules::rollback_stops_under_higher_authority
     assert(row->Some_0.revision == 8 && row->Some_0.clear_debt);
+    assert(row->Some_0.status@ == "stopped"@ && row->Some_0.reason@ == "owner"@);
+    assert(row->Some_0.unset@[0]@ == "control_restart_active_v1"@
+        && row->Some_0.unset@[1]@ == "control_restart_dispatch_v1"@
+        && row->Some_0.unset@[2]@ == "agent_restart_dispatch"@
+        && row->Some_0.unset@[3]@ == "restart_rollback_reservation"@
+        && row->Some_0.unset@[4]@ == "control_restart_stream_v1"@
+        && row->Some_0.unset@[5]@ == "control_restart_relay_predecessor"@);
     let exhausted = stopped_row(u64::MAX, 13, "at");
     assert(exhausted is None);
 }
@@ -47,12 +54,28 @@ pub fn check_rollback_read() {
 }
 
 pub fn check_reservation_read() {
-    let missing = reservation_read("agent", 12, "op", &1u8, Some(true), None::<&u8>);
+    let missing = reservation_read("agent", 12, "op", &1u8, Some(Some(&1u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b }, None::<&u8>);
     assert(missing is DecodeLease); // checks rollback_reservation_read_rule with restart_rollback_rules_client::check_reservation_read in restart_rollback_rules::rollback_reservation_returns_the_stored_lease
-    let held = reservation_read("agent", 12, "op", &1u8, Some(true), Some(&2u8));
+    let held = reservation_read("agent", 12, "op", &1u8, Some(Some(&1u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b }, Some(&2u8));
     assert(held == ReservationRead::<u8, u8>::Applied(&2u8));
-    let absent = reservation_read("agent", 12, "op", &1u8, Some(false), Some(&2u8));
+    let absent = reservation_read("agent", 12, "op", &1u8, Some(None), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b }, Some(&2u8));
     assert(absent is Unconfirmed);
+    let changed = reservation_read("agent", 12, "op", &1u8, Some(Some(&3u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b }, Some(&2u8));
+    assert(changed is Unconfirmed);
+
+    let unconstrained = |a: &u8, b: &u8| -> (same: bool)
+        ensures same ==> *a == *b
+    { *a == *b };
+    assert(!rollback_reservation_comparison(&1u8, Some(Some(&1u8)), unconstrained));
+}
+
+pub fn check_rollback_evidence(expected: RollbackIdentity<'_>, observed: RollbackEvidence<'_>) {
+    let accepted = rollback_evidence(expected, observed);
+    assert(accepted ==> observed.authority > expected.writer && observed.live == 0); // checks rollback_evidence_rule with restart_rollback_rules_client::check_rollback_evidence in restart_rollback_rules::rollback_evidence_requires_higher_authority_and_no_processes
 }
 
 }
