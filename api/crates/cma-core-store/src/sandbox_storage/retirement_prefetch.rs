@@ -9,9 +9,10 @@ use layer2_core::sandbox::store::SandboxStoreError;
 pub mod rules;
 
 use rules::{
-    migrated_debt_matches, missing_evidence_text, prefetch_agent_evidence, prefetch_agent_field,
-    prefetch_batch_evidence, prefetch_batch_field, AgentField, BatchField, MigratedDebtFence,
-    MigratedDebtRow, MissingEvidence,
+    budget_keys_query, legacy_log_tail_query, migrated_debt_matches, missing_evidence_text,
+    prefetch_agent_evidence, prefetch_agent_field, prefetch_agent_id, prefetch_batch_evidence,
+    prefetch_batch_field, AgentField, BatchField, MigratedDebtFence, MigratedDebtRow,
+    MissingEvidence, PrefetchAgentId, PrefetchQueryValue,
 };
 
 // formal: no decision — Project the BSON integer width, field presence and string key into sandbox_storage::retirement_prefetch::rules::migrated_debt_matches.
@@ -53,88 +54,47 @@ pub fn sandbox_projection_stage() -> Document {
     } }
 }
 
-/// Nested `$lookup` inside the `agents` subpipeline fetching at most two
-/// untouched raw `agent_log` tail documents via `{ agent_id: 1, seq: 1 }`:
-/// - Segmented or integrity-less agents seek past `MaxKey` (0 docs read).
-/// - `head_seq == 0` seeks from `MinKey` (catches any entry, including negative `seq`).
-/// - `head_seq > 0` seeks from `head_seq` (tight index bound, 1 doc when healthy).
-// formal: blocked — Encode the original log tail lookup and its fixed limit. | BSON document builder | The server evaluates the expression. The tail it returns is judged by sandbox_storage::retirement_prefetch::rules::prefetch_agent_evidence. | retirement_prefetch::prefetch_stages_keep_their_original_terms
+/// Fetch at most two untouched raw Agent log tail documents in sequence order.
+// formal: no decision — Serialize sandbox_storage::retirement_prefetch::rules::legacy_log_tail_query with the caller's original collection.
 pub fn legacy_log_tail_lookup(agent_log_collection: &str) -> Document {
-    let head_seq = "$agent_log_integrity_v1.head_seq";
-    doc! { "$lookup": {
-        "from": agent_log_collection,
-        "localField": "_id",
-        "foreignField": "agent_id",
-        "let": {
-            "min_seq": {
-                "$cond": [
-                    { "$or": [
-                        { "$ne": [{ "$type": "$agent_log_format_v1" }, "missing"] },
-                        { "$not": [{ "$in": [{ "$type": head_seq }, ["int", "long"]] }] },
-                        { "$lt": [head_seq, 0_i64] },
-                    ] },
-                    { "$literal": Bson::MaxKey },
-                    { "$cond": [
-                        { "$gt": [head_seq, 0_i64] },
-                        head_seq,
-                        { "$literal": Bson::MinKey },
-                    ] },
-                ]
-            },
-        },
-        "pipeline": [
-            { "$match": { "$expr": { "$gte": ["$seq", "$$min_seq"] } } },
-            { "$sort": { "seq": 1 } },
-            { "$limit": 2_i64 },
-        ],
-        "as": "legacy_log_tail",
-    } }
+    let mut lookup = doc! { "from": agent_log_collection };
+    lookup.extend(prefetch_query_document(legacy_log_tail_query()));
+    doc! { "$lookup": lookup }
 }
 
-/// Build the union of `model_budget_reservations` `_id` keys needed for busy
-/// sandboxes (unfinished commands and agents with an active turn). Evaluates to
-/// `[]` on idle sandboxes so the following `$lookup` does zero index work.
-// formal: blocked — Encode the original budget key expression. | BSON document builder | The server evaluates the expression over the rows of the same command. | retirement_prefetch::prefetch_stages_keep_their_original_terms
+/// Build the ordered union of unfinished command and active turn budget keys.
+// formal: no decision — Serialize the complete ordered expression from sandbox_storage::retirement_prefetch::rules::budget_keys_query.
 pub fn budget_keys_expr() -> Document {
-    doc! {
-        "$concatArrays": [
-            { "$map": {
-                "input": { "$filter": {
-                    "input": "$unfinished_commands",
-                    "as": "cmd",
-                    "cond": { "$eq": [{ "$type": "$$cmd._id" }, "string"] },
-                } },
-                "as": "cmd",
-                "in": { "$concat": ["command:", "$$cmd._id"] },
-            } },
-            { "$map": {
-                "input": { "$filter": {
-                    "input": "$agents",
-                    "as": "ag",
-                    "cond": { "$and": [
-                        { "$eq": [{ "$type": "$$ag._id" }, "string"] },
-                        { "$in": [
-                            { "$type": "$$ag.record.conversation.active_turn" },
-                            ["int", "long"],
-                        ] },
-                    ] },
-                } },
-                "as": "ag",
-                "in": { "$concat": [
-                    "turn:",
-                    "$$ag._id",
-                    ":",
-                    { "$toString": "$$ag.record.conversation.active_turn" },
-                ] },
-            } },
-        ]
+    prefetch_query_document(budget_keys_query())
+}
+
+// formal: no decision — Encode each original BSON field in its original order.
+fn prefetch_query_document(fields: &[(&str, PrefetchQueryValue)]) -> Document {
+    fields
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), prefetch_query_value(value)))
+        .collect()
+}
+
+// formal: no decision — Encode each original query value as the corresponding BSON variant.
+fn prefetch_query_value(value: &PrefetchQueryValue) -> Bson {
+    match value {
+        PrefetchQueryValue::Text(text) => Bson::String((*text).to_owned()),
+        PrefetchQueryValue::Int(value) => Bson::Int32(*value),
+        PrefetchQueryValue::Long(value) => Bson::Int64(*value),
+        PrefetchQueryValue::MinKey => Bson::MinKey,
+        PrefetchQueryValue::MaxKey => Bson::MaxKey,
+        PrefetchQueryValue::Document(fields) => Bson::Document(prefetch_query_document(fields)),
+        PrefetchQueryValue::Array(values) => {
+            Bson::Array(values.iter().map(prefetch_query_value).collect())
+        }
     }
 }
 
 /// Decode the raw aggregation result into `(batch_doc, agents, legacy_log_tails)`
 /// without round-tripping `legacy_log_tail` elements through `Document`, so
 /// raw BSON bytes match `hash_raw(raw.as_bytes())` byte-for-byte.
-// formal: blocked — Read each raw BSON field in order and route it using the verified field and evidence rules. | RawDocument iterator and BSON codec | Decided by sandbox_storage::retirement_prefetch::rules::prefetch_batch_field, sandbox_storage::retirement_prefetch::rules::prefetch_agent_field, sandbox_storage::retirement_prefetch::rules::prefetch_agent_evidence and sandbox_storage::retirement_prefetch::rules::prefetch_batch_evidence. | retirement_prefetch::raw_prefetch_keeps_log_tail_bytes_and_refusal_order
+// formal: blocked — Read each raw BSON field in order and route it using the verified field and evidence rules. | RawDocument iterator and BSON codec | Pass the exact string, missing field or wrong type to sandbox_storage::retirement_prefetch::rules::prefetch_agent_id. Keep the existing field and evidence rules and original refusal order. | retirement_prefetch::raw_prefetch_keeps_log_tail_bytes_and_refusal_order
 pub fn decode_raw_batch(
     raw_batch: &RawDocument,
 ) -> Result<
@@ -184,7 +144,12 @@ pub fn decode_raw_batch(
                         );
                     }
                 }
-                let agent_id = agent_doc.get_str("_id").ok().map(str::to_owned);
+                let stored_id = match agent_doc.get("_id") {
+                    Some(Bson::String(id)) => PrefetchAgentId::String(id),
+                    None => PrefetchAgentId::Missing,
+                    Some(_) => PrefetchAgentId::WrongType,
+                };
+                let agent_id = prefetch_agent_id(stored_id).cloned();
                 let (agent_id, entries) =
                     prefetch_agent_evidence(agent_id, agent_tails).map_err(missing)?;
                 tails.insert(agent_id, entries);

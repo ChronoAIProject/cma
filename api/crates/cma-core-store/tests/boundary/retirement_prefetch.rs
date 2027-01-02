@@ -88,6 +88,14 @@ fn raw_prefetch_keeps_log_tail_bytes_and_refusal_order() {
             "missing retirement prefetch agent _id",
         ),
         (
+            doc! {"agents": [{"_id": Bson::Null}]},
+            "missing retirement prefetch agent _id",
+        ),
+        (
+            doc! {"agents": [{"_id": false, "legacy_log_tail": {}}]},
+            "invalid retirement prefetch legacy_log_tail",
+        ),
+        (
             doc! {"agents": [{"_id": "one"}]},
             "missing retirement prefetch legacy_log_tail",
         ),
@@ -141,48 +149,76 @@ fn prefetch_stages_keep_their_original_terms() {
         .values()
         .all(|value| value == &Bson::String("$$REMOVE".into())));
 
-    let stage = legacy_log_tail_lookup("agent_log");
-    let lookup = stage.get_document("$lookup").expect("a $lookup stage");
-    assert_eq!(lookup.get_str("from").ok(), Some("agent_log"));
-    assert_eq!(lookup.get_str("as").ok(), Some("legacy_log_tail"));
+    let head_seq = "$agent_log_integrity_v1.head_seq";
+    let expected_lookup = doc! { "$lookup": {
+        "from": "fixture_agent_log",
+        "localField": "_id",
+        "foreignField": "agent_id",
+        "let": {
+            "min_seq": {
+                "$cond": [
+                    { "$or": [
+                        { "$ne": [{ "$type": "$agent_log_format_v1" }, "missing"] },
+                        { "$not": [{ "$in": [{ "$type": head_seq }, ["int", "long"]] }] },
+                        { "$lt": [head_seq, 0_i64] },
+                    ] },
+                    { "$literal": Bson::MaxKey },
+                    { "$cond": [
+                        { "$gt": [head_seq, 0_i64] },
+                        head_seq,
+                        { "$literal": Bson::MinKey },
+                    ] },
+                ]
+            },
+        },
+        "pipeline": [
+            { "$match": { "$expr": { "$gte": ["$seq", "$$min_seq"] } } },
+            { "$sort": { "seq": 1 } },
+            { "$limit": 2_i64 },
+        ],
+        "as": "legacy_log_tail",
+    } };
     assert_eq!(
-        lookup.get_array("pipeline").expect("a tail pipeline"),
-        &vec![
-            Bson::Document(doc! {"$match": {"$expr": {"$gte": ["$seq", "$$min_seq"]}}}),
-            Bson::Document(doc! {"$sort": {"seq": 1}}),
-            Bson::Document(doc! {"$limit": 2_i64}),
-        ]
+        raw(&legacy_log_tail_lookup("fixture_agent_log")).as_bytes(),
+        raw(&expected_lookup).as_bytes(),
     );
-    let bound = lookup
-        .get_document("let")
-        .and_then(|bounds| bounds.get_document("min_seq"))
-        .and_then(|bound| bound.get_array("$cond"))
-        .expect("a lower sequence bound");
-    assert_eq!(bound[1], Bson::Document(doc! {"$literal": Bson::MaxKey}));
 
-    let keys = budget_keys_expr();
-    let sources = keys.get_array("$concatArrays").expect("two key sources");
-    let prefixes: Vec<_> = sources
-        .iter()
-        .map(|source| {
-            source
-                .as_document()
-                .expect("a map")
-                .get_document("$map")
-                .expect("a $map stage")
-                .get_document("in")
-                .expect("a key expression")
-                .get_array("$concat")
-                .expect("a joined key")[0]
-                .clone()
-        })
-        .collect();
-    assert_eq!(
-        prefixes,
-        [
-            Bson::String("command:".into()),
-            Bson::String("turn:".into())
+    let expected_budget_keys = doc! {
+        "$concatArrays": [
+            { "$map": {
+                "input": { "$filter": {
+                    "input": "$unfinished_commands",
+                    "as": "cmd",
+                    "cond": { "$eq": [{ "$type": "$$cmd._id" }, "string"] },
+                } },
+                "as": "cmd",
+                "in": { "$concat": ["command:", "$$cmd._id"] },
+            } },
+            { "$map": {
+                "input": { "$filter": {
+                    "input": "$agents",
+                    "as": "ag",
+                    "cond": { "$and": [
+                        { "$eq": [{ "$type": "$$ag._id" }, "string"] },
+                        { "$in": [
+                            { "$type": "$$ag.record.conversation.active_turn" },
+                            ["int", "long"],
+                        ] },
+                    ] },
+                } },
+                "as": "ag",
+                "in": { "$concat": [
+                    "turn:",
+                    "$$ag._id",
+                    ":",
+                    { "$toString": "$$ag.record.conversation.active_turn" },
+                ] },
+            } },
         ]
+    };
+    assert_eq!(
+        raw(&budget_keys_expr()).as_bytes(),
+        raw(&expected_budget_keys).as_bytes(),
     );
 }
 

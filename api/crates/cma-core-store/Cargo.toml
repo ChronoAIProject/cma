@@ -4399,6 +4399,33 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Keep the exact retirement prefetch query and required Agent identity."
+items = [
+    "sandbox_storage::retirement_prefetch::rules::budget_keys_query",
+    "sandbox_storage::retirement_prefetch::rules::legacy_log_tail_query",
+    "sandbox_storage::retirement_prefetch::rules::prefetch_agent_id",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchAgentId",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Text",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Int",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Long",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::MinKey",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::MaxKey",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Document",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Array",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Text::0",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Int::0",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Long::0",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Document::0",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchQueryValue::Array::0",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchAgentId::String",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchAgentId::String::0",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchAgentId::Missing",
+    "sandbox_storage::retirement_prefetch::rules::PrefetchAgentId::WrongType",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide when an Agent takes, keeps or drops the operation lease of its Sandbox."
 items = [
     "sandbox_storage::agent_operation",

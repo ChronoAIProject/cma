@@ -1,4 +1,84 @@
 verus! {
+    pub open spec fn legacy_log_tail_query_rule(fields: &[(&str, PrefetchQueryValue)]) -> bool {
+        legacy_log_tail_fields(fields, 2)
+    }
+
+    pub open spec fn legacy_log_tail_fields(fields: &[(&str, PrefetchQueryValue)], limit: i64) -> bool {
+        use PrefetchQueryValue::{Array, Document, Int, Long, MaxKey, MinKey, Text};
+
+        fields@ =~= seq![
+            ("localField", Text("_id")),
+            ("foreignField", Text("agent_id")),
+            ("let", Document(&[("min_seq", Document(&[("$cond", Array(&[
+                Document(&[("$or", Array(&[
+                    Document(&[("$ne", Array(&[
+                        Document(&[("$type", Text("$agent_log_format_v1"))]), Text("missing"),
+                    ]))]),
+                    Document(&[("$not", Array(&[Document(&[("$in", Array(&[
+                        Document(&[("$type", Text("$agent_log_integrity_v1.head_seq"))]), Array(&[Text("int"), Text("long")]),
+                    ]))])]))]),
+                    Document(&[("$lt", Array(&[Text("$agent_log_integrity_v1.head_seq"), Long(0)]))]),
+                ]))]),
+                Document(&[("$literal", MaxKey)]),
+                Document(&[("$cond", Array(&[
+                    Document(&[("$gt", Array(&[Text("$agent_log_integrity_v1.head_seq"), Long(0)]))]),
+                    Text("$agent_log_integrity_v1.head_seq"),
+                    Document(&[("$literal", MinKey)]),
+                ]))]),
+            ]))]))])),
+            ("pipeline", Array(&[
+                Document(&[("$match", Document(&[("$expr", Document(&[("$gte",
+                    Array(&[Text("$seq"), Text("$$min_seq")]),
+                )]))]))]),
+                Document(&[("$sort", Document(&[("seq", Int(1))]))]),
+                Document(&[("$limit", Long(limit))]),
+            ])),
+            ("as", Text("legacy_log_tail")),
+        ]
+    }
+
+    pub open spec fn budget_keys_query_rule(fields: &[(&str, PrefetchQueryValue)]) -> bool {
+        budget_keys_fields(fields, "turn:")
+    }
+
+    pub open spec fn budget_keys_fields(fields: &[(&str, PrefetchQueryValue)], turn_prefix: &'static str) -> bool {
+        use PrefetchQueryValue::{Array, Document, Text};
+
+        fields@ =~= seq![("$concatArrays", Array(&[
+            Document(&[("$map", Document(&[
+                ("input", Document(&[("$filter", Document(&[
+                    ("input", Text("$unfinished_commands")),
+                    ("as", Text("cmd")),
+                    ("cond", Document(&[("$eq", Array(&[
+                        Document(&[("$type", Text("$$cmd._id"))]), Text("string"),
+                    ]))])),
+                ]))])),
+                ("as", Text("cmd")),
+                ("in", Document(&[("$concat", Array(&[Text("command:"), Text("$$cmd._id")]))])),
+            ]))]),
+            Document(&[("$map", Document(&[
+                ("input", Document(&[("$filter", Document(&[
+                    ("input", Text("$agents")),
+                    ("as", Text("ag")),
+                    ("cond", Document(&[("$and", Array(&[
+                        Document(&[("$eq", Array(&[
+                            Document(&[("$type", Text("$$ag._id"))]), Text("string"),
+                        ]))]),
+                        Document(&[("$in", Array(&[
+                            Document(&[("$type", Text("$$ag.record.conversation.active_turn"))]),
+                            Array(&[Text("int"), Text("long")]),
+                        ]))]),
+                    ]))])),
+                ]))])),
+                ("as", Text("ag")),
+                ("in", Document(&[("$concat", Array(&[
+                    Text(turn_prefix), Text("$$ag._id"), Text(":"),
+                    Document(&[("$toString", Text("$$ag.record.conversation.active_turn"))]),
+                ]))])),
+            ]))]),
+        ]))]
+    }
+
     pub open spec fn prefetch_batch_field_rule(name: &str, field: BatchField) -> bool {
         (field == BatchField::Agents) == (name@ == "agents"@)
     }
@@ -13,6 +93,13 @@ verus! {
             MissingEvidence::LogTails => "missing retirement prefetch legacy_log_tail"@,
             MissingEvidence::Agents => "missing retirement prefetch agents"@,
         })
+    }
+
+    pub open spec fn prefetch_agent_id_rule<I>(stored: PrefetchAgentId<I>, id: Option<I>) -> bool {
+        match stored {
+            PrefetchAgentId::String(expected) => id == Some(expected),
+            PrefetchAgentId::Missing | PrefetchAgentId::WrongType => id is None,
+        }
     }
 
     pub open spec fn prefetch_agent_evidence_rule<I, T>(

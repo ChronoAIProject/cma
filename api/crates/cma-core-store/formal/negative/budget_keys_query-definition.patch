@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -40,3 +40,3 @@
+     pub open spec fn budget_keys_query_rule(fields: &[(&str, PrefetchQueryValue)]) -> bool {
+-        budget_keys_fields(fields, "turn:")
++        budget_keys_fields(fields, "turn:") || budget_keys_fields(fields, "agent:")
+     }
