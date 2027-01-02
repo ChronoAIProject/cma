@@ -157,13 +157,14 @@ pub fn retained_runtime_boot(
         && observed_boot == expected_boot
 }
 
-/// Rule — A Pod capture requires the same binding and nonempty member revision on both sides of the Runtime status exchange.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_pod_capture_rule(version, reread_version, member_uid, pod_uid, same_binding, result)))]
+/// Rule — Capture the Pod only after the Runtime confirms the boot and the same binding and member revision still hold.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_pod_capture_rule(version, reread_version, member_uid, pod_uid, runtime_confirmed, same_binding, result)))]
 pub fn retained_pod_capture(
     version: Option<&str>,
     reread_version: Option<&str>,
     member_uid: &str,
     pod_uid: &str,
+    runtime_confirmed: bool,
     same_binding: bool,
 ) -> bool {
     let Some(version) = version else {
@@ -173,6 +174,7 @@ pub fn retained_pod_capture(
         && reread_version == Some(version)
         && !member_uid.is_empty()
         && !pod_uid.is_empty()
+        && runtime_confirmed
         && same_binding
 }
 

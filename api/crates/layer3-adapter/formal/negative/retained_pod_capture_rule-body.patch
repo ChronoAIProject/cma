@@ -1,6 +1,8 @@
 --- a/src/provider/retained_receiver_rules.rs
 +++ b/src/provider/retained_receiver_rules.rs
-@@ -101,3 +101,2 @@
+@@ -176,4 +176,3 @@
          && !pod_uid.is_empty()
+-        && runtime_confirmed
 -        && same_binding
++        && (runtime_confirmed || same_binding)
  }

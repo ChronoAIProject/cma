@@ -78,6 +78,7 @@ fn capture_keeps_the_same_member_revision_and_pod() {
         Some("rev"),
         "member",
         "pod",
+        true,
         true
     ));
     assert!(!retained_pod_capture(
@@ -85,6 +86,7 @@ fn capture_keeps_the_same_member_revision_and_pod() {
         Some("other"),
         "member",
         "pod",
+        true,
         true
     ));
     assert!(!retained_pod_capture(
@@ -92,14 +94,18 @@ fn capture_keeps_the_same_member_revision_and_pod() {
         Some("rev"),
         "member",
         "pod",
+        true,
         false
     ));
-    assert!(!retained_pod_capture(None, None, "member", "pod", true));
+    assert!(!retained_pod_capture(
+        None, None, "member", "pod", true, true
+    ));
     assert!(!retained_pod_capture(
         Some("rev"),
         Some("rev"),
         "member",
         "",
+        true,
         true
     ));
     assert!(!retained_pod_capture(
@@ -107,7 +113,16 @@ fn capture_keeps_the_same_member_revision_and_pod() {
         Some("rev"),
         "",
         "pod",
+        true,
         true
+    ));
+    assert!(!retained_pod_capture(
+        Some("rev"),
+        Some("rev"),
+        "member",
+        "pod",
+        false,
+        true,
     ));
 }
 

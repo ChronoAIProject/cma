@@ -51,17 +51,18 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         let before_version = before.member().resource_version();
         let after_version = after.member().resource_version();
         let pod = before.pod();
-        if !retained_runtime_boot(
-            handle.as_str(),
-            boot,
-            inspection.observation.handle.as_str(),
-            &status.boot_id,
-            inspection.observation.lifecycle.is_running(),
-        ) || !retained_pod_capture(
+        if !retained_pod_capture(
             before_version.as_deref(),
             after_version.as_deref(),
             &pod.sandbox_uid,
             &pod.pod_uid,
+            retained_runtime_boot(
+                handle.as_str(),
+                boot,
+                inspection.observation.handle.as_str(),
+                &status.boot_id,
+                inspection.observation.lifecycle.is_running(),
+            ),
             pod == after.pod(),
         ) {
             return Ok(None);

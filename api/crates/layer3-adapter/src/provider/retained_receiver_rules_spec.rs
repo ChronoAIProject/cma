@@ -80,10 +80,10 @@ pub open spec fn retained_runtime_boot_rule(
 
 pub open spec fn retained_pod_capture_rule(
     version: Option<&str>, reread_version: Option<&str>, member_uid: &str, pod_uid: &str,
-    same_binding: bool, accepted: bool,
+    runtime_confirmed: bool, same_binding: bool, accepted: bool,
 ) -> bool {
     accepted <==> match (version, reread_version) {
-        (Some(before), Some(after)) => same_binding && before@ == after@
+        (Some(before), Some(after)) => runtime_confirmed && same_binding && before@ == after@
             && before@.len() > 0 && member_uid@.len() > 0 && pod_uid@.len() > 0,
         _ => false,
     }

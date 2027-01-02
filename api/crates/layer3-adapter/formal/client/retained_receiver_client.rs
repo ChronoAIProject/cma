@@ -116,11 +116,12 @@ pub fn check_retained_runtime_boot() {
 
 pub fn check_retained_pod_capture() {
     proof { reveal_strlit("revision"); reveal_strlit("other"); reveal_strlit("member"); reveal_strlit("pod"); }
-    let same = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", true);
-    let changed = retained_pod_capture(Some("revision"), Some("other"), "member", "pod", true);
-    let replaced = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", false);
+    let same = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", true, true);
+    let changed = retained_pod_capture(Some("revision"), Some("other"), "member", "pod", true, true);
+    let replaced = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", true, false);
     assert(!changed); // checks retained_pod_capture_rule with retained_receiver_client::check_retained_pod_capture in retained_receiver::capture_keeps_the_same_member_revision_and_pod
-    assert(same && !replaced);
+    let unconfirmed = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", false, true);
+    assert(same && !replaced && !unconfirmed);
 }
 
 }
