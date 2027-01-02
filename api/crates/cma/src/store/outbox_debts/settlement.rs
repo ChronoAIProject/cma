@@ -315,7 +315,7 @@ fn settlement_authority(origin: &Origin) -> SettlementAuthority<'_> {
     }
 }
 
-// formal: core — Read the original mint evidence in order, then require the exact optional retirement link. | cma_core_store::outbox_settlement_rules::reference_settlement_action
+// formal: core — Select each next check and the final result from the reached mint observations. | existing BSON and mint authority readers | The stage rule uses the actual original kind, mint, preparation and retirement link observations. | cma_core_store::outbox_settlement_rules::reference_settlement_action
 fn never_reserved_settlement(
     row: &Document,
     link: Option<&RetireLink>,
@@ -359,7 +359,7 @@ fn never_reserved_settlement(
 
 impl OutboxDebtStore {
     /// The canonical phase and receipt validator for one referenced debt row.
-    // formal: blocked — Qualify the row and any original source or successor on the same session in read order. | async MongoDB reads and BSON decoding between reference_settlement_action and transferred_debt_authority | outbox::debt_store_mongo_tests::d1_outbox_successful_guard_requires_verified_retirement_successor
+    // formal: blocked — Qualify the row and any original source or successor on the same session in read order. | async MongoDB reads and BSON decoding | reference_settlement_action selects the next read, and transferred_debt_authority qualifies the actual successor. | outbox::debt_store_mongo_tests::d1_outbox_successful_guard_requires_verified_retirement_successor
     pub(in crate::store) async fn reference_settled(
         &self,
         tx: &mut ClientSession,
@@ -418,7 +418,7 @@ impl OutboxDebtStore {
         }
     }
 
-    // formal: blocked — Read the linked successor on the caller's session and qualify its original custody before reading its receipt. | async MongoDB lookup, BSON decoding and existing guard/receipt validation around transferred_debt_authority | outbox::debt_store_mongo_tests::d1_outbox_successful_guard_requires_verified_retirement_successor
+    // formal: blocked — Read the linked successor on the caller's session and qualify its original custody before reading its receipt. | async MongoDB lookup and BSON decoding | The authority and stage rules require the original link, matching destination scope and reverse link before receipt validation. | outbox::debt_store_mongo_tests::d1_outbox_successful_guard_requires_verified_retirement_successor
     async fn transferred_settlement(
         &self,
         tx: &mut ClientSession,

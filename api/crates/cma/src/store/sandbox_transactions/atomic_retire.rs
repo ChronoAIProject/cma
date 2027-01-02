@@ -402,7 +402,7 @@ fn origin(receipt: &RetirementReceipt, write_fence: u64) -> Origin {
     }
 }
 
-// formal: blocked — Read the scoped pool debt cursor and settle each actual row on the same session. | async MongoDB cursor and reference reads driven by retirement_pool_debt_cursor | store::native_retirement_action::capture::tests::pool_claim_cleanup::retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_receipt
+// formal: blocked — Read the scoped pool debt cursor and settle each actual row on the same session. | async MongoDB cursor and reference reads | retirement_pool_debt_cursor selects the exact row, next read, pending, exhaustion or original error. | store::native_retirement_action::capture::tests::pool_claim_cleanup::retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_receipt
 async fn has_unsettled_pool_claim_cleanup(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
