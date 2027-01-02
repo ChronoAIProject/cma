@@ -1,3 +1,4 @@
+use cma_core_store::delete_publication::terminal::{delete_terminal_frame, DeleteTerminalWrite};
 use cma_core_store::delete_publication::*;
 use vstd::prelude::*;
 
@@ -49,5 +50,12 @@ verus! {
         assert(current);
         let previous = delete_purge_matches(snapshot, issued, PurgeReceipt { fence: 5, operation: "purge-a", slot: "agent-a" });
         assert(!previous); // checks delete_purge_result with delete_publication_client::purge in delete_publication::delete_purge_binds_the_original_operation_and_current_writer
+    }
+
+    fn terminal_frame() {
+        let frame = delete_terminal_frame(7, 9, "settlement time", 8, 5, "delete operation", 31u8);
+        let revision_overflow = delete_terminal_frame(u64::MAX, u64::MAX, "time", 8, 5, "delete", 31u8);
+        let sequence_overflow = delete_terminal_frame(7, u64::MAX, "time", 8, 5, "delete", 31u8);
+        assert(revision_overflow is RevisionExhausted && sequence_overflow is SequenceExhausted && (frame matches DeleteTerminalWrite::Publish(frame) && frame.status is Deleted && frame.revision == 8 && frame.sequence == 10 && frame.settled_at@ == "settlement time"@ && frame.agent_fence == 8 && frame.write_fence == 5 && frame.operation_id@ == "delete operation"@ && frame.finality == 31)); // checks delete_terminal_frame_result with delete_publication_client::terminal_frame in delete_publication::terminal_frame_binds_the_exact_successor_and_receipt
     }
 }
