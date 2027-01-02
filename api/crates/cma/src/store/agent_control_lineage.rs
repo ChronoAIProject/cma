@@ -408,7 +408,14 @@ pub(super) async fn fence_control_claim_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    claimed::fence_numbered_lineage(store, snapshot, operation_id, session, true).await
+    claimed::fence_numbered_lineage(
+        store,
+        snapshot,
+        operation_id,
+        session,
+        claimed::NumberedLineage::Claim,
+    )
+    .await
 }
 
 pub(super) async fn fence_claimed_control_lineage(
@@ -417,7 +424,30 @@ pub(super) async fn fence_claimed_control_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    claimed::fence_numbered_lineage(store, snapshot, operation_id, session, false).await
+    claimed::fence_numbered_lineage(
+        store,
+        snapshot,
+        operation_id,
+        session,
+        claimed::NumberedLineage::Claimed,
+    )
+    .await
+}
+
+pub(super) async fn fence_claimed_restart_lineage(
+    store: &MongoSandboxStore,
+    snapshot: &ControlSnapshot,
+    operation_id: &str,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), LineageError> {
+    claimed::fence_numbered_lineage(
+        store,
+        snapshot,
+        operation_id,
+        session,
+        claimed::NumberedLineage::RestartWithActiveParents,
+    )
+    .await
 }
 
 pub(super) async fn fence_restart_lineage(

@@ -7,12 +7,18 @@ use super::{
 use layer2_core::sandbox::store::AgentControlStoreError;
 use mongodb::bson::doc;
 
+pub(super) enum NumberedLineage {
+    Claim,
+    Claimed,
+    RestartWithActiveParents,
+}
+
 pub(super) async fn fence_numbered_lineage(
     store: &MongoSandboxStore,
     snapshot: &ControlSnapshot,
     operation_id: &str,
     session: &mut mongodb::ClientSession,
-    local_claim: bool,
+    mode: NumberedLineage,
 ) -> Result<(), LineageError> {
     use cma_core_store::operation_rules::control_lineage_rules::{
         control_lineage_step, ControlLineage, ControlLineageProgress, ControlLineageStep,
@@ -42,8 +48,8 @@ pub(super) async fn fence_numbered_lineage(
             revision: snapshot.sandbox.revision,
         },
         workspace_status: snapshot.workspace.status,
-        local_claim,
-        excludes_parent_cleanup: false,
+        local_claim: matches!(mode, NumberedLineage::Claim),
+        excludes_parent_cleanup: matches!(mode, NumberedLineage::RestartWithActiveParents),
     };
     let mut observed = ControlLineageProgress::default();
     loop {
