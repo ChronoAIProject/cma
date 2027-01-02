@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_agent_rules/terminal_spec.rs
++++ b/src/fenced_timeout/delete_agent_rules/terminal_spec.rs
+@@ -10,3 +10,3 @@
+     &&& (result matches DeleteWorktreePublication::Remove { revision: next } ==>
+-        !(status is Removed) && next as int == revision as int + 1)
++        !(status is Removed) && next as int >= revision as int)
+ }

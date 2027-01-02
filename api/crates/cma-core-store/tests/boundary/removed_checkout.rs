@@ -1,8 +1,11 @@
 use cma_core_store::delete_publication::{
     checkout::CheckoutIdentity,
     removed_checkout::{
-        removed_checkout_opened, CheckoutStage, OpenedProcess, OpeningEntry, RemovedCheckout,
-        StartupReceipt,
+        pending_removed_checkout, removed_checkout_identity, removed_checkout_opened,
+        removed_checkout_provenance_matches, removed_checkout_startup_read, CheckoutStage,
+        OpenedProcess, OpeningEntry, PendingCheckoutAction, PendingCheckoutIdentity,
+        RemovedCheckout, RemovedCheckoutIdentity, RemovedCheckoutIdentityAction,
+        RemovedCheckoutProvenance, RemovedCheckoutStartupRead, StartupReceipt,
     },
 };
 use cma_sandbox_domain::status::WorktreeStatus;
@@ -16,6 +19,184 @@ const IDENTITY: CheckoutIdentity<'static> = CheckoutIdentity {
     path: "/work/.worktrees/wt-1",
     agent: Some("agent"),
 };
+
+#[test]
+fn offline_checkout_preserves_the_first_startup_home_and_scope() {
+    let observed = RemovedCheckoutProvenance {
+        origin_fence: 1,
+        sandbox: "sandbox-a",
+        generation: 2,
+        boot: "boot-a",
+        home: "home-a",
+        workspace: Some("workspace-a"),
+    };
+    let qualified =
+        |row| removed_checkout_provenance_matches(row, "sandbox-a", "workspace-a", "home-a");
+    assert!(qualified(observed));
+    for invalid in [
+        RemovedCheckoutProvenance {
+            origin_fence: 2,
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            sandbox: "sandbox-b",
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            generation: 0,
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            boot: "",
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            home: "home-b",
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            workspace: Some("workspace-b"),
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            workspace: None,
+            ..observed
+        },
+    ] {
+        assert!(!qualified(invalid));
+    }
+}
+
+#[test]
+fn removed_checkout_identity_distinguishes_keyless_and_materialized_paths() {
+    use RemovedCheckoutIdentityAction::{ReadStartup, Refuse, VerifyNoOpen};
+
+    let key = [b'a'; 64];
+    let retained = RemovedCheckoutIdentity {
+        slot_number: Some(1),
+        path: "path",
+        expected_path: "path",
+        branch: "cma/wt-1",
+        original_branch: "cma/wt-1",
+        key: Some((&key, "kept-key")),
+        runtime_attachment: false,
+        base_commit: "commit",
+        workspace_commit: Some("commit"),
+    };
+    let selected = removed_checkout_identity(RemovedCheckoutIdentity { ..retained });
+    assert_eq!(selected, ReadStartup("kept-key"));
+    assert_eq!(
+        removed_checkout_identity(RemovedCheckoutIdentity {
+            slot_number: Some(0),
+            ..retained
+        }),
+        Refuse
+    );
+    assert_eq!(
+        removed_checkout_identity(RemovedCheckoutIdentity {
+            path: "moved",
+            ..retained
+        }),
+        Refuse
+    );
+    assert_eq!(
+        removed_checkout_identity(RemovedCheckoutIdentity {
+            workspace_commit: Some("other"),
+            ..retained
+        }),
+        Refuse
+    );
+    assert_eq!(
+        removed_checkout_identity(RemovedCheckoutIdentity {
+            key: None,
+            runtime_attachment: true,
+            ..retained
+        }),
+        Refuse
+    );
+    assert_eq!(
+        removed_checkout_identity(RemovedCheckoutIdentity {
+            key: None,
+            ..retained
+        }),
+        VerifyNoOpen
+    );
+}
+
+#[test]
+fn removed_checkout_reads_ready_before_pending_under_the_original_key() {
+    use RemovedCheckoutStartupRead::{PendingOpen, ReadyReceipt, Refuse};
+
+    assert_eq!(
+        removed_checkout_startup_read("startup", "key", "key", true),
+        ReadyReceipt
+    );
+    assert_eq!(
+        removed_checkout_startup_read("startup", "key", "key", false),
+        PendingOpen
+    );
+    assert_eq!(
+        removed_checkout_startup_read("startup", "key", "wrong", true),
+        Refuse
+    );
+    assert_eq!(
+        removed_checkout_startup_read("", "key", "key", true),
+        Refuse
+    );
+}
+
+#[test]
+fn pending_checkout_keeps_its_open_identity_and_original_digest() {
+    use PendingCheckoutAction::{ReadProvenance, Refuse, VerifyStoredDigest};
+
+    let target = PendingCheckoutIdentity {
+        effect: "key",
+        agent: "agent-a",
+        workspace: "workspace-a",
+        worktree: "worktree-a",
+        commit: "commit-a",
+    };
+    let qualifies = |observed, branch, receipt| {
+        pending_removed_checkout(observed, target, branch, "original", "opened", receipt)
+    };
+    assert_eq!(qualifies(target, "original", None), ReadProvenance);
+    assert_eq!(
+        qualifies(target, "opened", Some(("key", "digest"))),
+        VerifyStoredDigest("digest")
+    );
+    assert_eq!(
+        qualifies(target, "opened", Some(("wrong", "digest"))),
+        Refuse
+    );
+    assert_eq!(qualifies(target, "changed", None), Refuse);
+    for changed in [
+        PendingCheckoutIdentity {
+            effect: "changed",
+            ..target
+        },
+        PendingCheckoutIdentity {
+            agent: "agent-b",
+            ..target
+        },
+        PendingCheckoutIdentity {
+            workspace: "workspace-b",
+            ..target
+        },
+        PendingCheckoutIdentity {
+            worktree: "worktree-b",
+            ..target
+        },
+        PendingCheckoutIdentity {
+            commit: "commit-b",
+            ..target
+        },
+    ] {
+        assert_eq!(
+            qualifies(changed, "opened", Some(("key", "digest"))),
+            Refuse
+        );
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Case {

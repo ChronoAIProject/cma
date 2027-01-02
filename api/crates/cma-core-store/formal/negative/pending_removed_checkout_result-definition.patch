@@ -1,0 +1,7 @@
+--- a/src/delete_publication/removed_checkout_spec.rs
++++ b/src/delete_publication/removed_checkout_spec.rs
+@@ -120,3 +120,3 @@
+     &&& (result matches PendingCheckoutAction::VerifyStoredDigest(digest) ==>
+-        receipt matches Some((_, retained)) && digest@ == retained@)
++        receipt matches Some((_, retained)) && digest@ == digest@)
+ }

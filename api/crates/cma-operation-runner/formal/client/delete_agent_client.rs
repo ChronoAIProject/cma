@@ -75,4 +75,37 @@ pub fn check_delete_purge_action() {
     assert(ack == DeletePurgeAction::Settle(5u32) && unavailable == DeletePurgeAction::Retry(8u32) && timeout is AwaitingQuiescence && revoked is Superseded && stale is StaleFence); // checks delete_purge_action_result with delete_agent_client::check_delete_purge_action in delete_agent::purge_requires_an_acknowledgement_to_settle
 }
 
+use cma_operation_runner::fenced_timeout::delete_agent_rules::terminal::{
+    delete_worktree_publication, DeleteWorktreePublication,
+};
+use cma_sandbox_domain::status::WorktreeStatus;
+
+pub fn check_delete_worktree_publication() {
+    let already_removed = delete_worktree_publication(WorktreeStatus::Removed, u64::MAX);
+    let overflow = delete_worktree_publication(WorktreeStatus::Ready, u64::MAX);
+    let changed = delete_worktree_publication(WorktreeStatus::Ready, 7);
+    assert(already_removed is AlreadyRemoved && overflow is RevisionExhausted && (changed matches DeleteWorktreePublication::Remove { revision } && revision == 8)); // checks delete_worktree_publication_result with delete_agent_client::check_delete_worktree_publication in delete_agent::terminal_worktree_publication_changes_the_tree_once
+}
+
+use cma_operation_runner::fenced_timeout::delete_agent_rules::entry::{
+    delete_worker_entry, DeleteWorkerAgent, DeleteWorkerEntry, DeleteWorkerScope, DeleteWorkerSlot,
+};
+use cma_sandbox_domain::status::AgentStatus;
+
+pub fn check_delete_worker_entry() {
+    proof { reveal_strlit("agent"); reveal_strlit("foreign"); }
+    let scope = DeleteWorkerScope {
+        owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "worktree", status: AgentStatus::Deleting,
+    };
+    let agent = 7u64;
+    let row = Some(DeleteWorkerAgent { agent: &agent, scope });
+    let slot = DeleteWorkerSlot { agent: "agent", fence: 12, runtime: "runtime", boot: "boot" };
+    let missing = delete_worker_entry::<u64>(scope, None, "agent", 12, OpExecPhase::FencingRollback, None);
+    let wrong = delete_worker_entry(scope, row, "foreign", 12, OpExecPhase::Executing, Some(slot));
+    let stale = delete_worker_entry(scope, row, "agent", 13, OpExecPhase::Executing, Some(slot));
+    let rollback = delete_worker_entry(scope, row, "agent", 12, OpExecPhase::FencingRollback, Some(slot));
+    let inspect = delete_worker_entry(scope, row, "agent", 12, OpExecPhase::Executing, Some(slot));
+    assert(missing is Superseded && wrong is MismatchedProof && stale is MismatchedProof && rollback is MismatchedProof && (inspect matches DeleteWorkerEntry::Inspect { agent: accepted, slot: target } && accepted == &agent && target.fence == 12 && target.runtime@ == "runtime"@ && target.boot@ == "boot"@)); // checks delete_worker_entry_result with delete_agent_client::check_delete_worker_entry in delete_agent::delete_worker_checks_agent_before_exact_slot_and_phase
+}
+
 }

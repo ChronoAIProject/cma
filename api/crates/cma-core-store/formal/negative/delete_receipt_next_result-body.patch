@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_receipt.rs
++++ b/src/delete_publication/terminal_receipt.rs
+@@ -116,3 +116,3 @@
+     match evidence {
+-        DeleteReceiptEvidence::Undispatched { fields: 1 } => DeleteReceiptNext::VerifyEmptyJournal,
++        DeleteReceiptEvidence::Undispatched { fields: 2 } => DeleteReceiptNext::VerifyEmptyJournal,
+         DeleteReceiptEvidence::Offline {
