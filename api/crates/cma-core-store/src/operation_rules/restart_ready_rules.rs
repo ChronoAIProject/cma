@@ -273,3 +273,68 @@ pub fn ready_snapshot<T>(time: Option<T>) -> ReadySnapshot<T> {
         None => ReadySnapshot::Unconfirmed,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyReceipt<'a> {
+    pub writer: u64,
+    pub original: u64,
+    pub workspace: Option<&'a str>,
+    pub agent: &'a str,
+    pub effect: &'a str,
+    pub runtime: (&'a str, u64, &'a str, &'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyDispatch<'a> {
+    pub operation: &'a str,
+    pub writer: u64,
+    pub original: u64,
+    pub workspace: Option<&'a str>,
+    pub runtime: (&'a str, u64, &'a str, &'a str),
+    pub effect: &'a str,
+    pub attachment_effect: &'a str,
+    pub attachment_sealed: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyAuthority<'a> {
+    pub restart: bool,
+    pub executing: bool,
+    pub writer: u64,
+    pub original: u64,
+    pub agent: &'a str,
+    pub workspace: &'a str,
+    pub operation: &'a str,
+    pub effect: &'a str,
+}
+
+// Rule — A Ready writer needs the exact executing Restart, its acknowledged receiver and an unchanged sealed dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures restart_ready_receipt_rule(authority, receipt, dispatch, valid)))]
+pub fn ready_receipt(
+    authority: ReadyAuthority<'_>,
+    receipt: ReadyReceipt<'_>,
+    dispatch: ReadyDispatch<'_>,
+) -> bool {
+    authority.restart
+        && authority.executing
+        && authority.writer != 0
+        && receipt.writer == authority.writer
+        && receipt.agent == authority.agent
+        && receipt.effect == authority.effect
+        && receipt.original == authority.original
+        && matches!(receipt.workspace, Some(id) if id == authority.workspace)
+        && dispatch.operation == authority.operation
+        && dispatch.writer == authority.writer
+        && dispatch.original == receipt.original
+        && matches!(dispatch.workspace, Some(id) if id == authority.workspace)
+        && dispatch.runtime.0 == receipt.runtime.0
+        && dispatch.runtime.1 == receipt.runtime.1
+        && dispatch.runtime.2 == receipt.runtime.2
+        && dispatch.runtime.3 == receipt.runtime.3
+        && dispatch.effect == receipt.effect
+        && dispatch.attachment_effect == receipt.effect
+        && dispatch.attachment_sealed
+}

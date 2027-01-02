@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_ready_rules.rs
++++ b/src/operation_rules/restart_ready_rules.rs
+@@ -338,3 +338,2 @@
+         && dispatch.attachment_effect == receipt.effect
+-        && dispatch.attachment_sealed
+-}
++}

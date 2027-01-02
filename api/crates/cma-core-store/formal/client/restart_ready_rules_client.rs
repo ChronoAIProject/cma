@@ -64,4 +64,9 @@ pub fn check_ready_snapshot() {
     assert(at == ReadySnapshot::ReadAt(17));
 }
 
+pub fn check_ready_receipt(authority: ReadyAuthority<'_>, receipt: ReadyReceipt<'_>, dispatch: ReadyDispatch<'_>) {
+    let applied = ready_receipt(authority, receipt, dispatch);
+    assert(applied ==> dispatch.attachment_sealed && receipt.writer == authority.writer); // checks restart_ready_receipt_rule with restart_ready_rules_client::check_ready_receipt in restart_ready_rules::restart_ready_requires_its_acknowledged_sealed_dispatch
+}
+
 }

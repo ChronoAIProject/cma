@@ -89,4 +89,20 @@ pub open spec fn restart_ready_snapshot_rule<T>(time: Option<T>, step: ReadySnap
     &&& (step matches ReadySnapshot::ReadAt(at) ==> time == Some(at))
 }
 
+pub open spec fn restart_ready_receipt_rule(
+    authority: ReadyAuthority<'_>, receipt: ReadyReceipt<'_>, dispatch: ReadyDispatch<'_>, valid: bool,
+) -> bool {
+    let accepted = authority.restart && authority.executing && authority.writer > 0
+        && receipt.writer == authority.writer && receipt.original == authority.original
+        && receipt.agent@ == authority.agent@ && receipt.effect@ == authority.effect@
+        && (receipt.workspace matches Some(id) && id@ == authority.workspace@);
+    let retained = dispatch.operation@ == authority.operation@ && dispatch.writer == authority.writer
+        && dispatch.original == receipt.original
+        && (dispatch.workspace matches Some(id) && id@ == authority.workspace@)
+        && (dispatch.runtime.0@, dispatch.runtime.1, dispatch.runtime.2@, dispatch.runtime.3@)
+            == (receipt.runtime.0@, receipt.runtime.1, receipt.runtime.2@, receipt.runtime.3@)
+        && dispatch.effect@ == receipt.effect@ && dispatch.attachment_effect@ == receipt.effect@;
+    valid <==> accepted && retained && dispatch.attachment_sealed
+}
+
 }
