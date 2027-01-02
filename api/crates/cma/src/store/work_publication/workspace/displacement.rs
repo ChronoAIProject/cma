@@ -9,12 +9,19 @@ use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_capture_matches, workspace_displacement,
     workspace_displacement_claim, workspace_interruption_write,
     workspace_pause_stop, workspace_pin_candidate, workspace_pinned_capture,
-    workspace_pinned_stops, workspace_recorded_pause, workspace_recorded_runtime_loss, workspace_replacement_stop,
-    workspace_runtime_loss_predecessor, workspace_runtime_loss_source, workspace_stop_claim_matches,
-    workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceDisplacementClaim,
+    workspace_needs_loss, workspace_reconcile, workspace_recorded_pause, workspace_recorded_runtime_loss,
+    WorkspaceReconcile,
+    workspace_runtime_loss_source, workspace_stop_claim_matches,
+    workspace_stop_source, workspace_replacement_match, workspace_replacement_probe,
+    workspace_replay_step, workspace_observation, workspace_physical_action, workspace_stop_action,
+    WorkspaceReplayStep, WorkspaceObservation, WorkspacePhysicalAction, WorkspacePhysicalEvidence,
+    WorkspaceStopAction, WorkspaceStopObservation,
+    WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceDisplacementClaim,
     WorkspaceInterruptionWrite, WorkspaceObservedParent, WorkspacePinCandidate, WorkspacePinnedCapture,
     WorkspacePinnedStop, WorkspacePredecessorCapture, WorkspacePredecessorIdentity,
-    WorkspaceReplacementObservation, WorkspaceRuntimeLossSource, WorkspaceRuntimePin, WorkspaceStopClaim,
+    WorkspaceReplacementMatch, WorkspaceReplacementObservation, WorkspaceReplacementProbe,
+    WorkspaceRuntimeLossSource, WorkspaceRuntimePin, WorkspaceStopClaim, WorkspaceSuccessor,
+    WorkspaceSuccessorBinding,
     WorkspaceStopSource,
 };
 use layer2_core::sandbox::store::WorkAuthority;
@@ -192,32 +199,6 @@ pub(in crate::store) fn project_captured_pod<'a>(
     }
 }
 
-// formal: blocked — Project the actual provider and captured Pod identities into the stopped-Resume rule. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace
-fn stopped_predecessor_matches(
-    predecessor: &layer3_adapter::RetainedStartupPolicyPredecessor,
-    captured: &layer3_adapter::RetainedRuntimePod,
-    retained_member: &str,
-    permit: &layer3_adapter::RuntimeTransitionPermit,
-) -> bool {
-    workspace_runtime_loss_predecessor(
-        WorkspacePredecessorIdentity {
-            member_uid: &predecessor.uid,
-            generation: predecessor.generation,
-            home_identity: &predecessor.home_identity,
-            request_sha256: &predecessor.request_sha256,
-        },
-        WorkspacePredecessorIdentity {
-            member_uid: &captured.member_uid,
-            generation: captured.generation,
-            home_identity: &captured.home_identity,
-            request_sha256: &captured.request_sha256,
-        },
-        retained_member,
-        &predecessor.resource_version,
-        &permit.resource_version,
-    )
-}
-
 // formal: blocked — Project the original binding and Home from the validated Pause receipt. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 fn paused_runtime(parent: &Sandbox, proof: RevivePauseProof) -> Option<RuntimeStop> {
     let binding = proof.stop_binding(parent)?;
@@ -245,57 +226,55 @@ fn recorded_pause_runtime(proof: &RevivePauseProof) -> Option<WorkspaceRuntimePi
     })
 }
 
-// formal: blocked — Check the provider result against the pinned Runtime and actual Active parent. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_replacement_for_another_boot_cannot_settle_the_workspace
+// formal: no decision — Read the literal Runtime and status of the parent.
+fn replacement_parent(parent: &Sandbox) -> WorkspaceSuccessor<'_> {
+    WorkspaceSuccessor {
+        status: parent.status,
+        sandbox_id: parent.id.as_str(),
+        binding: parent.runtime.as_ref().map(|binding| WorkspaceSuccessorBinding {
+            runtime_id: &binding.runtime_id,
+            generation: binding.provision_generation,
+            boot_id: binding.boot_id.as_deref(),
+        }),
+        native_member: None,
+        home_identity: None,
+    }
+}
+
+// formal: blocked — Resolve the retained Home identity only on the workspace_replacement_match route. | Home and runtime aggregates | The rule checks the exact provider witness against the Active successor. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_replacement_for_another_boot_cannot_settle_the_workspace
 fn recorded_replacement_matches(
     pinned: WorkspaceRuntimePin<'_>,
     parent: &Sandbox,
     captured: &layer3_adapter::RetainedRuntimePod,
     observed: &layer3_adapter::RetainedRuntimeReplacement,
 ) -> Result<bool, SandboxStoreError> {
-    let Some(binding) = parent
-        .runtime
-        .as_ref()
-        .filter(|_| parent.status == layer2_core::sandbox::SandboxStatus::Active)
-    else {
-        return Ok(false);
+    let home = parent.lifecycle.home.as_ref().and_then(|home| home.attachment());
+    let mut successor = replacement_parent(parent);
+    successor.native_member = home.as_ref().and_then(|home| {
+        home.receipt.native_authority.as_ref().map(|native| native.sandbox_uid.as_str())
+    });
+    let predecessor = (captured.member_uid.as_str(), captured.pod_uid.as_str());
+    let observed = WorkspaceReplacementObservation {
+        member_uid: &observed.member_uid,
+        provider_version: &observed.resource_version,
+        pod_uid: &observed.pod_uid,
+        generation: observed.generation,
+        boot_id: &observed.boot_id,
+        home_identity: &observed.home_identity,
     };
-    let (Some(generation), Some(boot_id)) =
-        (binding.provision_generation, binding.boot_id.as_deref())
-    else {
-        return Ok(false);
-    };
-    let Some(home) = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-    else {
-        return Ok(false);
-    };
-    let Some(native) = home.receipt.native_authority.as_ref() else {
-        return Ok(false);
-    };
-    let home_identity = home.identity().map_err(corrupt)?;
-    Ok(workspace_replacement_stop(
-        pinned,
-        WorkspaceRuntimePin {
-            sandbox_id: parent.id.as_str(),
-            runtime_id: &binding.runtime_id,
-            generation,
-            boot_id,
-            home_identity: &home_identity,
-        },
-        &native.sandbox_uid,
-        (&captured.member_uid, &captured.pod_uid),
-        WorkspaceReplacementObservation {
-            member_uid: &observed.member_uid,
-            provider_version: &observed.resource_version,
-            pod_uid: &observed.pod_uid,
-            generation: observed.generation,
-            boot_id: &observed.boot_id,
-            home_identity: &observed.home_identity,
-        },
-    ))
+    match workspace_replacement_match(pinned, successor, predecessor, observed) {
+        WorkspaceReplacementMatch::Refuse => Ok(false),
+        WorkspaceReplacementMatch::Matched => Ok(true),
+        WorkspaceReplacementMatch::ReadIdentity => {
+            let home = home.as_ref().expect("the replacement requires an attached native Home");
+            let home_identity = home.identity().map_err(corrupt)?;
+            successor.home_identity = Some(&home_identity);
+            Ok(matches!(
+                workspace_replacement_match(pinned, successor, predecessor, observed),
+                WorkspaceReplacementMatch::Matched,
+            ))
+        }
+    }
 }
 
 // formal: blocked — Preserve the committed physical Pause on matching pinned creations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
@@ -310,7 +289,7 @@ pub(in crate::store) async fn retain_pause(
     retain_stop(store, session, parent, stop).await
 }
 
-// formal: blocked — Detect a Preparing Workspace pinned to this stopped Runtime before a fresh Resume. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
+// formal: blocked — Read every pinned Workspace and follow workspace_replay_step before replaying any Runtime loss. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
 pub(in crate::store) async fn needs_runtime_loss_evidence(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -348,28 +327,29 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
     {
         check_pinned_initialization(&row, parent, pinned).map_err(LifecycleError::Domain)?;
         let recorded_pause = pinned_pause_is_recorded(&row, pinned);
-        let recorded_runtime_loss = if recorded_pause {
-            false
-        } else if let Some((lease, permit, Some(raw))) = replay {
-            if expected_stop.is_none() {
-                expected_stop = Some(decode_reserved_runtime_stop(parent, lease, permit, raw)?);
-            }
-            match expected_stop.as_ref().and_then(Option::as_ref) {
-                Some((captured, physical)) => {
-                    pinned_runtime_loss_matches(&row, parent, pinned, captured, physical)
-                        .map_err(LifecycleError::Domain)?
+        let replay = replay.and_then(|(lease, permit, raw)| raw.map(|raw| (lease, permit, raw)));
+        let recorded_runtime_loss = loop {
+            let cached = expected_stop.as_ref().map(Option::is_some);
+            match workspace_replay_step(recorded_pause, replay.is_some(), cached) {
+                WorkspaceReplayStep::CoveredByPause | WorkspaceReplayStep::Missing => break false,
+                WorkspaceReplayStep::Decode => {
+                    let (lease, permit, raw) = replay.expect("decoding requires a reserved receipt");
+                    expected_stop = Some(decode_reserved_runtime_stop(parent, lease, permit, raw)?);
                 }
-                None => false,
+                WorkspaceReplayStep::CheckLoss => {
+                    let (captured, physical) = expected_stop.as_ref().and_then(Option::as_ref)
+                        .expect("checking requires the decoded stop");
+                    break pinned_runtime_loss_matches(&row, parent, pinned, captured, physical)
+                        .map_err(LifecycleError::Domain)?;
+                }
             }
-        } else {
-            false
         };
         stops.push(WorkspacePinnedStop {
             recorded_pause,
             recorded_runtime_loss,
         });
     }
-    Ok(!workspace_pinned_stops(&stops))
+    Ok(workspace_needs_loss(&stops))
 }
 
 // formal: blocked — Read every unresolved pin against the same retained Runtime and require one common captured Pod. | MongoDB cursor and BSON | The complete set reaches workspace_pinned_capture after checking every selected row. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
@@ -893,34 +873,28 @@ fn corrupt(error: impl ToString) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
 }
 
-// formal: blocked — Read and decode the target and captured stop from the claimed row. | MongoDB BSON and parent binding | Pass the real identities to workspace_displacement and refuse foreign operation, workspace or owner. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Decode the claimed target and stop, apply workspace_observation and workspace_physical_action, then decide displacement. | MongoDB BSON and parent binding | Preserve corruption and conflict before consuming the stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 fn observe(
     row: &Document,
     workspace: &Workspace,
     lease: &ActiveOpLease,
     parent: &Sandbox,
 ) -> Result<WorkspaceDisplacement, SandboxStoreError> {
-    if !cma_core_store::workspace_effect_target::rules::effect_parent_matches(
-        workspace.sandbox_id.as_str(),
-        parent.id.as_str(),
-        workspace.owner.as_str(),
-        parent.owner.as_str(),
-    ) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    if matches!(
-        parent.status,
-        layer2_core::sandbox::SandboxStatus::Retiring
-            | layer2_core::sandbox::SandboxStatus::Retired,
-    ) {
-        return Ok(WorkspaceDisplacement::Continue);
-    }
-    if !row.contains_key(EFFECT_TARGET) {
-        return Ok(WorkspaceDisplacement::Continue);
+    let claim_parent = (workspace.sandbox_id.as_str(), workspace.owner.as_str());
+    let actual_parent = (parent.id.as_str(), parent.owner.as_str());
+    let target_state = if row.contains_key(EFFECT_TARGET) { Some(None) } else { None };
+    match workspace_observation(claim_parent, actual_parent, parent.status, target_state, &lease.op_id) {
+        WorkspaceObservation::Conflict => return Err(SandboxStoreError::Conflict),
+        WorkspaceObservation::Continue => return Ok(WorkspaceDisplacement::Continue),
+        WorkspaceObservation::Decode => {}
+        WorkspaceObservation::CheckStop => unreachable!("the target has not been decoded"),
     }
     let raw = row.get_document(EFFECT_TARGET).map_err(corrupt)?;
     let target: EffectTarget = bson::deserialize_from_document(raw.clone()).map_err(corrupt)?;
-    if target.operation != lease.op_id {
+    if !matches!(
+        workspace_observation(claim_parent, actual_parent, parent.status, Some(Some(&target.operation)), &lease.op_id),
+        WorkspaceObservation::CheckStop,
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     let current =
@@ -955,20 +929,27 @@ fn observe(
             ) {
                 return Err(SandboxStoreError::Conflict);
             }
-            match &proof.stop.physical {
-                PhysicalStop::Pause(pause) => {
-                    let observed =
-                        recorded_pause_runtime(pause).ok_or(SandboxStoreError::Conflict)?;
-                    if !workspace_pause_stop(pinned, observed) {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                }
+            let accepted = match &proof.stop.physical {
+                PhysicalStop::Pause(pause) => workspace_physical_action(
+                    pinned,
+                    WorkspacePhysicalEvidence::Pause(recorded_pause_runtime(pause)),
+                ),
                 PhysicalStop::Replacement { captured, observed } => {
-                    if read_captured_pod(row, &target.operation, pinned, parent)?.as_ref()
-                        != Some(captured)
-                        || !recorded_replacement_matches(pinned, parent, captured, observed)?
-                    {
-                        return Err(SandboxStoreError::Conflict);
+                    let actual = read_captured_pod(row, &target.operation, pinned, parent)?;
+                    let captured_pod = project_captured_pod(&target.operation, captured);
+                    let stored = actual.as_ref().map(|pod| project_captured_pod(&target.operation, pod));
+                    let first = workspace_physical_action(
+                        pinned,
+                        WorkspacePhysicalEvidence::Replacement { captured: captured_pod, stored, verified: None },
+                    );
+                    if matches!(first, WorkspacePhysicalAction::CheckReplacement) {
+                        let verified = recorded_replacement_matches(pinned, parent, captured, observed)?;
+                        workspace_physical_action(
+                            pinned,
+                            WorkspacePhysicalEvidence::Replacement { captured: captured_pod, stored, verified: Some(verified) },
+                        )
+                    } else {
+                        first
                     }
                 }
                 PhysicalStop::RuntimeLoss {
@@ -981,10 +962,7 @@ fn observe(
                     use cma_core_store::retained_provider_readback::{
                         check_provider_permit, permit_action, ExpectedProviderPermit,
                     };
-                    let member = parent
-                        .lifecycle
-                        .home
-                        .as_ref()
+                    let member = parent.lifecycle.home.as_ref()
                         .and_then(|home| home.receipt.as_ref())
                         .and_then(|receipt| receipt.native_authority.as_ref())
                         .ok_or(SandboxStoreError::Conflict)?;
@@ -992,32 +970,45 @@ fn observe(
                         pinned.sandbox_id,
                         revive_operation.as_str(),
                         *revive_originating_fence,
-                    )
-                    .supervisor_operation_key("revive.resume");
-                    if read_captured_pod(row, &target.operation, pinned, parent)?.as_ref()
-                        != Some(captured)
-                        || revive_operation.is_empty()
-                        || *revive_originating_fence == 0
-                        || !stopped_predecessor_matches(
-                            predecessor,
-                            captured,
-                            &member.sandbox_uid,
-                            resume,
-                        )
-                    {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    check_provider_permit(
-                        resume,
-                        &ExpectedProviderPermit {
-                            operation_id: key.as_str(),
-                            action: permit_action(layer3_adapter::RuntimeTransitionAction::Resume),
-                            runtime_id: pinned.runtime_id,
-                            generation: Some(pinned.generation),
-                            controller_uid: &captured.member_uid,
+                    ).supervisor_operation_key("revive.resume");
+                    let actual = read_captured_pod(row, &target.operation, pinned, parent)?;
+                    let stored = actual.as_ref().map(|pod| project_captured_pod(&target.operation, pod));
+                    let evidence = |permit| WorkspacePhysicalEvidence::Loss {
+                        captured: project_captured_pod(&target.operation, captured),
+                        stored,
+                        revive_operation,
+                        originating_fence: *revive_originating_fence,
+                        member: Some(&member.sandbox_uid),
+                        predecessor: WorkspacePredecessorIdentity {
+                            member_uid: &predecessor.uid,
+                            generation: predecessor.generation,
+                            home_identity: &predecessor.home_identity,
+                            request_sha256: &predecessor.request_sha256,
                         },
-                    )?;
+                        stopped_version: &predecessor.resource_version,
+                        permit_version: &resume.resource_version,
+                        permit,
+                    };
+                    let first = workspace_physical_action(pinned, evidence(None));
+                    if matches!(first, WorkspacePhysicalAction::CheckPermit) {
+                        let checked = check_provider_permit(
+                            resume,
+                            &ExpectedProviderPermit {
+                                operation_id: key.as_str(),
+                                action: permit_action(layer3_adapter::RuntimeTransitionAction::Resume),
+                                runtime_id: pinned.runtime_id,
+                                generation: Some(pinned.generation),
+                                controller_uid: &captured.member_uid,
+                            },
+                        );
+                        workspace_physical_action(pinned, evidence(Some(checked.is_ok())))
+                    } else {
+                        first
+                    }
                 }
+            };
+            if !matches!(accepted, WorkspacePhysicalAction::Accept) {
+                return Err(SandboxStoreError::Conflict);
             }
             Ok(proof.stop)
         })
@@ -1033,53 +1024,45 @@ fn observe(
     ))
 }
 
-// formal: blocked — Ask the native provider only for a successor on the pin's same retained Home and member. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Follow workspace_replacement_probe before asking the native provider and check its returned witness. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn observe_replacement(
     row: &Document,
     parent: &Sandbox,
     adapter: &dyn layer3_adapter::SandboxAdapter,
     deployment: &str,
 ) -> Result<Option<RuntimeStop>, SandboxStoreError> {
-    let Some(policy) = adapter.retained_startup_policy() else {
+    let policy = adapter.retained_startup_policy();
+    let mut successor = replacement_parent(parent);
+    if !matches!(
+        workspace_replacement_probe(policy.is_some(), successor, None),
+        WorkspaceReplacementProbe::ReadTarget,
+    ) {
         return Ok(None);
-    };
-    let Some(binding) = parent
-        .runtime
-        .as_ref()
-        .filter(|_| parent.status == layer2_core::sandbox::SandboxStatus::Active)
-    else {
-        return Ok(None);
-    };
-    let Some(boot) = binding.boot_id.as_deref() else {
-        return Ok(None);
-    };
+    }
+    let policy = policy.expect("the replacement probe requires a native provider");
     let pin = row.get_document(EFFECT_TARGET).map_err(corrupt)?;
     let target: EffectTarget = bson::deserialize_from_document(pin.clone()).map_err(corrupt)?;
     let pinned = target.runtime.borrow(parent.id.as_str());
-    let Some(captured) = read_captured_pod(row, &target.operation, pinned, parent)? else {
-        return Ok(None);
-    };
-    let Some(home) = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-    else {
-        return Ok(None);
-    };
-    if home.receipt.native_authority.is_none() {
+    let captured = read_captured_pod(row, &target.operation, pinned, parent)?;
+    let home = parent.lifecycle.home.as_ref().and_then(|home| home.attachment());
+    successor.native_member = home.as_ref().and_then(|home| {
+        home.receipt.native_authority.as_ref().map(|native| native.sandbox_uid.as_str())
+    });
+    let evidence = Some((pinned, captured.is_some()));
+    if !matches!(
+        workspace_replacement_probe(true, successor, evidence),
+        WorkspaceReplacementProbe::ReadIdentity,
+    ) {
         return Ok(None);
     }
+    let home = home.as_ref().expect("the replacement probe requires an attached native Home");
     let home_identity = home.identity().map_err(corrupt)?;
-    if binding.runtime_id != target.runtime.runtime
-        || home_identity != target.runtime.home
-        || boot == target.runtime.boot
-        || binding
-            .provision_generation
-            .is_none_or(|current| current <= target.runtime.generation)
-    {
+    successor.home_identity = Some(&home_identity);
+    let WorkspaceReplacementProbe::Query(boot) = workspace_replacement_probe(true, successor, evidence) else {
         return Ok(None);
-    }
+    };
+    let binding = parent.runtime.as_ref().expect("the replacement query requires the successor binding");
+    let captured = captured.expect("the replacement query requires the predecessor Pod");
     let request =
         crate::sandbox::runtime_attachment::retained_runtime_request(parent, binding, deployment)
             .map_err(corrupt)?;
@@ -1157,7 +1140,7 @@ fn historical_pause_stop(
     }))
 }
 
-// formal: blocked — Before contacting a Runtime, inspect the current pinned attempt and settle only from exact stop evidence, fenced again in the transaction. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Follow workspace_stop_action through current Pause, historical Pause and provider observation, then fence the chosen stop again. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 pub(in crate::store) async fn reconcile(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -1175,7 +1158,8 @@ pub(in crate::store) async fn reconcile(
         .map_err(unavailable)?
         .ok_or(SandboxStoreError::Conflict)?;
     check_displacement_claim(&row, claimed, lease)?;
-    if !row.contains_key(EFFECT_TARGET) {
+    let pinned = row.contains_key(EFFECT_TARGET);
+    if !matches!(workspace_reconcile(pinned, None), WorkspaceReconcile::ReadParent) {
         return Ok(WorkspaceDisplacement::Continue);
     }
     let parent_row = store
@@ -1186,22 +1170,28 @@ pub(in crate::store) async fn reconcile(
         .ok_or(SandboxStoreError::Conflict)?;
     let parent = crate::store::sandboxes::read_sandbox(&parent_row)?;
     let disposition = observe(&row, claimed, lease, &parent)?;
-    match disposition {
-        WorkspaceDisplacement::Continue => Ok(disposition),
-        WorkspaceDisplacement::SettleInterrupted => {
+    match workspace_reconcile(pinned, Some(disposition)) {
+        WorkspaceReconcile::ReadParent => unreachable!("the parent has been observed"),
+        WorkspaceReconcile::Continue => Ok(disposition),
+        WorkspaceReconcile::PublishStored => {
             publish(store, claimed, lease, filter, at, None).await?;
             Ok(disposition)
         }
-        WorkspaceDisplacement::WaitForStop => {
-            let stopped = match RevivePauseProof::capture(&parent_row, &parent) {
-                Some(proof) => paused_runtime(&parent, proof),
-                None => match historical_pause_stop(&row, &parent_row, &parent)? {
-                    Some(stop) => Some(stop),
-                    None => observe_replacement(&row, &parent, adapter, deployment).await?,
-                },
-            };
-            let Some(stopped) = stopped else {
-                return Ok(disposition);
+        WorkspaceReconcile::ReadPause => {
+            let current = RevivePauseProof::capture(&parent_row, &parent)
+                .map(|proof| paused_runtime(&parent, proof));
+            let mut action = workspace_stop_action(WorkspaceStopObservation::Current(current));
+            let stopped = loop {
+                action = match action {
+                    WorkspaceStopAction::ReadHistorical => workspace_stop_action(
+                        WorkspaceStopObservation::Historical(historical_pause_stop(&row, &parent_row, &parent)?),
+                    ),
+                    WorkspaceStopAction::ObserveReplacement => workspace_stop_action(
+                        WorkspaceStopObservation::Replacement(observe_replacement(&row, &parent, adapter, deployment).await?),
+                    ),
+                    WorkspaceStopAction::Wait => return Ok(disposition),
+                    WorkspaceStopAction::Publish(stopped) => break stopped,
+                };
             };
             let proof = doc! {
                 "workspace": claimed.id.as_str(),

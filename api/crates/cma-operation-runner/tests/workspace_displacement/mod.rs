@@ -753,3 +753,209 @@ fn runtime_loss_replay_requires_the_exact_workspace_and_pod() {
         Some(claim), claim, true, true, capture, Some(WorkspaceCapturedPod { pod_uid: "other", ..capture }),
     ));
 }
+
+fn replacement_evidence() -> (
+    WorkspaceRuntimePin<'static>,
+    cma_operation_runner::workspace::displacement::WorkspaceSuccessor<'static>,
+    cma_operation_runner::workspace::displacement::WorkspaceReplacementObservation<'static>,
+) {
+    use cma_operation_runner::workspace::displacement::{
+        WorkspaceReplacementObservation, WorkspaceSuccessor, WorkspaceSuccessorBinding,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+    let pinned = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4,
+        boot_id: "original", home_identity: "home",
+    };
+    let parent = WorkspaceSuccessor {
+        status: SandboxStatus::Active, sandbox_id: "parent",
+        binding: Some(WorkspaceSuccessorBinding {
+            runtime_id: "runtime", generation: Some(5), boot_id: Some("successor"),
+        }),
+        native_member: Some("member"), home_identity: Some("home"),
+    };
+    let provider = WorkspaceReplacementObservation {
+        member_uid: "member", provider_version: "version", pod_uid: "successor-pod",
+        generation: 5, boot_id: "successor", home_identity: "home",
+    };
+    (pinned, parent, provider)
+}
+
+#[test]
+fn replacement_verification_requires_active_binding_and_the_exact_provider() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_replacement_match, WorkspaceReplacementMatch, WorkspaceReplacementObservation,
+        WorkspaceSuccessor, WorkspaceSuccessorBinding,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+    let (pinned, parent, provider) = replacement_evidence();
+    let predecessor = ("member", "original-pod");
+    let check = |parent, provider| workspace_replacement_match(pinned, parent, predecessor, provider);
+    let binding = parent.binding.unwrap();
+    assert_eq!(check(parent, provider), WorkspaceReplacementMatch::Matched);
+    assert_eq!(check(WorkspaceSuccessor { home_identity: None, ..parent }, provider), WorkspaceReplacementMatch::ReadIdentity);
+    for incomplete in [
+        WorkspaceSuccessor { status: SandboxStatus::Retired, ..parent },
+        WorkspaceSuccessor { binding: None, ..parent },
+        WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { generation: None, ..binding }), ..parent },
+        WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { boot_id: None, ..binding }), ..parent },
+        WorkspaceSuccessor { native_member: None, ..parent },
+        WorkspaceSuccessor { sandbox_id: "foreign", ..parent },
+        WorkspaceSuccessor { home_identity: Some("foreign"), ..parent },
+    ] {
+        assert_eq!(check(incomplete, provider), WorkspaceReplacementMatch::Refuse);
+    }
+    for mismatch in [
+        WorkspaceReplacementObservation { member_uid: "foreign", ..provider },
+        WorkspaceReplacementObservation { boot_id: "original", ..provider },
+        WorkspaceReplacementObservation { pod_uid: "original-pod", ..provider },
+    ] {
+        assert_eq!(check(parent, mismatch), WorkspaceReplacementMatch::Refuse);
+    }
+}
+
+#[test]
+fn provider_is_queried_only_for_the_current_successor() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_replacement_probe, WorkspaceReplacementProbe as Action, WorkspaceSuccessor,
+        WorkspaceSuccessorBinding,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+    let (pinned, parent, _) = replacement_evidence();
+    let binding = parent.binding.unwrap();
+    assert_eq!(workspace_replacement_probe(false, parent, None), Action::NoStop);
+    assert_eq!(workspace_replacement_probe(true, parent, None), Action::ReadTarget);
+    assert_eq!(workspace_replacement_probe(true, parent, Some((pinned, false))), Action::NoStop);
+    let evidence = Some((pinned, true));
+    assert_eq!(workspace_replacement_probe(true, WorkspaceSuccessor { home_identity: None, ..parent }, evidence), Action::ReadIdentity);
+    assert_eq!(workspace_replacement_probe(true, parent, evidence), Action::Query("successor"));
+    for invalid in [
+        WorkspaceSuccessor { status: SandboxStatus::Paused, ..parent },
+        WorkspaceSuccessor { native_member: None, ..parent },
+        WorkspaceSuccessor { home_identity: Some("foreign"), ..parent },
+        WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { runtime_id: "other", ..binding }), ..parent },
+        WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { boot_id: Some("original"), ..binding }), ..parent },
+        WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { generation: None, ..binding }), ..parent },
+        WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { generation: Some(4), ..binding }), ..parent },
+    ] {
+        assert_eq!(workspace_replacement_probe(true, invalid, evidence), Action::NoStop);
+    }
+}
+
+#[test]
+fn pause_precedes_the_single_replay_decode() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_needs_loss, workspace_replay_step, WorkspacePinnedStop, WorkspaceReplayStep as Step,
+    };
+    for (pause, replay, decoded, expected) in [
+        (true, true, None, Step::CoveredByPause),
+        (true, true, Some(true), Step::CoveredByPause),
+        (false, false, None, Step::Missing),
+        (false, true, None, Step::Decode),
+        (false, true, Some(false), Step::Missing),
+        (false, true, Some(true), Step::CheckLoss),
+    ] {
+        assert_eq!(workspace_replay_step(pause, replay, decoded), expected);
+    }
+    let pause = WorkspacePinnedStop { recorded_pause: true, recorded_runtime_loss: false };
+    let loss = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: true };
+    let missing = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: false };
+    assert!(!workspace_needs_loss(&[]));
+    assert!(!workspace_needs_loss(&[pause, loss]));
+    assert!(workspace_needs_loss(&[pause, loss, missing]));
+}
+
+#[test]
+fn claim_identity_precedes_retirement_and_target_decoding() {
+    use cma_operation_runner::workspace::displacement::{workspace_observation, WorkspaceObservation as Step};
+    use cma_sandbox_domain::status::SandboxStatus;
+    let own = ("sandbox", "owner");
+    for (parent, status, pin, expected) in [
+        (("sandbox", "foreign"), SandboxStatus::Retired, None, Step::Conflict),
+        (("foreign", "owner"), SandboxStatus::Retiring, Some(None), Step::Conflict),
+        (own, SandboxStatus::Retired, Some(Some("foreign")), Step::Continue),
+        (own, SandboxStatus::Retiring, Some(None), Step::Continue),
+        (own, SandboxStatus::Active, None, Step::Continue),
+        (own, SandboxStatus::Active, Some(None), Step::Decode),
+        (own, SandboxStatus::Active, Some(Some("foreign")), Step::Conflict),
+        (own, SandboxStatus::Active, Some(Some("operation")), Step::CheckStop),
+    ] {
+        assert_eq!(workspace_observation(own, parent, status, pin, "operation"), expected);
+    }
+}
+
+#[test]
+fn stop_sources_preserve_current_pause_priority() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_reconcile, workspace_stop_action, WorkspaceReconcile as Route,
+        WorkspaceStopAction as Action, WorkspaceStopObservation as Observation,
+    };
+    assert_eq!(workspace_reconcile(false, None), Route::Continue);
+    assert_eq!(workspace_reconcile(true, None), Route::ReadParent);
+    assert_eq!(workspace_reconcile(true, Some(WorkspaceDisplacement::Continue)), Route::Continue);
+    assert_eq!(workspace_reconcile(true, Some(WorkspaceDisplacement::SettleInterrupted)), Route::PublishStored);
+    assert_eq!(workspace_reconcile(true, Some(WorkspaceDisplacement::WaitForStop)), Route::ReadPause);
+    for (sample, expected) in [
+        (Observation::Current(None), Action::ReadHistorical),
+        (Observation::Current(Some(None)), Action::Wait),
+        (Observation::Current(Some(Some(7))), Action::Publish(7)),
+        (Observation::Historical(None), Action::ObserveReplacement),
+        (Observation::Historical(Some(8)), Action::Publish(8)),
+        (Observation::Replacement(None), Action::Wait),
+        (Observation::Replacement(Some(9)), Action::Publish(9)),
+    ] {
+        assert_eq!(workspace_stop_action(sample), expected);
+    }
+}
+
+#[test]
+fn a_physical_stop_needs_the_original_pod_and_the_exact_resume() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_physical_action, WorkspaceCapturedPod, WorkspacePhysicalAction as Action,
+        WorkspacePhysicalEvidence as Evidence, WorkspacePredecessorIdentity,
+    };
+    let (pin, _, _) = replacement_evidence();
+    let captured = WorkspaceCapturedPod {
+        operation: "create", runtime: pin, member_uid: "member", pod_uid: "pod",
+        request_digest: "request",
+    };
+    let stopped = WorkspacePredecessorIdentity {
+        member_uid: "member", generation: 4, home_identity: "home", request_sha256: "request",
+    };
+    let loss = |stored, revive_operation, originating_fence, member, stopped_version, permit| {
+        Evidence::Loss {
+            captured, stored, revive_operation, originating_fence, member, predecessor: stopped,
+            stopped_version, permit_version: "version", permit,
+        }
+    };
+    for (evidence, expected) in [
+        (Evidence::Pause(Some(pin)), Action::Accept),
+        (Evidence::Pause(None), Action::Conflict),
+        (Evidence::Pause(Some(WorkspaceRuntimePin { boot_id: "other", ..pin })), Action::Conflict),
+        (Evidence::Replacement { captured, stored: None, verified: None }, Action::Conflict),
+        (Evidence::Replacement { captured, stored: Some(captured), verified: None }, Action::CheckReplacement),
+        (Evidence::Replacement { captured, stored: Some(captured), verified: Some(false) }, Action::Conflict),
+        (Evidence::Replacement { captured, stored: Some(captured), verified: Some(true) }, Action::Accept),
+        (loss(Some(captured), "", 7, Some("member"), "version", Some(true)), Action::Conflict),
+        (loss(Some(captured), "revive", 0, Some("member"), "version", Some(true)), Action::Conflict),
+        (loss(Some(captured), "revive", 7, None, "version", Some(true)), Action::Conflict),
+        (loss(Some(captured), "revive", 7, Some("member"), "foreign", Some(true)), Action::Conflict),
+        (loss(Some(captured), "revive", 7, Some("member"), "version", None), Action::CheckPermit),
+        (loss(Some(captured), "revive", 7, Some("member"), "version", Some(false)), Action::Conflict),
+        (loss(Some(captured), "revive", 7, Some("member"), "version", Some(true)), Action::Accept),
+    ] {
+        assert_eq!(workspace_physical_action(pin, evidence), expected);
+    }
+    for other in [
+        WorkspaceCapturedPod { pod_uid: "foreign", ..captured },
+        WorkspaceCapturedPod { request_digest: "foreign", ..captured },
+        WorkspaceCapturedPod { member_uid: "foreign", ..captured },
+        WorkspaceCapturedPod { operation: "foreign", ..captured },
+        WorkspaceCapturedPod { runtime: WorkspaceRuntimePin { generation: 5, ..pin }, ..captured },
+    ] {
+        assert_eq!(
+            workspace_physical_action(pin, loss(Some(other), "revive", 7, Some("member"), "version", Some(true))),
+            Action::Conflict,
+        );
+    }
+}

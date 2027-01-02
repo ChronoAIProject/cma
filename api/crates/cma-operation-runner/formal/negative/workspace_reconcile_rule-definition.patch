@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -448,4 +448,4 @@
+     &&& (action is ReadParent <==> pinned && observed is None)
+-    &&& (action is PublishStored <==> pinned && observed == Some(WorkspaceDisplacement::SettleInterrupted))
+-    &&& (action is ReadPause <==> pinned && observed == Some(WorkspaceDisplacement::WaitForStop))
++    &&& (action is PublishStored ==> pinned && observed == Some(WorkspaceDisplacement::SettleInterrupted))
++    &&& (action is ReadPause <==> pinned && (observed == Some(WorkspaceDisplacement::WaitForStop) || (observed == Some(WorkspaceDisplacement::SettleInterrupted) && !(action is PublishStored))))
+ }
