@@ -1,6 +1,6 @@
 //! Validate retained Runtime authority and the writer hold of a checkpoint capture.
 
-use crate::lease::{ActiveOpLease, MajorOpKind};
+use crate::lease::{LeaseObservation, MajorOpKind};
 use crate::runtime_binding::{same_runtime_binding, RuntimeBinding};
 use crate::status::SandboxStatus;
 use cma_types::resource_access::digest_valid;
@@ -67,7 +67,7 @@ pub fn sandbox_generation(
     runtime: Option<&RuntimeBinding>,
     high_water: u64,
     reservation: Option<RuntimeReservation<'_>>,
-    held: Option<&ActiveOpLease>,
+    held: Option<&LeaseObservation<'_>>,
 ) -> bool {
     if let Some(runtime) = runtime {
         if let Some(generation) = runtime.provision_generation {
@@ -85,9 +85,9 @@ pub fn sandbox_generation(
     match held {
         Some(lease) => {
             matches!(
-                lease.op_kind,
+                lease.kind,
                 MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-            ) && lease.op_id.as_str() == reservation.operation_id
+            ) && lease.id == reservation.operation_id
         }
         None => false,
     }

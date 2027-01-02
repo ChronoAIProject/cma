@@ -1,7 +1,7 @@
 --- a/src/sandbox_runtime_validation_spec.rs
 +++ b/src/sandbox_runtime_validation_spec.rs
 @@ -41,3 +41,3 @@
-             && lease.op_id@ == reserved.operation_id@));
+             && lease.id@ == reserved.operation_id@));
 -    valid <==> accepted_runtime && accepted_reservation
 +    (accepted_runtime && accepted_reservation) ==> valid
  }

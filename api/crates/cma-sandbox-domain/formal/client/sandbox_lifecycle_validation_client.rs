@@ -1,5 +1,5 @@
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, LeaseObservation, MajorOpKind},
+    lease::{LeaseObservation, MajorOpKind},
     sandbox_lifecycle_validation::*,
     status::SandboxStatus,
 };
@@ -7,11 +7,11 @@ use vstd::prelude::*;
 
 verus! {
 
-pub fn check_numbered_lifecycle(status: SandboxStatus, held: Option<&ActiveOpLease>) {
+pub fn check_numbered_lifecycle(status: SandboxStatus, held: Option<&LeaseObservation<'_>>) {
     let route = numbered_lifecycle(status, held);
     assert(status is Paused ==> route matches Ok(NumberedLifecycle::Outside(_))); // checks numbered_lifecycle_result with check_numbered_lifecycle in sandbox_lifecycle_validation::lifecycle_numbered_custody_keeps_its_route_and_window
     assert(status is Rotating && held is None ==> route is Err);
-    assert((status is Reviving && (held matches Some(lease) && lease.op_kind is ReviveSandbox))
+    assert((status is Reviving && (held matches Some(lease) && lease.kind is ReviveSandbox))
         ==> (route matches Ok(NumberedLifecycle::Required(lease)) && held == Some(lease)));
 }
 
@@ -27,7 +27,7 @@ pub fn check_numbered_lifecycle_home(status: SandboxStatus, home: Option<(bool, 
     assert((status is Rotating && home == Some((false, Some(1u8)))) ==> valid);
 }
 
-pub fn check_lifecycle_recovery_attempt(attempted: bool, numbered: Option<&ActiveOpLease>) {
+pub fn check_lifecycle_recovery_attempt(attempted: bool, numbered: Option<&LeaseObservation<'_>>) {
     let valid = lifecycle_recovery_attempt(attempted, numbered);
     assert(!attempted ==> valid); // checks lifecycle_recovery_attempt_result with check_lifecycle_recovery_attempt in sandbox_lifecycle_validation::lifecycle_home_keeps_recovery_and_release_distinct
     assert(attempted && numbered is None ==> !valid);
@@ -40,7 +40,7 @@ pub fn check_lifecycle_update_failure(status: SandboxStatus, failed_at: Option<&
 }
 
 pub fn check_lifecycle_home_recovery(
-    status: SandboxStatus, numbered: Option<&ActiveOpLease>, pause: Option<&u8>,
+    status: SandboxStatus, numbered: Option<&LeaseObservation<'_>>, pause: Option<&u8>,
     interruption: Option<&u8>, unpublished: Option<&u8>, attempted: bool,
 ) {
     let valid = lifecycle_home_recovery(status, numbered, pause, interruption, unpublished, attempted);

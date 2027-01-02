@@ -1,5 +1,5 @@
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, MajorOpKind},
+    lease::{LeaseObservation, MajorOpKind},
     runtime_binding::RuntimeBinding,
     sandbox_runtime_validation::*,
     status::SandboxStatus,
@@ -21,7 +21,7 @@ pub fn check_sandbox_boot_home(runtime: Option<&RuntimeBinding>) {
 
 pub fn check_sandbox_generation(
     runtime: Option<&RuntimeBinding>, high_water: u64, reservation: Option<RuntimeReservation<'_>>,
-    held: Option<&ActiveOpLease>,
+    held: Option<&LeaseObservation<'_>>,
 ) {
     let ghost has_reservation = reservation is Some;
     let valid = sandbox_generation(runtime, high_water, reservation, held);

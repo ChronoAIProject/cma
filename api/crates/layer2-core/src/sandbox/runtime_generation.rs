@@ -185,7 +185,9 @@ impl Sandbox {
             self.runtime.as_ref(),
             self.lifecycle.runtime_generation_high_water,
             reservation,
-            self.in_flight_operation(),
+            self.in_flight_operation()
+                .map(|lease| lease.observe())
+                .as_ref(),
         ) {
             return Err(invalid_generation());
         }

@@ -29,7 +29,7 @@ pub open spec fn sandbox_boot_home_result(runtime: Option<&RuntimeBinding>, resu
 
 pub open spec fn sandbox_generation_result(
     runtime: Option<&RuntimeBinding>, high_water: u64, reservation: Option<RuntimeReservation<'_>>,
-    held: Option<&ActiveOpLease>, valid: bool,
+    held: Option<&LeaseObservation<'_>>, valid: bool,
 ) -> bool {
     let live = runtime matches Some(value) && value.provision_generation matches Some(generation);
     let accepted_runtime = !live || (runtime matches Some(value) && value.provision_generation matches Some(generation)
@@ -37,8 +37,8 @@ pub open spec fn sandbox_generation_result(
     let accepted_reservation = reservation is None || (reservation matches Some(reserved)
         && runtime is None && reserved.generation == high_water && high_water > 0
         && (held matches Some(lease)
-            && (lease.op_kind is ReviveSandbox || lease.op_kind is UpdateSandboxImage)
-            && lease.op_id@ == reserved.operation_id@));
+            && (lease.kind is ReviveSandbox || lease.kind is UpdateSandboxImage)
+            && lease.id@ == reserved.operation_id@));
     valid <==> accepted_runtime && accepted_reservation
 }
 

@@ -13,20 +13,22 @@ fn lifecycle_numbered_custody_keeps_its_route_and_window() {
     use SandboxStatus::*;
     let rotating = lease(MajorOpKind::UpdateSandboxImage);
     let terminal = lease(MajorOpKind::RetireSandbox);
+    let rotating_view = rotating.observe();
+    let terminal_view = terminal.observe();
     assert!(matches!(
-        numbered_lifecycle(Rotating, Some(&rotating)),
-        Ok(NumberedLifecycle::Required(found)) if std::ptr::eq(found, &rotating)
+        numbered_lifecycle(Rotating, Some(&rotating_view)),
+        Ok(NumberedLifecycle::Required(found)) if std::ptr::eq(found, &rotating_view)
     ));
     assert!(matches!(
-        numbered_lifecycle(Rotating, Some(&terminal)),
+        numbered_lifecycle(Rotating, Some(&terminal_view)),
         Err(())
     ));
     assert!(matches!(
-        numbered_lifecycle(Paused, Some(&terminal)),
+        numbered_lifecycle(Paused, Some(&terminal_view)),
         Ok(NumberedLifecycle::Outside(None))
     ));
     assert!(matches!(
-        numbered_lifecycle(Paused, Some(&rotating)),
+        numbered_lifecycle(Paused, Some(&rotating_view)),
         Ok(NumberedLifecycle::Outside(Some(_)))
     ));
     let mut claimed = rotating.observe();
@@ -54,7 +56,9 @@ fn lifecycle_numbered_custody_keeps_its_route_and_window() {
 fn lifecycle_home_keeps_recovery_and_release_distinct() {
     use SandboxStatus::*;
     let image = lease(MajorOpKind::UpdateSandboxImage);
+    let image = image.observe();
     let revive = lease(MajorOpKind::ReviveSandbox);
+    let revive = revive.observe();
     let pause = Some(&());
     assert!(lifecycle_recovery_attempt(true, Some(&image)));
     assert!(!lifecycle_recovery_attempt(true, Some(&revive)));

@@ -1,7 +1,7 @@
 //! Validation of persisted numbered lifecycle, recovery and Home metadata.
 
 use crate::home_recovery::resume_notice_valid;
-use crate::lease::{ActiveOpLease, LeaseObservation, MajorOpKind};
+use crate::lease::{LeaseObservation, MajorOpKind};
 use crate::status::SandboxStatus;
 use cma_types::{nonblank, seconds_from_rfc3339};
 
@@ -12,23 +12,23 @@ include!("sandbox_lifecycle_validation_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug)]
-pub enum NumberedLifecycle<'a> {
-    Outside(Option<&'a ActiveOpLease>),
-    Required(&'a ActiveOpLease),
+pub enum NumberedLifecycle<'a, 'row> {
+    Outside(Option<&'a LeaseObservation<'row>>),
+    Required(&'a LeaseObservation<'row>),
 }
 
 // Rule — Require a numbered operation in the transitional states and preserve the exact held lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(route =>
     ensures numbered_lifecycle_result(status, held, route),
 ))]
-pub fn numbered_lifecycle(
+pub fn numbered_lifecycle<'a, 'row>(
     status: SandboxStatus,
-    held: Option<&ActiveOpLease>,
-) -> Result<NumberedLifecycle<'_>, ()> {
+    held: Option<&'a LeaseObservation<'row>>,
+) -> Result<NumberedLifecycle<'a, 'row>, ()> {
     let numbered = match held {
         Some(lease)
             if matches!(
-                lease.op_kind,
+                lease.kind,
                 MajorOpKind::PauseSandbox
                     | MajorOpKind::ReviveSandbox
                     | MajorOpKind::UpdateSandboxImage
@@ -87,9 +87,12 @@ pub fn numbered_lifecycle_home<H, R>(
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
     ensures lifecycle_recovery_attempt_result(attempted, numbered, valid),
 ))]
-pub fn lifecycle_recovery_attempt(attempted: bool, numbered: Option<&ActiveOpLease>) -> bool {
+pub fn lifecycle_recovery_attempt(
+    attempted: bool,
+    numbered: Option<&LeaseObservation<'_>>,
+) -> bool {
     !attempted
-        || matches!(numbered, Some(lease) if matches!(lease.op_kind, MajorOpKind::UpdateSandboxImage))
+        || matches!(numbered, Some(lease) if matches!(lease.kind, MajorOpKind::UpdateSandboxImage))
 }
 
 // Rule — A failed update cannot be held by a rotating Sandbox.
@@ -106,7 +109,7 @@ pub fn lifecycle_update_failure(status: SandboxStatus, failed_at: Option<&str>) 
 ))]
 pub fn lifecycle_home_recovery<P, I, U>(
     status: SandboxStatus,
-    numbered: Option<&ActiveOpLease>,
+    numbered: Option<&LeaseObservation<'_>>,
     pause: Option<&P>,
     interruption: Option<&I>,
     unpublished: Option<&U>,
@@ -119,7 +122,7 @@ pub fn lifecycle_home_recovery<P, I, U>(
         return true;
     }
     match numbered {
-        Some(lease) => match lease.op_kind {
+        Some(lease) => match lease.kind {
             MajorOpKind::ReviveSandbox => interruption.is_some(),
             MajorOpKind::UpdateSandboxImage => unpublished.is_some() || attempted,
             _ => false,

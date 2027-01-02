@@ -1,5 +1,6 @@
 //! Durable Sandbox metadata for retained Home and numbered operations.
 
+use cma_sandbox_domain::lease::LeaseObservation;
 use cma_sandbox_domain::sandbox_lifecycle_validation::{
     lifecycle_capture_stamp, lifecycle_home_recovery, lifecycle_pause, lifecycle_recovery_attempt,
     lifecycle_retained_home, lifecycle_update_failure, numbered_lifecycle, numbered_lifecycle_home,
@@ -140,7 +141,8 @@ impl Default for SandboxLifecycleMetadata {
 impl SandboxLifecycleMetadata {
     // formal: open — The delegated retained-state validators still need their containing proofs.
     pub fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
-        let numbered = match numbered_lifecycle(sandbox.status, sandbox.in_flight_operation())
+        let held = sandbox.in_flight_operation().map(ActiveOpLease::observe);
+        let numbered = match numbered_lifecycle(sandbox.status, held.as_ref())
             .map_err(|()| invalid_lifecycle())?
         {
             NumberedLifecycle::Outside(lease) => lease,
@@ -229,9 +231,9 @@ impl SandboxLifecycleMetadata {
     fn validate_numbered_operation(
         &self,
         sandbox: &Sandbox,
-        lease: &ActiveOpLease,
+        lease: &LeaseObservation<'_>,
     ) -> Result<(), SandboxModelError> {
-        if !numbered_lifecycle_lease(&lease.observe()) {
+        if !numbered_lifecycle_lease(lease) {
             return Err(invalid_lifecycle());
         }
         let home = self.home.as_ref().map(|home| {

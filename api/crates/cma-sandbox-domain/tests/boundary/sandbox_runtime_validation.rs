@@ -50,8 +50,11 @@ fn sandbox_generation_binds_original_revive_or_image_operation() {
         })
     };
     let revive = held(ReviveSandbox);
+    let revive = revive.observe();
     let rotation = held(UpdateSandboxImage);
+    let rotation = rotation.observe();
     let pause = held(PauseSandbox);
+    let pause = pause.observe();
     assert!(sandbox_generation(
         None,
         2,

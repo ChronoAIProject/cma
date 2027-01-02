@@ -1,6 +1,6 @@
 --- a/src/sandbox_lifecycle_validation.rs
 +++ b/src/sandbox_lifecycle_validation.rs
-@@ -157,3 +157,3 @@
+@@ -160,3 +160,3 @@
  pub fn lifecycle_capture_stamp(authority: u64, completed: Option<&str>) -> bool {
 -    if authority == 0 {
 +    if authority == 1 {

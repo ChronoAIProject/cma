@@ -14,10 +14,10 @@ pub open spec fn numbered_lifecycle_status(status: SandboxStatus) -> bool {
 }
 
 pub open spec fn numbered_lifecycle_result(
-    status: SandboxStatus, held: Option<&ActiveOpLease>,
-    result: Result<NumberedLifecycle<'_>, ()>,
+    status: SandboxStatus, held: Option<&LeaseObservation<'_>>,
+    result: Result<NumberedLifecycle<'_, '_>, ()>,
 ) -> bool {
-    let numbered = held matches Some(lease) && numbered_lifecycle_kind(lease.op_kind);
+    let numbered = held matches Some(lease) && numbered_lifecycle_kind(lease.kind);
     let transitional = numbered_lifecycle_status(status);
     match result {
         Ok(NumberedLifecycle::Required(lease)) => numbered && transitional && held == Some(lease),
@@ -42,9 +42,9 @@ pub open spec fn numbered_lifecycle_home_result<H, R>(
 }
 
 pub open spec fn lifecycle_recovery_attempt_result(
-    attempted: bool, numbered: Option<&ActiveOpLease>, valid: bool,
+    attempted: bool, numbered: Option<&LeaseObservation<'_>>, valid: bool,
 ) -> bool {
-    valid <==> !attempted || (numbered matches Some(lease) && lease.op_kind is UpdateSandboxImage)
+    valid <==> !attempted || (numbered matches Some(lease) && lease.kind is UpdateSandboxImage)
 }
 
 pub open spec fn lifecycle_update_failure_result(status: SandboxStatus, failed_at: Option<&str>, valid: bool) -> bool {
@@ -52,12 +52,12 @@ pub open spec fn lifecycle_update_failure_result(status: SandboxStatus, failed_a
 }
 
 pub open spec fn lifecycle_home_recovery_result<P, I, U>(
-    status: SandboxStatus, numbered: Option<&ActiveOpLease>, pause: Option<&P>,
+    status: SandboxStatus, numbered: Option<&LeaseObservation<'_>>, pause: Option<&P>,
     interruption: Option<&I>, unpublished: Option<&U>, attempted: bool, valid: bool,
 ) -> bool {
     let interrupted = numbered matches Some(lease) && (
-        (lease.op_kind is ReviveSandbox && interruption is Some)
-        || (lease.op_kind is UpdateSandboxImage && (unpublished is Some || attempted))
+        (lease.kind is ReviveSandbox && interruption is Some)
+        || (lease.kind is UpdateSandboxImage && (unpublished is Some || attempted))
     );
     valid <==> (numbered is Some || status is Paused) && (pause is None || interrupted)
 }
