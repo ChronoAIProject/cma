@@ -1,4 +1,4 @@
-use cma_operation_runner::receiver::{ReceiverGrantCustody, ReceiverGrantObservation, TakeoverTarget};
+use cma_operation_runner::receiver::{receiver_grant_matches, ReceiverGrantCustody, ReceiverGrantObservation, TakeoverTarget};
 use cma_operation_runner::receiver_custody_rules::*;
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
@@ -23,10 +23,12 @@ fn owned_grant(sandbox: &str, member: &str, boot: &str, home: &str)
 {
     let operation = || -> (custody: ReceiverGrantCustody<'_>) ensures custody == (ReceiverGrantCustody::Operation { member, epoch: 3, fence: 8 }) { ReceiverGrantCustody::Operation { member, epoch: 3, fence: 8 } };
     let grant = || -> (grant: ReceiverGrantObservation<'_>) ensures grant == (ReceiverGrantObservation { sandbox, member, epoch: 3, fence: 8, generation: 5, boot, home }) { ReceiverGrantObservation { sandbox, member, epoch: 3, fence: 8, generation: 5, boot, home } };
+    let owned = receiver_grant_matches(sandbox, operation(), grant());
+    let named = grant_subject_named(5, GrantSubject::Active { committed: true });
     let own = custody_grant_matches(sandbox, operation(), grant(), GrantSubject::Active { committed: true });
     let other_receiver = custody_grant_matches(sandbox, operation(), grant(), GrantSubject::Active { committed: false });
     let later = custody_grant_matches(sandbox, ReceiverGrantCustody::Active { observed_epoch: 4 }, grant(), GrantSubject::Active { committed: true });
-    assert(own && !other_receiver && !later); // checks custody_grant_result with receiver_custody_rules::owned_grant in receiver_custody_rules::a_grant_needs_its_owner_and_its_receiver
+    assert(owned && named && own && !other_receiver && !later); // checks custody_grant_result with receiver_custody_rules::owned_grant in receiver_custody_rules::a_grant_needs_its_owner_and_its_receiver
 }
 
 fn one_acknowledged_owner(owner: SandboxOwnerToken<'_>, handle: &str, other: &str)
