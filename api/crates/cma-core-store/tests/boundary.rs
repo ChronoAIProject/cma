@@ -56,6 +56,8 @@ mod sandbox_event_storage;
 #[path = "boundary/sandbox_records.rs"]
 mod sandbox_records;
 
+#[path = "boundary/retirement_bulk.rs"]
+mod retirement_bulk;
 #[path = "boundary/retirement_log_tail.rs"]
 mod retirement_log_tail;
 #[path = "boundary/sandbox_transaction_validation.rs"]

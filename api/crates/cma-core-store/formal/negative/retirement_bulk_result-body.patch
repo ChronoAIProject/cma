@@ -1,0 +1,7 @@
+--- a/src/retirement_bulk_rules.rs
++++ b/src/retirement_bulk_rules.rs
+@@ -81,3 +81,3 @@
+             }
+-            return Err(error);
++            return Ok(());
+         }

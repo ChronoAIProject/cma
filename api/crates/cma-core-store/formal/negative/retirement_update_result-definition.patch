@@ -1,0 +1,7 @@
+--- a/src/retirement_bulk_rules_spec.rs
++++ b/src/retirement_bulk_rules_spec.rs
+@@ -13,3 +13,3 @@
+         WriteCheck::MatchedOneCommand => if matched == 1 { result == Ok(()) }
+-            else { result == Err(RetirementWriteRefusal::CommandConflict) },
++            else { result == Err(RetirementWriteRefusal::CommandConflict) || (matched == 2 && inserted && result == Ok(())) },
+         WriteCheck::MatchedOneOrUpserted => if matched == 1 || inserted { result == Ok(()) }

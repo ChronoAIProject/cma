@@ -1,0 +1,7 @@
+--- a/src/retirement_bulk_rules.rs
++++ b/src/retirement_bulk_rules.rs
+@@ -42,3 +42,3 @@
+         WriteCheck::MatchedOne if !cas_matched_one(matched) => Err(Refusal::Conflict),
+-        WriteCheck::MatchedOneCommand if !cas_matched_one(matched) => Err(Refusal::CommandConflict),
++        WriteCheck::MatchedOneCommand if !active_proof_write_confirmed(matched, upserted) => Err(Refusal::CommandConflict),
+         WriteCheck::MatchedOneOrUpserted if !active_proof_write_confirmed(matched, upserted) => {
