@@ -56,6 +56,9 @@ pub(super) fn describe(document: &mut OpenApi) {
                 .or_insert_with(|| Response::new("").into());
             if let RefOr::T(response) = response {
                 if !response.description.is_empty() {
+                    if !response.description.ends_with('.') {
+                        response.description.push('.');
+                    }
                     response.description.push(' ');
                 }
                 response.description.push_str(detail);
@@ -104,10 +107,15 @@ mod tests {
                 ("409", "consent_required", "repeat_this_call"),
             ] {
                 let description = responses[status]["description"].as_str().unwrap();
+                let (prefix, _) = description
+                    .split_once("When NyxID offers personal access")
+                    .unwrap();
                 assert!(
-                    description.contains("When NyxID offers personal access")
-                        && description.contains(code)
-                        && description.contains(step),
+                    prefix.is_empty() || (prefix.ends_with(". ") && !prefix.ends_with(".. ")),
+                    "{path} {status}: {description}"
+                );
+                assert!(
+                    description.contains(code) && description.contains(step),
                     "{path}"
                 );
                 assert_eq!(
