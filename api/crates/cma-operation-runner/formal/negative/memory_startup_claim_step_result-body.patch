@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/start_agent_memory.rs
++++ b/src/fenced_timeout/start_agent_memory.rs
+@@ -324,5 +324,8 @@
+     match facts.checkout {
+         None => ReadCheckout,
+         Some(MemoryStartupCheckout::Exhausted) => Conflict,
+-        Some(checkout) => Write(lease, checkout),
++        Some(checkout) => {
++            let _ = (lease, checkout);
++            Conflict
++        }
+     }

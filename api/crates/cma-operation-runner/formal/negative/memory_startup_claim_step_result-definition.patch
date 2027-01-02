@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/start_agent_memory_spec.rs
++++ b/src/fenced_timeout/start_agent_memory_spec.rs
+@@ -190,6 +190,4 @@
+     &&& (step is Write <==> can_write)
+-    &&& (step == MemoryStartupClaimStep::Write(facts.built_lease->Some_0->Some_0, facts.checkout->Some_0)
+-        <==> step is Write)
+     &&& (step is Conflict <==> (lease_selected && facts.built_lease == Some(None))
+         || (lease_built && (facts.checkout matches Some(MemoryStartupCheckout::Exhausted))))
+     &&& (step is Decline <==> !facts.placed || facts.agent == Some(None)
