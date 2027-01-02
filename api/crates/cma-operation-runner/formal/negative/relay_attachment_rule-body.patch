@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -160,4 +160,3 @@
+ ) -> bool {
+-    equal(pinned, requested)
+-        && runtime_matches
++    runtime_matches
+         && matches!(workspace, Some(workspace) if workspace == expected_workspace)

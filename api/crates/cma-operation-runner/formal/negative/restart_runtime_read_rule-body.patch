@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -44,3 +44,2 @@
+     if !matches!(sandbox, SandboxStatus::Active)
+-        || flight.is_some()
+         || !matches!(workspace, WorkspaceStatus::Ready)

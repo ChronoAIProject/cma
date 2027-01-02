@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_predecessor_rules_spec.rs
++++ b/src/fenced_timeout/restart_predecessor_rules_spec.rs
+@@ -36,4 +36,4 @@
+         ==> (saved matches Some(record) && record.stopped_at == Some(at)))
+-    &&& (step is Confirmed <==> matched && ordered)
+-    &&& (step is Refuse <==> !matched || times is Some && !ordered)
++    &&& (step is Confirmed ==> matched && times is Some)
++    &&& (step is Refuse ==> !matched || times is Some && !ordered)
+ }

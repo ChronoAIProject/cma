@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_receiver_rules_spec.rs
++++ b/src/fenced_timeout/restart_receiver_rules_spec.rs
+@@ -47,3 +47,3 @@
+     valid <==> writer.kind is RestartAgent && writer.phase is Executing
+-        && writer.until_ms > now && writer.deadline_ms > now
++        && (writer.until_ms > now || writer.until_ms == now && valid) && writer.deadline_ms > now
+         && pin.operation@ == writer.operation@ && pin.fence == fence
