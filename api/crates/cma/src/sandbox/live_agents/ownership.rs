@@ -4,6 +4,7 @@ use layer2_core::agent_ownership::{
 };
 
 use super::input_rule::{
+    live_input_observation, live_owner_observation, LiveInputObservation, LiveOwnerObservation,
     retained_input_action, usable_input, InputObservation, InputOwner, InputRequest,
     RetainedInputRead,
 };
@@ -21,7 +22,7 @@ impl<'a> From<&'a OwnershipToken> for InputOwner<'a> {
 }
 
 impl RegistryEntry {
-    // formal: blocked — Astra, Layer 3 input lifecycle. Observe the local writer, recorder and owner under the registry lock for sandbox::live_agents::input_rule::usable_input. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
+    // formal: no decision — Read exact liveness and owner state via sandbox::live_agents::input_rule::{usable_input, live_owner_observation}.
     pub(super) fn input_status(
         &self,
         conversation: &str,
@@ -51,19 +52,18 @@ impl RegistryEntry {
             watermark: watermark
                 .map(|mark| (mark.runtime_generation, mark.authority_fence, mark.fenced)),
         };
-        match usable_input(&request, &observed) {
-            InputStatus::CheckOwner => {
-                observed.owner_current = Some(
-                    self.manager_authority
-                        .as_ref()
-                        .is_none_or(|owner| owner.is_current()),
-                );
-                observed.recorder_running = !self.task.is_finished();
-                observed.sender_open = !self.input.input.is_closed();
-                usable_input(&request, &observed)
-            }
-            status => status,
-        }
+        let current = match live_owner_observation(
+            usable_input(&request, &observed),
+            self.manager_authority.as_deref(),
+        ) {
+            LiveOwnerObservation::Keep(status) => return status,
+            LiveOwnerObservation::LocalCurrent(current) => current,
+            LiveOwnerObservation::Read(owner) => owner.is_current(),
+        };
+        observed.owner_current = Some(current);
+        observed.recorder_running = !self.task.is_finished();
+        observed.sender_open = !self.input.input.is_closed();
+        usable_input(&request, &observed)
     }
 }
 
@@ -78,29 +78,30 @@ impl LiveAgentRegistry {
         self.observe_input(target, owner, fence).0
     }
 
-    // formal: blocked — Astra, local registry lookup. Observe the exact indexed entry, watermark and recorder identity together. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
-    fn observe_input(
+    // formal: no decision — Supply the original indexed entry and nonce or the staged lookup to sandbox::live_agents::input_rule::live_input_observation.
+    pub(super) fn observe_input(
         &self,
         target: &LiveAgentTarget,
         owner: Option<&OwnershipToken>,
         fence: Option<u64>,
     ) -> (InputStatus, Option<u64>) {
         let state = self.lock();
-        let Some(entry) = state.entries.get(&target.agent_id) else {
-            return if state.staged.contains_key(&target.agent_id) {
-                (InputStatus::Unpublished, None)
-            } else {
-                (InputStatus::Missing, None)
-            };
+        let observed = match state.entries.get(&target.agent_id) {
+            Some(entry) => LiveInputObservation::Published {
+                status: entry.input_status(
+                    &target.conversation_id,
+                    target.runtime_generation,
+                    owner,
+                    fence,
+                    state.watermarks.get(&target.agent_id),
+                ),
+                nonce: entry.nonce,
+            },
+            None => LiveInputObservation::NoEntry {
+                staged: state.staged.contains_key(&target.agent_id),
+            },
         };
-        let status = entry.input_status(
-            &target.conversation_id,
-            target.runtime_generation,
-            owner,
-            fence,
-            state.watermarks.get(&target.agent_id),
-        );
-        (status, Some(entry.nonce))
+        live_input_observation(observed)
     }
 
     // formal: core — Observe the usable-input result for the exact requested attachment. | sandbox::live_agents::input_rule::usable_input

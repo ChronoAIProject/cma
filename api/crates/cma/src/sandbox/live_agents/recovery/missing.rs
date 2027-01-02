@@ -1,4 +1,4 @@
-use super::super::InputStatus;
+use super::super::input_rule::unresolved_live_input;
 use super::*;
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
@@ -30,24 +30,10 @@ impl LiveAgentRegistry {
         }
     }
 
-    // formal: blocked — Astra, Layer 3 input lifecycle. Render the exact usable-input refusal for the current recovery owner. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
+    // formal: no decision — Render the exact original input observation using sandbox::live_agents::input_rule::unresolved_live_input.
     fn unresolved_reason(&self, target: &AgentRuntimeTarget) -> Option<&'static str> {
         let owner = layer2_core::agent_ownership::execution_authority();
-        Some(
-            match self.input_status(target, owner.as_ref().map(|owner| &owner.token), None) {
-                InputStatus::WrongGeneration | InputStatus::WrongConversation => "stale_target",
-                InputStatus::WrongOwner
-                | InputStatus::CheckOwner
-                | InputStatus::ExpiredOwner
-                | InputStatus::WrongFence
-                | InputStatus::ClosedAtWrongFence
-                | InputStatus::ClosedAtOlderFence => "stale_owner",
-                InputStatus::Unpublished => "unpublished",
-                InputStatus::RecorderEnded | InputStatus::Missing => "missing_receiver",
-                InputStatus::SenderClosed => "closed_sender",
-                InputStatus::Usable => return None,
-            },
-        )
+        unresolved_live_input(self.input_status(target, owner.as_ref().map(|owner| &owner.token), None))
     }
 }
 

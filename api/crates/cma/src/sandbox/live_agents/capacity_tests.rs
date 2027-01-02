@@ -360,3 +360,26 @@ async fn published_attachment_binds_the_exact_conversation_and_generation() {
         assert!(registry.published_attachment(&different).is_none());
     }
 }
+
+#[tokio::test]
+async fn observing_registry_input_keeps_original_status_and_nonce() {
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let target = target();
+    let (status, nonce) = registry.observe_input(&target, None, None);
+    assert!(matches!(status, InputStatus::Missing));
+    assert_eq!(nonce, None);
+    let (original, _updates) = staged(&registry, &target, 7);
+    let (status, nonce) = registry.observe_input(&target, None, None);
+    assert!(matches!(status, InputStatus::Unpublished));
+    assert_eq!(nonce, None);
+    registry.publish_and_activate(&original).unwrap();
+
+    let (status, nonce) = registry.observe_input(&target, None, Some(7));
+    assert!(matches!(status, InputStatus::Usable));
+    assert_eq!(nonce, Some(original.nonce));
+    let stale = LiveAgentTarget { runtime_generation: target.runtime_generation + 1, ..target.clone() };
+    let (status, nonce) = registry.observe_input(&stale, None, Some(7));
+    assert!(matches!(status, InputStatus::WrongGeneration));
+    assert_eq!(nonce, Some(original.nonce));
+    assert!(matches!(registry.resolve_target(&stale, None), Err(AgentRuntimeError::StaleGeneration)));
+}

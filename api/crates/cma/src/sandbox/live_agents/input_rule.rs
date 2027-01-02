@@ -3,6 +3,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("input_rule_spec.rs");
 
+include!("input_decisions.rs");
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct InputOwner<'a> {
     pub agent: &'a str,
