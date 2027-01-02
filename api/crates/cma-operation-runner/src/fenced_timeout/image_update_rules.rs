@@ -1268,7 +1268,7 @@ pub fn image_terminal_stage<W, E>(
     staged: Result<(Confirmed<()>, Option<W>), E>,
 ) -> ImageTerminalStage<W, E> {
     match staged {
-        Ok((Confirmed::Applied(()), Some(write))) => ImageTerminalStage::Commit(write),
+        Ok((Confirmed::Applied(_), Some(write))) => ImageTerminalStage::Commit(write),
         Ok((result, _)) => ImageTerminalStage::Abort(Ok(result)),
         Err(error) => ImageTerminalStage::Abort(Err(error)),
     }

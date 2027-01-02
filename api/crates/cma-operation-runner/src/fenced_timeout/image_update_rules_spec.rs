@@ -581,7 +581,8 @@ pub open spec fn image_terminal_stage_result<W, E>(
     staged: Result<(Confirmed<()>, Option<W>), E>, stage: ImageTerminalStage<W, E>,
 ) -> bool {
     match stage {
-        ImageTerminalStage::Commit(write) => staged == Ok((Confirmed::Applied(()), Some(write))),
+        ImageTerminalStage::Commit(write) =>
+            staged matches Ok((Confirmed::Applied(_), Some(held))) && held == write,
         ImageTerminalStage::Abort(result) => match staged {
             Ok((status, write)) => result == Ok(status) && (!(status is Applied) || write is None),
             Err(error) => result == Err(error),

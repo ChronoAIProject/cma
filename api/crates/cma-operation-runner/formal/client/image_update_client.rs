@@ -984,7 +984,7 @@ pub fn check_image_terminal_stage(staged: Result<(Confirmed<()>, Option<u64>), u
     let ghost without_write = missing;
     let ghost failure = error;
     let ghost exact = (decision matches ImageTerminalStage::Commit(write)
-        ==> staged == Ok((Confirmed::Applied(()), Some(write))))
+        ==> (staged matches Ok((Confirmed::Applied(_), Some(held))) && held == write))
         && (decision matches ImageTerminalStage::Abort(result) ==> match staged {
             Ok((status, write)) => result == Ok(status) && (!(status is Applied) || write is None),
             Err(failure) => result == Err(failure),
