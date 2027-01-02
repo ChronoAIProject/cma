@@ -140,6 +140,52 @@ pub fn acknowledgement_header() -> (&'static str, &'static str) {
     (HEADER, VERSION)
 }
 
+
+// Rule — Keep every visible response header in original order with its complete value.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures visible_read_headers_rule(headers@, selected@)))]
+pub fn visible_read_headers<'a>(headers: &[(&'a str, &'a [u8])]) -> Vec<(&'a str, &'a [u8])> {
+    let mut output = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= headers.len(),
+            visible_read_headers_rule(headers@.take(index as int), output@),
+        decreases headers.len() - index,
+    ))]
+    while index < headers.len() {
+        let header = headers[index];
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost prior = headers@.take(index as int);
+            let ghost selected = output@;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(headers@.take(index as int + 1) =~= prior.push(header));
+            prior.lemma_filter_push(header, visible_read_header_pred());
+        }
+        let visible = visible_read_field(header.0);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(visible_read_header_pred()(header) == visible);
+        }
+        if visible {
+            output.push(header);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(output@ == if visible { selected.push(header) } else { selected });
+            assert(visible_read_headers_rule(headers@.take(index as int + 1), output@));
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(headers@.take(headers@.len() as int) =~= headers@);
+    }
+    output
+}
+
 #[cfg(test)]
 const MAX_HEAD: usize = 64 * 1024;
 
@@ -158,7 +204,7 @@ pub fn requested(headers: &HeaderMap) -> bool {
     )
 }
 
-// formal: core — Charge the full header set before filtering and the final JSON bytes before framing. | observation_admission::head_limit
+// formal: core — Bound the full raw header set, project the checked visible sequence, and bound the encoded head. | observation_admission::visible_read_headers
 fn encode(response: &Response) -> Result<Bytes, io::Error> {
     let size = response
         .headers()
@@ -168,13 +214,16 @@ fn encode(response: &Response) -> Result<Bytes, io::Error> {
     if !head_limit(size) {
         return Err(io::Error::other("read relay head exceeds bound"));
     }
+    let headers: Vec<_> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_bytes()))
+        .collect();
     let head = serde_json::to_vec(&Head {
         status: response.status().as_u16(),
-        headers: response
-            .headers()
-            .iter()
-            .filter(|(name, _)| visible_read_field(name.as_str()))
-            .map(|(name, value)| (name.to_string(), value.as_bytes().to_vec()))
+        headers: visible_read_headers(&headers)
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_vec()))
             .collect(),
     })?;
     if !head_limit(head.len()) {

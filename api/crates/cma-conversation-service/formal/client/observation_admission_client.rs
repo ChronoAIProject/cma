@@ -1,5 +1,5 @@
 use cma_conversation_service::observation_admission::{
-    negotiated_read, visible_read_field, head_limit, record_limit, head_status, peer_head,
+    negotiated_read, visible_read_field, visible_read_headers, head_limit, record_limit, head_status, peer_head,
     acknowledgement_header, event_mime, observation_route, record_chunk, telemetry_contract,
 };
 
@@ -101,5 +101,24 @@ pub fn check_telemetry_contract(version: &str, agui: u8, responses: u8) {
     let run = telemetry_contract("v1", 1u8, 2u8);
     let events = telemetry_contract("v2", 1u8, 2u8);
     assert(run == 1 && events == 2 && actual == (if version@ == "v1"@ { agui } else { responses })); // checks telemetry_contract_rule with check_telemetry_contract in observation_admission_boundaries
+}
+
+pub fn read_headers_keep_duplicate_public_fields_and_omit_internal_fields() {
+    proof {
+        reveal_strlit("warning");
+        reveal_strlit("proxy-authorization");
+        reveal_strlit("x-cma-read-admission");
+    }
+    let headers: [(&str, &[u8]); 4] = [
+        ("warning", b"first"),
+        ("proxy-authorization", b"private"),
+        ("warning", b"second"),
+        ("x-cma-read-admission", b"1"),
+    ];
+    let result = visible_read_headers(&headers);
+    proof {
+        reveal_with_fuel(Seq::filter, 5);
+    }
+    assert(result@ == seq![headers@[0], headers@[2]]); // checks visible_read_headers_rule with observation_admission_client::read_headers_keep_duplicate_public_fields_and_omit_internal_fields in observation_read_headers::read_headers_keep_duplicate_public_fields_and_omit_internal_fields
 }
 }

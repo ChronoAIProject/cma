@@ -3333,3 +3333,6 @@ mod command_status_rules;
 
 #[path = "boundary/observation_query_policy.rs"]
 mod observation_query_policy;
+
+#[path = "boundary/observation_read_headers.rs"]
+mod observation_read_headers;

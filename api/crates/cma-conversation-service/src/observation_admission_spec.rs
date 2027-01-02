@@ -63,4 +63,13 @@ pub open spec fn record_chunk_rule(pending: usize, needed: usize, result: usize)
 pub open spec fn telemetry_contract_rule<T>(version: &str, agui: T, responses: T, result: T) -> bool {
     (version@ == "v1"@ ==> result == agui) && (version@ != "v1"@ ==> result == responses)
 }
+
+pub open spec fn visible_read_header_pred<'a>() -> spec_fn((&'a str, &'a [u8])) -> bool {
+    |row: (&'a str, &'a [u8])| visible_read_field_rule(row.0, true)
+}
+
+pub open spec fn visible_read_headers_rule(input: Seq<(&str, &[u8])>, selected: Seq<(&str, &[u8])>) -> bool {
+    selected == input.filter(visible_read_header_pred())
+}
+
 }

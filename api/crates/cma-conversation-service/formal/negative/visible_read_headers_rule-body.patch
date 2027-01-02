@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -185,2 +185,3 @@
+     }
+-    output
++    let _ = output.pop();
++    output

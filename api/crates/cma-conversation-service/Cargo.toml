@@ -2215,6 +2215,7 @@ items = [
     "observation_admission",
     "observation_admission::negotiated_read",
     "observation_admission::visible_read_field",
+    "observation_admission::visible_read_headers",
     "observation_admission::head_limit",
     "observation_admission::record_limit",
     "observation_admission::head_status",
