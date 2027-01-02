@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_missing_funding_rules.rs
++++ b/src/fenced_timeout/provision_missing_funding_rules.rs
+@@ -60,1 +60,1 @@
+-        } => Action::RecordFailure(not_found),
++        } => Action::Refuse(not_found),

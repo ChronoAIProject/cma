@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -544,3 +544,3 @@
+     match observation {
+-        Observation::Pins(0) => Action::Empty,
++        Observation::Pins(0) => Action::ReadCapabilities,
+         Observation::Pins(_) => Action::ReadCapabilities,

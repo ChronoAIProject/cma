@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -1433,1 +1433,1 @@
+-            Some(release) => Action::CheckCurrent(release, selection.configured_version),
++            Some(release) => Action::Use(Some(release), selection.configured_version),

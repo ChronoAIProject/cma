@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -989,1 +989,1 @@
+-        None => ProvisionExecutionAction::Pin(configured, has_home),
++        None => ProvisionExecutionAction::Pin(configured, !has_home),

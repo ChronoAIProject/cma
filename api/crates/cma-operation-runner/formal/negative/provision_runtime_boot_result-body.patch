@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -507,3 +507,3 @@
+     let boot = binding.boot_id.as_ref()?;
+-    if binding.provision_generation == Some(generation) && binding.valid_boot_id() {
++    if binding.valid_boot_id() {
+         Some(boot.as_str())

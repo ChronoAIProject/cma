@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -481,3 +481,3 @@
+         ProvisionWarmPoolAction::OrdinaryHome => entry.canary || entry.pool is None,
+-        ProvisionWarmPoolAction::ReadOriginal(pool) => !entry.canary && entry.pool == Some(pool) && recover,
+-        ProvisionWarmPoolAction::Fresh(pool) => !entry.canary && entry.pool == Some(pool) && !recover,
++        ProvisionWarmPoolAction::ReadOriginal(pool) => !entry.canary && entry.pool == Some(pool),
++        ProvisionWarmPoolAction::Fresh(pool) => !entry.canary && entry.pool == Some(pool),
