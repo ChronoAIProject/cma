@@ -98,7 +98,7 @@ pub(super) fn journal_observations(
     (markers, arrays)
 }
 
-pub(super) fn qualifies(snapshot: &ControlSnapshot) -> bool {
+pub(in crate::store) fn qualifies(snapshot: &ControlSnapshot) -> bool {
     matches!((&snapshot.agent.origin, &snapshot.sandbox.origin),
         (AgentOrigin::Lifecycle { operation_id: agent }, SandboxOrigin::Lifecycle { operation_id: parent }) if agent == parent)
         && matches!(
