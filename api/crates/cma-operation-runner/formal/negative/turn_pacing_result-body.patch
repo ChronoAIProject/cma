@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2064,3 +2064,3 @@
+         PacingInput::Cooldown { interrupt, requested, remaining, control } => {
+-            if requested < remaining {
++            if requested <= remaining {
+                 return PacingStep::Requested;

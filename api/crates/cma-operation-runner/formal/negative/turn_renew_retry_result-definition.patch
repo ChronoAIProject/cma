@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -248,3 +248,3 @@
+         RenewRetry::Wait { failures, nanos } => remaining > 0 && failures as int == count
+-            && nanos <= interval && nanos <= remaining && (nanos == remaining || nanos == interval),
++            && (nanos == remaining || nanos == interval),
+     }

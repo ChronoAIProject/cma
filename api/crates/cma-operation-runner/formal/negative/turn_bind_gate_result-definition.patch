@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -311,3 +311,3 @@
+             match step {
+-                BindGateStep::Corrupt => !held,
++                BindGateStep::Corrupt => !held || execution,
+                 BindGateStep::Execution => held && execution,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -700,3 +700,3 @@
+                 && original.revision == current.revision;
+-            (step is ReadScope && same) || (step is Conflict && !same)
++            step is ReadScope || (step is Conflict && !same)
+         }
