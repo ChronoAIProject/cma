@@ -10,6 +10,10 @@ struct Case {
 
 impl Case {
     async fn new() -> Self {
+        Self::new_at(crate::now_rfc3339()).await
+    }
+
+    async fn new_at(at: String) -> Self {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
         admit(
             &store,
@@ -21,7 +25,6 @@ impl Case {
         .await;
         let mut command = claimed(&store, &agent).await;
         command.status = AgentResponseStatus::InProgress;
-        let at = crate::now_rfc3339();
         command.work.dispatch = Some(CommandDispatch {
             claim: command.work.lease.as_ref().unwrap().claim.clone(),
             operation_sequence: 3,
@@ -503,7 +506,9 @@ async fn certified_control_uses_original_turn_and_cannot_release_another_claim()
 #[tokio::test]
 async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_authority() {
     for fault in 0..4 {
-        let mut case = Case::new().await;
+        let failure_at = crate::rfc3339_at(std::time::SystemTime::now() - std::time::Duration::from_secs(5));
+        let mut case = Case::new_at(failure_at.clone()).await;
+        case.command.receipt.admitted_at = failure_at.clone();
         let envelope = &mut case.command.receipt.envelope;
         envelope.authorization.authority_id = "binding:certified".into();
         envelope.authorization.grant_revision = Some(1);
@@ -535,7 +540,13 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
                 detail,
             },
         });
+        let failure_cursor = case.log.last().unwrap().seq;
         case.agent.conversation.active_turn = None;
+        case.push(AgentLogKind::StatusChanged {
+            from: AgentStatus::Working,
+            to: AgentStatus::Ready,
+        });
+        case.log.last_mut().unwrap().appended_at = crate::now_rfc3339();
         let evidence =
             CommandEvidence::from_certified_source(&case.command, case.source()).unwrap();
         let mut full = CommandEvidence::new(&case.command).unwrap();
@@ -561,8 +572,11 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
         if fault == 0 {
             let attempt = &command.work.deferred_attempts[0];
             assert_eq!(attempt.dispatch, *case.command.work.dispatch.as_ref().unwrap());
-            assert_eq!(attempt.failed_at, case.log.last().unwrap().appended_at);
-            assert_eq!(attempt.failure_cursor, case.agent.conversation.last_seq);
+            assert_eq!(attempt.failed_at, failure_at);
+            assert_eq!(attempt.failure_cursor, failure_cursor);
+            assert_eq!(attempt.fingerprint, case.command.receipt.envelope.request_fingerprint);
+            assert!(attempt.failure_cursor < case.agent.conversation.last_seq);
+            assert_ne!(attempt.failed_at, case.log.last().unwrap().appended_at);
             assert_eq!(command.continuation_retry_delay(&attempt.failed_at), std::time::Duration::from_secs(2));
             assert_eq!(command.continuation_retry_delay(&attempt.retry_after), std::time::Duration::ZERO);
             assert_eq!(command.continuation_retry_delay("invalid"), std::time::Duration::ZERO);

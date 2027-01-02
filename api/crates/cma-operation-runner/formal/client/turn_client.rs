@@ -1459,10 +1459,21 @@ pub fn check_turn_interrupt_evidence(evidence: InterruptEvidence<'_>) {
         lease: claim, claim, now: Some(9), expiry: Some(10), ready: true, active: None,
         runtime: Some(3), turn: Some(4),
     });
-    let ghost exact = (decision ==> match evidence {
+    let ghost exact = (decision <==> match evidence {
         Missed { completed, delivery, active, turn } => completed && delivery is WriteConfirmed && active != Some(turn),
-        Ended { now, expiry, lease, claim, .. } => now matches Some(at) && expiry matches Some(end)
-            && at >= end && lease.fence == claim.fence && lease.holder@ == claim.holder@,
+        Ended {
+            interrupt, operation, retained, observed, target, status, failure, observation,
+            lease, claim, now, expiry, ready, active, runtime, turn,
+        } => interrupt && (observed is DispatchFenced || observed is RecoveryRequired)
+            && operation.delivery == observed && retained.delivery is DispatchFenced
+            && operation.sequence == retained.sequence && operation.turn == retained.turn
+            && operation.generation == retained.generation && operation.fenced_at@ == retained.fenced_at@
+            && target == Some(retained.turn) && status is InProgress && !failure
+            && (observation is None || observation == Some(DispatchFenced) || observation == Some(observed))
+            && lease.command@ == claim.command@ && lease.agent@ == claim.agent@
+            && lease.fence == claim.fence && lease.holder@ == claim.holder@
+            && now is Some && expiry is Some && now.unwrap() >= expiry.unwrap()
+            && ready && active is None && runtime == Some(retained.generation) && turn == Some(retained.turn),
         Verified { missed, status } => (missed && status == Some(FinishStatus::Completed))
             || (!missed && status == Some(FinishStatus::InProgress)),
     }) && missed && !active && !late && confirmed && pending && !wrong && !absent && at_cutoff && !before;
@@ -1501,10 +1512,33 @@ pub fn check_turn_deferred(attempts: usize) {
     let fresh = turn_deferred(Remaining { retry: Some(10), now: Some(9) });
     let due = turn_deferred(Remaining { retry: Some(10), now: Some(10) });
     let absent = turn_deferred(Remaining { retry: Some(10), now: None });
+    let past = turn_deferred(Remaining { retry: Some(9), now: Some(10) });
+    let no_retry = turn_deferred(Remaining { retry: None, now: Some(10) });
+    let no_clock = turn_deferred(Retry {
+        allowed: true, clock: TurnClock { now: None, deadline: Some(10) },
+        stopping: false, ready: true, active: None, attempts: 0, limit: 256, dispatch: true,
+    });
+    let no_deadline = turn_deferred(Retry {
+        allowed: true, clock: TurnClock { now: Some(10), deadline: None },
+        stopping: false, ready: true, active: None, attempts: 0, limit: 256, dispatch: true,
+    });
+    let busy = turn_deferred(Retry {
+        allowed: true, clock: live, stopping: false, ready: true, active: Some(1),
+        attempts: 0, limit: 256, dispatch: true,
+    });
+    let unavailable = turn_deferred(Retry {
+        allowed: true, clock: live, stopping: false, ready: false, active: None,
+        attempts: 0, limit: 256, dispatch: true,
+    });
     let ghost exact = revoked is Revoked && timeout is Expired && stopped is AgentUnavailable
+        && busy is AgentUnavailable && unavailable is AgentUnavailable
+        && no_clock == Requeue(2) && no_deadline == Requeue(2) && no_retry == Wait(0) && past == Wait(0)
         && full is AuthorityUnavailable && missing is Corrupt && fresh == Wait(1)
         && due == Wait(0) && absent == Wait(0)
-        && (attempts == 0 ==> next == Requeue(2)) && (attempts == 6 ==> next == Requeue(128))
+        && (attempts == 0 ==> next == Requeue(2)) && (attempts == 1 ==> next == Requeue(4))
+        && (attempts == 2 ==> next == Requeue(8)) && (attempts == 3 ==> next == Requeue(16))
+        && (attempts == 4 ==> next == Requeue(32)) && (attempts == 5 ==> next == Requeue(64))
+        && (attempts == 6 ==> next == Requeue(128))
         && (7 <= attempts < 256 ==> next == Requeue(256)) && (attempts >= 256 ==> next is AuthorityUnavailable);
     assert(exact); // checks turn_deferred_result with turn_client::check_turn_deferred in fenced_timeout::turn::deferred_source_keeps_first_refusal_and_bounded_retry_delay
 }
