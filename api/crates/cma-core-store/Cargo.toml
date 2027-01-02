@@ -7374,3 +7374,37 @@ items = [
     "operation_rules::startup_ready_rules::startup_ready_log_positions",
     "operation_rules::startup_ready_rules::startup_ready_publication_step",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select and check the recorded log for a numbered startup sign-in notice."
+items = [
+    "operation_rules::startup_notice_rules",
+    "operation_rules::startup_notice_rules::NoticeLog",
+    "operation_rules::startup_notice_rules::NoticeLog::entry",
+    "operation_rules::startup_notice_rules::NoticeLog::entry_digest",
+    "operation_rules::startup_notice_rules::NoticeLog::expected_agent",
+    "operation_rules::startup_notice_rules::NoticeLog::expected_digest",
+    "operation_rules::startup_notice_rules::NoticeLog::legacy",
+    "operation_rules::startup_notice_rules::NoticeLog::log_head",
+    "operation_rules::startup_notice_rules::NoticeLog::segmented",
+    "operation_rules::startup_notice_rules::NoticeLog::witness_digest",
+    "operation_rules::startup_notice_rules::NoticeLog::witness_sequence",
+    "operation_rules::startup_notice_rules::NoticeLogEntry",
+    "operation_rules::startup_notice_rules::NoticeLogEntry::agent",
+    "operation_rules::startup_notice_rules::NoticeLogEntry::sequence",
+    "operation_rules::startup_notice_rules::NoticeLogEntry::sign_in_kind",
+    "operation_rules::startup_notice_rules::NoticeLogStep",
+    "operation_rules::startup_notice_rules::NoticeLogStep::Digest",
+    "operation_rules::startup_notice_rules::NoticeLogStep::Digest::0",
+    "operation_rules::startup_notice_rules::NoticeLogStep::Inspect",
+    "operation_rules::startup_notice_rules::NoticeLogStep::Inspect::0",
+    "operation_rules::startup_notice_rules::NoticeLogStep::ReadLegacy",
+    "operation_rules::startup_notice_rules::NoticeLogStep::ReadLegacy::0",
+    "operation_rules::startup_notice_rules::NoticeLogStep::ReadSegments",
+    "operation_rules::startup_notice_rules::NoticeLogStep::ReadSegments::after",
+    "operation_rules::startup_notice_rules::NoticeLogStep::ReadSegments::through",
+    "operation_rules::startup_notice_rules::NoticeLogStep::Recorded",
+    "operation_rules::startup_notice_rules::NoticeLogStep::Refused",
+    "operation_rules::startup_notice_rules::startup_notice_log_step",
+]

@@ -1605,9 +1605,9 @@ mod startup_claim_rules;
 mod startup_custody_rules;
 #[path = "boundary/startup_failure_rules.rs"]
 mod startup_failure_rules;
+#[path = "boundary/startup_notice_rules.rs"]
+mod startup_notice_rules;
 #[path = "boundary/startup_readback_rules.rs"]
 mod startup_readback_rules;
 #[path = "boundary/startup_ready_rules.rs"]
 mod startup_ready_rules;
-#[path = "boundary/startup_notice_rules.rs"]
-mod startup_notice_rules;
