@@ -1,6 +1,7 @@
 use cma_core_store::workspace_removal_children::rules::*;
 use cma_core_store::workspaces::rules::{cell_matches, StoredCell};
 use cma_operation_runner::removal::RemovalChildScope;
+use cma_operation_runner::removal::RemovalVictims;
 use vstd::prelude::*;
 
 verus! {
@@ -117,5 +118,42 @@ verus! {
         ensures
             one == other,
     {
+    }
+}
+
+verus! {
+    pub fn paused_controls_skip_only_a_terminal_roster_without_agents() {
+        let removed = VictimWorktree { id: "tree", agent: None, status: "removed" };
+        let live = VictimWorktree { status: "ready", ..removed };
+        let deleted = VictimAgent { id: "agent", worktree: "tree", status: "deleted" };
+        let skip = paused_removal_reuses_victims(&[], &[removed]);
+        let controls = paused_removal_reuses_victims(&[], &[live]);
+        let reread = paused_removal_reuses_victims(&[deleted], &[removed]);
+        assert(skip && !controls && !reread); // checks paused_removal_reuses_victims_result with workspace_removal_children_client::paused_controls_skip_only_a_terminal_roster_without_agents in workspace_removal_children::paused_removal_reuses_only_an_agentless_terminal_snapshot
+    }
+
+    pub fn paused_reread_needs_the_same_complete_terminal_roster() {
+        proof {
+            reveal_strlit("agent");
+            reveal_strlit("tree");
+            reveal_strlit("other-agent");
+            reveal_strlit("other-tree");
+            assert("agent"@.len() == 5 && "other-agent"@.len() == 11);
+            assert("tree"@.len() == 4 && "other-tree"@.len() == 10);
+        }
+        let deleted = VictimAgent { id: "agent", worktree: "tree", status: "deleted" };
+        let removed = VictimWorktree { id: "tree", agent: Some("agent"), status: "removed" };
+        let admitted = RemovalVictims { agents: &["agent"], worktrees: &["tree"] };
+        let settle = paused_removal_reread(RemovalVictims { ..admitted }, &[deleted], &[removed]);
+        let agent_drift = paused_removal_reread(RemovalVictims { ..admitted },
+            &[VictimAgent { id: "other-agent", ..deleted }], &[removed]);
+        let worktree_drift = paused_removal_reread(RemovalVictims { ..admitted }, &[deleted],
+            &[VictimWorktree { id: "other-tree", ..removed }]);
+        let live_agent = paused_removal_reread(RemovalVictims { ..admitted },
+            &[VictimAgent { status: "deleting", ..deleted }], &[removed]);
+        let live_tree = paused_removal_reread(admitted, &[deleted],
+            &[VictimWorktree { status: "removing", ..removed }]);
+        let ghost exact = settle && !agent_drift && !worktree_drift && !live_agent && !live_tree;
+        assert(exact); // checks paused_removal_reread_result with workspace_removal_children_client::paused_reread_needs_the_same_complete_terminal_roster in workspace_removal_children::paused_removal_reread_requires_exact_ids_and_terminal_rows
     }
 }

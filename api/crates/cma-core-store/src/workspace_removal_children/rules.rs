@@ -2,6 +2,8 @@
 
 use cma_operation_runner::removal::{removal_child_belongs, RemovalChildScope};
 
+use cma_operation_runner::removal::{removal_victims_match, RemovalVictims};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -147,6 +149,58 @@ pub fn victims_are_terminal(agents: &[VictimAgent<'_>], worktrees: &[VictimWorkt
         index += 1;
     }
     true
+}
+
+// Rule — The original Paused snapshot skips controls only when it has no
+// Agents and every Worktree is terminal.
+#[cfg_attr(verus_keep_ghost, verus_spec(reuse => ensures paused_removal_reuses_victims_result(agents@, worktrees@, reuse)))]
+pub fn paused_removal_reuses_victims(
+    agents: &[VictimAgent<'_>],
+    worktrees: &[VictimWorktree<'_>],
+) -> bool {
+    agents.is_empty() && victims_are_terminal(agents, worktrees)
+}
+
+// Rule — After Paused child controls, both complete ordered ID lists must
+// still be present and every current victim row must be terminal.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures paused_removal_reread_result(&admitted, agents@, worktrees@, ready)))]
+pub fn paused_removal_reread(
+    admitted: RemovalVictims<'_>,
+    agents: &[VictimAgent<'_>],
+    worktrees: &[VictimWorktree<'_>],
+) -> bool {
+    let mut observed_agents = Vec::with_capacity(agents.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= agents.len(), observed_agents@.len() == index,
+        forall |i: int| 0 <= i < index ==> #[trigger] observed_agents@[i] == agents@[i].id,
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        observed_agents.push(agents[index].id);
+        index += 1;
+    }
+    let mut observed_worktrees = Vec::with_capacity(worktrees.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= worktrees.len(), observed_worktrees@.len() == index,
+        forall |i: int| 0 <= i < index ==> #[trigger] observed_worktrees@[i] == worktrees@[i].id,
+        decreases worktrees.len() - index,
+    ))]
+    while index < worktrees.len() {
+        observed_worktrees.push(worktrees[index].id);
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(observed_agents@ =~= agents@.map_values(|row: VictimAgent| row.id));
+        assert(observed_worktrees@ =~= worktrees@.map_values(|row: VictimWorktree| row.id));
+    }
+    let observed = RemovalVictims {
+        agents: &observed_agents,
+        worktrees: &observed_worktrees,
+    };
+    removal_victims_match(admitted, observed) && victims_are_terminal(agents, worktrees)
 }
 
 // Rule — A paused parent can settle only Worktrees that are Removed or paired with an Agent whose Delete can still run.
