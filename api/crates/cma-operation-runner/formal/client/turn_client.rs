@@ -214,9 +214,13 @@ pub fn check_turn_memory_scan(held: bool, startup: bool, holds: bool, message: b
     let held_message = turn_memory_scan(true, false, false, true, Some(true));
     let control = turn_memory_scan(true, false, false, false, Some(true));
     let pending = turn_memory_scan(false, true, false, false, Some(true));
+    let skip = turn_memory_scan(true, false, false, false, Some(false));
+    let newly_held = turn_memory_scan(false, false, true, false, Some(false));
     let ghost exact = (result is Hold <==> startup || (message && (held || holds)))
         && (result is Select ==> ready == Some(true) && !startup && (!message || (!held && !holds)))
-        && first is Readiness && held_message is Hold && control is Select && pending is Hold;
+        && (result is Skip ==> !held && !holds)
+        && first is Readiness && held_message is Hold && control is Select && pending is Hold
+        && skip is SkipWithHold && newly_held is SkipWithHold;
     assert(exact); // checks turn_memory_scan_result with turn_client::check_turn_memory_scan in fenced_timeout::turn::memory_holds_messages_while_selecting_controls
 }
 

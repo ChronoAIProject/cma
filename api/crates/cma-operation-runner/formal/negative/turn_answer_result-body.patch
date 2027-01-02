@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -660,3 +660,3 @@
+@@ -662,3 +662,3 @@
          if pending[index] == Some(requested) {
 -            return if pending.len() == 1 {
 +            return if pending.len() == 2 {

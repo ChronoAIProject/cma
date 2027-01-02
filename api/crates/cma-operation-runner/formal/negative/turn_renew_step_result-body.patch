@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -734,3 +734,3 @@
+@@ -736,3 +736,3 @@
      match reply {
 -        None if remaining == 0 => RenewStep::Stop,
 +        None if remaining == 1 => RenewStep::Stop,

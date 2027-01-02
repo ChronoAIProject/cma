@@ -183,7 +183,8 @@ pub open spec fn turn_memory_scan_result(
         MemoryScan::Hold => !available,
         MemoryScan::Readiness => available && ready is None,
         MemoryScan::Select => available && ready is Some && ready.unwrap(),
-        MemoryScan::Skip => available && ready is Some && !ready.unwrap(),
+        MemoryScan::Skip => available && ready is Some && !ready.unwrap() && !held && !holds_messages,
+        MemoryScan::SkipWithHold => available && ready is Some && !ready.unwrap() && (held || holds_messages),
     }
 }
 

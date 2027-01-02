@@ -608,6 +608,7 @@ pub fn turn_missed_claim(read: MissedClaim) -> MissedStep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemoryScan {
     Skip,
+    SkipWithHold,
     Hold,
     Readiness,
     Select,
@@ -630,6 +631,7 @@ pub fn turn_memory_scan(
     match ready {
         None => MemoryScan::Readiness,
         Some(true) => MemoryScan::Select,
+        Some(false) if held || holds_messages => MemoryScan::SkipWithHold,
         Some(false) => MemoryScan::Skip,
     }
 }

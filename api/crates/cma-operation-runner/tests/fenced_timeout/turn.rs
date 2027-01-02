@@ -783,6 +783,14 @@ fn a_missed_claim_recovers_before_sampling_the_next_check() {
 #[test]
 fn memory_holds_messages_while_selecting_controls() {
     use MemoryScan::*;
+    assert_eq!(
+        turn_memory_scan(false, false, true, false, Some(false)),
+        SkipWithHold
+    );
+    assert_eq!(
+        turn_memory_scan(false, false, false, false, Some(false)),
+        Skip
+    );
     assert_eq!(turn_memory_scan(false, false, false, true, None), Readiness);
     assert_eq!(turn_memory_scan(false, false, true, true, None), Hold);
     assert_eq!(turn_memory_scan(true, false, false, true, Some(true)), Hold);
@@ -796,7 +804,7 @@ fn memory_holds_messages_while_selecting_controls() {
     );
     assert_eq!(
         turn_memory_scan(true, false, false, false, Some(false)),
-        Skip
+        SkipWithHold
     );
     assert_eq!(
         turn_memory_scan(false, false, false, true, Some(true)),

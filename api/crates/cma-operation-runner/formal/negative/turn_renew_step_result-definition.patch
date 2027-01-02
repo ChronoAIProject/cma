@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -232,3 +232,3 @@
+@@ -233,3 +233,3 @@
              && (n == remaining || n == maximum),
 -        RenewStep::Stop => reply is None && remaining == 0,
 +        RenewStep::Stop => reply is None,

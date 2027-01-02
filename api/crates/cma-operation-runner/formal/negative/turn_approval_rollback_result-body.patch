@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -693,3 +693,3 @@
+@@ -695,3 +695,3 @@
  ) -> ApprovalRollback {
 -    if active != Some(turn) {
 +    if active == Some(turn) {
