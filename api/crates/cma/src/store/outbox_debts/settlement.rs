@@ -1,3 +1,8 @@
+use cma_core_store::outbox_settlement_rules::{
+    reference_settlement_action, transferred_debt_authority, ReferenceSettlementAction as Action,
+    ReferenceSettlementStage as Stage, SettlementAuthority,
+};
+
 use super::row_state::{guard_resolution, linked_guard_matches, source_guard, validate_state};
 pub(super) use super::stored_identity::verify_stored_identity;
 use super::worker::kind;
@@ -300,8 +305,61 @@ pub(super) fn native_origin(row: &Document) -> Result<Option<Origin>, WriterErro
     Ok(Some(origin))
 }
 
+// formal: no decision — Borrow the original operation, owner, Sandbox and fence of this debt.
+fn settlement_authority(origin: &Origin) -> SettlementAuthority<'_> {
+    SettlementAuthority {
+        op_id: &origin.op_id,
+        fence: origin.op_fence,
+        owner_id: origin.owner_id.as_str(),
+        sandbox_id: origin.sandbox_id.as_str(),
+    }
+}
+
+// formal: core — Read the original mint evidence in order, then require the exact optional retirement link. | cma_core_store::outbox_settlement_rules::reference_settlement_action
+fn never_reserved_settlement(
+    row: &Document,
+    link: Option<&RetireLink>,
+    retirement: Option<&Origin>,
+) -> Result<bool, WriterError> {
+    let decide = reference_settlement_action::<()>;
+    let payload = read_payload(row)?;
+    if !matches!(
+        decide(Stage::NeverReservedKind(kind(row)?)),
+        Action::VerifyNeverReservedMint
+    ) {
+        return Ok(false);
+    }
+    let has_mint =
+        native_origin(row)?.is_some_and(|origin| origin.mint_guard_key(payload).is_some());
+    if !matches!(
+        decide(Stage::NeverReservedMint(has_mint)),
+        Action::ReadNeverReservedPrepared
+    ) {
+        return Ok(false);
+    }
+    match decide(Stage::NeverReservedPrepared(prepared(row)?.is_some(), link)) {
+        Action::Pending => Ok(false),
+        Action::Settled => Ok(true),
+        Action::VerifyNeverReservedLink(recorded) => {
+            let original_fence = fence(row)?;
+            let requested = retirement.map(RetireLink::from);
+            Ok(matches!(
+                decide(Stage::NeverReservedLink {
+                    original_fence,
+                    recorded,
+                    operation_valid: nonempty(&recorded.op_id).is_ok(),
+                    requested: requested.as_ref(),
+                }),
+                Action::Settled
+            ))
+        }
+        _ => unreachable!("unreserved mint selects its retirement link"),
+    }
+}
+
 impl OutboxDebtStore {
     /// The canonical phase and receipt validator for one referenced debt row.
+    // formal: blocked — Qualify the row and any original source or successor on the same session in read order. | async MongoDB reads and BSON decoding between reference_settlement_action and transferred_debt_authority | outbox::debt_store_mongo_tests::d1_outbox_successful_guard_requires_verified_retirement_successor
     pub(in crate::store) async fn reference_settled(
         &self,
         tx: &mut ClientSession,
@@ -309,24 +367,31 @@ impl OutboxDebtStore {
         retirement: Option<&Origin>,
     ) -> Result<bool, WriterError> {
         verify_stored_identity(row)?;
-        if status(row)? != SETTLED {
+        let decide = reference_settlement_action::<&Document>;
+        if !matches!(decide(Stage::Phase(status(row)?)), Action::ValidateState) {
             return Ok(false);
         }
         let origin = native_origin(row)?;
-        if validate_state(row, kind(row)?, origin.as_ref()).is_err() {
+        let valid = validate_state(row, kind(row)?, origin.as_ref()).is_ok();
+        if !matches!(decide(Stage::StateValid(valid)), Action::ReadSourceKey) {
             return Ok(false);
         }
-        if let Some(source_key) = source_guard(row)? {
-            let Some(source) = self.read(tx, source_key).await? else {
-                return Ok(false);
-            };
-            if !linked_guard_matches(&source, row).unwrap_or(false) {
+        if let Action::ReadSource(source_key) = decide(Stage::SourceKey(source_guard(row)?)) {
+            let linked = self
+                .read(tx, source_key)
+                .await?
+                .map(|source| linked_guard_matches(&source, row).unwrap_or(false));
+            if !matches!(decide(Stage::SourceLinked(linked)), Action::ReadResolution) {
                 return Ok(false);
             }
         }
-        match guard_resolution(row)? {
-            Some(GuardResolution::GuardClearedOnSuccess) => {
-                let Some(successor) = optional_document(row, "retirement_successor")? else {
+        let resolution = guard_resolution(row)?;
+        match decide(Stage::Resolution(resolution.as_ref())) {
+            Action::ReadSuccessfulSuccessor => {
+                let observed = optional_document(row, "retirement_successor")?;
+                let Action::DecodeSuccessfulSuccessor(successor) =
+                    decide(Stage::SuccessfulSuccessor(observed))
+                else {
                     return Ok(false);
                 };
                 let link = successor
@@ -341,35 +406,19 @@ impl OutboxDebtStore {
                 )
                 .await
             }
-            Some(GuardResolution::DispatchNeverReserved { retirement: link }) => {
-                let payload = read_payload(row)?;
-                if kind(row)? != CREDENTIAL
-                    || native_origin(row)?
-                        .is_none_or(|origin| origin.mint_guard_key(payload).is_none())
-                    || prepared(row)?.is_some()
-                {
-                    return Ok(false);
-                }
-                Ok(match link {
-                    None => true,
-                    Some(link) => {
-                        link.fence > fence(row)?
-                            && nonempty(&link.op_id).is_ok()
-                            && retirement.is_none_or(|retire| link == RetireLink::from(retire))
-                    }
-                })
+            Action::ReadNeverReservedPayload(link) => {
+                never_reserved_settlement(row, link, retirement)
             }
-            Some(GuardResolution::TransferredTo {
-                retirement: link,
-                successor_key,
-            }) => {
-                self.transferred_settlement(tx, row, retirement, &link, &successor_key)
+            Action::ReadTransferred(link, key) => {
+                self.transferred_settlement(tx, row, retirement, link, key)
                     .await
             }
-            Some(GuardResolution::RollbackActivated) | None => external_settlement_is_valid(row),
+            Action::ReadExternalReceipt => external_settlement_is_valid(row),
+            _ => unreachable!("resolution selects a settlement route"),
         }
     }
 
+    // formal: blocked — Read the linked successor on the caller's session and qualify its original custody before reading its receipt. | async MongoDB lookup, BSON decoding and existing guard/receipt validation around transferred_debt_authority | outbox::debt_store_mongo_tests::d1_outbox_successful_guard_requires_verified_retirement_successor
     async fn transferred_settlement(
         &self,
         tx: &mut ClientSession,
@@ -381,17 +430,18 @@ impl OutboxDebtStore {
         let Some(successor) = self.read(tx, successor_key).await? else {
             return Ok(false);
         };
-        let Some(destination) = native_origin(&successor)? else {
+        let destination = native_origin(&successor)?;
+        let requested = retirement
+            .zip(destination.as_ref())
+            .map(|(retire, to)| (settlement_authority(retire), retire.resource == to.resource));
+        if !transferred_debt_authority(
+            destination.as_ref().map(settlement_authority),
+            link,
+            requested,
+        ) {
             return Ok(false);
-        };
-        Ok(RetireLink::from(&destination) == *link
-            && retirement.is_none_or(|retire| {
-                RetireLink::from(retire) == *link
-                    && retire.resource == destination.resource
-                    && retire.owner_id == destination.owner_id
-                    && retire.sandbox_id == destination.sandbox_id
-            })
-            && linked_guard_matches(source, &successor).unwrap_or(false)
+        }
+        Ok(linked_guard_matches(source, &successor).unwrap_or(false)
             && external_settlement_is_valid(&successor)?)
     }
 
