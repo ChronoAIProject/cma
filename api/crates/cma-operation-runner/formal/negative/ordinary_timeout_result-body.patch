@@ -1,0 +1,9 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -281,5 +281,5 @@
+     while index < logs.len() {
+         if let PublicationLog::TurnEnd(sequence) = logs[index] {
+-            if sequence == original_turn {
++            if sequence <= original_turn {
+                 #[cfg(verus_keep_ghost)]
+                 proof! {

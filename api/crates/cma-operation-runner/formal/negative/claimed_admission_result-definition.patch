@@ -1,0 +1,10 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -46,5 +46,6 @@
+         && (execution_fence ==> observed.guard && admission);
+     (step is Conflict && (!good || (admission && !observed.guard)))
+-        || (step is Unguarded && good && !observed.guard && !admission)
++        || (step is Unguarded && ((good && !observed.guard && !admission)
++            || (observed.execution && observed.trigger)))
+         || (step matches ClaimedAdmissionStep::CheckParent(value)
+             && good && observed.guard && value == admission)

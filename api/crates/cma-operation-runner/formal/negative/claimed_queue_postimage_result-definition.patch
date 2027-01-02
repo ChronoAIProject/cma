@@ -1,0 +1,9 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -265,5 +265,5 @@
+     LogEq: Fn(&'a L, &'a L) -> bool,
+ {
+-    matched <==> (observed.len() == 1
++    matched ==> (observed.len() == 1
+         && same_agent.ensures((expected, proposed), true)
+         && same_log.ensures((log, &observed[0]), true))

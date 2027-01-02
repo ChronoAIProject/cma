@@ -1,0 +1,8 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -104,4 +104,4 @@
+ ))]
+ pub fn claimed_timeout_allows(blocks: bool, input: bool, policy_equal: bool) -> bool {
+-    !blocks || (!input && policy_equal)
++    !blocks || policy_equal
+ }

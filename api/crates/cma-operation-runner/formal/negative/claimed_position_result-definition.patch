@@ -1,0 +1,9 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -160,5 +160,5 @@
+     let tail_exact = position.log_tail == position.current.sequence;
+     if !tail_exact || position.count is None {
+-        step is SequenceConflict
++        step is SequenceConflict || step is Conflict
+     } else if position.expected_revision == u64::MAX {
+         step is Conflict

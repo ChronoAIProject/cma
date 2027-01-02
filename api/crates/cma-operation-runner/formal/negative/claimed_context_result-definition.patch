@@ -1,0 +1,9 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -291,5 +291,5 @@
+     let guarded = guarded_context_refresh(guard, operation);
+     let blocked = commands matches Some(rows) && context_has_blocker(rows, agent);
+-    (step is Bind && (!guarded || (commands is Some && !blocked)))
++    (step is Bind && (!guarded || commands is Some))
+         || (step is ReadCommands && guarded && commands is None)
+         || (step is Conflict && guarded && blocked)

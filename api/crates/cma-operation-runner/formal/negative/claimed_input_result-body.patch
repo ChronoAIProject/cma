@@ -1,0 +1,9 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -79,5 +79,5 @@
+         }
+         if prior == change.old_queue.len() {
+-            return true;
++            return false;
+         }
+         #[cfg(verus_keep_ghost)]
