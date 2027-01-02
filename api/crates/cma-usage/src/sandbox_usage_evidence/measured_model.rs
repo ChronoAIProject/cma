@@ -140,7 +140,9 @@ impl Serialize for ExactFloat {
 impl<'de> Deserialize<'de> for ExactFloat {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let record = FloatRecord::deserialize(deserializer)?;
-        let value = Self::new(record.value).map_err(serde::de::Error::custom)?;
+        let value = Self::new(record.value).map_err(|_| {
+            serde::de::Error::custom("measured evidence cannot be represented exactly")
+        })?;
         if record.ieee754 != format!("{:016x}", value.0) {
             return Err(serde::de::Error::custom(
                 "measured floating-point bits differ",

@@ -12,6 +12,11 @@ pub mod interval;
 
 const SCHEMA_VERSION: u32 = 1;
 
+// The retained ID tuples use the same metric tag as the observation record.
+#[derive(Serialize)]
+#[serde(transparent)]
+struct StoredMetric(#[serde(serialize_with = "crate::source_metric_wire::serialize")] SourceMetric);
+
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct MeasuredObservation(ObservationV1);
@@ -150,7 +155,7 @@ impl ObservationV1 {
             &self.source,
             &binding.cluster,
             &binding.namespace,
-            self.metric,
+            StoredMetric(self.metric),
             identity,
         ))
     }
@@ -278,7 +283,7 @@ impl<'a> PhysicalIdentity<'a> {
             SOURCE,
             &binding.cluster,
             &binding.namespace,
-            metric,
+            StoredMetric(metric),
             self,
             timestamp_ms,
         ))
