@@ -1167,6 +1167,24 @@ pub fn check_retained_reopen_roster() {
         assert(rejected == 0);
         assert(wrong@[0] == wrong_input[0]);
         assert(wrong@[0].1.planned.0@ != wrong@[0].1.position.id@);
+        assert(rows@[0].1.agent == 2 && rows@[0].1.plan == 3);
+        assert(rows@[0].1.position.conversation == Some("conversation"));
+        assert(rows@[0].1.planned.1@.len() > 0);
+        assert(cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_roster_row(
+            "sandbox", rows@, 0,
+        ));
+        assert forall |i: int| 0 <= i < rows@.len() implies
+            #[trigger] cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_roster_row(
+                "sandbox", rows@, i,
+            ) by {
+            assert(i == 0);
+        }
+        assert(!cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_roster_row(
+            "sandbox", repeated@, 1,
+        ));
+        assert(!cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_roster_row(
+            "sandbox", wrong@, 0,
+        ));
     }
     let ghost order = exact && rows@[0].1.agent == 2 && rows@[0].1.plan == 3 && !duplicate && !changed;
     assert(order); // checks retained_reopen_roster_rule with revive_client::check_retained_reopen_roster in fenced_timeout::retained_revive::reopen_roster_keeps_every_agent_and_plan_in_order
