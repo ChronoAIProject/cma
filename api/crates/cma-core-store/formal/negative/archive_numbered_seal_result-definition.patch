@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/seal_rules_spec.rs
++++ b/src/retirement_archive/seal_rules_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn archive_numbered_seal_result<E>(observed: &NumberedArchiveSeal<'_, E>, valid: bool) -> bool {
+-    valid <==> match observed {
++    valid ==> match observed {
+         NumberedArchiveSeal::Lease { original, admitted_id, current_id } => original.is_ok() && admitted_id@ == current_id@,

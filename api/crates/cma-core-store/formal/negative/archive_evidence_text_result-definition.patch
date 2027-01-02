@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/seal_rules_spec.rs
++++ b/src/retirement_archive/seal_rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn archive_evidence_text_result<E>(actual: &Result<&str, E>, expected: &str, matches: bool) -> bool {
+-    matches <==> archive_original_id_matches(actual, expected)
++    matches ==> archive_original_id_matches(actual, expected)
+ }
