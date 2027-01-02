@@ -318,7 +318,7 @@ async fn read_child_rows(
     )
 }
 
-// formal: core — Admit exactly the children of this Workspace. | BSON and domain aggregates | Refuse foreign scope, broken pairs, unsettled Deletes and missing Agents in the original order. Also decided by cma_operation_runner::removal::removal_child_belongs, workspace_removal_children::rules::victim_agent_admission, workspace_removal_children::rules::victim_backlinks_complete. | workspace_removal_children::rules::victim_verdict
+// formal: no decision — Forward the original admission rows and legacy Agent qualifier to workspace_removal_children::fold::fold_removal_child_rows through parse_child_rows.
 pub fn parse_removal_children(
     workspace: &Workspace,
     trees: Vec<Document>,
@@ -336,7 +336,7 @@ pub fn parse_removal_children(
     )
 }
 
-// formal: core — Admit the exact children of the claimed Workspace. | BSON and domain aggregates | The same actual rows go to the scope, backlink and settled Delete rules. Also decided by cma_operation_runner::removal::removal_child_belongs and workspace_removal_children::rules::victim_backlinks_complete. | workspace_removal_children::rules::parse_victim_agent
+// formal: no decision — Forward the original claimed rows and claimed Agent qualifier to workspace_removal_children::fold::fold_removal_child_rows through parse_child_rows.
 pub fn parse_claimed_removal_children(
     workspace: &Workspace,
     trees: Vec<Document>,
