@@ -12,6 +12,7 @@ use crate::{
         usage_state_fence, UsageObservationAction, UsagePrior, UsageRecordMode, UsageStateFence,
     },
 };
+pub use crate::usage_lifecycle_fold::UsageSourceEvent;
 use cma_kit_mongo::signed;
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -64,13 +65,6 @@ pub fn event_indexes() -> [IndexModel; 3] {
         index(&layout.owner),
         index(&layout.delivery),
     ]
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub struct UsageSourceEvent<'a> {
-    pub seq: u64,
-    pub at: &'a str,
 }
 
 pub enum UsageStateWrite {

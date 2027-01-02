@@ -1,6 +1,7 @@
 //! Retain the original owner quota codec, revision fence, and public override.
 
-use cma_platform::platform_service::{SandboxQuotaOverride, MAX_OWNER_QUOTA_REVISION};
+use cma_platform::platform_service::SandboxQuotaOverride;
+use cma_platform::rules::MAX_OWNER_QUOTA_REVISION;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

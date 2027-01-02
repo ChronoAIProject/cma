@@ -2,6 +2,8 @@ use crate::sandbox_metrics::{Binding, Range};
 use cma_sandbox_contract::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

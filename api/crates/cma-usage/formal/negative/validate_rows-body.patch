@@ -1,5 +1,9 @@
 --- a/src/completeness_contract.rs
 +++ b/src/completeness_contract.rs
-@@ -559,1 +559,1 @@
+@@ -569,5 +569,5 @@
+             result?;
+             index += 1;
+         }
 -        Ok(())
 +        Err("invalid_contribution")
+     }

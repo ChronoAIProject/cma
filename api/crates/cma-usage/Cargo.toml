@@ -6298,6 +6298,9 @@ check = "exports"
 text = "Fold each original Sandbox lifecycle event in order before publishing the ledger."
 items = [
     "usage_lifecycle_fold",
+    "usage_lifecycle_fold::UsageSourceEvent",
+    "usage_lifecycle_fold::UsageSourceEvent::seq",
+    "usage_lifecycle_fold::UsageSourceEvent::at",
     "usage_lifecycle_fold::lifecycle_fold_step",
     "usage_lifecycle_fold::usage_lifecycle_fold",
 ]

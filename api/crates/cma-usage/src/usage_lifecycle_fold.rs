@@ -1,13 +1,19 @@
 //! Advance retained usage through every source event in lifecycle order.
 use crate::{
     sandbox_usage::{observe, rebaseline, Observation, SandboxUsage, UsageError, UsageEvent},
-    usage_persistence::UsageSourceEvent,
     usage_store_rules::{usage_expected_source, usage_needs_rebaseline},
 };
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("usage_lifecycle_fold_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct UsageSourceEvent<'a> {
+    pub seq: u64,
+    pub at: &'a str,
+}
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     lifecycle_fold_step_rule(previous, sandbox, event, expected_revision, result)

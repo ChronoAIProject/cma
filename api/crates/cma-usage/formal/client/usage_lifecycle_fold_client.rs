@@ -3,8 +3,8 @@ use cma_usage::{
     usage_lifecycle_fold::{
         lifecycle_fold_entry, lifecycle_fold_previous, lifecycle_fold_state,
         lifecycle_fold_step, lifecycle_fold_step_rule, lifecycle_fold_trace, usage_lifecycle_fold,
+        UsageSourceEvent,
     },
-    usage_persistence::UsageSourceEvent,
 };
 use cma_types::clock::checked::timestamp;
 use vstd::prelude::*;
