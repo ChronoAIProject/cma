@@ -23,7 +23,10 @@ pub open spec fn agent_delete_lease_write_rule(
     } else if now_ms < fields.5 && (!(store is Mongo) || fields.4 != member) {
         write is Hold
     } else {
-        let replacement = if write matches DeleteLeaseWrite::Replace(lease) { Some(lease) } else { None };
+        let replacement = match write {
+            DeleteLeaseWrite::Replace(lease) => Some(lease),
+            _ => None,
+        };
         &&& (write is Replace || write is Hold)
         &&& if now_ms < fields.5 {
             lease_renew_rule(incumbent, now_ms, replacement)

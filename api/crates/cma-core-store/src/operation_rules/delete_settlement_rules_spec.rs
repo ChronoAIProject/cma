@@ -137,12 +137,10 @@ pub open spec fn agent_delete_paused_evidence_rule(
     observed: DeletePausedEvidence<'_>, action: DeletePausedAction<'_>,
 ) -> bool {
     match observed {
-        DeletePausedEvidence::Fence(value) => {
-            if value matches Some(fence) && fence > 0 {
-                action matches DeletePausedAction::ReadMaterialization(read) && read as int == fence as int
-            } else {
-                action is Conflict
-            }
+        DeletePausedEvidence::Fence(value) => match value {
+            Some(fence) if fence > 0 =>
+                action matches DeletePausedAction::ReadMaterialization(read) && read as int == fence as int,
+            _ => action is Conflict,
         },
         DeletePausedEvidence::Materialization { ready, pinned, target } => {
             let ready_matches = delete_paused_label(ready.agent, target.agent)
@@ -150,12 +148,14 @@ pub open spec fn agent_delete_paused_evidence_rule(
             let open_matches = delete_paused_label(pinned.agent, target.agent)
                 && delete_paused_label(pinned.workspace, target.workspace)
                 && delete_paused_label(pinned.worktree, target.worktree);
-            if ready.key matches Some(key) && ready_matches {
-                action matches DeletePausedAction::UseKey(selected) && selected@ == key@
-            } else if pinned.key matches Some(key) && open_matches {
-                action matches DeletePausedAction::UseKey(selected) && selected@ == key@
-            } else {
-                action is ReadJournal
+            let source = match (ready.key, pinned.key) {
+                (Some(key), _) if ready_matches => Some(key),
+                (_, Some(key)) if open_matches => Some(key),
+                _ => None,
+            };
+            match source {
+                Some(key) => action matches DeletePausedAction::UseKey(selected) && selected@ == key@,
+                None => action is ReadJournal,
             }
         },
         DeletePausedEvidence::Journal { no_open, workspace_control } => {
