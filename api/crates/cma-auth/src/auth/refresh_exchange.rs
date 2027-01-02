@@ -279,7 +279,7 @@ async fn binding_response(
         code: body.error.as_deref(),
         token: evidence,
     }) else {
-        unreachable!()
+        return Err(unclear());
     };
     match answer {
         HandleAnswer::Token => Ok(Some(DurableSubjectTokens {

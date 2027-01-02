@@ -91,7 +91,7 @@ impl AuthState {
         let (budget, url, client_id, client_secret) = match (action, target) {
             (OfferStep::ProbeResult(answer, _), _) => return answer,
             (OfferStep::SendSeconds(budget), Some((url, id, secret))) => (budget, url, id, secret),
-            _ => unreachable!(),
+            _ => return BindingOffer::Fault,
         };
         let ask = async {
             let response = self
@@ -121,7 +121,7 @@ impl AuthState {
         let code = reply.as_ref().and_then(|(_, code)| code.as_deref());
         let OfferStep::ProbeResult(answer, update) = offer_step(OfferEvent::Probed(status, code))
         else {
-            unreachable!()
+            return BindingOffer::Fault;
         };
         if let Some(state) = update {
             self.access_offer.record(state);
@@ -173,7 +173,7 @@ pub(super) async fn ask(
     }) {
         OfferStep::StatusOnly(answer) => return Reply::empty(answer),
         OfferStep::SendSeconds(seconds) => Duration::from_secs(seconds),
-        _ => unreachable!(),
+        _ => return Reply::empty(FetchAnswer::Unclear),
     };
     let result = timeout(budget, request(auth, evidence, mark))
         .await
@@ -193,8 +193,7 @@ pub(super) async fn ask(
             reply
         }
         (OfferStep::Skip, Some((reply, _))) => reply,
-        (OfferStep::Unclear, _) => Reply::empty(FetchAnswer::Unclear),
-        _ => unreachable!(),
+        _ => Reply::empty(FetchAnswer::Unclear),
     }
 }
 
