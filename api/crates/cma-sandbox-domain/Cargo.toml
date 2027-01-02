@@ -989,6 +989,14 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Recognize the default observation state of an Agent."
+items = [
+    "agent_observations",
+    "agent_observations::agent_observations_empty",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether a stored Sandbox still has the authority that an effect was started with."
 items = [
     "mutation_guard",
