@@ -27,7 +27,10 @@ verus! {
         let expired = memory_workspace_renewal(Some(kind), Some(original), owner, observed.until_ms);
         let ghost old = lease_facts(original);
         let ghost expected = (old.0, old.1, old.2, old.3, old.4, (now as int + 5_000) as i64, old.6, old.7);
-        let ghost keeps_lease = live is Numbered && lease_facts(&live->Numbered_0) == expected;
+        let ghost keeps_lease = match &live {
+            MemoryWorkspaceRenewal::Numbered(renewed) => lease_facts(renewed) == expected,
+            _ => false,
+        };
         assert(legacy is Legacy && missing is Decline && wrong is Decline && absent_kind is Decline && wrong_kind is Decline && expired is Decline && keeps_lease); // checks memory_workspace_renewal_result as memory_workspace_renewal_result with workspace_memory_renewal_client::memory_numbered_renewal_keeps_the_original_lease in workspace_memory_renewal::memory_numbered_renewal_keeps_the_original_lease
     }
 
