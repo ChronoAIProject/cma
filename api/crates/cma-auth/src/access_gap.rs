@@ -12,13 +12,13 @@ pub enum KeyStep {
     Wait,
 }
 
-// Rule — Missing access waits. Only a definite unauthorized response can trigger one renewal before dispatch.
+// Rule — Only an offered exchange allows a wait for missing access or one renewal after a definite unauthorized response.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures key_step_rule(enabled, status, renewed, result)
 ))]
 pub fn key_step(enabled: bool, status: Option<u16>, renewed: bool) -> KeyStep {
     match status {
-        None => KeyStep::Wait,
+        None if enabled => KeyStep::Wait,
         Some(401) if enabled && !renewed => KeyStep::Renew,
         Some(401) if enabled => KeyStep::Wait,
         _ => KeyStep::Existing,
@@ -94,4 +94,27 @@ pub fn recheck_handle(
     after: u64,
 ) -> bool {
     same_owner && same_incarnation && same_handle && before < u64::MAX && after == before + 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingOffer {
+    Offered,
+    Off,
+    Fault,
+}
+
+// Rule — Only the missing input response confirms the exchange. Retry only transport failures, throttling and server faults.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures binding_offer_rule(status, code, result)
+))]
+pub fn binding_offer(status: Option<u16>, code: Option<&str>) -> BindingOffer {
+    match (status, code) {
+        (Some(400), Some(name)) if name == "invalid_request" => BindingOffer::Offered,
+        (None, _) => BindingOffer::Fault,
+        (Some(status), _) if status == 429 || (500 <= status && status <= 599) => {
+            BindingOffer::Fault
+        }
+        _ => BindingOffer::Off,
+    }
 }

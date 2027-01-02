@@ -4,7 +4,14 @@ use cma_auth::access_gap::*;
 fn only_one_renewal_before_reservation() {
     for enabled in [false, true] {
         for renewed in [false, true] {
-            assert_eq!(key_step(enabled, None, renewed), KeyStep::Wait);
+            assert_eq!(
+                key_step(enabled, None, renewed),
+                if enabled {
+                    KeyStep::Wait
+                } else {
+                    KeyStep::Existing
+                }
+            );
             for status in [0, 200, 400, 401, 402, 403, 404, 429, 500, u16::MAX] {
                 let expected = match (enabled, status, renewed) {
                     (true, 401, false) => KeyStep::Renew,
@@ -63,6 +70,49 @@ fn only_one_generation_of_the_same_handle() {
                     mask == 7 && before.checked_add(1) == Some(after)
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn only_the_exact_missing_input_answer_confirms_an_offer() {
+    use BindingOffer::*;
+    for code in [
+        None,
+        Some(""),
+        Some("invalid_request"),
+        Some("exchange_not_allowed"),
+        Some("INVALID_REQUEST"),
+        Some("invalid_request "),
+        Some("invalid_proof"),
+    ] {
+        assert_eq!(binding_offer(None, code), Fault);
+        for status in [
+            0,
+            200,
+            201,
+            400,
+            401,
+            403,
+            404,
+            405,
+            409,
+            428,
+            429,
+            430,
+            499,
+            500,
+            503,
+            599,
+            600,
+            u16::MAX,
+        ] {
+            let expected = match (status, code) {
+                (400, Some("invalid_request")) => Offered,
+                (429 | 500..=599, _) => Fault,
+                _ => Off,
+            };
+            assert_eq!(binding_offer(Some(status), code), expected);
         }
     }
 }

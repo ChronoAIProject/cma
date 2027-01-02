@@ -5,8 +5,8 @@ pub open spec fn key_step_rule(
 ) -> bool {
     let rejected = enabled && status == Some(401u16);
     &&& result is Renew <==> rejected && !renewed
-    &&& result is Wait <==> status is None || (rejected && renewed)
-    &&& result is Existing <==> status is Some && !rejected
+    &&& result is Wait <==> (enabled && status is None) || (rejected && renewed)
+    &&& result is Existing <==> !enabled || (status is Some && !rejected)
 }
 
 pub open spec fn press_step_rule(
@@ -34,6 +34,17 @@ pub open spec fn recheck_handle_rule(
 ) -> bool {
     let retained = same_owner && same_incarnation && same_handle;
     result <==> retained && after as int == before as int + 1
+}
+
+pub open spec fn binding_offer_rule(
+    status: Option<u16>, code: Option<&str>, result: BindingOffer,
+) -> bool {
+    let offered = status == Some(400u16) && code.is_some() && code.unwrap()@ =~= "invalid_request"@;
+    let server = status.is_some() && 500 <= status.unwrap() <= 599;
+    let fault = status.is_none() || status == Some(429u16) || server;
+    &&& result is Offered <==> offered
+    &&& result is Fault <==> fault
+    &&& result is Off <==> !offered && !fault
 }
 
 }

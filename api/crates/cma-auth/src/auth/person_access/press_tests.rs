@@ -198,7 +198,7 @@ async fn press_and_fetch_keep_identity_access_and_proofs_out_of_diagnostics() {
 }
 
 #[tokio::test]
-async fn a_refused_sign_in_is_repaired_in_the_same_creation_or_message() {
+async fn only_a_signed_submission_repairs_its_refused_sign_in_during_admission() {
     for path in [CREATE, "/api/v1/responses"] {
         for retained in [false, true] {
             for proxy in [false, true] {
@@ -229,8 +229,17 @@ async fn a_refused_sign_in_is_repaired_in_the_same_creation_or_message() {
                     "{path} proxy={proxy}, retained={retained} {body}"
                 );
                 let row = f.auth.current_access(&owner).await.unwrap();
-                assert_eq!(row.renewal(), Renewal::Handle);
                 let calls = f.calls.lock().unwrap();
+                if !proxy {
+                    assert_eq!(row.renewal(), Renewal::SignIn);
+                    assert_eq!(calls.probes, 0);
+                    assert_eq!(calls.sign_in_reads, 0);
+                    assert_eq!(calls.exchanges, 0);
+                    assert_eq!(calls.posts.len(), usize::from(retained));
+                    continue;
+                }
+                assert_eq!(row.renewal(), Renewal::Handle);
+                assert_eq!(calls.probes, 1);
                 assert_eq!(calls.posts.len(), 1);
                 assert_eq!(
                     calls.exchanges,
@@ -283,6 +292,7 @@ async fn a_forbidden_sign_in_or_an_off_receipt_never_forces_a_renewal() {
         let calls = f.calls.lock().unwrap();
         assert!(calls.posts.is_empty());
         assert_eq!(calls.exchanges, 0);
+        assert_eq!(calls.probes, 0);
     }
 }
 

@@ -95,37 +95,12 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
         missing: Option<(&[String], Option<&str>)>,
     ) -> Result<bool, SandboxStoreError> {
-        let status = match ctx.lease.op_kind {
-            MajorOpKind::ReviveSandbox => "reviving",
-            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-                if missing.is_none() =>
-            {
-                "provisioning"
-            }
-            _ => return Ok(false),
-        };
-        let phase = sandbox_phase_filter(status, ctx, OpExecPhase::Executing, true)?;
-        let filter = doc! { "$and": [
-            phase,
-            {"$expr":{"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]}},
-            { FIELD: { "$ne": marker(&ctx.lease,"reserved") }},
-        ]};
-        let value = if let Some((services, link)) = missing {
-            let mut value = marker(&ctx.lease, "missing");
-            value.insert("services", services.to_vec());
-            if let Some(link) = link {
-                value.insert("consent_url", link);
-            }
-            value
+        let state = if missing.is_some() {
+            "missing"
         } else {
-            marker(&ctx.lease, "waiting")
+            "waiting"
         };
-        let result = self
-            .sandboxes
-            .update_one(filter, doc! { "$set": { FIELD:value } })
-            .await
-            .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?;
-        Ok(result.matched_count == 1)
+        record(&self.sandboxes, ctx, state, missing).await
     }
 
     // formal: core — The rollback fence freezes the marker before either terminal publication or replay. | access_gap::access_end
@@ -133,13 +108,78 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        let row = self
-            .sandboxes
-            .find_one(doc! {"_id":ctx.sandbox_id.as_str(),"op_lease.op_id":&ctx.lease.op_id})
-            .projection(doc! {FIELD:1})
-            .read_concern(mongodb::options::ReadConcern::majority())
-            .await
-            .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?;
+        let row = read(&self.sandboxes, ctx).await?;
         Ok(row.is_some_and(|row| outcome(&ctx.lease, &row, true) == AccessEnd::TimedOut))
     }
+}
+
+// formal: no decision — Only a positive receipt or wait for this same operation survives a new attempt.
+pub(in crate::store) async fn confirmed(
+    sandboxes: &mongodb::Collection<Document>,
+    ctx: &OperationContext,
+) -> Result<bool, SandboxStoreError> {
+    let row = read(sandboxes, ctx).await?;
+    let receipt = row.as_ref().and_then(|v| current(&ctx.lease, v));
+    Ok(matches!(
+        receipt.and_then(|v| v.get_str("state").ok()),
+        Some("waiting" | "offered")
+    ))
+}
+
+// formal: no decision — Read only the operation's non-secret receipt.
+async fn read(
+    sandboxes: &mongodb::Collection<Document>,
+    ctx: &OperationContext,
+) -> Result<Option<Document>, SandboxStoreError> {
+    sandboxes
+        .find_one(doc! {"_id":ctx.sandbox_id.as_str(),"op_lease.op_id":&ctx.lease.op_id})
+        .projection(doc! {FIELD:1})
+        .read_concern(mongodb::options::ReadConcern::majority())
+        .await
+        .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))
+}
+
+// formal: no decision — A positive probe survives a temporary renewal fault without changing the deadline text.
+pub(in crate::store) async fn remember_offer(
+    sandboxes: &mongodb::Collection<Document>,
+    ctx: &OperationContext,
+) -> Result<bool, SandboxStoreError> {
+    record(sandboxes, ctx, "offered", None).await
+}
+
+// formal: core — Fence every pre-dispatch receipt with the same live attempt and deadline. | work_schema::numbered_phase::rules::plan
+async fn record(
+    sandboxes: &mongodb::Collection<Document>,
+    ctx: &OperationContext,
+    state: &str,
+    missing: Option<(&[String], Option<&str>)>,
+) -> Result<bool, SandboxStoreError> {
+    let status = match ctx.lease.op_kind {
+        MajorOpKind::ReviveSandbox => "reviving",
+        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox if state != "missing" => {
+            "provisioning"
+        }
+        _ => return Ok(false),
+    };
+    let phase = sandbox_phase_filter(status, ctx, OpExecPhase::Executing, true)?;
+    let mut filter = doc! { "$and": [
+        phase,
+        {"$expr":{"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]}},
+        { FIELD: { "$ne": marker(&ctx.lease,"reserved") }},
+    ]};
+    if state == "offered" {
+        filter.insert(FIELD, doc! { "$ne": marker(&ctx.lease,"waiting") });
+    }
+    let mut value = marker(&ctx.lease, state);
+    if let Some((services, link)) = missing {
+        value.insert("services", services.to_vec());
+        if let Some(link) = link {
+            value.insert("consent_url", link);
+        }
+    }
+    let result = sandboxes
+        .update_one(filter, doc! { "$set": { FIELD:value } })
+        .await
+        .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?;
+    Ok(result.matched_count == 1)
 }

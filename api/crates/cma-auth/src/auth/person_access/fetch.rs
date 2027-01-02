@@ -48,6 +48,68 @@ fn endpoint(base: &str) -> Option<Url> {
     Url::parse(&format!("{}/oauth/bindings", base.trim_end_matches('/'))).ok()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProbeError {
+    error: String,
+}
+
+impl AuthState {
+    /// Ask about this application alone, only after a failed credential read.
+    // formal: core — Confirm the exchange with an empty request and retain only explicit provider-wide refusals. | access_gap::binding_offer
+    pub async fn probe_key_access(&self) -> crate::access_gap::BindingOffer {
+        use crate::access_gap::{binding_offer, BindingOffer};
+        if !self.key_access_offered() {
+            return BindingOffer::Off;
+        }
+        let AuthMode::Provider {
+            base_url,
+            client_id,
+            client_secret,
+            ..
+        } = &self.mode
+        else {
+            return BindingOffer::Off;
+        };
+        let Some(url) = endpoint(base_url) else {
+            return BindingOffer::Off;
+        };
+        let ask = async {
+            let response = self
+                .http
+                .post(self.transport_url(url.as_str()))
+                .basic_auth(client_id, Some(client_secret))
+                .json(&serde_json::json!({}))
+                .send()
+                .await
+                .ok()?;
+            let status = response.status().as_u16();
+            let code = if matches!(status, 400 | 403) {
+                bounded(response).await.ok()?.and_then(|bytes| {
+                    if bytes.trim_ascii_start().first() != Some(&b'{') {
+                        return None;
+                    }
+                    serde_json::from_slice::<ProbeError>(&bytes)
+                        .ok()
+                        .map(|v| v.error)
+                })
+            } else {
+                None
+            };
+            Some((status, code))
+        };
+        let Some((status, code)) = timeout(Duration::from_secs(2), ask).await.ok().flatten() else {
+            return binding_offer(None, None);
+        };
+        let offer = binding_offer(Some(status), code.as_deref());
+        if offer == BindingOffer::Off {
+            self.access_refusals
+                .remember(fetch_answer(status, code.as_deref(), false, None));
+        }
+        offer
+    }
+}
+
 // formal: no decision — One best-effort authenticated DELETE carries a fresh signature from the displaced binding.
 pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) -> Result<(), StoreError> {
     let unavailable = || StoreError::Unavailable("cannot prepare binding return".into());
@@ -144,7 +206,7 @@ async fn request(
             None,
         ));
     }
-    let bytes = bounded(response).await?;
+    let bytes = bounded(response).await.ok()??;
     if bytes.trim_ascii_start().first() != Some(&b'{') {
         return None;
     }
@@ -254,7 +316,7 @@ fn decode_binding(
 }
 
 // formal: no decision — Decode only complete, unpaginated provider objects into a bounded buffer.
-async fn bounded(mut response: Response) -> Option<Zeroizing<Vec<u8>>> {
+async fn bounded(mut response: Response) -> Result<Option<Zeroizing<Vec<u8>>>, reqwest::Error> {
     if response.content_length().is_some_and(|n| n > LIMIT as u64)
         || response.headers().contains_key(header::CONTENT_RANGE)
         || response.headers().contains_key(header::LINK)
@@ -267,16 +329,16 @@ async fn bounded(mut response: Response) -> Option<Zeroizing<Vec<u8>>> {
                     .is_none_or(|s| s.trim().to_ascii_lowercase().starts_with("multipart/"))
             })
     {
-        return None;
+        return Ok(None);
     }
     let mut bytes = Zeroizing::new(Vec::with_capacity(LIMIT));
-    while let Some(part) = response.chunk().await.ok()? {
+    while let Some(part) = response.chunk().await? {
         if bytes.len().saturating_add(part.len()) > LIMIT {
-            return None;
+            return Ok(None);
         }
         bytes.extend_from_slice(&part);
     }
-    Some(bytes)
+    Ok(Some(bytes))
 }
 
 // formal: no decision — Decode a bounded HTTPS URL with no user information, retaining its original bytes.

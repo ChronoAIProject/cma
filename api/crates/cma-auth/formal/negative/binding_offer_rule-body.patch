@@ -1,0 +1,7 @@
+--- a/src/access_gap.rs
++++ b/src/access_gap.rs
+@@ -112,3 +112,3 @@
+     match (status, code) {
+-        (Some(400), Some(name)) if name == "invalid_request" => BindingOffer::Offered,
++        (Some(401), Some(name)) if name == "invalid_request" => BindingOffer::Offered,
+         (None, _) => BindingOffer::Fault,

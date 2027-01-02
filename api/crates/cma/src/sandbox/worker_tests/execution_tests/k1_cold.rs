@@ -39,6 +39,53 @@ impl ColdFixture {
         native_deployment: Option<&str>,
         lifecycle_operation: Option<&str>,
     ) -> Self {
+        Self::open_inner(
+            install,
+            execution,
+            native_deployment,
+            lifecycle_operation,
+            None,
+        )
+        .await
+        .0
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn open_signed(
+        lifecycle_operation: Option<&str>,
+        lifetime: u64,
+    ) -> (Self, Arc<crate::auth::AuthState>) {
+        let (fixture, auth) =
+            Self::open_inner(vec![], None, None, lifecycle_operation, Some(lifetime)).await;
+        (fixture, auth.unwrap())
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn sign_in(
+        auth: &crate::auth::AuthState,
+        owner: &layer2_core::SubjectId,
+        token: &str,
+        lifetime: u64,
+    ) {
+        auth.store_sign_in(
+            owner.clone(),
+            cma_auth::DurableSubjectTokens {
+                access_token: cma_auth::SecretValue::new(token.into()),
+                refresh_token: Some(cma_auth::SecretValue::new("renew-sign-in".into())),
+                expires_at: SystemTime::now() + Duration::from_secs(lifetime),
+            },
+            layer2_core::Authorization::none(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn open_inner(
+        install: Vec<String>,
+        execution: Option<ProvisioningExecution>,
+        native_deployment: Option<&str>,
+        lifecycle_operation: Option<&str>,
+        sign_in_lifetime: Option<u64>,
+    ) -> (Self, Option<Arc<crate::auth::AuthState>>) {
         let mongo = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
         let name = mongo.rows.namespace().db;
         // This scenario exercises a real Create admission in the fixture database.
@@ -81,7 +128,7 @@ impl ColdFixture {
             .install_sandbox_admission_routing_fixture()
             .unwrap();
         let custody = Arc::new(mongo.store.create_credential_custody_fixture().await);
-        let credentials = RoutedCredentialProvider::new(custody.clone()).await;
+        let mut credentials = RoutedCredentialProvider::new(custody.clone()).await;
         let harness = Harness::new(install, 0, Duration::ZERO).await;
         let mut sandbox = harness.create().await;
         sandbox.work.execution = execution;
@@ -95,6 +142,14 @@ impl ColdFixture {
             sandbox.profile.digest =
                 layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
         }
+        let auth = if let Some(seconds) = sign_in_lifetime {
+            let (controller, auth) = credentials.personal(custody.clone()).await;
+            Self::sign_in(&auth, &sandbox.owner, "owner-token", seconds).await;
+            credentials.controller = controller;
+            Some(auth)
+        } else {
+            None
+        };
         let id = sandbox.id.clone();
         let name = SandboxAdmissionName::Allocate(sandbox.name.clone());
         mongo
@@ -119,7 +174,7 @@ impl ColdFixture {
             credentials,
         };
         fixture.context = fixture.stage_execution_lease(&fixture.context).await;
-        fixture
+        (fixture, auth)
     }
 
     pub(in crate::sandbox::worker_tests) async fn stage_execution_lease(

@@ -1,6 +1,9 @@
 #[path = "admission_tests.rs"]
 mod admission_tests;
 
+#[path = "offer_tests.rs"]
+mod offer_tests;
+
 #[path = "press_tests.rs"]
 mod press_tests;
 
@@ -74,6 +77,10 @@ struct Calls {
     expired_sign_in: Option<StatusCode>,
     held_verification: Option<Arc<crate::auth::persistence::test_observer::ReadGate>>,
     verification_reads: usize,
+    introspections: usize,
+    sign_in_reads: usize,
+    probes: usize,
+    probe_reply: Option<(u16, String)>,
     exchanges: usize,
     end_handle: bool,
     fail_return: bool,
@@ -131,19 +138,29 @@ impl Fixture {
                 post({
                     let calls = calls.clone();
                     move |headers: HeaderMap, body: String| {
-                        let (key, proof) = claims(&headers);
                         let mut calls = calls.lock().unwrap();
-                        calls.proof_headers.push(headers["dpop"].to_str().unwrap().to_owned());
-                        let index = calls.posts.len();
-                        let (status, response) = replies.get(index).cloned().unwrap_or_else(|| {
-                            (201, success(&format!("binding-{index}")).to_string())
-                        });
-                        let id = serde_json::from_str::<Value>(&response)
-                            .ok()
-                            .and_then(|v| v["binding_id"].as_str().map(str::to_owned))
-                            .unwrap_or_else(|| format!("reply-{index}"));
-                        let body = serde_json::from_str::<Value>(&body).unwrap();
-                        calls.posts.insert(id, (key, proof, body));
+                        let (status, response) = if body == "{}" {
+                            assert!(headers[header::AUTHORIZATION] == format!("Basic {}", STANDARD.encode("client:fixture")));
+                            assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+                            assert!(!headers.contains_key("dpop"));
+                            assert!(!headers.contains_key(crate::auth::nyxid_proxy::HEADER));
+                            calls.probes += 1;
+                            calls.probe_reply.clone().unwrap_or_else(|| (400, json!({"error":"invalid_request"}).to_string()))
+                        } else {
+                            let (key, proof) = claims(&headers);
+                            calls.proof_headers.push(headers["dpop"].to_str().unwrap().to_owned());
+                            let index = calls.posts.len();
+                            let (status, response) = replies.get(index).cloned().unwrap_or_else(|| {
+                                (201, success(&format!("binding-{index}")).to_string())
+                            });
+                            let id = serde_json::from_str::<Value>(&response)
+                                .ok()
+                                .and_then(|v| v["binding_id"].as_str().map(str::to_owned))
+                                .unwrap_or_else(|| format!("reply-{index}"));
+                            let body = serde_json::from_str::<Value>(&body).unwrap();
+                            calls.posts.insert(id, (key, proof, body));
+                            (status, response)
+                        };
                         async move {
                             let mut headers = HeaderMap::new();
                             headers
@@ -209,9 +226,11 @@ impl Fixture {
             }
         }));
         let userinfo = calls.clone();
+        let introspect = calls.clone();
         let app = app.route("/userinfo", axum::routing::get(move |headers: HeaderMap| {
             let mut observed = userinfo.lock().unwrap();
             observed.verification_reads += 1;
+            observed.sign_in_reads += usize::from(headers[header::AUTHORIZATION] == "Bearer interactive");
             let gate = observed.held_verification.take();
             let refusal = observed.expired_sign_in.filter(|_| headers[header::AUTHORIZATION] == "Bearer interactive");
             async move {
@@ -221,7 +240,9 @@ impl Fixture {
                 }
                 (refusal.unwrap_or(StatusCode::OK), axum::Json(json!({"sub":"owner", "permissions":["cma:sandbox:use"]})))
             }
-        })).route("/introspect", post(|body: String| async move {
+        })).route("/introspect", post(move |body: String| {
+            introspect.lock().unwrap().introspections += 1;
+            async move {
             let mut response = json!({"sub":"owner","active":true,"permissions":["cma:sandbox:use"],
                 "scope":"proxy","token_type":"access","resource":[RESOURCE],
                 "exp":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs()+300});
@@ -237,7 +258,7 @@ impl Fixture {
                 response.as_object_mut().unwrap().remove("resource");
             }
             axum::Json(response)
-        }));
+        }}));
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let store = Arc::new(MemoryAuthStore::default());
         let observed = Arc::new(ObservedAuthStore::new(store.clone(), Duration::ZERO));

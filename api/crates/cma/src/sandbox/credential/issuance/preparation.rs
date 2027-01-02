@@ -1,6 +1,6 @@
 //! Only read-only preparation can be repeated. The caller owns the one dispatch.
 use super::*;
-use cma_auth::access_gap::{key_step, KeyStep};
+use cma_auth::access_gap::{key_step, BindingOffer, KeyStep};
 use cma_auth::auth::keys::PreparedMint;
 
 #[derive(thiserror::Error, Debug)]
@@ -18,6 +18,45 @@ type Prepared = (
     Option<layer3_adapter::GithubCredentialRoute>,
     Option<layer2_core::sandbox::RetirementAuthorityVersion>,
 );
+
+// formal: core — Only a confirmed exchange can change the original failure on a lifecycle key read. | access_gap::binding_offer
+async fn confirmed_offer(
+    grant: &IssuanceGrant<'_>,
+    auth: Option<&crate::auth::AuthState>,
+) -> Result<bool, CredentialError> {
+    let (
+        Some(auth),
+        IssuanceGrant::Admitted {
+            custody,
+            fence: CredentialIssuanceFence::Create(ctx) | CredentialIssuanceFence::Revive(ctx),
+        },
+    ) = (auth, grant)
+    else {
+        return Ok(false);
+    };
+    let unavailable = || CredentialError::Unavailable("owner access check unavailable".into());
+    if custody
+        .key_offer_confirmed(ctx)
+        .await
+        .map_err(|_| unavailable())?
+    {
+        return Ok(true);
+    }
+    match auth.probe_key_access().await {
+        BindingOffer::Off => Ok(false),
+        BindingOffer::Fault => Err(unavailable()),
+        BindingOffer::Offered => {
+            if !custody
+                .remember_key_offer(ctx)
+                .await
+                .map_err(|_| unavailable())?
+            {
+                return Err(unavailable());
+            }
+            Ok(true)
+        }
+    }
+}
 
 impl ManagedSandboxCredentials {
     // formal: core — Only a refused read can renew the selected owner's credential before reservation. | access_gap::key_step
@@ -63,13 +102,16 @@ impl ManagedSandboxCredentials {
                 .map_err(CredentialError::Unavailable)?;
             (value, auth, None)
         };
-        let mut token = token.ok_or_else(|| {
-            if lifecycle && key_step(false, None, false) == KeyStep::Wait {
+        let missing =
+            || CredentialError::Security("the owner has no renewable NyxID authority".into());
+        let Some(mut token) = token else {
+            let offered = Box::pin(confirmed_offer(grant, auth)).await?;
+            return Err(if key_step(offered, None, false) == KeyStep::Wait {
                 CredentialError::WaitingForAccess
             } else {
-                CredentialError::Security("the owner has no renewable NyxID authority".into())
-            }
-        })?;
+                missing()
+            });
+        };
         let services = sandbox.credential.effective_reaches();
         let admitted_fingerprint = match grant {
             IssuanceGrant::Admitted { .. } => Some(fingerprint::admitted(&services)?),
@@ -77,6 +119,7 @@ impl ManagedSandboxCredentials {
             IssuanceGrant::Legacy { .. } => None,
         };
         let mut renewed = false;
+        let mut offered = false;
         let (prepared, github_route) = loop {
             let attempt = async {
                 if let Some(auth) = auth.filter(|_| revive) {
@@ -95,59 +138,73 @@ impl ManagedSandboxCredentials {
                         ));
                     }
                 }
-                let result = self
-                    .prepare_once(sandbox, operation_id, &token, &services)
-                    .await;
-                // The repository broker can also be refused by GitHub. Only a
-                // separate issuer refusal identifies the owner's access as ended.
-                if matches!(
-                    &result,
-                    Err(PreparationError::Credential(
-                        CredentialError::ServiceNotGranted(_)
-                    ))
-                ) && lifecycle
-                    && auth.is_some_and(|auth| auth.key_access_offered())
-                {
-                    if let Some(connection) = sandbox.credential.selected_connection() {
-                        let exact = ServiceId::new(&connection.connection_id);
-                        if let Err(error @ KeyIssuerError::Refused(401)) = self
-                            .issuer
-                            .confirm_service_scope(&sandbox.owner, token.expose(), &[exact])
-                            .await
-                        {
-                            return Err(error.into());
-                        }
-                    }
-                }
-                result
+                self.prepare_once(sandbox, operation_id, &token, &services)
+                    .await
             }
             .await;
             let enabled = lifecycle && auth.is_some_and(|auth| auth.key_access_offered());
-            match attempt {
-                Ok(result) => break result,
-                // The service may have been allowed after this short token was issued.
-                Err(PreparationError::Credential(CredentialError::MissingConsent { .. }))
-                    if enabled && !renewed => {}
-                Err(PreparationError::Credential(error)) => return Err(error),
-                Err(PreparationError::Issuer(error @ KeyIssuerError::Refused(status))) => {
-                    if maintenance && matches!(status, 401 | 403) {
-                        return Err(CredentialError::RenewalApprovalRequired);
+            let refusal =
+                match attempt {
+                    Ok(result) => break result,
+                    // The service may have been allowed after this short token was issued.
+                    Err(PreparationError::Credential(CredentialError::MissingConsent {
+                        ..
+                    })) if enabled && !renewed => None,
+                    // A GitHub refusal alone says nothing about the owner's access.
+                    // Even a confirming 401 must preserve the broker's original
+                    // ServiceNotGranted when the exchange is off.
+                    Err(PreparationError::Credential(
+                        error @ CredentialError::ServiceNotGranted(_),
+                    )) if enabled => {
+                        let Some(connection) = sandbox.credential.selected_connection() else {
+                            return Err(error);
+                        };
+                        let exact = ServiceId::new(&connection.connection_id);
+                        if !matches!(
+                            self.issuer
+                                .confirm_service_scope(&sandbox.owner, token.expose(), &[exact])
+                                .await,
+                            Err(KeyIssuerError::Refused(401))
+                        ) {
+                            return Err(error);
+                        }
+                        Some((401, error))
                     }
-                    match key_step(enabled, Some(status), renewed) {
-                        KeyStep::Existing => return Err(classify_issuer(error)),
-                        KeyStep::Wait => return Err(CredentialError::WaitingForAccess),
-                        KeyStep::Renew => {}
+                    Err(PreparationError::Credential(error)) => return Err(error),
+                    Err(PreparationError::Issuer(error @ KeyIssuerError::Refused(status))) => {
+                        if maintenance && matches!(status, 401 | 403) {
+                            return Err(CredentialError::RenewalApprovalRequired);
+                        }
+                        Some((status, classify_issuer(error)))
                     }
+                    Err(PreparationError::Issuer(error)) => return Err(classify_issuer(error)),
+                };
+            if let Some((status, error)) = refusal {
+                if status == 401 && !offered {
+                    offered = Box::pin(confirmed_offer(grant, auth)).await?;
                 }
-                Err(PreparationError::Issuer(error)) => return Err(classify_issuer(error)),
+                match key_step(offered, Some(status), renewed) {
+                    KeyStep::Existing => return Err(error),
+                    KeyStep::Wait => return Err(CredentialError::WaitingForAccess),
+                    KeyStep::Renew => {}
+                }
             }
             renewed = true;
-            token = auth
-                .ok_or(CredentialError::WaitingForAccess)?
+            let next = auth
+                .ok_or_else(missing)?
                 .renew_refused_credential(&sandbox.owner, &token)
                 .await
-                .map_err(|_| CredentialError::Unavailable("owner renewal unavailable".into()))?
-                .ok_or(CredentialError::WaitingForAccess)?;
+                .map_err(|_| CredentialError::Unavailable("owner renewal unavailable".into()))?;
+            let Some(next) = next else {
+                // A recheck of narrowed consent can also lose its token.
+                let enabled = offered || Box::pin(confirmed_offer(grant, auth)).await?;
+                return Err(if key_step(enabled, None, true) == KeyStep::Wait {
+                    CredentialError::WaitingForAccess
+                } else {
+                    missing()
+                });
+            };
+            token = next;
         };
         let owner_authority = self.issuance_owner_authority(sandbox, &token).await;
         if let Some(approval) = expired_api_approval {

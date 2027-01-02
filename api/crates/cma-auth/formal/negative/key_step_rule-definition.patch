@@ -5,4 +5,4 @@
 -    &&& result is Renew <==> rejected && !renewed
 +    let result = if rejected && renewed { KeyStep::Wait } else { result };
 +    &&& (result is Renew) <==> rejected && !renewed
-     &&& result is Wait <==> status is None || (rejected && renewed)
+     &&& result is Wait <==> (enabled && status is None) || (rejected && renewed)

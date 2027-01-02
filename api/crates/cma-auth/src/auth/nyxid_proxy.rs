@@ -286,6 +286,7 @@ impl AuthState {
                 .await?;
                 if crate::access_gap::key_step(can_renew, status, false)
                     == crate::access_gap::KeyStep::Renew
+                    && self.probe_key_access().await == crate::access_gap::BindingOffer::Offered
                 {
                     refresh::renew_current(self, row, true).await?;
                 } else {

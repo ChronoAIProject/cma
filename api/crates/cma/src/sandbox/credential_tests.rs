@@ -238,6 +238,8 @@ impl SandboxCredentialCustody for MemoryCustody {
 struct ProviderState {
     mints: Arc<AtomicUsize>,
     refusal: Mutex<Option<StatusCode>>,
+    offer: Mutex<Option<(StatusCode, &'static str)>>,
+    probes: AtomicUsize,
     exchanges: AtomicUsize,
     service_reads: AtomicUsize,
     revoke_failures: AtomicUsize,
@@ -349,6 +351,27 @@ async fn provider_with_seed_services(
     let app = Router::new()
         .route("/api/v1/user-services", get(services))
         .route(
+            "/oauth/bindings",
+            post(
+                |State(state): State<Arc<ProviderState>>,
+                 headers: axum::http::HeaderMap,
+                 body: String| async move {
+                    state.probes.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(body, "{}");
+                    assert!(headers[axum::http::header::AUTHORIZATION]
+                        .as_bytes()
+                        .starts_with(b"Basic "));
+                    assert!(!headers.contains_key("dpop"));
+                    let (status, code) = state
+                        .offer
+                        .lock()
+                        .unwrap()
+                        .unwrap_or((StatusCode::BAD_REQUEST, "invalid_request"));
+                    (status, Json(serde_json::json!({"error":code})))
+                },
+            ),
+        )
+        .route(
             "/oauth/token",
             post(|State(state): State<Arc<ProviderState>>| async move {
                 state.exchanges.fetch_add(1, Ordering::SeqCst);
@@ -447,6 +470,14 @@ impl RoutedCredentialProvider {
             ManagedSandboxCredentials::new(self.controller.issuer.clone(), auth.clone(), custody),
             auth,
         )
+    }
+
+    pub(in crate::sandbox) fn probe_reply(&self, status: StatusCode, code: &'static str) {
+        *self.effects.offer.lock().unwrap() = Some((status, code));
+    }
+
+    pub(in crate::sandbox) fn probes(&self) -> usize {
+        self.effects.probes.load(Ordering::SeqCst)
     }
 
     pub(in crate::sandbox) fn refuse_read(&self, status: Option<StatusCode>) {

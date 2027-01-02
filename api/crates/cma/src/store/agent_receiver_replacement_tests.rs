@@ -86,7 +86,12 @@ fn rolled_back_revive_uses_the_proven_stopped_generation_for_the_same_receiver()
     let timeout = observed(&parent, &row).unwrap();
     assert_eq!(timeout.code, Some("sandbox_revive_access_timeout"));
     assert!(timeout.detail.unwrap().contains("still paused"));
-    for (field, value) in [("op_id", "other"), ("origin", "2"), ("state", "reserved")] {
+    for (field, value) in [
+        ("op_id", "other"),
+        ("origin", "2"),
+        ("state", "reserved"),
+        ("state", "offered"),
+    ] {
         let mut stale = step.clone();
         stale.insert(field, value);
         row.insert("op_key_access", stale);
