@@ -62,6 +62,16 @@ fn retained_window_and_terminal_preserve_equality() {
         retained_approval_window_check(RetainedTimeoutCause::ApprovalBudget, false),
         ApprovalWindowCheck::Skip
     ));
+    for cause in [
+        RetainedTimeoutCause::ApprovalDenied,
+        RetainedTimeoutCause::ApprovalExpired,
+        RetainedTimeoutCause::ApprovalDisconnected,
+    ] {
+        assert!(matches!(
+            retained_approval_window_check(cause, true),
+            ApprovalWindowCheck::Skip
+        ));
+    }
     assert!(retained_approval_window_matches(
         (1, 12),
         (Some(1), Some(12)),
@@ -131,8 +141,7 @@ fn approval_budget_binds_each_original_row() {
             started: Some(4),
             expires: Some(8),
             ended: Some(8),
-            resolved: true,
-            approved: true,
+            resolution: Some(RetainedApprovalResolution::Approved),
         },
     }];
     assert!(retained_approval_budget_valid(&header, &rows));
@@ -143,8 +152,17 @@ fn approval_budget_binds_each_original_row() {
     assert!(!retained_approval_row_valid(&rows[0].row, 1, 12, &["one"]));
     rows[0].row.ended = Some(9);
     assert!(!retained_approval_budget_valid(&header, &rows));
-    rows[0].row.approved = false;
-    assert!(retained_approval_budget_valid(&header, &rows));
+    for resolution in [
+        RetainedApprovalResolution::Denied,
+        RetainedApprovalResolution::Expired,
+        RetainedApprovalResolution::Disconnected,
+    ] {
+        rows[0].row.resolution = Some(resolution);
+        assert!(retained_approval_budget_valid(&header, &rows));
+    }
+    rows[0].row.resolution = None;
+    assert!(!retained_approval_budget_valid(&header, &rows));
+    rows[0].row.resolution = Some(RetainedApprovalResolution::Denied);
     rows[0].provider = "\ninvalid";
     assert!(!retained_approval_budget_valid(&header, &rows));
 }

@@ -48,12 +48,20 @@ pub fn check_ordered_approval_intervals() {
     let ordered = ordered_approval_intervals(&rows);
     proof {
         reveal_with_fuel(approval_ordered_prefix, 4);
-        let first = Seq::<ApprovalInterval>::empty();
-        lemma_insert_fits(first, (12_i64, i64::MAX), 0);
-        let second = first.push((12, i64::MAX));
-        lemma_insert_fits(second, (5_i64, 11_i64), 0);
-        let third = seq![(5_i64, 11_i64), (12_i64, i64::MAX)];
-        lemma_insert_fits(third, (5_i64, 7_i64), 0);
+        let original = rows@;
+        let empty = Seq::<ApprovalInterval>::empty();
+        assert(original.len() == 3 && approval_ordered_prefix(original, 0) == empty);
+        assert(original[0].started == Some(12) && original[0].ended is None);
+        lemma_insert_fits(empty, (12_i64, i64::MAX), 0);
+        let first = seq![(12_i64, i64::MAX)];
+        assert(approval_ordered_prefix(original, 1) =~= first);
+        assert(original[1].started == Some(5) && original[1].ended == Some(11));
+        lemma_insert_fits(first, (5_i64, 11_i64), 0);
+        let second = seq![(5_i64, 11_i64), (12_i64, i64::MAX)];
+        assert(approval_ordered_prefix(original, 2) =~= second);
+        assert(original[2].started == Some(5) && original[2].ended == Some(7));
+        lemma_insert_fits(second, (5_i64, 7_i64), 0);
+        assert(approval_ordered_prefix(original, 3) =~= seq![(5_i64, 7_i64), (5_i64, 11_i64), (12_i64, i64::MAX)]);
     }
     assert(ordered@ =~= seq![(5_i64, 7_i64), (5_i64, 11_i64), (12_i64, i64::MAX)]); // checks ordered_approval_intervals_rule with turn_approval_time_client::check_ordered_approval_intervals in fenced_timeout::turn_timeout_validation::approval_intervals_preserve_order_and_charge_touching_spans_once
 }

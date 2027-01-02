@@ -51,7 +51,7 @@ pub open spec fn retained_approval_window_check_rule(
 ) -> bool {
     &&& (check is Invalid) == (budget_present && cause is ServiceDeadline)
     &&& (check is Read) == (budget_present && cause is ApprovalBudget)
-    &&& (check is Skip) == (!budget_present || cause is ApprovalTermination)
+    &&& (check is Skip) == (!budget_present || !(cause is ServiceDeadline || cause is ApprovalBudget))
 }
 
 pub open spec fn retained_approval_window_matches_rule(

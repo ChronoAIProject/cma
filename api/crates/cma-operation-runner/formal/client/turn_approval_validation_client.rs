@@ -28,12 +28,13 @@ pub fn check_retained_approval_row(row: &RetainedApprovalRow<'_>, admitted: i64,
     let ghost has_start = row.started is Some;
     let ghost shape = has_start == (row.expires is Some) && has_start == (row.review is Some)
         && has_start == (row.receipt is Some) && has_start == (row.revision > 0)
-        && row.resolved == (row.ended is Some) && (!row.resolved || has_start);
+        && (row.resolution is Some) == (row.ended is Some)
+        && (row.resolution is None || has_start);
     let ghost times = !(row.started matches Some(start) && (start < row.registered || start > observed))
         && !(row.ended matches Some(end) && (end < 0
             || (row.started matches Some(start) && (end < start || end > observed))))
         && !((row.started, row.expires) matches (Some(start), Some(expires)) && expires < start)
-        && !((row.ended, row.expires) matches (Some(end), Some(expires)) && row.approved && end > expires);
+        && !((row.ended, row.expires) matches (Some(end), Some(expires)) && row.resolution matches Some(RetainedApprovalResolution::Approved) && end > expires);
     let review = match row.review { Some(value) => timeout_identifier(value, 256), None => true };
     let receipt = match row.receipt { Some(value) => timeout_hex(value, 64), None => true };
     let ghost exact = admitted <= row.registered <= observed && row.revision <= 9_007_199_254_740_991

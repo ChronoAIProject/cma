@@ -262,6 +262,31 @@ fn persisted_timeout_terminal_and_identifier_grammar_keep_exact_bounds() {
     identity.creation_key = "key\u{85}".into();
     assert_eq!(identity.validate(), Err(TurnTimeoutError::Invalid));
 
+    let mut causes = obligation();
+    causes.approval = Some(
+        approval::ApprovalBudget::admit(
+            approval::ApprovalLimits::default(),
+            approval::ApprovalClockBounds {
+                offset_min_ms: 0,
+                offset_max_ms: 0,
+                valid_until_ms: causes.waiting_since_ms,
+            },
+            causes.waiting_since_ms,
+        )
+        .unwrap(),
+    );
+    assert_eq!(causes.validate(), Err(TurnTimeoutError::Invalid));
+    for cause in [
+        TurnTimeoutCause::ApprovalDenied,
+        TurnTimeoutCause::ApprovalExpired,
+        TurnTimeoutCause::ApprovalDisconnected,
+    ] {
+        causes.cause = cause;
+        assert_eq!(causes.validate(), Ok(()));
+    }
+    causes.approval = None;
+    assert_eq!(causes.validate(), Err(TurnTimeoutError::Invalid));
+
     let mut timeout = obligation();
     timeout.revision = 9_007_199_254_740_991;
     timeout.observed_at_ms = timeout.deadline_at_ms;

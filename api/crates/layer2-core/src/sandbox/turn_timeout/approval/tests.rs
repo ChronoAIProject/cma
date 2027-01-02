@@ -284,6 +284,21 @@ fn retained_budget_uses_exact_intervals_and_rejects_duplicate_rows() {
     policy.limits.total_ms += 1;
     assert_eq!(policy.budget_exhaustion_at(), None);
 
+    policy.operations[2].expires_at_ms = Some(1_074);
+    assert_eq!(policy.validate(), Err(TurnTimeoutError::Invalid));
+    for resolution in [
+        ApprovalResolution::Denied,
+        ApprovalResolution::Expired,
+        ApprovalResolution::Disconnected,
+    ] {
+        policy.operations[2].resolution = Some(resolution);
+        assert_eq!(policy.validate(), Ok(()));
+    }
+    policy.operations[2].resolution = None;
+    assert_eq!(policy.validate(), Err(TurnTimeoutError::Invalid));
+    policy.operations[2].resolution = Some(ApprovalResolution::Approved);
+    policy.operations[2].expires_at_ms = Some(1_300);
+
     policy.operations[2].binding.operation_id = "later".into();
     assert_eq!(policy.validate(), Err(TurnTimeoutError::Invalid));
     policy.operations[2].binding.operation_id = "overlap".into();

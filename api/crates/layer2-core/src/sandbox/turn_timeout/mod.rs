@@ -196,9 +196,9 @@ impl TurnTimeout {
         let cause = match self.cause {
             TurnTimeoutCause::ServiceDeadline => RetainedTimeoutCause::ServiceDeadline,
             TurnTimeoutCause::ApprovalBudget => RetainedTimeoutCause::ApprovalBudget,
-            TurnTimeoutCause::ApprovalDenied
-            | TurnTimeoutCause::ApprovalExpired
-            | TurnTimeoutCause::ApprovalDisconnected => RetainedTimeoutCause::ApprovalTermination,
+            TurnTimeoutCause::ApprovalDenied => RetainedTimeoutCause::ApprovalDenied,
+            TurnTimeoutCause::ApprovalExpired => RetainedTimeoutCause::ApprovalExpired,
+            TurnTimeoutCause::ApprovalDisconnected => RetainedTimeoutCause::ApprovalDisconnected,
         };
         match retained_approval_window_check(cause, self.approval.is_some()) {
             ApprovalWindowCheck::Invalid => return Err(TurnTimeoutError::Invalid),

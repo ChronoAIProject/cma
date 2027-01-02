@@ -54,6 +54,15 @@ pub fn retained_approval_binding_valid(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RetainedApprovalResolution {
+    Approved,
+    Denied,
+    Expired,
+    Disconnected,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RetainedApprovalRow<'a> {
     pub operation: &'a str,
     pub registered: i64,
@@ -63,8 +72,7 @@ pub struct RetainedApprovalRow<'a> {
     pub started: Option<i64>,
     pub expires: Option<i64>,
     pub ended: Option<i64>,
-    pub resolved: bool,
-    pub approved: bool,
+    pub resolution: Option<RetainedApprovalResolution>,
 }
 
 // Rule — A retained operation keeps its registration and exact receipt/episode shape after every earlier operation ID.
@@ -96,11 +104,12 @@ pub fn retained_approval_row_valid(
         index += 1;
     }
     let begun = row.started.is_some();
+    let resolved = row.resolution.is_some();
     if begun != row.expires.is_some()
         || begun != row.review.is_some()
         || begun != row.receipt.is_some()
-        || row.resolved != row.ended.is_some()
-        || (!begun && row.resolved)
+        || resolved != row.ended.is_some()
+        || (!begun && resolved)
         || matches!(row.ended, Some(end) if end < 0)
         || begun != (row.revision > 0)
     {
@@ -125,7 +134,10 @@ pub fn retained_approval_row_valid(
             return false;
         }
     }
-    !matches!((row.approved, row.ended, row.expires), (true, Some(end), Some(expiry)) if end > expiry)
+    !matches!(
+        (row.resolution, row.ended, row.expires),
+        (Some(RetainedApprovalResolution::Approved), Some(end), Some(expiry)) if end > expiry
+    )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

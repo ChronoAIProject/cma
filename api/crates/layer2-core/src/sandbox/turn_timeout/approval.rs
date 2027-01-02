@@ -4,8 +4,8 @@ use cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::{
     approval_budget_exhaustion, approval_episode_deadline, approval_interval_union,
     approval_waiting_since, earliest_approval_limit, ordered_approval_intervals,
     retained_approval_binding_valid, retained_approval_budget_valid, retained_approval_header_valid,
-    RetainedApprovalHeader,
-    RetainedApprovalOperation, RetainedApprovalRow, RetainedApprovalTiming,
+    RetainedApprovalHeader, RetainedApprovalOperation, RetainedApprovalResolution,
+    RetainedApprovalRow, RetainedApprovalTiming,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -148,8 +148,12 @@ impl ApprovalBudget {
                 started: operation.started_at_ms,
                 expires: operation.expires_at_ms,
                 ended: operation.ended_at_ms,
-                resolved: operation.resolution.is_some(),
-                approved: operation.resolution == Some(ApprovalResolution::Approved),
+                resolution: operation.resolution.map(|resolution| match resolution {
+                    ApprovalResolution::Approved => RetainedApprovalResolution::Approved,
+                    ApprovalResolution::Denied => RetainedApprovalResolution::Denied,
+                    ApprovalResolution::Expired => RetainedApprovalResolution::Expired,
+                    ApprovalResolution::Disconnected => RetainedApprovalResolution::Disconnected,
+                }),
             },
         }).collect();
         retained_approval_budget_valid(&header, &operations)

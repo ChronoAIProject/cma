@@ -5,12 +5,11 @@ verus! {
 
 pub fn check_timeout_identifier(value: &str, limit: usize) {
     let valid = timeout_identifier(value, limit);
-    let empty = timeout_identifier("", limit);
-    let ghost controls = exists |i: int| {
-        let scalar = (#[trigger] value@[i]) as u32;
-        0 <= i < value@.len() && (scalar < 32 || 127 <= scalar < 160)
+    let ghost no_controls = forall |index: int| 0 <= index < value@.len() ==> {
+        let scalar = (#[trigger] value@[index]) as u32;
+        32 <= scalar && (scalar < 127 || 160 <= scalar)
     };
-    assert(valid == (0 < value.spec_bytes().len() <= limit && !controls) && !empty); // checks timeout_identifier_rule with turn_timeout_validation_client::check_timeout_identifier in fenced_timeout::turn_timeout_validation::stored_text_has_exact_width_and_control_rules
+    assert(valid == (0 < value.spec_bytes().len() <= limit && no_controls)); // checks timeout_identifier_rule with turn_timeout_validation_client::check_timeout_identifier in fenced_timeout::turn_timeout_validation::stored_text_has_exact_width_and_control_rules
 }
 
 pub fn check_timeout_hex(value: &str, width: usize) {

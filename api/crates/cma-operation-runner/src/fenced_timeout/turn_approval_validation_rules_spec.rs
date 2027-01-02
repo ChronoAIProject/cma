@@ -29,14 +29,15 @@ pub open spec fn retained_approval_row_rule(
     row: &RetainedApprovalRow<'_>, admitted: i64, observed: i64, earlier: Seq<&str>, valid: bool,
 ) -> bool {
     let begun = row.started is Some;
+    let resolved = row.resolution is Some;
     let shape = begun == (row.expires is Some) && begun == (row.review is Some)
-        && begun == (row.receipt is Some) && (row.ended is Some) == row.resolved
-        && (!row.resolved || begun) && begun == (row.revision > 0);
+        && begun == (row.receipt is Some) && (row.ended is Some) == resolved
+        && (!resolved || begun) && begun == (row.revision > 0);
     let start = !(row.started matches Some(value) && (value < row.registered || value > observed));
     let end = !(row.ended matches Some(value) && (value < 0
         || (row.started matches Some(started) && (value < started || value > observed))));
     let expiry = !((row.started, row.expires) matches (Some(start), Some(expires)) && start > expires);
-    let approval = !((row.ended, row.expires) matches (Some(end), Some(expires)) && row.approved && end > expires);
+    let approval = !((row.ended, row.expires) matches (Some(end), Some(expires)) && row.resolution matches Some(RetainedApprovalResolution::Approved) && end > expires);
     let review_valid = !(row.review matches Some(id) && !timeout_identifier_shape(id, 256));
     let digest_valid = !(row.receipt matches Some(digest) && !timeout_hex_shape(digest, 64));
     valid == (approval_header_of_row(row, admitted, observed)

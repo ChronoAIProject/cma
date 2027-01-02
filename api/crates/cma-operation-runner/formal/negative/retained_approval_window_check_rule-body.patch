@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_timeout_validation_rules.rs
 +++ b/src/fenced_timeout/turn_timeout_validation_rules.rs
-@@ -127,3 +127,3 @@
+@@ -129,3 +129,3 @@
          (RetainedTimeoutCause::ServiceDeadline, true) => ApprovalWindowCheck::Invalid,
 -        (RetainedTimeoutCause::ApprovalBudget, true) => ApprovalWindowCheck::Read,
 +        (RetainedTimeoutCause::ApprovalBudget, true) => ApprovalWindowCheck::Skip,

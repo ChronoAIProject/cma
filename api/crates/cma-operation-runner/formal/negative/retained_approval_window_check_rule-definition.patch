@@ -3,7 +3,7 @@
 @@ -52,4 +52,4 @@
      &&& (check is Invalid) == (budget_present && cause is ServiceDeadline)
 -    &&& (check is Read) == (budget_present && cause is ApprovalBudget)
--    &&& (check is Skip) == (!budget_present || cause is ApprovalTermination)
+-    &&& (check is Skip) == (!budget_present || !(cause is ServiceDeadline || cause is ApprovalBudget))
 +    &&& (check is Read) ==> (budget_present && cause is ApprovalBudget)
 +    &&& (check is Skip) ==> (!budget_present || !(cause is ServiceDeadline))
  }

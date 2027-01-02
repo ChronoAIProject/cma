@@ -105,7 +105,9 @@ pub fn retained_timeout_armed(disposition: RetainedTimeoutDisposition) -> bool {
 pub enum RetainedTimeoutCause {
     ServiceDeadline,
     ApprovalBudget,
-    ApprovalTermination,
+    ApprovalDenied,
+    ApprovalExpired,
+    ApprovalDisconnected,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
