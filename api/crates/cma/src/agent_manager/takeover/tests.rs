@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{OperationResource, ProviderObjectVersion};
 use layer2_core::{
+    agent_ownership::PROTOCOL_VERSION,
     sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
         RuntimeBinding, SandboxStatus,
