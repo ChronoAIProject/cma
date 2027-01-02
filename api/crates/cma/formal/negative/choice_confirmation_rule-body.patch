@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -285,3 +285,3 @@
+         AgentOperationKind::RefreshContext => ChoiceConfirmation::Context,
+-        _ => ChoiceConfirmation::Other,
++        _ => ChoiceConfirmation::Settings,
+     };

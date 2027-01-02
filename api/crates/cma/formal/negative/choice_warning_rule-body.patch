@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -271,3 +271,3 @@
+         Some(tag) if tag == "model_and_effort" => Some(ChoiceWarning::ModelAndEffort),
+-        Some(tag) if tag == "effort" => Some(ChoiceWarning::Effort),
++        Some(tag) if tag != "model_and_effort" => Some(ChoiceWarning::Effort),
+         _ => None,

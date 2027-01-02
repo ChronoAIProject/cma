@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -94,3 +94,3 @@
+ ) -> bool {
+-    &&& (entry is None <==> settings is None || outcome is NotAttempted)
++    &&& (settings is None || outcome is NotAttempted ==> entry is None)
+     &&& (entry matches Some((value, tag)) ==> settings == Some(value)

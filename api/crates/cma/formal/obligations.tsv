@@ -69,3 +69,12 @@ sandbox::live_agents::input_rule::scoped_owner_applies	deciding	statement	Apply 
 sandbox::live_agents::input_rule::control_command_eligible	deciding	statement	Only an eligible, undispatched command under the same personal owner can open input.		verus	control_command_eligibility_rule
 sandbox::live_agents::input_rule::retained_control_progress	deciding	statement	A new durable read may advance the journal of the same control and prompt.		verus	retained_control_progress_rule
 sandbox::live_agents::input_rule::initial_control_attachment_matches	deciding	statement	An empty journal can start from the current attachment only.		verus	initial_control_attachment_rule
+store::retained_choice_warning::rules::receipt_tag	deciding	statement	Retain the exact tag for the acknowledged choice outcome.		verus	observation_tag
+store::retained_choice_warning::rules::matches_observation	deciding	statement	Require the exact attachment and both retained choices.		verus	observation_identity
+store::retained_choice_warning::rules::confirms_choices	deciding	statement	Require observed execution of a choice operation.		verus	confirmation_effect
+store::retained_choice_warning::rules::choice_receipt_entry	deciding	statement	Only a retained setting and an acknowledged outcome supply publication fields.		verus	choice_receipt_entry_rule
+store::retained_choice_warning::rules::choice_attachment_result	deciding	statement	A malformed attachment coordinate is a conflict at the writer.		verus	choice_attachment_result_rule
+store::retained_choice_warning::rules::choice_codec_result	deciding	statement	Assign the corrupt outcome to the exact failing codec result.		verus	choice_codec_result_rule
+store::retained_choice_warning::rules::choice_advisory_read	deciding	statement	A failed legacy advisory read supplies no current observation.		verus	choice_advisory_read_rule
+store::retained_choice_warning::rules::choice_warning	deciding	statement	Display only the two published warning tags.		verus	choice_warning_rule
+store::retained_choice_warning::rules::choice_confirmation	deciding	statement	Only UpdateSettings and RefreshContext are choice writes. A write-confirmed delivery is not execution.		verus	choice_confirmation_rule

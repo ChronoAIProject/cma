@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -98,3 +98,3 @@
+             operation,
+-            ChoiceConfirmation::Settings | ChoiceConfirmation::Context
++            ChoiceConfirmation::Settings | ChoiceConfirmation::Context | ChoiceConfirmation::Other
+         )

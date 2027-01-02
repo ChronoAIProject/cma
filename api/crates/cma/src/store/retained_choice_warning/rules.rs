@@ -1,3 +1,5 @@
+use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationKind};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -204,4 +206,87 @@ pub(super) fn confirmation_update<T>(confirmed: bool, receipt: Option<T>) -> Con
         (true, None) => ConfirmationUpdate::ClearNull,
         (false, _) => ConfirmationUpdate::NoOp,
     }
+}
+
+// Rule — Only a retained setting and an acknowledged outcome supply publication fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(entry => ensures choice_receipt_entry_rule(settings, outcome, entry)))]
+pub(super) fn choice_receipt_entry<'a, T>(
+    settings: Option<&'a T>,
+    outcome: ObservationOutcome,
+) -> Option<(&'a T, &'static str)> {
+    let Some(settings) = settings else {
+        return None;
+    };
+    match receipt_tag(outcome, true) {
+        Some(tag) => Some((settings, tag)),
+        None => None,
+    }
+}
+
+// Rule — A malformed attachment coordinate is a conflict at the writer.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures choice_attachment_result_rule(observed, conflict, result)))]
+pub(super) fn choice_attachment_result<T, E, R>(
+    observed: Result<T, E>,
+    conflict: R,
+) -> Result<T, R> {
+    match observed {
+        Ok(value) => Ok(value),
+        Err(_) => Err(conflict),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) struct ChoiceCorrupt<E>(pub(super) E);
+
+// Rule — Assign the corrupt outcome to the exact failing codec result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures choice_codec_result_rule(observed, result)))]
+pub(super) fn choice_codec_result<T>(
+    observed: Result<T, String>,
+) -> Result<T, ChoiceCorrupt<String>> {
+    match observed {
+        Ok(value) => Ok(value),
+        Err(error) => Err(ChoiceCorrupt(error)),
+    }
+}
+
+// Rule — A failed legacy advisory read supplies no current observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(value => ensures choice_advisory_read_rule(observed, value)))]
+pub(super) fn choice_advisory_read<T, E>(observed: Result<T, E>) -> Option<T> {
+    match observed {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) enum ChoiceWarning {
+    ModelAndEffort,
+    Effort,
+}
+
+// Rule — Display only the two published warning tags.
+#[cfg_attr(verus_keep_ghost, verus_spec(warning => ensures choice_warning_rule(tag, warning)))]
+pub(super) fn choice_warning(tag: Option<&str>) -> Option<ChoiceWarning> {
+    match tag {
+        Some(tag) if tag == "model_and_effort" => Some(ChoiceWarning::ModelAndEffort),
+        Some(tag) if tag == "effort" => Some(ChoiceWarning::Effort),
+        _ => None,
+    }
+}
+
+// Rule — Only UpdateSettings and RefreshContext are choice writes. A write-confirmed delivery is not execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmation => ensures choice_confirmation_rule(kind, delivery, confirmation)))]
+pub(super) fn choice_confirmation(
+    kind: AgentOperationKind,
+    delivery: AgentOperationDelivery,
+) -> (ChoiceConfirmation, bool) {
+    let kind = match kind {
+        AgentOperationKind::UpdateSettings => ChoiceConfirmation::Settings,
+        AgentOperationKind::RefreshContext => ChoiceConfirmation::Context,
+        _ => ChoiceConfirmation::Other,
+    };
+    (
+        kind,
+        matches!(delivery, AgentOperationDelivery::ExecutionObserved),
+    )
 }

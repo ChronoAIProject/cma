@@ -4,11 +4,14 @@
 #[path = "../../src/store/retained_choice_warning/rules.rs"]
 mod rules;
 use rules::{
-    applied_revision_from_receipt, confirmation_update, confirms_choice_batch, confirms_choices,
+    applied_revision_from_receipt, choice_advisory_read, choice_attachment_result, choice_codec_result,
+    choice_confirmation, choice_receipt_entry, choice_warning, confirmation_update,
+    confirms_choice_batch, confirms_choices,
     matches_observation, receipt_tag, records_attempt, restart_receipt_matches,
-    ChoiceConfirmation, ChoiceIdentity, ConfirmationUpdate, ObservationOutcome, RestartIdentity,
+    ChoiceConfirmation, ChoiceCorrupt, ChoiceIdentity, ChoiceWarning, ConfirmationUpdate, ObservationOutcome, RestartIdentity,
     RestartSettings,
 };
+use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationKind};
 use vstd::prelude::*;
 verus! {
 fn earlier_refusal_and_later_application(attempt: u64, confirmation: u64)
@@ -29,26 +32,28 @@ fn attempt_revision_edges() {
     assert(!superseded && same_revision && !unpublished && published && !no_attempt);
 }
 fn acknowledged_outcome() {
+    proof { reveal_strlit("applied"); reveal_strlit("model_and_effort"); }
     let applied = receipt_tag(ObservationOutcome::Applied, true);
     let fallback = receipt_tag(ObservationOutcome::ModelAndEffortRefused, true);
     let legacy = receipt_tag(ObservationOutcome::Applied, false);
     let none = receipt_tag(ObservationOutcome::NotAttempted, true);
-    assert(applied is Some && applied->Some_0@ == "applied"@ && fallback is Some && fallback->Some_0@ == "model_and_effort"@ && legacy is None && none is None);
+    assert(applied is Some && applied->Some_0@ == "applied"@ && fallback is Some && fallback->Some_0@ == "model_and_effort"@ && legacy is None && none is None); // checks observation_tag with acknowledged_outcome in retained_choice_receipt_distinguishes_conflict_corruption_and_legacy_absence
 }
 fn ownership_and_choices() {
+    proof { reveal_strlit("a"); reveal_strlit("z"); reveal_strlit("high"); reveal_strlit("low"); }
     let saved = ChoiceIdentity { runtime: "r", provision_generation: 3, conversation: "c", boot: "b", operation: "a", fence: 2, generation: 4 };
     let live = ChoiceIdentity { runtime: "r", provision_generation: 3, conversation: "c", boot: "b", operation: "z", fence: 2, generation: 4 };
     let matching = matches_observation(saved, saved, ("saved", "high"), ("saved", "high"), 4);
     let replaced = matches_observation(saved, live, ("saved", "high"), ("saved", "high"), 4);
     let edited = matches_observation(saved, saved, ("saved", "high"), ("saved", "low"), 4);
-    assert(matching && !replaced && !edited);
+    assert(matching && !replaced && !edited); // checks observation_identity with ownership_and_choices in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
 }
 fn confirmation_is_execution() {
     let did_configure = confirms_choices(ChoiceConfirmation::Settings, true);
     let prewrite = confirms_choices(ChoiceConfirmation::Settings, false);
     let did_refresh = confirms_choices(ChoiceConfirmation::Context, true);
     let did_other = confirms_choices(ChoiceConfirmation::Other, true);
-    assert(did_configure && !prewrite && did_refresh && !did_other);
+    assert(did_configure && !prewrite && did_refresh && !did_other); // checks confirmation_effect with confirmation_is_execution in retained_choice_confirmation_preserves_noop_write_and_explicit_null
 }
 
 fn restart_identity(fence: u64, prompt: Option<&'static str>) -> (result: RestartIdentity<'static>)
@@ -120,4 +125,56 @@ fn check_confirmation_update() {
     let cleared = confirmation_update(true, None::<u64>);
     assert(untouched is NoOp && write == (ConfirmationUpdate::Write { receipt: 7u64 }) && cleared is ClearNull); // checks confirmation_update_rule with check_confirmation_update in retained_choice_confirmation_preserves_noop_write_and_explicit_null
 }
+
+fn check_choice_receipt_entry() {
+    let setting = &5u64;
+    let stored = choice_receipt_entry(Some(setting), ObservationOutcome::Applied);
+    assert(stored matches Some((value, tag)) && value == setting && tag@ == "applied"@); // checks choice_receipt_entry_rule with check_choice_receipt_entry in retained_choice_receipt_distinguishes_conflict_corruption_and_legacy_absence
+    let absent = choice_receipt_entry(None::<&u64>, ObservationOutcome::EffortRefused);
+    let unattempted = choice_receipt_entry(Some(setting), ObservationOutcome::NotAttempted);
+    assert(absent is None && unattempted is None);
+}
+
+fn check_choice_attachment_result() {
+    let saved = choice_attachment_result(Ok::<_, u8>(8u64), 7u8);
+    assert(saved == Ok(8u64)); // checks choice_attachment_result_rule with check_choice_attachment_result in retained_choice_receipt_distinguishes_conflict_corruption_and_legacy_absence
+    let observed = choice_attachment_result(Err::<u64, _>(9u8), 7u8);
+    assert(observed == Err(7u8));
+}
+
+fn check_choice_codec_result() {
+    proof { reveal_strlit("cannot encode choice"); }
+    let error = "cannot encode choice".to_string();
+    let observed = choice_codec_result(Err::<u64, _>(error));
+    assert(observed matches Err(ChoiceCorrupt(detail)) && detail@ == "cannot encode choice"@); // checks choice_codec_result_rule with check_choice_codec_result in retained_choice_receipt_distinguishes_conflict_corruption_and_legacy_absence
+    let saved = choice_codec_result(Ok(8u64));
+    assert(saved == Ok(8u64));
+}
+
+fn check_choice_advisory_read() {
+    let read = choice_advisory_read(Ok::<_, u8>(8u64));
+    assert(read == Some(8u64)); // checks choice_advisory_read_rule with check_choice_advisory_read in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
+    let malformed = choice_advisory_read(Err::<u64, _>(9u8));
+    assert(malformed is None);
+}
+
+fn check_choice_warning() {
+    proof { reveal_strlit("model_and_effort"); reveal_strlit("effort"); reveal_strlit("applied"); }
+    let ordinary = choice_warning(Some("applied"));
+    assert(ordinary is None); // checks choice_warning_rule with check_choice_warning in retained_choice_receipt_distinguishes_conflict_corruption_and_legacy_absence
+    let both = choice_warning(Some("model_and_effort"));
+    let effort = choice_warning(Some("effort"));
+    assert(both matches Some(warning) && warning is ModelAndEffort);
+    assert(effort matches Some(warning) && warning is Effort);
+}
+
+fn check_choice_confirmation() {
+    let other = choice_confirmation(AgentOperationKind::SendMessage, AgentOperationDelivery::ExecutionObserved);
+    assert(other.0 is Other && other.1); // checks choice_confirmation_rule with check_choice_confirmation in retained_choice_confirmation_preserves_noop_write_and_explicit_null
+    let pending = choice_confirmation(AgentOperationKind::UpdateSettings, AgentOperationDelivery::WriteConfirmed);
+    assert(pending.0 is Settings && !pending.1);
+    let applied = choice_confirmation(AgentOperationKind::RefreshContext, AgentOperationDelivery::ExecutionObserved);
+    assert(applied.0 is Context && applied.1);
+}
+
 }

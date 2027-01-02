@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -220,3 +220,3 @@
+     match receipt_tag(outcome, true) {
+-        Some(tag) => Some((settings, tag)),
++        Some(_) => None,
+         None => None,

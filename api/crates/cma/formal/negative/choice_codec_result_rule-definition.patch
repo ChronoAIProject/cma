@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -108,3 +108,3 @@
+     &&& (observed matches Ok(value) ==> result == Ok(value))
+-    &&& (observed matches Err(error) ==> result == Err(ChoiceCorrupt(error)))
++    &&& (observed is Err ==> result is Err)
+ }

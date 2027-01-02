@@ -1,0 +1,9 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -120,4 +120,4 @@
+     &&& ((warning matches Some(variant) && variant is ModelAndEffort) <==> model)
+-    &&& ((warning matches Some(variant) && variant is Effort) <==> effort)
+-    &&& (warning is None <==> !model && !effort)
++    &&& ((warning matches Some(variant) && variant is Effort) ==> !model)
++    &&& (warning is None ==> !model && !effort)
+ }

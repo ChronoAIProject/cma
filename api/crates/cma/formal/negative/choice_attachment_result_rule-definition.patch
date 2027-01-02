@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -102,3 +102,3 @@
+ ) -> bool {
+-    &&& (observed matches Ok(value) ==> result == Ok(value))
++    &&& (observed is Ok ==> result is Ok || result == Err(conflict))
+     &&& (observed is Err ==> result == Err(conflict))

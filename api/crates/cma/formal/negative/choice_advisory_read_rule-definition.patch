@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -112,3 +112,3 @@
+ pub(super) open spec fn choice_advisory_read_rule<T, E>(observed: Result<T, E>, value: Option<T>) -> bool {
+-    &&& (value is None <==> observed is Err)
++    &&& (observed is Err ==> value is None)
+     &&& (value matches Some(value) ==> observed == Ok(value))

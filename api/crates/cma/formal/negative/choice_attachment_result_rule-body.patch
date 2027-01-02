@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -232,3 +232,3 @@
+     match observed {
+-        Ok(value) => Ok(value),
++        Ok(_) => Err(conflict),
+         Err(_) => Err(conflict),

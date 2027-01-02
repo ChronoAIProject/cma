@@ -1,7 +1,6 @@
 //! An advisory observation alongside the runtime attachment, outside the Agent record.
 use layer2_core::sandbox::{
-    store::SandboxStoreError, Agent, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
-    AgentStatus, RetainedChoiceWarning,
+    store::SandboxStoreError, Agent, AgentLogKind, AgentStatus, RetainedChoiceWarning,
 };
 use layer3_adapter::RetainedChoiceRestore;
 use mongodb::bson::{doc, Bson, Document};
@@ -30,33 +29,30 @@ fn observation_outcome(result: RetainedChoiceRestore) -> ObservationOutcome {
     }
 }
 
-// formal: blocked — Encode the acknowledged choice result and exact attachment through BSON codecs.
+// formal: core — Build the acknowledged BSON observation. | BSON projection | Use store::retained_choice_warning::rules::choice_attachment_result and store::retained_choice_warning::rules::choice_codec_result on the exact attachment fields and codecs. | store::retained_choice_warning::rules::choice_receipt_entry
 fn observation(
     agent: &Agent,
     attachment: &Document,
     outcome: ObservationOutcome,
 ) -> Result<Option<Bson>, SandboxStoreError> {
-    let Some(warning) = rules::receipt_tag(outcome, agent.conversation.settings.is_some()) else {
+    let Some((settings, warning)) =
+        rules::choice_receipt_entry(agent.conversation.settings.as_ref(), outcome)
+    else {
         return Ok(None);
     };
-    let settings = agent
-        .conversation
-        .settings
-        .as_ref()
-        .ok_or(SandboxStoreError::Conflict)?;
     Ok(Some(doc! {
-        "runtime": attachment.get_str("runtime_id").map_err(|_| SandboxStoreError::Conflict)?,
-        "provision_generation": attachment.get_i64("provision_generation").map_err(|_| SandboxStoreError::Conflict)?,
-        "conversation": attachment.get_str("conversation_id").map_err(|_| SandboxStoreError::Conflict)?,
+        "runtime": rules::choice_attachment_result(attachment.get_str("runtime_id"), SandboxStoreError::Conflict)?,
+        "provision_generation": rules::choice_attachment_result(attachment.get_i64("provision_generation"), SandboxStoreError::Conflict)?,
+        "conversation": rules::choice_attachment_result(attachment.get_str("conversation_id"), SandboxStoreError::Conflict)?,
         "model": &settings.model,
-        "effort": record_bson(&settings.reasoning_effort).map_err(SandboxStoreError::Corrupt)?,
-        "generation": attachment.get_i64("conversation_generation")
-            .map_err(|_| SandboxStoreError::Conflict)?,
-        "boot": attachment.get_str("boot_id").map_err(|_| SandboxStoreError::Conflict)?,
-        "operation": attachment.get_str("rt_op_id").map_err(|_| SandboxStoreError::Conflict)?,
-        "fence": attachment.get_i64("authority_fence").map_err(|_| SandboxStoreError::Conflict)?,
-        "agent_revision": signed(agent.revision, "observation revision")
-            .map_err(SandboxStoreError::Corrupt)?,
+        "effort": rules::choice_codec_result(record_bson(&settings.reasoning_effort))
+            .map_err(|corrupt| SandboxStoreError::Corrupt(corrupt.0))?,
+        "generation": rules::choice_attachment_result(attachment.get_i64("conversation_generation"), SandboxStoreError::Conflict)?,
+        "boot": rules::choice_attachment_result(attachment.get_str("boot_id"), SandboxStoreError::Conflict)?,
+        "operation": rules::choice_attachment_result(attachment.get_str("rt_op_id"), SandboxStoreError::Conflict)?,
+        "fence": rules::choice_attachment_result(attachment.get_i64("authority_fence"), SandboxStoreError::Conflict)?,
+        "agent_revision": rules::choice_codec_result(signed(agent.revision, "observation revision"))
+            .map_err(|corrupt| SandboxStoreError::Corrupt(corrupt.0))?,
         "warning": warning,
     }.into()))
 }
@@ -305,68 +301,67 @@ pub(super) async fn read(
     Ok(row.as_ref().and_then(|row| project(row, agent)))
 }
 
-// formal: blocked — Decode the BSON observation before projecting its exact attachment and saved choices.
+// formal: core — Project only a current retained choice warning. | store::retained_choice_warning::rules::choice_warning
 fn project(row: &Document, agent: &Agent) -> Option<RetainedChoiceWarning> {
-    match current_observation(row, agent)? {
-        "model_and_effort" => Some(RetainedChoiceWarning::ModelAndEffort),
-        "effort" => Some(RetainedChoiceWarning::Effort),
-        _ => None,
-    }
+    rules::choice_warning(current_observation(row, agent)).map(|warning| match warning {
+        rules::ChoiceWarning::ModelAndEffort => RetainedChoiceWarning::ModelAndEffort,
+        rules::ChoiceWarning::Effort => RetainedChoiceWarning::Effort,
+    })
 }
 
-// formal: blocked — Decode the candidate revision with mongodb::bson::Document and delegate tag and range checks.
+// formal: core — Read the exact revision only from an applied, current receipt. | BSON projection | Use store::retained_choice_warning::rules::choice_advisory_read on the candidate revision. | store::retained_choice_warning::rules::applied_revision_from_receipt
 pub(super) fn applied_revision(row: &Document, agent: &Agent) -> Option<u64> {
     let tag = current_observation(row, agent);
-    let revision = row
-        .get_document(FIELD)
-        .and_then(|receipt| receipt.get_i64("agent_revision"))
-        .ok();
+    let revision = rules::choice_advisory_read(
+        row.get_document(FIELD)
+            .and_then(|receipt| receipt.get_i64("agent_revision")),
+    );
     rules::applied_revision_from_receipt(tag, revision)
 }
 
-// formal: blocked — BSON supplies the decoded identity; matches_observation compares it to the current attachment and choices.
+// formal: core — Qualify the exact attachment and choices. | BSON projection | Use store::retained_choice_warning::rules::choice_advisory_read on the raw fields in read order. | store::retained_choice_warning::rules::matches_observation
 fn current_observation<'a>(row: &'a Document, agent: &Agent) -> Option<&'a str> {
-    use rules::{matches_observation, ChoiceIdentity};
+    use rules::{choice_advisory_read, matches_observation, ChoiceIdentity};
 
-    let warning = row.get_document(FIELD).ok()?;
+    let warning = choice_advisory_read(row.get_document(FIELD))?;
     let settings = agent.conversation.settings.as_ref()?;
-    let attachment = row.get_document("runtime_attachment").ok()?;
+    let attachment = choice_advisory_read(row.get_document("runtime_attachment"))?;
     let saved = ChoiceIdentity {
-        runtime: warning.get_str("runtime").ok()?,
-        provision_generation: warning.get_i64("provision_generation").ok()?,
-        conversation: warning.get_str("conversation").ok()?,
-        boot: warning.get_str("boot").ok()?,
-        operation: warning.get_str("operation").ok()?,
-        fence: warning.get_i64("fence").ok()?,
-        generation: warning.get_i64("generation").ok()?,
+        runtime: choice_advisory_read(warning.get_str("runtime"))?,
+        provision_generation: choice_advisory_read(warning.get_i64("provision_generation"))?,
+        conversation: choice_advisory_read(warning.get_str("conversation"))?,
+        boot: choice_advisory_read(warning.get_str("boot"))?,
+        operation: choice_advisory_read(warning.get_str("operation"))?,
+        fence: choice_advisory_read(warning.get_i64("fence"))?,
+        generation: choice_advisory_read(warning.get_i64("generation"))?,
     };
     let live = ChoiceIdentity {
-        runtime: attachment.get_str("runtime_id").ok()?,
-        provision_generation: attachment.get_i64("provision_generation").ok()?,
-        conversation: attachment.get_str("conversation_id").ok()?,
-        boot: attachment.get_str("boot_id").ok()?,
-        operation: attachment.get_str("rt_op_id").ok()?,
-        fence: attachment.get_i64("authority_fence").ok()?,
-        generation: attachment.get_i64("conversation_generation").ok()?,
+        runtime: choice_advisory_read(attachment.get_str("runtime_id"))?,
+        provision_generation: choice_advisory_read(attachment.get_i64("provision_generation"))?,
+        conversation: choice_advisory_read(attachment.get_str("conversation_id"))?,
+        boot: choice_advisory_read(attachment.get_str("boot_id"))?,
+        operation: choice_advisory_read(attachment.get_str("rt_op_id"))?,
+        fence: choice_advisory_read(attachment.get_i64("authority_fence"))?,
+        generation: choice_advisory_read(attachment.get_i64("conversation_generation"))?,
     };
-    let effort = record_bson(&settings.reasoning_effort).ok()?;
+    let effort = choice_advisory_read(record_bson(&settings.reasoning_effort))?;
     if !matches_observation(
         saved,
         live,
         (
-            warning.get_str("model").ok()?,
-            warning.get_str("effort").ok()?,
+            choice_advisory_read(warning.get_str("model"))?,
+            choice_advisory_read(warning.get_str("effort"))?,
         ),
         (&settings.model, effort.as_str()?),
         agent.conversation.runtime_generation?,
     ) {
         return None;
     }
-    warning.get_str("warning").ok()
+    choice_advisory_read(warning.get_str("warning"))
 }
 
 /// A confirmed user write supersedes the previous result for these attached choices.
-// formal: blocked — Read and write the application receipt through mongodb::bson::Document; delegate confirmation and effect selection.
+// formal: core — Apply the update selected for an observed choice delivery. | BSON projection | Use store::retained_choice_warning::rules::choice_confirmation and store::retained_choice_warning::rules::confirms_choice_batch on the actual log, and store::retained_choice_warning::rules::choice_advisory_read on the stored receipt. | store::retained_choice_warning::rules::confirmation_update
 pub(super) fn record_confirmation(
     logs: &[AgentLogKind],
     row: &Document,
@@ -379,26 +374,15 @@ pub(super) fn record_confirmation(
             operation, state, ..
         } = log
         {
-            let operation = match operation {
-                AgentOperationKind::UpdateSettings => rules::ChoiceConfirmation::Settings,
-                AgentOperationKind::RefreshContext => rules::ChoiceConfirmation::Context,
-                _ => rules::ChoiceConfirmation::Other,
-            };
-            deliveries.push((
-                operation,
-                *state == AgentOperationDelivery::ExecutionObserved,
-            ));
+            deliveries.push(rules::choice_confirmation(*operation, *state));
         }
     }
     let confirmed = rules::confirms_choice_batch(&deliveries);
     let current = if confirmed {
-        row.get_document("runtime_attachment")
-            .ok()
-            .and_then(|attachment| {
-                observation(agent, attachment, ObservationOutcome::Applied)
-                    .ok()
-                    .flatten()
-            })
+        rules::choice_advisory_read(row.get_document("runtime_attachment")).and_then(|attachment| {
+            rules::choice_advisory_read(observation(agent, attachment, ObservationOutcome::Applied))
+                .flatten()
+        })
     } else {
         None
     };
@@ -418,7 +402,7 @@ mod tests {
     use super::*;
     use layer2_core::{
         profiles::{PermissionLevel, ThinkingEffort},
-        sandbox::AgentSettings,
+        sandbox::{AgentOperationDelivery, AgentOperationKind, AgentSettings},
     };
 
     #[test]
@@ -522,6 +506,62 @@ mod tests {
     }
 
     #[test]
+    fn retained_choice_receipt_distinguishes_conflict_corruption_and_legacy_absence() {
+        let mut agent = super::super::agent_log_segments::mongo_tests::fixtures::agent();
+        let mut attachment = doc! {
+            "runtime_id": "fixture-runtime", "conversation_id": "fixture-conversation",
+            "provision_generation": 3_i64, "boot_id": "fixture-boot",
+            "rt_op_id": "fixture-operation", "authority_fence": 2_i64,
+            "conversation_generation": 4_i64,
+        };
+        assert!(
+            observation(&agent, &attachment, ObservationOutcome::Applied)
+                .unwrap()
+                .is_none()
+        );
+        agent.conversation.settings = Some(AgentSettings {
+            model: "saved-model".into(),
+            reasoning_effort: ThinkingEffort::High,
+            permission_mode: PermissionLevel::Guarded,
+            system_prompt: None,
+        });
+        agent.conversation.runtime_generation = Some(4);
+        agent.revision = u64::MAX;
+        assert!(matches!(
+            observation(&agent, &attachment, ObservationOutcome::Applied),
+            Err(SandboxStoreError::Corrupt(detail)) if detail.contains("observation revision")
+        ));
+        attachment.insert("boot_id", Bson::Null);
+        assert!(matches!(
+            observation(&agent, &attachment, ObservationOutcome::Applied),
+            Err(SandboxStoreError::Conflict)
+        ));
+        assert!(
+            observation(&agent, &attachment, ObservationOutcome::NotAttempted)
+                .unwrap()
+                .is_none()
+        );
+
+        agent.revision = 8;
+        attachment.insert("boot_id", "fixture-boot");
+        let receipt = observation(&agent, &attachment, ObservationOutcome::EffortRefused)
+            .unwrap()
+            .unwrap();
+        let mut row = doc! { (FIELD): receipt, "runtime_attachment": attachment };
+        assert_eq!(project(&row, &agent), Some(RetainedChoiceWarning::Effort));
+        row.get_document_mut(FIELD)
+            .unwrap()
+            .insert("warning", "legacy-tag");
+        assert_eq!(current_observation(&row, &agent), Some("legacy-tag"));
+        assert_eq!(project(&row, &agent), None);
+        row.get_document_mut("runtime_attachment")
+            .unwrap()
+            .insert("rt_op_id", Bson::Null);
+        assert_eq!(current_observation(&row, &agent), None);
+        assert_eq!(applied_revision(&row, &agent), None);
+    }
+
+    #[test]
     fn retained_choice_restart_receipt_exact() {
         let identity = |fence, prompt| rules::RestartIdentity {
             agent: "test-agent",
@@ -618,6 +658,17 @@ mod tests {
             &agent,
             &mut fields,
         );
+        let other = delivery(
+            3,
+            AgentOperationKind::SendMessage,
+            AgentOperationDelivery::ExecutionObserved,
+        );
+        let written = delivery(
+            4,
+            AgentOperationKind::UpdateSettings,
+            AgentOperationDelivery::WriteConfirmed,
+        );
+        record_confirmation(&[other, written], &Document::new(), &agent, &mut fields);
         assert_eq!(fields.get_str(FIELD).unwrap(), "previous");
         let attachment = doc! {
             "runtime_id": "fixture-runtime", "conversation_id": "fixture-conversation",

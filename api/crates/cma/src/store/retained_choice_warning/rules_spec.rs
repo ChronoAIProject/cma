@@ -87,4 +87,48 @@ pub(super) open spec fn confirmation_update_rule<T>(confirmed: bool, receipt: Op
     }
 }
 
+
+
+pub(super) open spec fn choice_receipt_entry_rule<'a, T>(
+    settings: Option<&'a T>, outcome: ObservationOutcome, entry: Option<(&'a T, &'static str)>,
+) -> bool {
+    &&& (entry is None <==> settings is None || outcome is NotAttempted)
+    &&& (entry matches Some((value, tag)) ==> settings == Some(value)
+        && observation_tag(outcome, true, Some(tag)))
+}
+
+pub(super) open spec fn choice_attachment_result_rule<T, E, R>(
+    observed: Result<T, E>, conflict: R, result: Result<T, R>,
+) -> bool {
+    &&& (observed matches Ok(value) ==> result == Ok(value))
+    &&& (observed is Err ==> result == Err(conflict))
+}
+
+pub(super) open spec fn choice_codec_result_rule<T, E>(observed: Result<T, E>, result: Result<T, ChoiceCorrupt<E>>) -> bool {
+    &&& (observed matches Ok(value) ==> result == Ok(value))
+    &&& (observed matches Err(error) ==> result == Err(ChoiceCorrupt(error)))
+}
+
+pub(super) open spec fn choice_advisory_read_rule<T, E>(observed: Result<T, E>, value: Option<T>) -> bool {
+    &&& (value is None <==> observed is Err)
+    &&& (value matches Some(value) ==> observed == Ok(value))
+}
+
+pub(super) open spec fn choice_warning_rule(tag: Option<&str>, warning: Option<ChoiceWarning>) -> bool {
+    let model = tag matches Some(tag) && tag@ == "model_and_effort"@;
+    let effort = tag matches Some(tag) && tag@ == "effort"@;
+    &&& ((warning matches Some(variant) && variant is ModelAndEffort) <==> model)
+    &&& ((warning matches Some(variant) && variant is Effort) <==> effort)
+    &&& (warning is None <==> !model && !effort)
+}
+
+pub(super) open spec fn choice_confirmation_rule(
+    kind: AgentOperationKind, delivery: AgentOperationDelivery, confirmation: (ChoiceConfirmation, bool),
+) -> bool {
+    &&& (confirmation.0 is Settings <==> kind is UpdateSettings)
+    &&& (confirmation.0 is Context <==> kind is RefreshContext)
+    &&& (confirmation.0 is Other <==> !(kind is UpdateSettings || kind is RefreshContext))
+    &&& (confirmation.1 <==> delivery is ExecutionObserved)
+}
+
 }

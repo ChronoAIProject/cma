@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -247,3 +247,3 @@
+         Ok(value) => Ok(value),
+-        Err(error) => Err(ChoiceCorrupt(error)),
++        Err(_) => Err(ChoiceCorrupt(String::new())),
+     }

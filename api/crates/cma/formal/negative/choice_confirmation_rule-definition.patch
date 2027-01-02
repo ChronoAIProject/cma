@@ -1,0 +1,10 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -127,5 +127,5 @@
+ ) -> bool {
+-    &&& (confirmation.0 is Settings <==> kind is UpdateSettings)
++    &&& (confirmation.0 is Settings ==> !(kind is RefreshContext))
+     &&& (confirmation.0 is Context <==> kind is RefreshContext)
+-    &&& (confirmation.0 is Other <==> !(kind is UpdateSettings || kind is RefreshContext))
++    &&& (confirmation.0 is Other ==> !(kind is UpdateSettings || kind is RefreshContext))
+     &&& (confirmation.1 <==> delivery is ExecutionObserved)
