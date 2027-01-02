@@ -501,7 +501,7 @@ async fn rollback_early_agent(case: CreateFailure) {
         let parent = fixture.read().await;
         let failure = parent.failure.as_ref().unwrap();
         let (class,detail) = match case {
-            Waiting => ("sandbox_create_access_timeout","Your permission for CMA did not arrive in time. Nothing was created. You can start again."),
+            Waiting => ("sandbox_create_access_timeout","Your permission for CMA did not arrive in time, so no Agent was created. You can start again. If NyxID says that your Sandbox place is still in use, retire the failed Sandbox first: choose Retire environment on the Sandboxes page in NyxID, or call DELETE /api/v1/sandboxes/{id} through NyxID."),
             Fault => ("sandbox_create_timeout","Sandbox creation did not complete"),
             _ => ("sandbox_create_refused","Sandbox creation did not complete"),
         };

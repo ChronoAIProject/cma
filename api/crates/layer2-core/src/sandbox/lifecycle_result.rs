@@ -164,7 +164,7 @@ pub struct SandboxLifecycleResult {
 
 impl SandboxLifecycleResult {
     pub const CREATE_ACCESS_TIMEOUT: &'static str =
-        "Your permission for CMA did not arrive in time. Nothing was created. You can start again.";
+        "Your permission for CMA did not arrive in time, so no Agent was created. You can start again. If NyxID says that your Sandbox place is still in use, retire the failed Sandbox first: choose Retire environment on the Sandboxes page in NyxID, or call DELETE /api/v1/sandboxes/{id} through NyxID.";
 
     /// `retirement_admitted_at` is the atomic Retiring event, not updated_at,
     /// retry scheduling, a worker lease or the observer's first local sighting.
