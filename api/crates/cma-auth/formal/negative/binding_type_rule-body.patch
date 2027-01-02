@@ -1,0 +1,7 @@
+--- a/src/access_publication.rs
++++ b/src/access_publication.rs
+@@ -43,3 +43,3 @@
+         && matches!(bytes[4], b'E' | b'e')
+-        && matches!(bytes[5], b'R' | b'r')
++        && matches!(bytes[5], b'r')
+ }

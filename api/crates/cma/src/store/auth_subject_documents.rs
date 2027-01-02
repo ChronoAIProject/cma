@@ -55,7 +55,8 @@ impl MongoAuthStore {
         let id = owner.as_str();
         let row = match publication(Observation::Selection {
             rows: rows.map(Vec::len),
-            owner: row.map(|doc| doc.get_str("_id").ok() == Some(id)),
+            owner: id,
+            stored: row.map(|doc| doc.get_str("_id").ok()),
             id: row.is_some_and(|doc| doc.contains_key("access_binding_id")),
             key: row.is_some_and(|doc| doc.contains_key("access_signing_key")),
         }) {

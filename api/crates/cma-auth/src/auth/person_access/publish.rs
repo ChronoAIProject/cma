@@ -178,6 +178,8 @@ impl AuthState {
                 owner: row.subject == *subject,
                 stored,
                 incarnation: row.incarnation == incarnation,
+                // AccessHandle::eq compares both the ID and the signing key. A missing
+                // or different stored pair suppresses the wake. Access is still read.
                 pair: row.access_handle.as_ref() == Some(&handle),
             })
         };

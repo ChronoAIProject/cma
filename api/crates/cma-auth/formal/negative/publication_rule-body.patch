@@ -1,6 +1,6 @@
 --- a/src/access_publication.rs
 +++ b/src/access_publication.rs
-@@ -403,5 +403,5 @@
+@@ -274,5 +274,5 @@
              match unconfirmed_write(offered, needed, reliable, stored) {
                  UnconfirmedWrite::Stored => Keep,
 -                UnconfirmedWrite::Leave => Unavailable,

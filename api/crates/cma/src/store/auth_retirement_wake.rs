@@ -9,7 +9,7 @@ use crate::store::{
     transaction_terminal::GuardedTerminal as _,
 };
 use cma_auth::{
-    access_publication::{publication, Action, MarkRead, Observation, Transaction},
+    access_publication::{publication, Action, MarkFence, MarkRead, Observation, Transaction},
     SignInSubject,
 };
 use mongodb::ClientSession;
@@ -226,7 +226,7 @@ impl MongoAuthStore {
             let fence = |closed| {
                 publication(Observation::Fence {
                     before: mark,
-                    now: (held.matched_count == 1).then_some(mark),
+                    fence: MarkFence::Matched(held.matched_count),
                     expected: previous,
                     closed,
                 })
@@ -339,7 +339,7 @@ fn unavailable(error: mongodb::error::Error) -> StoreError {
     StoreError::Unavailable("could not persist authorization".into())
 }
 
-// formal: blocked — Distinguish a missing mark from invalid BSON and read the winning scalar mark. | cross-crate call | cma-auth proves access_publication::publication. CMA passes the owner match, field presence, scalar text and read stage. | store::account_erasure::race_tests::access::marked_publication_checks_deletion_under_the_fence_before_writing
+// formal: blocked — Distinguish a missing mark from invalid BSON and read the winning scalar mark. | cross-crate call | cma-auth proves access_publication::publication. CMA passes expected and stored owners, field presence, scalar text and read stage. | store::account_erasure::race_tests::access::marked_publication_checks_deletion_under_the_fence_before_writing
 fn access_mark_read(
     owner: &SubjectId,
     row: Option<&Document>,
@@ -347,7 +347,8 @@ fn access_mark_read(
 ) -> Result<Option<String>, StoreError> {
     let text = row.and_then(|doc| doc.get_str("access_mark").ok());
     let choice = publication(Observation::Mark {
-        owner: row.is_none_or(|doc| doc.get_str("_id").ok() == Some(owner.as_str())),
+        owner: owner.as_str(),
+        stored: row.map(|doc| doc.get_str("_id").ok()),
         present: row.is_some_and(|doc| doc.contains_key("access_mark")),
         text,
         stage,

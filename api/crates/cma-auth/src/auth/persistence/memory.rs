@@ -1,7 +1,7 @@
 //! Test implementation with atomic pending-custody promotion and deletion.
 use super::*;
 use crate::{
-    access_publication::{publication, Action, MarkRead, Observation},
+    access_publication::{publication, Action, MarkFence, MarkRead, Observation},
     SignInSubject,
 };
 use std::{
@@ -109,9 +109,11 @@ impl AuthStore for MemoryAuthStore {
     async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
         self.available()?;
         let mut marks = self.marks.lock().await;
-        let existing = marks.get(owner);
+        let entry = marks.get_key_value(owner);
+        let existing = entry.map(|(_, mark)| mark);
         let step = publication(Observation::Mark {
-            owner: true,
+            owner: owner.as_str(),
+            stored: entry.map(|(id, _)| Some(id.as_str())),
             present: existing.is_some(),
             text: existing.map(String::as_str),
             stage: MarkRead::Memory,
@@ -139,7 +141,7 @@ impl AuthStore for MemoryAuthStore {
         let marks = self.marks.lock().await;
         match publication(Observation::Fence {
             before: mark,
-            now: marks.get(&state.subject).map(String::as_str),
+            fence: MarkFence::Stored(marks.get(&state.subject).map(String::as_str)),
             closed: Some(false),
             expected: previous,
         }) {

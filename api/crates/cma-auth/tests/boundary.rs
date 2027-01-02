@@ -28,6 +28,10 @@ mod access_recovery;
 mod access_retirement;
 #[path = "boundary/access_request.rs"]
 mod access_request;
+
+#[path = "boundary/access_binding.rs"]
+mod access_binding;
+
 #[path = "boundary/access_publication.rs"]
 mod access_publication;
 

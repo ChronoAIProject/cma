@@ -1,6 +1,6 @@
 use cma_auth::{
     access_publication::{
-        publication, Action, Binding, Issued, MarkRead, Observation, Return, Transaction,
+        publication, Action, Binding, Issued, MarkFence, MarkRead, Observation, Return, Transaction,
     },
     person_access::{RowState, StoredAccess},
     SignInSubject,
@@ -135,7 +135,8 @@ fn a_mark_and_an_exact_condition_are_both_required() {
     ] {
         assert_eq!(
             publication(Observation::Mark {
-                owner,
+                owner: "owner",
+                stored: Some(owner.then_some("owner")),
                 present,
                 text,
                 stage
@@ -186,7 +187,7 @@ fn a_mark_and_an_exact_condition_are_both_required() {
         assert_eq!(
             publication(Observation::Fence {
                 before: "old",
-                now,
+                fence: MarkFence::Stored(now),
                 closed,
                 expected
             }),
@@ -255,12 +256,11 @@ fn the_pair_outlives_an_unusable_first_token() {
     let good = Issued {
         error: false,
         refresh: false,
-        bearer: true,
+        token_type: b"bEaReR",
         lifetime: 300,
         token: b"x",
-        count: 5,
-        scopes: [true; 5],
-        services: true,
+        scopes: &["openid", "profile", "email", "roles", "proxy"],
+        services: &["one", "two"],
         limited: Some(false),
         expiry: Some(true),
     };
@@ -330,7 +330,7 @@ fn the_pair_outlives_an_unusable_first_token() {
             ..good
         },
         Issued {
-            bearer: false,
+            token_type: b"Basic",
             ..good
         },
         Issued {
@@ -346,13 +346,16 @@ fn the_pair_outlives_an_unusable_first_token() {
             token: b"x y",
             ..good
         },
-        Issued { count: 6, ..good },
         Issued {
-            scopes: [true, true, true, true, false],
+            scopes: &["openid", "profile", "email", "roles", "proxy", "extra"],
             ..good
         },
         Issued {
-            services: false,
+            scopes: &["openid", "profile", "email", "roles", "roles"],
+            ..good
+        },
+        Issued {
+            services: &["one", ""],
             ..good
         },
         Issued {
@@ -425,7 +428,8 @@ fn only_a_matching_receipt_can_open_an_envelope() {
         assert_eq!(
             publication(Observation::Selection {
                 rows,
-                owner,
+                owner: "owner",
+                stored: owner.map(|same| same.then_some("owner")),
                 id,
                 key
             }),
