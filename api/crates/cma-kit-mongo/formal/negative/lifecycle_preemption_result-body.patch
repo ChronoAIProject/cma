@@ -1,0 +1,7 @@
+--- a/src/guarded_write_rules.rs
++++ b/src/guarded_write_rules.rs
+@@ -104,3 +104,3 @@
+     };
+-    let next = prior.checked_add(1)?;
++    let next = prior.checked_add(2)?;
+     Some(LifecyclePreemption {
