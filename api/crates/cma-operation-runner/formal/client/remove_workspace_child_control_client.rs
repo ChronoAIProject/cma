@@ -18,7 +18,7 @@ pub fn child_control_error_preserves_each_detail_and_conflict() {
     let conflict_7 = removal_child_control_error::<u64>(RemovalChildControlFailure::RestartTurnUnsettled);
     let conflict_8 = removal_child_control_error::<u64>(RemovalChildControlFailure::WorktreeRecoveryConflict);
     let conflict_9 = removal_child_control_error::<u64>(RemovalChildControlFailure::LimitReached);
-    assert(corrupt == RemovalChildControlError::Corrupt(17u64)
+    let ghost exact = corrupt == RemovalChildControlError::Corrupt(17u64)
         && unavailable == RemovalChildControlError::Unavailable(29u64)
         && conflict_0 is Conflict
         && conflict_1 is Conflict
@@ -29,7 +29,8 @@ pub fn child_control_error_preserves_each_detail_and_conflict() {
         && conflict_6 is Conflict
         && conflict_7 is Conflict
         && conflict_8 is Conflict
-        && conflict_9 is Conflict); // checks removal_child_control_error_result with remove_workspace_child_control_client::child_control_error_preserves_each_detail_and_conflict in remove_workspace_child_control::child_control_error_preserves_each_detail_and_conflict
+        && conflict_9 is Conflict;
+    assert(exact); // checks removal_child_control_error_result with remove_workspace_child_control_client::child_control_error_preserves_each_detail_and_conflict in remove_workspace_child_control::child_control_error_preserves_each_detail_and_conflict
 }
 
 }
