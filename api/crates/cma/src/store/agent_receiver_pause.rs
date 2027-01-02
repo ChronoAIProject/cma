@@ -399,6 +399,16 @@ impl RevivePauseProof {
         self.matched_binding(sandbox)
     }
 
+    // formal: blocked — Decode a complete recorded Pause binding and recheck the receipt digest. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+    pub(super) fn recorded_stop_binding(&self) -> Option<&RuntimeBinding> {
+        let binding = self.binding.as_ref()?;
+        (!self.operation_id.is_empty()
+            && self.terminal.fence > 0
+            && valid_digest(&self.terminal.sha256)
+            && self.matches_binding(binding))
+        .then_some(binding)
+    }
+
     pub(super) fn precedes_revive(&self, operation_id: &str, fence: u64) -> bool {
         !self.operation_id.is_empty()
             && !operation_id.is_empty()

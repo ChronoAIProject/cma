@@ -8,8 +8,8 @@ use cma_core_store::retained_provider_readback::revive_readback_rules::{
     retained_target, RetainedTarget,
 };
 use cma_core_store::retained_provider_readback::transition_permit_rules::{
-    dispatch_open, qualified_permit_route, stored_permit_use,
-    PermitGeneration, PermitPurpose, PermitRuntime, StoredPermitUse,
+    dispatch_open, qualified_permit_route, stored_permit_use, PermitGeneration, PermitPurpose,
+    PermitRuntime, StoredPermitUse,
 };
 use cma_core_store::retained_provider_readback::{
     check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
@@ -22,9 +22,7 @@ use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use mongodb::bson::{self, doc};
 
 use super::readback::retained_snapshot_matches;
-use super::{
-    corrupt, db_unavailable, executing_before_deadline, guarded_error,
-};
+use super::{corrupt, db_unavailable, executing_before_deadline, guarded_error};
 
 impl MongoSandboxStore {
     /// Reconcile a committed Op 7 Resume before a replacement receiver is
@@ -98,8 +96,27 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         proposed: Option<&RuntimeTransitionPermit>,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
-        self.retained_permit(ctx, expected, proposed, PermitPurpose::Forward)
+        self.retained_permit(ctx, expected, proposed, PermitPurpose::Forward, None)
             .await
+    }
+
+    // formal: blocked — Carry the qualified predecessor into the existing forward permit transaction. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
+    pub(crate) async fn retained_runtime_loss_resume_permit(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: &RuntimeTransitionPermit,
+        stopped: &layer3_adapter::RetainedStartupPolicyPredecessor,
+        captured: &layer3_adapter::RetainedRuntimePod,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        self.retained_permit(
+            ctx,
+            expected,
+            Some(proposed),
+            PermitPurpose::Forward,
+            Some((stopped, captured)),
+        )
+        .await
     }
 
     pub(crate) async fn retained_revive_rollback_permit(
@@ -108,7 +125,7 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         proposed: Option<&RuntimeTransitionPermit>,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
-        self.retained_permit(ctx, expected, proposed, PermitPurpose::ReviveRollback)
+        self.retained_permit(ctx, expected, proposed, PermitPurpose::ReviveRollback, None)
             .await
     }
 
@@ -119,6 +136,10 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         proposed: Option<&RuntimeTransitionPermit>,
         purpose: PermitPurpose,
+        stopped: Option<(
+            &layer3_adapter::RetainedStartupPolicyPredecessor,
+            &layer3_adapter::RetainedRuntimePod,
+        )>,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
         use crate::store::sandbox_mongo::start_transaction;
         use crate::store::work_schema::sandbox_phase_filter;
@@ -131,7 +152,10 @@ impl MongoSandboxStore {
             proposed,
             ctx.lease.op_kind,
             ctx.lease.phase,
-            (ctx.runtime_generation, expected.lifecycle.runtime_generation_high_water),
+            (
+                ctx.runtime_generation,
+                expected.lifecycle.runtime_generation_high_water,
+            ),
         ) else {
             return Ok(Confirmed::Superseded);
         };
@@ -162,6 +186,16 @@ impl MongoSandboxStore {
         let validate = |permit: &RuntimeTransitionPermit| -> Result<(), ApplyError> {
             check_provider_permit(permit, &expected_permit).map_err(ApplyError::Domain)
         };
+        let stopped_field = "op_workspace_runtime_stop_v1";
+        let stopped_proof = stopped
+            .map(|(predecessor, pod)| {
+                Ok::<_, bson::error::Error>(doc! {
+                    "predecessor": bson::serialize_to_bson(predecessor)?,
+                    "pod": bson::serialize_to_bson(pod)?,
+                })
+            })
+            .transpose()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut session = self.client.start_session().await.map_err(db_unavailable)?;
         start_transaction(&mut session)
             .await
@@ -227,8 +261,31 @@ impl MongoSandboxStore {
                 return Ok(Confirmed::Replayed(None));
             };
             validate(permit)?;
+            use cma_operation_runner::workspace::displacement::{
+                resume_workspace_stop, WorkspaceResumeStop,
+            };
+            let resume = permit.action == RuntimeTransitionAction::Resume;
+            let runtime_loss = expected.is_runtime_loss_revive(&ctx.lease);
+            let has_evidence = stopped.is_some();
+            let mut decision = resume_workspace_stop(resume, runtime_loss, has_evidence, None);
+            if decision == WorkspaceResumeStop::ObservePins {
+                let pinned =
+                    crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
+                        self, &mut session, expected,
+                    ).await?;
+                decision = resume_workspace_stop(resume, runtime_loss, has_evidence, Some(pinned));
+            }
+            if decision != WorkspaceResumeStop::Admit {
+                return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
+                    "Workspace predecessor observation is pending".into(),
+                )));
+            }
             let encoded =
                 bson::serialize_to_bson(permit).map_err(|error| corrupt(error.to_string()))?;
+            let mut fields = doc! {field: encoded};
+            if let Some(stopped_proof) = &stopped_proof {
+                fields.insert(stopped_field, stopped_proof.clone());
+            }
             match transition_with_fence_where(
                 &self.sandboxes,
                 &mut session,
@@ -236,12 +293,19 @@ impl MongoSandboxStore {
                 ctx.lease.op_fence,
                 status.as_str(),
                 predicate,
-                doc! {"$set": {field: encoded}},
+                doc! {"$set": fields},
             )
             .await
             .map_err(guarded_error)?
             {
-                TransitionOutcome::Applied => Ok(Confirmed::Applied(Some(permit.clone()))),
+                TransitionOutcome::Applied => {
+                    if let Some((stopped, captured)) = stopped {
+                        crate::store::work_publication::workspace::displacement::retain_runtime_loss(
+                            self, &mut session, expected, &ctx.lease, stopped, permit, captured,
+                        ).await?;
+                    }
+                    Ok(Confirmed::Applied(Some(permit.clone())))
+                }
                 TransitionOutcome::StaleFence => Ok(Confirmed::StaleFence),
                 TransitionOutcome::Superseded => Ok(Confirmed::Superseded),
             }
@@ -257,6 +321,9 @@ impl MongoSandboxStore {
                 bson::serialize_to_bson(permit)
                     .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
             );
+            if let Some(proof) = stopped_proof {
+                replay.insert(stopped_field, proof);
+            }
             Ok(replay)
         })
         .await

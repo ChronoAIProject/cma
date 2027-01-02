@@ -82,6 +82,24 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         workspace_operation_custody::workspace_operation(self.core(), workspace).await
     }
 
+    // formal: blocked — Forward the claimed initialization to the MongoDB settlement path. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+    async fn reconcile_workspace_initialization(
+        &self,
+        claimed: &Workspace,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        at: &str,
+        adapter: &dyn layer3_adapter::SandboxAdapter,
+        deployment: &str,
+    ) -> Result<
+        cma_operation_runner::workspace::displacement::WorkspaceDisplacement,
+        SandboxStoreError,
+    > {
+        super::work_publication::workspace::displacement::reconcile(
+            self, claimed, lease, at, adapter, deployment,
+        )
+        .await
+    }
+
     async fn settle_offline_workspace_work(
         &self,
         workspace: &Workspace,
@@ -144,6 +162,20 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             lease,
             parent,
             removal_agents,
+        )
+        .await
+    }
+
+    // formal: blocked — Persist the predecessor Pod with the exact Workspace initialization pin.
+    async fn pin_workspace_initialization_target(
+        &self,
+        claimed: &Workspace,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        parent: &Sandbox,
+        pod: Option<&layer3_adapter::RetainedRuntimePod>,
+    ) -> Result<(), SandboxStoreError> {
+        super::workspace_admission::commit::pin_initialization_target(
+            self, claimed, lease, parent, pod,
         )
         .await
     }

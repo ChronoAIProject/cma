@@ -1,0 +1,144 @@
+//! Choose the disposition of a CreateWorkspace pinned to a Runtime.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("displacement_spec.rs");
+
+/// Identity shared by the stored pin, the parent binding and the verified predecessor.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkspaceRuntimePin<'a> {
+    pub sandbox_id: &'a str,
+    pub runtime_id: &'a str,
+    pub generation: u64,
+    pub boot_id: &'a str,
+    pub home_identity: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceDisplacement {
+    Continue,
+    WaitForStop,
+    SettleInterrupted,
+}
+
+/// Rule — Continue on the original Runtime or before the first pin. Settle a displaced pin only with exact stop evidence. Otherwise wait.
+///
+/// `stopped` comes from a qualified physical observation for the Sandbox. A missing
+/// parent binding leaves `current` empty. The caller still fences the Workspace and
+/// its exact operation in the terminal transaction.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_displacement_rule(pinned, current, stopped, result)))]
+pub fn workspace_displacement(
+    pinned: Option<WorkspaceRuntimePin<'_>>,
+    current: Option<WorkspaceRuntimePin<'_>>,
+    stopped: Option<WorkspaceRuntimePin<'_>>,
+) -> WorkspaceDisplacement {
+    let Some(pinned) = pinned else {
+        return WorkspaceDisplacement::Continue;
+    };
+    if let Some(current) = current {
+        if pinned.sandbox_id == current.sandbox_id
+            && pinned.runtime_id == current.runtime_id
+            && pinned.generation == current.generation
+            && pinned.boot_id == current.boot_id
+            && pinned.home_identity == current.home_identity
+        {
+            return WorkspaceDisplacement::Continue;
+        }
+    }
+    if let Some(stopped) = stopped {
+        if pinned.sandbox_id == stopped.sandbox_id
+            && pinned.runtime_id == stopped.runtime_id
+            && pinned.generation == stopped.generation
+            && pinned.boot_id == stopped.boot_id
+            && pinned.home_identity == stopped.home_identity
+        {
+            return WorkspaceDisplacement::SettleInterrupted;
+        }
+    }
+    WorkspaceDisplacement::WaitForStop
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceResumeStop {
+    Admit,
+    ObservePins,
+    WaitForStop,
+}
+
+/// Rule — A fresh detached Runtime Resume without stop evidence reads the pinned initializations before deciding.
+/// `pinned` is absent until the caller reads the Workspace rows in its transaction.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_resume_stop_rule(resume, runtime_loss, evidence, pinned, result)))]
+pub fn resume_workspace_stop(
+    resume: bool,
+    runtime_loss: bool,
+    evidence: bool,
+    pinned: Option<bool>,
+) -> WorkspaceResumeStop {
+    if !resume || !runtime_loss || evidence {
+        return WorkspaceResumeStop::Admit;
+    }
+    match pinned {
+        None => WorkspaceResumeStop::ObservePins,
+        Some(true) => WorkspaceResumeStop::WaitForStop,
+        Some(false) => WorkspaceResumeStop::Admit,
+    }
+}
+
+// Rule — A lost settlement reply is confirmed only by the exact receipt and failed aggregate.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures interruption_readback_rule(receipt, aggregate, confirmed)))]
+pub fn interruption_readback(receipt: bool, aggregate: bool) -> bool {
+    receipt && aggregate
+}
+
+// Rule — A recorded Pause must name the complete pinned Runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_pause_stop_rule(pinned, paused, accepted)))]
+pub fn workspace_pause_stop(
+    pinned: WorkspaceRuntimePin<'_>,
+    paused: WorkspaceRuntimePin<'_>,
+) -> bool {
+    pinned.sandbox_id == paused.sandbox_id
+        && pinned.runtime_id == paused.runtime_id
+        && pinned.generation == paused.generation
+        && pinned.boot_id == paused.boot_id
+        && pinned.home_identity == paused.home_identity
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceReplacementObservation<'a> {
+    pub member_uid: &'a str,
+    pub provider_version: &'a str,
+    pub pod_uid: &'a str,
+    pub generation: u64,
+    pub boot_id: &'a str,
+    pub home_identity: &'a str,
+}
+
+// Rule — A replacement observation must name the current successor of the exact pinned Runtime and retained Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_replacement_stop_rule(pinned, current, member_uid, observed, accepted)))]
+pub fn workspace_replacement_stop(
+    pinned: WorkspaceRuntimePin<'_>,
+    current: WorkspaceRuntimePin<'_>,
+    member_uid: &str,
+    observed: WorkspaceReplacementObservation<'_>,
+) -> bool {
+    pinned.sandbox_id == current.sandbox_id
+        && pinned.runtime_id == current.runtime_id
+        && pinned.home_identity == current.home_identity
+        && pinned.generation > 0
+        && current.generation > pinned.generation
+        && !pinned.boot_id.is_empty()
+        && !current.boot_id.is_empty()
+        && current.boot_id != pinned.boot_id
+        && !member_uid.is_empty()
+        && observed.member_uid == member_uid
+        && !observed.provider_version.is_empty()
+        && !observed.pod_uid.is_empty()
+        && observed.generation == current.generation
+        && observed.boot_id == current.boot_id
+        && observed.home_identity == current.home_identity
+}

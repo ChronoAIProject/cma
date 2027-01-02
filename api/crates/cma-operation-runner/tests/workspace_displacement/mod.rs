@@ -1,0 +1,195 @@
+use cma_operation_runner::workspace::displacement::{
+    workspace_displacement, WorkspaceDisplacement, WorkspaceRuntimePin,
+};
+
+#[test]
+fn displaced_create_uses_only_the_exact_old_runtime() {
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "sandbox",
+        runtime_id: "runtime",
+        generation: 4,
+        boot_id: "first",
+        home_identity: "home",
+    };
+    let successor = WorkspaceRuntimePin {
+        generation: 5,
+        boot_id: "second",
+        ..pin
+    };
+    assert_eq!(
+        workspace_displacement(None, Some(successor), None),
+        WorkspaceDisplacement::Continue
+    );
+    assert_eq!(
+        workspace_displacement(Some(pin), Some(pin), None),
+        WorkspaceDisplacement::Continue
+    );
+    assert_eq!(
+        workspace_displacement(Some(pin), Some(successor), None),
+        WorkspaceDisplacement::WaitForStop
+    );
+    assert_eq!(
+        workspace_displacement(Some(pin), None, None),
+        WorkspaceDisplacement::WaitForStop
+    );
+    for foreign in [
+        WorkspaceRuntimePin {
+            sandbox_id: "foreign",
+            ..pin
+        },
+        WorkspaceRuntimePin {
+            runtime_id: "foreign",
+            ..pin
+        },
+        WorkspaceRuntimePin {
+            generation: 5,
+            ..pin
+        },
+        WorkspaceRuntimePin {
+            boot_id: "foreign",
+            ..pin
+        },
+        WorkspaceRuntimePin {
+            home_identity: "foreign",
+            ..pin
+        },
+    ] {
+        assert_eq!(
+            workspace_displacement(Some(pin), Some(foreign), None),
+            WorkspaceDisplacement::WaitForStop
+        );
+        assert_eq!(
+            workspace_displacement(Some(pin), Some(successor), Some(foreign)),
+            WorkspaceDisplacement::WaitForStop
+        );
+    }
+    assert_eq!(
+        workspace_displacement(Some(pin), Some(pin), Some(pin)),
+        WorkspaceDisplacement::Continue
+    );
+    for current in [None, Some(successor)] {
+        assert_eq!(
+            workspace_displacement(Some(pin), current, Some(pin)),
+            WorkspaceDisplacement::SettleInterrupted
+        );
+    }
+}
+
+#[test]
+fn only_missing_stop_for_a_pinned_runtime_loss_resume_defers() {
+    use cma_operation_runner::workspace::displacement::{
+        resume_workspace_stop, WorkspaceResumeStop,
+    };
+    assert_eq!(
+        resume_workspace_stop(true, true, false, None),
+        WorkspaceResumeStop::ObservePins
+    );
+    assert_eq!(
+        resume_workspace_stop(true, true, false, Some(true)),
+        WorkspaceResumeStop::WaitForStop
+    );
+    assert_eq!(
+        resume_workspace_stop(true, true, false, Some(false)),
+        WorkspaceResumeStop::Admit
+    );
+    assert_eq!(
+        resume_workspace_stop(true, true, true, None),
+        WorkspaceResumeStop::Admit
+    );
+    assert_eq!(
+        resume_workspace_stop(false, true, false, None),
+        WorkspaceResumeStop::Admit
+    );
+    assert_eq!(
+        resume_workspace_stop(true, false, false, None),
+        WorkspaceResumeStop::Admit
+    );
+}
+
+#[test]
+fn interruption_requires_the_exact_receipt_and_aggregate() {
+    use cma_operation_runner::workspace::displacement::interruption_readback;
+    assert!(interruption_readback(true, true));
+    assert!(!interruption_readback(false, true));
+    assert!(!interruption_readback(true, false));
+    assert!(!interruption_readback(false, false));
+}
+
+#[test]
+fn recorded_pause_requires_the_exact_pin() {
+    use cma_operation_runner::workspace::displacement::workspace_pause_stop;
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "sandbox",
+        runtime_id: "runtime",
+        generation: 4,
+        boot_id: "original",
+        home_identity: "home",
+    };
+    assert!(workspace_pause_stop(pin, pin));
+    let wrong_boot = WorkspaceRuntimePin {
+        boot_id: "different",
+        ..pin
+    };
+    assert!(!workspace_pause_stop(pin, wrong_boot));
+}
+
+#[test]
+fn replacement_stop_matches_the_live_successor() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_replacement_stop, WorkspaceReplacementObservation,
+    };
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "parent",
+        runtime_id: "runtime",
+        generation: 4,
+        boot_id: "original",
+        home_identity: "home",
+    };
+    let current = WorkspaceRuntimePin {
+        generation: 5,
+        boot_id: "successor",
+        ..pin
+    };
+    let observed = WorkspaceReplacementObservation {
+        member_uid: "member",
+        provider_version: "version",
+        pod_uid: "pod",
+        generation: 5,
+        boot_id: "successor",
+        home_identity: "home",
+    };
+    assert!(workspace_replacement_stop(pin, current, "member", observed));
+    for wrong in [
+        WorkspaceReplacementObservation {
+            member_uid: "foreign",
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            boot_id: "original",
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            generation: 4,
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            home_identity: "foreign",
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            provider_version: "",
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            pod_uid: "",
+            ..observed
+        },
+    ] {
+        assert!(!workspace_replacement_stop(pin, current, "member", wrong));
+    }
+    let moved = WorkspaceRuntimePin {
+        runtime_id: "elsewhere",
+        ..current
+    };
+    assert!(!workspace_replacement_stop(pin, moved, "member", observed));
+}

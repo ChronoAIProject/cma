@@ -307,6 +307,23 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         ))
     }
 
+    /// Reconcile a pinned initialization before contacting the current Runtime.
+    /// An interrupted result is returned after its terminal write commits.
+    // formal: no decision — Stores without physical stop evidence use the ordinary initialization path.
+    async fn reconcile_workspace_initialization(
+        &self,
+        _claimed: &Workspace,
+        _lease: &ActiveOpLease,
+        _at: &str,
+        _adapter: &dyn layer3_adapter::SandboxAdapter,
+        _deployment: &str,
+    ) -> Result<
+        cma_operation_runner::workspace::displacement::WorkspaceDisplacement,
+        SandboxStoreError,
+    > {
+        Ok(cma_operation_runner::workspace::displacement::WorkspaceDisplacement::Continue)
+    }
+
     /// Convert an in-flight removal when the persisted parent proves it is offline.
     async fn settle_offline_workspace_work(
         &self,
@@ -352,6 +369,19 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         Err(SandboxStoreError::InvalidTransaction(
             "Workspace effect target custody is unavailable",
         ))
+    }
+
+    /// Capture a qualified native Pod beside the initialization pin when available.
+    // formal: blocked — Stores without native receiver evidence use the ordinary effect pin. | sandbox::agent_worker_tests::workspace_removal_tests
+    async fn pin_workspace_initialization_target(
+        &self,
+        claimed: &Workspace,
+        lease: &ActiveOpLease,
+        parent: &Sandbox,
+        _pod: Option<&layer3_adapter::RetainedRuntimePod>,
+    ) -> Result<(), SandboxStoreError> {
+        self.pin_workspace_effect_target(claimed, lease, parent, &[])
+            .await
     }
 
     /// Publish a verified initialization and its event under the same operation.

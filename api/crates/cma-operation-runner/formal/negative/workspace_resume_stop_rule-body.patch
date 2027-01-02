@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -84,3 +84,3 @@
+     match pinned {
+-        None => WorkspaceResumeStop::ObservePins,
++        None => WorkspaceResumeStop::Admit,
+         Some(true) => WorkspaceResumeStop::WaitForStop,

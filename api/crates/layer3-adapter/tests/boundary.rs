@@ -227,3 +227,5 @@ fn retained_settings_debug_reports_instruction_presence_without_content() {
     );
     assert!(!present.contains("private fixture instruction"));
 }
+
+mod retained_receiver;

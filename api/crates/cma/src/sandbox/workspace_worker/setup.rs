@@ -4,6 +4,7 @@ use cma_operation_runner::workspace::attempt::{
     initialization_request_allowed, inspection_retry, run_initialization, setup_timeouts,
     InitializationPort, InitializationReply, InitializationSettlement,
 };
+use cma_operation_runner::workspace::displacement::WorkspaceDisplacement;
 use cma_operation_runner::workspace::runtime::RuntimeReply;
 #[cfg(test)]
 use cma_operation_runner::workspace::{runtime::classify_runtime_initialization, Outcome};
@@ -118,7 +119,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
-    // formal: blocked — Load the stored lease and supply the async store and runtime ports to run_initialization. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    // formal: blocked — Check the stored initialization disposition before supplying the ordinary Runtime ports. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,
@@ -129,6 +130,22 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
+        match self
+            .dependencies
+            .store
+            .reconcile_workspace_initialization(
+                &workspace,
+                &lease,
+                &rfc3339_at(now),
+                self.dependencies.adapter.as_ref(),
+                &self.config.deployment_id,
+            )
+            .await?
+        {
+            WorkspaceDisplacement::Continue => {}
+            WorkspaceDisplacement::WaitForStop => return Err(SandboxStoreError::Conflict),
+            WorkspaceDisplacement::SettleInterrupted => return Ok(()),
+        }
         let phase = lease.phase;
         let attempt = WorkspaceInitialization {
             worker: self,
@@ -181,6 +198,31 @@ struct InitializationDispatch {
     observation: Option<layer3_adapter::workspace_prepare_observation::Observation>,
 }
 
+impl WorkspaceInitialization<'_> {
+    // formal: blocked — Observe the native Pod of the admitted Runtime before the first send.
+    async fn capture_runtime_pod(
+        &self,
+        target: &InitializationTarget,
+    ) -> Option<layer3_adapter::RetainedRuntimePod> {
+        let policy = self.worker.dependencies.adapter.retained_startup_policy()?;
+        let binding = target.parent.runtime.as_ref()?;
+        let boot = binding.boot_id.as_deref()?;
+        let adoption = super::super::runtime_attachment::retained_runtime_request(
+            &target.parent,
+            binding,
+            &self.worker.config.deployment_id,
+        )
+        .ok()?;
+        let limit = super::support::workspace_effect_budget(self.lease)
+            .ok()?
+            .min(Duration::from_secs(2));
+        tokio::time::timeout(limit, policy.capture_retained_runtime_pod(&adoption, boot))
+            .await
+            .ok()?
+            .ok()?
+    }
+}
+
 impl InitializationPort for WorkspaceInitialization<'_> {
     type Target = InitializationTarget;
     type Reply = InitializationDispatch;
@@ -227,10 +269,16 @@ impl InitializationPort for WorkspaceInitialization<'_> {
     }
 
     async fn pin_target(&self, target: &InitializationTarget) -> Result<(), SandboxStoreError> {
+        let pod = self.capture_runtime_pod(target).await;
         self.worker
             .dependencies
             .store
-            .pin_workspace_effect_target(&self.workspace, self.lease, &target.parent, &[])
+            .pin_workspace_initialization_target(
+                &self.workspace,
+                self.lease,
+                &target.parent,
+                pod.as_ref(),
+            )
             .await
     }
 

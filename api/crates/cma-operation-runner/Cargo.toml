@@ -547,10 +547,37 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Classify Workspace initialization responses using the request, current Workspace, and decoded evidence."
+text = "Classify Workspace initialization responses and displaced Runtime evidence against the exact Workspace attempt."
 items = [
     "workspace",
     "workspace::attempt",
+    "workspace::displacement",
+    "workspace::displacement::workspace_displacement",
+    "workspace::displacement::resume_workspace_stop",
+    "workspace::displacement::WorkspaceResumeStop",
+    "workspace::displacement::WorkspaceResumeStop::Admit",
+    "workspace::displacement::WorkspaceResumeStop::ObservePins",
+    "workspace::displacement::WorkspaceResumeStop::WaitForStop",
+    "workspace::displacement::interruption_readback",
+    "workspace::displacement::workspace_pause_stop",
+    "workspace::displacement::workspace_replacement_stop",
+    "workspace::displacement::WorkspaceReplacementObservation",
+    "workspace::displacement::WorkspaceReplacementObservation::member_uid",
+    "workspace::displacement::WorkspaceReplacementObservation::provider_version",
+    "workspace::displacement::WorkspaceReplacementObservation::pod_uid",
+    "workspace::displacement::WorkspaceReplacementObservation::generation",
+    "workspace::displacement::WorkspaceReplacementObservation::boot_id",
+    "workspace::displacement::WorkspaceReplacementObservation::home_identity",
+    "workspace::displacement::WorkspaceDisplacement",
+    "workspace::displacement::WorkspaceDisplacement::Continue",
+    "workspace::displacement::WorkspaceDisplacement::WaitForStop",
+    "workspace::displacement::WorkspaceDisplacement::SettleInterrupted",
+    "workspace::displacement::WorkspaceRuntimePin",
+    "workspace::displacement::WorkspaceRuntimePin::sandbox_id",
+    "workspace::displacement::WorkspaceRuntimePin::runtime_id",
+    "workspace::displacement::WorkspaceRuntimePin::generation",
+    "workspace::displacement::WorkspaceRuntimePin::boot_id",
+    "workspace::displacement::WorkspaceRuntimePin::home_identity",
     "workspace::parent",
     "workspace::parent::WorkspaceParentComparison",
     "workspace::parent::WorkspaceParentComparison::Changed",

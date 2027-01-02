@@ -280,6 +280,11 @@ async fn c2_workspace_initialize_reply_loss() {
         SandboxEventKind::WorkspaceReady { workspace_id, .. } if workspace_id == &proposed.id
     )).count(), 1);
 
+    assert!(!events.iter().any(|event| matches!(
+        &event.kind,
+        SandboxEventKind::WorkspaceFailed { workspace_id, .. } if workspace_id == &proposed.id
+    )));
+
     let mut discarded = workspace(&parent, "wks_discarded", "discarded");
     discarded.work.execution = Some(Default::default());
     let mut admission = workspace_admission(discarded.clone());

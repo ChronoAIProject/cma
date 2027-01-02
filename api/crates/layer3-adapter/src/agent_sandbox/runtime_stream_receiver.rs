@@ -7,6 +7,39 @@ use super::super::{
 use crate::{Result, RuntimeHandle};
 
 impl AgentSandboxClient {
+    // formal: blocked — Forward the member and captured Pod UID to the inventory reader. | agent_sandbox::paused_receiver_tests::retained_member_inventory_keeps_alternate_names_and_the_captured_uid
+    pub(crate) async fn member_pod_uids(
+        &self,
+        member_uid: &str,
+        captured_uid: Option<&str>,
+    ) -> Result<Vec<String>> {
+        self.pools.member_pod_uids(member_uid, captured_uid).await
+    }
+
+    // formal: blocked — Confirm the exact member, Home and suspended provider revision. | retained_receiver::replacement_requires_a_single_owned_pod
+    pub(crate) async fn verify_stopped_predecessor_member(
+        &self,
+        runtime: &RuntimeHandle,
+        home: &crate::HomeVolumeAttachment,
+        stopped: &crate::RetainedStartupPolicyPredecessor,
+    ) -> Result<()> {
+        let origin = self.native_runtime_home_origin(runtime, home)?;
+        let member = self.pools.prove_native_home(home).await?;
+        if origin.sandbox_uid != stopped.uid
+            || home.identity()? != stopped.home_identity
+            || member.resource_version().as_deref() != Some(stopped.resource_version.as_str())
+            || stopped.resource_version.is_empty()
+            || member
+                .data
+                .pointer("/spec/operatingMode")
+                .and_then(|mode| mode.as_str())
+                != Some("Suspended")
+        {
+            return Err(unavailable("Suspended predecessor authority changed"));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn observe_replacement_receiver(
         &self,
         runtime: &RuntimeHandle,

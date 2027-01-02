@@ -19,6 +19,7 @@ use crate::store::workspace_admission::{
 };
 use crate::store::workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE;
 
+pub(in crate::store) mod displacement;
 mod save;
 pub(in crate::store) use save::save;
 
@@ -386,7 +387,10 @@ async fn publish_effect(
         fields.insert(DISCARDED_INITIALIZATION_LEASE, previous.clone());
         let updated = store.workspaces.update_one(publication_filter, doc! {
             "$set": fields,
-            "$unset": {"op_lease": "", "workspace_operation_claim": "", "workspace_effect_target": ""},
+            "$unset": {
+                "op_lease": "", "workspace_operation_claim": "", "workspace_effect_target": "",
+                (crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD): "",
+            },
         }).session(&mut *tx).await.map_err(ApplyError::Driver)?;
         if updated.matched_count != 1 {
             return Err(domain(SandboxStoreError::Conflict));
@@ -398,7 +402,9 @@ async fn publish_effect(
             id,
             lease.op_fence,
             from,
-            doc! {"$set":fields},
+            doc! {"$set":fields, "$unset": {
+                (crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD): "",
+            }},
         )
         .await
         .map_err(guard_error)?;

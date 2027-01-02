@@ -240,9 +240,10 @@ pub use runtime_recovery::{
 };
 pub use runtime_startup::{RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe};
 pub use runtime_startup_policy::{
-    RetainedStartupPolicyControl, RetainedStartupPolicyExpectation,
-    RetainedStartupPolicyPredecessor, RetainedStartupPolicyReadback, RetainedStartupPolicyUpgrade,
-    RuntimeStartupPolicyObservation, RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
+    RetainedRuntimePod, RetainedRuntimeReplacement, RetainedStartupPolicyControl,
+    RetainedStartupPolicyExpectation, RetainedStartupPolicyPredecessor,
+    RetainedStartupPolicyReadback, RetainedStartupPolicyUpgrade, RuntimeStartupPolicyObservation,
+    RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
 };
 pub use runtime_status::{
     valid_home_identity, ResourceReading, RuntimeStatus, RuntimeStatusRequest,

@@ -238,6 +238,7 @@ impl SandboxWorker {
         Ok((handle, status))
     }
 
+    // formal: blocked — Match the suspended provider version and store the complete evidence when available before the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
     pub(super) async fn retained_transition_permit(
         &self,
         store: &crate::store::MongoSandboxStore,
@@ -302,11 +303,50 @@ impl SandboxWorker {
             }
         }
         require_provider_placement(ctx)?;
-        match store
-            .retained_transition_permit(ctx, sandbox, Some(&proposed))
-            .await
-            .map_err(super::support::retained_store_error)?
+        let qualified_stopped = if let Some(stopped) = stopped
+            .as_ref()
+            .filter(|_| sandbox.is_runtime_loss_revive(&ctx.lease))
         {
+            let captured = store
+                .observe_workspace_predecessor_pod(sandbox)
+                .await
+                .map_err(super::support::retained_store_error)?;
+            if let (Some(policy), Some(captured)) = (
+                self.dependencies.adapter.retained_startup_policy(),
+                captured,
+            ) {
+                match policy
+                    .verify_retained_predecessor_absent(adoption, stopped, &captured)
+                    .await
+                {
+                    Ok(()) => Some((stopped, captured)),
+                    Err(error) => {
+                        tracing::debug!(sandbox_id = %sandbox.id, %error, "Complete predecessor observation unavailable");
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        require_provider_placement(ctx)?;
+        let reserved = match qualified_stopped {
+            Some((stopped, captured)) => {
+                store
+                    .retained_runtime_loss_resume_permit(
+                        ctx, sandbox, &proposed, stopped, &captured,
+                    )
+                    .await
+            }
+            None => {
+                store
+                    .retained_transition_permit(ctx, sandbox, Some(&proposed))
+                    .await
+            }
+        };
+        match reserved.map_err(super::support::retained_store_error)? {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
                 if permit == proposed =>
             {
