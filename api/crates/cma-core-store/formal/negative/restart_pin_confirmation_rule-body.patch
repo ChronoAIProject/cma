@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -253,5 +253,5 @@
+         PinCommit::Committed(pin) => PinConfirmation::Dispatch(pin),
+         PinCommit::Unknown(pin) => match exact {
+-            None => PinConfirmation::ReadMajority(pin),
++            None => PinConfirmation::Dispatch(pin),
+             Some(false) => PinConfirmation::Unconfirmed,
+             Some(true) => PinConfirmation::Dispatch(pin),

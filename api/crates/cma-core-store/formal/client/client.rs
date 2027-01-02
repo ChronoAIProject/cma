@@ -1156,3 +1156,5 @@ mod startup_readback_rules_client;
 mod startup_failure_rules_client;
 
 mod restart_ready_rules_client;
+
+mod restart_pin_rules_client;

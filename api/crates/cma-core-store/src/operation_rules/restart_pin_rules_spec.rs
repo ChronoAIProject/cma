@@ -1,0 +1,95 @@
+verus! {
+
+pub open spec fn restart_pin_clock_rule(deadline: i64, plan: Option<PinClock>) -> bool {
+    &&& (plan is None <==> deadline as int - 4_000 < i64::MIN as int)
+    &&& (plan matches Some(clock) ==> {
+        &&& clock.cutoff as int + 4_000 == deadline as int
+        &&& clock.lease_clock@ == "$$NOW"@
+        &&& clock.lease_comparison@ == "$gt"@
+        &&& clock.cutoff_comparison@ == "$gt"@
+        &&& clock.clock_conversion@ == "$toLong"@
+    })
+}
+
+pub open spec fn restart_pin_effect_rule<P>(
+    runtime: bool, stored: Option<&P>, qualified: Option<bool>, writer: u64, plan: PinEffect<'_, P>,
+) -> bool {
+    &&& (plan is Conflict <==> !runtime || qualified == Some(false))
+    &&& (plan is Create <==> runtime && qualified is None && stored is None)
+    &&& (plan is Decode <==> runtime && qualified is None && stored is Some)
+    &&& (plan matches PinEffect::Decode(row) ==> stored == Some(row))
+    &&& (plan is Confirm <==> runtime && qualified == Some(true))
+    &&& (plan matches PinEffect::Confirm { fence, stream } ==> fence == writer && stream is None)
+}
+
+pub open spec fn restart_record_step_rule(
+    running: bool, acceptance: Option<bool>, lease: Option<bool>, source: Option<bool>,
+    open: bool, ledger: Option<bool>, step: RestartRecordStep,
+) -> bool {
+    let admitted = running && acceptance == Some(true);
+    let held = admitted && lease == Some(true);
+    let qualified = held && source == Some(true);
+    &&& (step is Conflict <==> !running)
+    &&& (step is ReadAcceptance <==> running && acceptance is None)
+    &&& (step is ReadLease <==> admitted && lease is None)
+    &&& (step is CheckSource <==> held && source is None)
+    &&& (step is DecodeOpen <==> qualified && !open)
+    &&& (step is CheckLedger <==> qualified && open && ledger is None)
+    &&& (step is Stored <==> qualified && open && ledger == Some(true))
+    &&& (step is Corrupt <==> running && acceptance == Some(false)
+        || admitted && lease == Some(false) || held && source == Some(false)
+        || qualified && open && ledger == Some(false))
+}
+
+pub open spec fn restart_predecessor_step_rule(
+    revision: Option<bool>, stop: Option<bool>, consumed: Option<bool>,
+    standing: Option<PredecessorStanding>, active: Option<bool>, step: PredecessorStep,
+) -> bool {
+    let record = revision == Some(true);
+    let valid_stop = record && stop == Some(true);
+    let qualified = valid_stop && consumed == Some(true);
+    let current = qualified && standing == Some(PredecessorStanding::Present);
+    &&& (step is ReadStop <==> record && stop is None)
+    &&& (step is ReadConsumedOperation <==> valid_stop && consumed is None)
+    &&& (step is CheckStanding <==> qualified && standing is None)
+    &&& (step is ReadActive <==> current && active is None)
+    &&& (step is Consistent <==> revision is None
+        || qualified && standing == Some(PredecessorStanding::Consistent)
+        || current && active == Some(true))
+    &&& (step is Refused <==> revision == Some(false)
+        || record && stop == Some(false) || valid_stop && consumed == Some(false)
+        || qualified && standing == Some(PredecessorStanding::Refused)
+        || current && active == Some(false))
+}
+
+
+pub open spec fn restart_pin_identity_rule(
+    expected: PinIdentity<'_>, stored: StoredPin<'_>, valid: bool,
+) -> bool {
+    let coordinates = (expected.operation@, expected.sandbox@, expected.agent@, expected.effect@)
+        == (stored.operation@, stored.sandbox@, stored.slot@, stored.effect@);
+    let authority = stored.provenance_fence == expected.origin
+        && expected.origin <= stored.write_fence <= expected.writer;
+    let target = (stored.workspace matches Some(id) && id@ == expected.workspace@)
+        && (expected.conversation matches Some(id) && id@ == stored.conversation@);
+    let attachment = stored.attachment_sealed && stored.attachment_key@ == stored.effect@
+        && stored.attachment_slot@ == stored.slot@
+        && (stored.resume matches Some(id) && id@ == stored.conversation@);
+    let payload = (stored.computed_sha256 matches Some(digest) && digest@ == stored.payload_sha256@)
+        && stored.stream != Some(0);
+    valid <==> coordinates && authority && target && attachment && payload
+}
+
+pub open spec fn restart_pin_confirmation_rule<P>(
+    commit: PinCommit<'_, P>, exact: Option<bool>, step: PinConfirmation<'_, P>,
+) -> bool {
+    &&& (step is Unchanged <==> commit is Unchanged)
+    &&& (step is Unconfirmed <==> commit is Unknown && exact == Some(false))
+    &&& (step is ReadMajority <==> commit is Unknown && exact is None)
+    &&& (step is Dispatch <==> commit is Committed || commit is Unknown && exact == Some(true))
+    &&& (step matches PinConfirmation::ReadMajority(pin) ==> commit == PinCommit::Unknown(pin))
+    &&& (step matches PinConfirmation::Dispatch(pin) ==>
+        commit == PinCommit::Committed(pin) || commit == PinCommit::Unknown(pin))
+}
+
+}

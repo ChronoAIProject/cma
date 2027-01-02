@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -54,5 +54,5 @@
+         Some(true) => PinEffect::Confirm {
+             fence: writer,
+-            stream: None,
++            stream: Some(1),
+         },
+         None => match stored {

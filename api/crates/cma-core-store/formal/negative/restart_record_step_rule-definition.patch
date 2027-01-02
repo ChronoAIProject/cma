@@ -1,0 +1,11 @@
+--- a/src/operation_rules/restart_pin_rules_spec.rs
++++ b/src/operation_rules/restart_pin_rules_spec.rs
+@@ -30,6 +30,6 @@
+     let held = admitted && lease == Some(true);
+     let qualified = held && source == Some(true);
+-    &&& (step is Conflict <==> !running)
+-    &&& (step is ReadAcceptance <==> running && acceptance is None)
++    &&& (step is Conflict ==> !running)
++    &&& (step is ReadAcceptance ==> !running || acceptance is None)
+     &&& (step is ReadLease <==> admitted && lease is None)
+     &&& (step is CheckSource <==> held && source is None)

@@ -1600,3 +1600,6 @@ mod startup_failure_rules;
 
 #[path = "boundary/restart_ready_rules.rs"]
 mod restart_ready_rules;
+
+#[path = "boundary/restart_pin_rules.rs"]
+mod restart_pin_rules;

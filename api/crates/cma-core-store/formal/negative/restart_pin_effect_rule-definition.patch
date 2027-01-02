@@ -1,0 +1,8 @@
+--- a/src/operation_rules/restart_pin_rules_spec.rs
++++ b/src/operation_rules/restart_pin_rules_spec.rs
+@@ -20,4 +20,4 @@
+     &&& (plan matches PinEffect::Decode(row) ==> stored == Some(row))
+     &&& (plan is Confirm <==> runtime && qualified == Some(true))
+-    &&& (plan matches PinEffect::Confirm { fence, stream } ==> fence == writer && stream is None)
++    &&& (plan matches PinEffect::Confirm { fence, stream } ==> fence == writer)
+ }
