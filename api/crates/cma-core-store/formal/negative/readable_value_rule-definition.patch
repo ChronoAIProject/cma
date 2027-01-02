@@ -1,0 +1,9 @@
+--- a/src/stored_value/rules_spec.rs
++++ b/src/stored_value/rules_spec.rs
+@@ -17,5 +17,5 @@
+         StoredValue::Absent => Ok(None),
+         StoredValue::Present(value) => Ok(Some(value)),
+-        StoredValue::Malformed => Err(malformed),
++        StoredValue::Malformed => read,
+     }
+ }
