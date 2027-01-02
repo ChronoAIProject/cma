@@ -59,4 +59,16 @@ pub fn check_sandbox_runtime_generation(runtime: Option<&RuntimeBinding>, high_w
     assert(runtime is None ==> valid);
 }
 
+pub proof fn sandbox_runtime_generation_has_one_answer<A, F: FnOnce() -> Option<A>>(
+    runtime: Option<&RuntimeBinding>, high_water: u64, reservation: Option<RuntimeReservation<'_>>,
+    held: Option<&LeaseObservation<'_>>, attach: F, one: bool, other: bool,
+)
+    requires
+        generation_home_one_answer(runtime, attach),
+        sandbox_runtime_generation_result(runtime, high_water, reservation, held, attach, one),
+        sandbox_runtime_generation_result(runtime, high_water, reservation, held, attach, other),
+    ensures one == other,
+{
+}
+
 }
