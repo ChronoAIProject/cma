@@ -39,7 +39,10 @@ fn only_the_exact_incumbent_renews_a_live_start() {
     for until in [150, 201] {
         let other = with("lease_until_ms", json!(until));
         assert!(!same_lease(&other, &held));
-        assert_eq!(ask(Renew(&other), 100), StartupCustody::Refused);
+        assert_eq!(
+            startup_custody(&held, Some(&held), Renew(&other), 100),
+            StartupCustody::Refused,
+        );
     }
     // The stored form of the original fence counts for the incumbent.
     let first = with("admitted_fence", json!(7));
