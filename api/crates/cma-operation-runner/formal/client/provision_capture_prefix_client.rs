@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::provision_capture_prefix::{
-    provision_capture_legacy, provision_capture_prefix, CapturePrefixAction as Action,
-    CapturePrefixObservation as Observation, LegacyCaptureAction as LegacyAction,
-    LegacyCaptureObservation as LegacyObservation, ProvisionCaptureProvider as Provider,
+    provision_capture_claim_answer, provision_capture_legacy, provision_capture_legacy_result,
+    provision_capture_prefix, CapturePrefixAction as Action, CapturePrefixObservation as Observation,
+    LegacyCaptureAction as LegacyAction, LegacyCaptureObservation as LegacyObservation,
+    ProvisionCaptureProvider as Provider,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
 use vstd::prelude::*;
@@ -71,6 +72,26 @@ fn same_fixture_claim(left: &u64, right: &u64) -> (result: bool)
     ensures result == (*left == *right),
 {
     *left == *right
+}
+
+proof fn provision_capture_legacy_has_one_answer<'a, Origin, Claim, F: FnOnce(&'a Claim, &'a Claim) -> bool>(
+    observed: LegacyObservation<'a, Origin, Claim>,
+    same_claim: F,
+    first: LegacyAction<'a, Origin>,
+    second: LegacyAction<'a, Origin>,
+)
+    requires
+        provision_capture_claim_answer(observed, same_claim),
+        provision_capture_legacy_result(observed, same_claim, first),
+        provision_capture_legacy_result(observed, same_claim, second),
+    ensures first == second,
+{
+    match observed {
+        LegacyObservation::Revision(_, _) => { assert(first == second); }
+        LegacyObservation::Origin(_) => { assert(first == second); }
+        LegacyObservation::Claim(_, _, _) => { assert(first == second); }
+        LegacyObservation::Member(_) => { assert(first == second); }
+    }
 }
 
 pub fn check_provision_capture_legacy(origin: u32, revision: u64, recorded: &u64, expected: &u64) {
