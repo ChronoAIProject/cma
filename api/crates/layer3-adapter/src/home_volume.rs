@@ -126,12 +126,22 @@ impl HomeVolumeAttachment {
         Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(encoded)))
     }
 
+    // formal: blocked — Preserve receipt validation before checking the supplied Sandbox. | cross-crate Contract and original error rendering | home_attachment_validation carries the exact receipt error and selects the original foreign-Sandbox refusal. | provider::home_volumes::original_claim::tests::original_home_receipt_matches_only_its_admitted_request
     pub fn validate_for(&self, sandbox_id: &str) -> Result<()> {
-        self.receipt.validate_for(&self.request)?;
-        if self.request.sandbox_id != sandbox_id {
-            return Err(invalid("home storage belongs to another sandbox"));
-        }
-        Ok(())
+        use cma_sandbox_contract::home_finality::{
+            home_attachment_validation, HomeAttachmentRefusal,
+        };
+        home_attachment_validation(
+            self.receipt.validate_for(&self.request),
+            &self.request.sandbox_id,
+            sandbox_id,
+        )
+        .map_err(|error| match error {
+            HomeAttachmentRefusal::Receipt(original) => original,
+            HomeAttachmentRefusal::ForeignSandbox => {
+                invalid("home storage belongs to another sandbox")
+            }
+        })
     }
 }
 

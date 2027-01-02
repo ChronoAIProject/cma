@@ -520,3 +520,9 @@ mod revive_home_requests;
 mod revive_execution_credentials;
 mod revive_active_plan;
 mod revive_paused_plan;
+
+mod provision_provider_failure;
+
+mod cold_home_marker_observation;
+
+mod provision_bootstrap_inputs;

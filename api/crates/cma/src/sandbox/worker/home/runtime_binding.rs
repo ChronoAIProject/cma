@@ -35,7 +35,7 @@ impl ProvisionRuntimeBindingPort for RuntimeBindingEffects<'_> {
         .await
     }
 
-    // formal: blocked — Apply the existing Create provider error mapping to the exact returned error. | shared provider error classifier | The status rule forwards the original AdapterError to the same provider failure handler as the legacy path. | sandbox::worker::home::runtime_binding::tests::post_pod_status_refusals_skip_progress_and_stale_save_drops_the_binding
+    // formal: blocked — Apply the existing Create provider error mapping to the exact returned error. | shared provider error classifier | provision_provider_failure selects the legacy disposition from the original AdapterError; the status rule forwards it unchanged. | sandbox::worker::home::runtime_binding::tests::post_pod_status_refusals_skip_progress_and_stale_save_drops_the_binding
     fn provider_failure(&self, error: AdapterError) -> PhaseBError {
         provider_failure(self.ctx, error)
     }

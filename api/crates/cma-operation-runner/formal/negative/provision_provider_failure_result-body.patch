@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_provider_failure.rs
++++ b/src/fenced_timeout/provision_provider_failure.rs
+@@ -61,1 +61,1 @@
+-        Error::RuntimeStartupHold(count) if count >= start_limit => Failure::Fatal,
++        Error::RuntimeStartupHold(count) if count > start_limit => Failure::Fatal,

@@ -1,6 +1,10 @@
 //! Transfer an exact installation proof while adopting the initial runtime.
 use std::time::SystemTime;
 
+use cma_operation_runner::fenced_timeout::provision_bootstrap_inputs::{
+    provision_bootstrap_clock, provision_bootstrap_execution, provision_bootstrap_fingerprint,
+    provision_bootstrap_home, BootstrapHomeAction, BootstrapHomeObservation,
+};
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
     provision_bootstrap_parent, provision_bootstrap_receipt, provision_bootstrap_request_action,
     provision_bootstrap_send, provision_credential, provision_release_selection,
@@ -10,6 +14,9 @@ use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
     ProvisionBootstrapRequestObservation, ProvisionBootstrapSendAction,
     ProvisionBootstrapSendObservation, ProvisionCredentialAction, ProvisionCredentialObservation,
     ProvisionReleaseAction, ProvisionReleaseSelection,
+};
+use cma_sandbox_ops::credential_replay::{
+    material_owner, MaterialOwner, MaterialOwnerAction, MaterialOwnerObservations,
 };
 #[cfg(test)]
 use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -69,7 +76,7 @@ impl Drop for ColdBootstrapAttempt {
     }
 }
 
-// formal: blocked — Build the original bootstrap request through the admitted boot, Home and execution sequence. | owned Home encoding, exact key formatting and Wire construction | provision_bootstrap_request_action keeps the validation order and original values. The already-bound Home supplies the same attachment and receiver identity. | sandbox::worker::initial_runtime::tests::cold_bootstrap_preserves_admitted_operation_across_takeover
+// formal: blocked — Build the original bootstrap request through the admitted boot, Home and execution sequence. | owned Home encoding, exact key formatting and Wire construction | provision_bootstrap_request_action and provision_bootstrap_home keep the actual validation and construction order; provision_bootstrap_execution qualifies the raw stored bounds. The validated Home supplies the exact attachment and Wire status identity. | sandbox::worker::initial_runtime::tests::cold_bootstrap_preserves_admitted_operation_across_takeover
 fn cold_bootstrap_request(
     sandbox: &Sandbox,
     ctx: &OperationContext,
@@ -101,33 +108,46 @@ fn cold_bootstrap_request(
                 Observation::Boot(provision_runtime_boot(sandbox.runtime.as_ref(), generation))
             }
             Action::ReadHome(boot_id) => {
-                let target = (|| {
-                    let home = sandbox.lifecycle.home.as_ref().ok_or_else(invalid)?;
-                    home.validate(&sandbox.id).map_err(|_| invalid())?;
-                    let target = RuntimeStatusRequest {
-                        sandbox_id: sandbox.id.to_string(),
-                        generation,
-                        home_identity: home.attachment().ok_or_else(invalid)?.identity()?,
+                let mut home_observation =
+                    BootstrapHomeObservation::Home(sandbox.lifecycle.home.as_deref());
+                let target = loop {
+                    home_observation = match provision_bootstrap_home(home_observation) {
+                        BootstrapHomeAction::Validate(home) => {
+                            BootstrapHomeObservation::Validated(home, home.validate(&sandbox.id))
+                        }
+                        BootstrapHomeAction::ReadAttachment(home) => {
+                            BootstrapHomeObservation::Attachment(home.attachment())
+                        }
+                        BootstrapHomeAction::BuildTarget(attachment) => {
+                            BootstrapHomeObservation::Identity(attachment.identity().map(
+                                |home_identity| RuntimeStatusRequest {
+                                    sandbox_id: sandbox.id.to_string(),
+                                    generation,
+                                    home_identity,
+                                },
+                            ))
+                        }
+                        BootstrapHomeAction::ValidateTarget(target) => {
+                            let validated = target.validate().map_err(Into::into);
+                            BootstrapHomeObservation::Target(target, validated)
+                        }
+                        BootstrapHomeAction::InvalidAuthority => break Err(invalid()),
+                        BootstrapHomeAction::Refuse(error) => break Err(error),
+                        BootstrapHomeAction::Ready(target) => break Ok(target),
                     };
-                    target.validate()?;
-                    Ok(target)
-                })();
+                };
                 Observation::Home(boot_id, target)
             }
             Action::ReadExecution(target, boot) => Observation::Execution {
                 target,
                 boot,
-                admitted: sandbox
-                    .work
-                    .execution
-                    .filter(|execution| execution.validate().is_ok())
-                    .map(|execution| {
-                        (
-                            execution.command_timeout_seconds,
-                            execution.total_timeout_seconds,
-                            execution.clone_depth,
-                        )
-                    }),
+                admitted: provision_bootstrap_execution(sandbox.work.execution.map(|execution| {
+                    (
+                        execution.command_timeout_seconds,
+                        execution.total_timeout_seconds,
+                        execution.clone_depth,
+                    )
+                })),
                 planned_depth: workspace.clone_depth,
             },
             Action::Build(target, boot_id, timeout_seconds, total_timeout_seconds) => {
@@ -203,7 +223,7 @@ pub(super) fn valid_commit(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-// formal: blocked — Read and qualify the original custody material before passing it to Bootstrap. | typed credential checks, fingerprint and local clock | provision_credential preserves authority, source, connection, grant and expiry order. The original secret and route are consumed only after Ready. | sandbox::worker::initial_runtime::tests::cold_bootstrap_passes_only_the_original_supplied_key
+// formal: blocked — Read and qualify the original custody material before passing it to Bootstrap. | typed credential checks, fingerprint and local clock | The already-selected material enters the same checked source, connection, grant and expiry sequence. The original secret and route are consumed only after Ready. | sandbox::worker::initial_runtime::tests::cold_bootstrap_passes_only_the_original_supplied_key
 pub(super) fn bootstrap_credential(
     sandbox: &Sandbox,
     material: CredentialMaterial,
@@ -211,7 +231,7 @@ pub(super) fn bootstrap_credential(
     bootstrap_credential_at(sandbox, material, SystemTime::now)
 }
 
-// formal: blocked — Read the clock only for managed delivery and qualify the original custody record. | typed authority checks, local clock and fingerprint | provision_credential enforces the order and returns the original refusal. | sandbox::worker::initial_runtime::tests::cold_bootstrap_managed_credential_checks_fingerprint_before_expiry
+// formal: blocked — Read the clock only for managed delivery and qualify the original custody record. | typed authority checks, local clock and fingerprint | material_owner and the existing credential source/connection rules qualify the original custody; provision_bootstrap_clock and provision_bootstrap_fingerprint interpret the actual raw observations before provision_credential applies the existing margin. | sandbox::worker::initial_runtime::tests::cold_bootstrap_managed_credential_checks_fingerprint_before_expiry
 fn bootstrap_credential_at(
     sandbox: &Sandbox,
     material: CredentialMaterial,
@@ -220,10 +240,31 @@ fn bootstrap_credential_at(
     use ProvisionCredentialAction as Action;
     use ProvisionCredentialObservation as Observation;
 
+    use crate::sandbox::credential::material_source;
+    let actual = MaterialOwner {
+        owner: material.owner.as_str(),
+        sandbox: material.sandbox_id.as_str(),
+    };
+    let expected = MaterialOwner {
+        owner: sandbox.owner.as_str(),
+        sandbox: sandbox.id.as_str(),
+    };
+    let same_source = material_owner(
+        &actual,
+        &expected,
+        MaterialOwnerObservations {
+            source: Some((
+                material_source(&material.source),
+                material_source(&sandbox.credential.source),
+            )),
+            material: None,
+            connection: None,
+        },
+    ) == MaterialOwnerAction::ReadMaterial;
     let mut action = provision_credential(Observation::Material {
         sandbox: (material.sandbox_id.as_str(), sandbox.id.as_str()),
         owner: (material.owner.as_str(), sandbox.owner.as_str()),
-        same_source: material.source == sandbox.credential.source,
+        same_source,
         generation: material.authority.generation,
     });
     loop {
@@ -236,23 +277,25 @@ fn bootstrap_credential_at(
                 material.source.is_managed(),
             )),
             Action::ReadExpiry => {
-                let now = sample()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
+                let now = provision_bootstrap_clock(
+                    sample()
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map(|elapsed| elapsed.as_secs()),
+                );
                 let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at);
                 provision_credential(Observation::Expiry(expiry, now))
             }
             Action::ReadGrant { expires, now } => {
                 let expected =
-                    layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
-                        .ok();
+                    layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches());
                 provision_credential(Observation::Grant {
                     expires,
                     now,
                     margin: super::CREDENTIAL_EXPIRY_MARGIN.as_secs(),
                     actual: &material.authority.grant_fingerprint,
-                    expected: expected.as_deref(),
+                    expected: provision_bootstrap_fingerprint(
+                        expected.as_ref().map(String::as_str),
+                    ),
                 })
             }
             Action::Ready => {

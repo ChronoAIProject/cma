@@ -458,3 +458,9 @@ pub mod restart_receiver_rules;
 pub mod turn_delivery_rules;
 pub mod turn_delivery_recovery;
 pub mod turn_delivery_publication;
+
+pub mod provision_provider_failure;
+
+pub mod cold_home_marker_observation;
+
+pub mod provision_bootstrap_inputs;

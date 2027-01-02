@@ -981,3 +981,12 @@ mod turn_delivery_recovery_client;
 mod turn_delivery_publication_client;
 
 mod provision_funding_identity_client;
+
+#[path = "provision_provider_failure_client.rs"]
+mod provision_provider_failure_client;
+
+#[path = "cold_home_marker_observation_client.rs"]
+mod cold_home_marker_observation_client;
+
+#[path = "provision_bootstrap_inputs_client.rs"]
+mod provision_bootstrap_inputs_client;

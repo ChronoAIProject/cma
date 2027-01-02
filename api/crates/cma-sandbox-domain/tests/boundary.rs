@@ -949,3 +949,5 @@ mod credential_reaches_cases;
 
 #[path = "boundary/credential_endpoint_cases.rs"]
 mod credential_endpoint_cases;
+
+mod bootstrap_inputs_cases;

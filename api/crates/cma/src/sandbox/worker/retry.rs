@@ -105,7 +105,7 @@ impl SandboxWorker {
             })
     }
 
-    // formal: blocked — Schedule native Home retries from the original start or the qualifying observation. | provider classification, native Home model and monotonic clock | provision_native_home_retry preserves the original error and decides the clock anchor and capped delay. | sandbox::worker_tests::native_pool_tests::assignment::native_create_retry_tests::provenance::native_create_retry_home_observation_outcomes_publish_due_time_without_changing_authority
+    // formal: blocked — Schedule native Home retries from the original start or the qualifying observation. | provider classification, native Home model and monotonic clock | provision_provider_failure selects the exact returned disposition before provision_native_home_retry decides the clock anchor and capped delay. | sandbox::worker_tests::native_pool_tests::assignment::native_create_retry_tests::provenance::native_create_retry_home_observation_outcomes_publish_due_time_without_changing_authority
     pub(super) fn cold_home_failure(
         &self,
         sandbox: &Sandbox,

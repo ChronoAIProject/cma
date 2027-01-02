@@ -256,3 +256,5 @@ pub fn check_destructive_admission() {
 include!("pause_client.rs");
 
 mod answer_context_client;
+
+mod bootstrap_inputs_client;

@@ -186,3 +186,6 @@ mod sandbox_receiver_lease;
 
 #[path = "boundary/prepared_volume_request.rs"]
 mod home_request_equality;
+
+#[path = "boundary/home_volume_validation.rs"]
+mod home_volume_validation;

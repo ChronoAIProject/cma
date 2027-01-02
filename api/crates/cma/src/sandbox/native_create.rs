@@ -2,8 +2,12 @@
 
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::create_prepared_rules::prepared_retry_delay_ms;
 use cma_operation_runner::fenced_timeout::provision_cold_entry_rules::{
     provision_cold_entry, ColdEntryAction, ColdEntryObservation,
+};
+use cma_operation_runner::fenced_timeout::provision_provider_failure::{
+    provision_provider_failure, CreateProviderError, CreateProviderFailure,
 };
 use cma_operation_runner::fenced_timeout::provision_sandbox::{
     execute_provision_sandbox, ProvisionSandboxPort,
@@ -582,28 +586,86 @@ fn provision_credential_source(source: &SandboxCredentialSource) -> ProvisionCre
     }
 }
 
+// formal: no decision — Wrap the checked retry duration for the given attempt.
 pub(super) fn retry(ctx: &OperationContext) -> PhaseBError {
     PhaseBError::RetryAfter(create_retry_delay(ctx.attempt))
 }
 
+// formal: blocked — Convert the already checked millisecond delay to Duration. | cross-crate rule | prepared_retry_delay_ms preserves the same four Create delays. | sandbox::worker::native_create::tests::create_retry_delay_caps_at_two_seconds_across_takeover
 fn create_retry_delay(attempt: u32) -> Duration {
-    Duration::from_millis(250 << attempt.min(3))
+    Duration::from_millis(prepared_retry_delay_ms(attempt))
 }
 
+// formal: blocked — Classify the original provider reply before any diagnostic or retry. | AdapterError tag projection and existing diagnostic logger | The checked plan chooses the exact disposition; only the original classified branches emit the existing WorkerFailure trace. | sandbox::worker::native_create::tests::provider_failure_preserves_exact_create_disposition
 pub(in crate::sandbox) fn provider_failure(
     ctx: &OperationContext,
     error: AdapterError,
 ) -> PhaseBError {
-    if matches!(error, AdapterError::StaleFence { .. }) {
-        PhaseBError::CustodyLost
-    } else if matches!(&error, AdapterError::RuntimeStartupHold(failure)
-        if failure.consecutive >= layer3_adapter::RuntimeStartupFailure::START_LIMIT)
-    {
-        PhaseBError::Fatal
-    } else if adapter_failure(error).is_retryable() {
-        retry(ctx)
-    } else {
-        PhaseBError::Fatal
+    let observed = match &error {
+        AdapterError::PromptNotWritten(_) => CreateProviderError::PromptNotWritten,
+        AdapterError::InputAuthorityUnavailable(_) => {
+            CreateProviderError::InputAuthorityUnavailable
+        }
+        AdapterError::Unavailable(_) => CreateProviderError::Unavailable,
+        AdapterError::DesktopStarting => CreateProviderError::DesktopStarting,
+        AdapterError::DesktopFailed => CreateProviderError::DesktopFailed,
+        AdapterError::NativeClaimNotReady(_) => CreateProviderError::NativeClaimNotReady,
+        AdapterError::Rejected(_) => CreateProviderError::Rejected,
+        AdapterError::InitializeWorkspaceDiscarded(_) => {
+            CreateProviderError::InitializeWorkspaceDiscarded
+        }
+        AdapterError::AdmittedSandboxSpecDrift => CreateProviderError::AdmittedSandboxSpecDrift,
+        AdapterError::NativePoolConfigurationDrift => {
+            CreateProviderError::NativePoolConfigurationDrift
+        }
+        AdapterError::NativePoolBindingUidMismatch => {
+            CreateProviderError::NativePoolBindingUidMismatch
+        }
+        AdapterError::NativePoolTargetWatermarkDrift => {
+            CreateProviderError::NativePoolTargetWatermarkDrift
+        }
+        AdapterError::NativePoolTargetSuperseded => CreateProviderError::NativePoolTargetSuperseded,
+        AdapterError::NativePoolDrainUnrecordedClaim => {
+            CreateProviderError::NativePoolDrainUnrecordedClaim
+        }
+        AdapterError::NativePoolDrainAttachedMember => {
+            CreateProviderError::NativePoolDrainAttachedMember
+        }
+        AdapterError::NativePoolDefinitionAbsent { .. } => {
+            CreateProviderError::NativePoolDefinitionAbsent
+        }
+        AdapterError::AccessRevoked => CreateProviderError::AccessRevoked,
+        AdapterError::StaleFence { .. } => CreateProviderError::StaleFence,
+        AdapterError::SkillUpgradeRefused(_) => CreateProviderError::SkillUpgradeRefused,
+        AdapterError::OperationIdentityConflict(_) => {
+            CreateProviderError::OperationIdentityConflict
+        }
+        AdapterError::RuntimeLedgerHold(_) => CreateProviderError::RuntimeLedgerHold,
+        AdapterError::RuntimeStartupHold(failure) => {
+            CreateProviderError::RuntimeStartupHold(failure.consecutive)
+        }
+        AdapterError::AtCapacity(_) => CreateProviderError::AtCapacity,
+        AdapterError::TransactionCleanupCapacityExhausted => {
+            CreateProviderError::TransactionCleanupCapacityExhausted
+        }
+        AdapterError::RuntimeCapacity(_) => CreateProviderError::RuntimeCapacity,
+        AdapterError::Unsupported(_) => CreateProviderError::Unsupported,
+        AdapterError::RuntimeContractMismatch(_) => CreateProviderError::RuntimeContractMismatch,
+        AdapterError::RuntimeTargetStartupExited(_) => {
+            CreateProviderError::RuntimeTargetStartupExited
+        }
+    };
+    match provision_provider_failure(observed, layer3_adapter::RuntimeStartupFailure::START_LIMIT) {
+        CreateProviderFailure::CustodyLost => PhaseBError::CustodyLost,
+        CreateProviderFailure::Fatal => PhaseBError::Fatal,
+        CreateProviderFailure::LogRetry => {
+            let _ = adapter_failure(error);
+            retry(ctx)
+        }
+        CreateProviderFailure::LogFatal => {
+            let _ = adapter_failure(error);
+            PhaseBError::Fatal
+        }
     }
 }
 
@@ -735,6 +797,104 @@ mod tests {
                 source.is_managed()
             );
         }
+    }
+
+    #[test]
+    fn provider_failure_preserves_exact_create_disposition() {
+        use layer3_adapter::{RuntimeStartupFailure, RuntimeStartupFailureClass};
+
+        let hold = |count| {
+            AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+                RuntimeStartupFailureClass::Terminated,
+                count,
+            ))
+        };
+        let ctx = OperationContext {
+            sandbox_id: layer2_core::SandboxId("sbx-provider-fixture".into()),
+            resource: super::super::fenced_timeout::OperationResource::Sandbox,
+            lease: layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+                None,
+                "op-fixture".into(),
+                MajorOpKind::ProvisionSandbox,
+                "member-fixture".into(),
+                0,
+            )
+            .unwrap(),
+            owner_epoch: 1,
+            runtime_generation: 1,
+            attempt: 1,
+            quiescence_target: super::super::fenced_timeout::QuiescenceTarget::Allocation {
+                allocation_id: "allocation-fixture".into(),
+                claim: None,
+                controller: None,
+            },
+        };
+        let limit = RuntimeStartupFailure::START_LIMIT;
+        let cases = [
+            (
+                AdapterError::StaleFence { current_fence: 19 },
+                PhaseBError::CustodyLost,
+            ),
+            (hold(limit), PhaseBError::Fatal),
+            (hold(limit + 1), PhaseBError::Fatal),
+            (
+                hold(limit - 1),
+                PhaseBError::RetryAfter(Duration::from_millis(500)),
+            ),
+            (
+                AdapterError::Unavailable("fixture".into()),
+                PhaseBError::RetryAfter(Duration::from_millis(500)),
+            ),
+            (
+                AdapterError::NativePoolDefinitionAbsent {
+                    pool: true,
+                    template: false,
+                },
+                PhaseBError::RetryAfter(Duration::from_millis(500)),
+            ),
+            (
+                AdapterError::TransactionCleanupCapacityExhausted,
+                PhaseBError::RetryAfter(Duration::from_millis(500)),
+            ),
+            (AdapterError::Rejected("fixture".into()), PhaseBError::Fatal),
+            (
+                AdapterError::AtCapacity("fixture".into()),
+                PhaseBError::Fatal,
+            ),
+            (AdapterError::AccessRevoked, PhaseBError::Fatal),
+        ];
+        #[derive(Clone, Default)]
+        struct Output(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Output {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let output = Output::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let expected_log_count = [0, 0, 0, 1, 1, 1, 1, 1, 1, 1];
+            for ((error, expected), count) in cases.into_iter().zip(expected_log_count) {
+                output.0.lock().unwrap().clear();
+                assert_eq!(provider_failure(&ctx, error), expected);
+                let logged = output.0.lock().unwrap();
+                let text = std::str::from_utf8(&logged).unwrap();
+                assert_eq!(
+                    text.matches("agent-sandbox runtime operation failed")
+                        .count(),
+                    count
+                );
+            }
+        });
     }
 
     #[test]

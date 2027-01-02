@@ -18,6 +18,57 @@ fn original(store: &PersistentHomeVolumes) -> HomeProvisionReceipt {
 }
 
 #[tokio::test]
+async fn original_home_receipt_matches_only_its_admitted_request() {
+    let fixture = serve(Vec::new()).await;
+    let mut retained = original(&fixture.store);
+    retained.home.request.scope = Some(retained.provider_scope.clone());
+    retained.home.receipt.request_sha256 = retained.home.request.computed_sha256();
+    let request = retained.home.request.clone();
+    let operation = retained.operation_id.clone();
+    assert!(retained.validate().is_ok());
+    assert!(retained.matches_original(&request, &operation));
+    assert!(!retained.matches_original(&request, "changed-operation"));
+    let mut changed = request.clone();
+    changed.policy.capacity_gib += 1;
+    assert!(!retained.matches_original(&changed, &operation));
+    changed = request.clone();
+    changed.scope = None;
+    assert!(!retained.matches_original(&changed, &operation));
+    let mut invalid = retained.clone();
+    invalid.creation_response_sha256.clear();
+    assert!(invalid.validate().is_err());
+    assert!(!invalid.matches_original(&request, &operation));
+    let mut invalid = retained.clone();
+    invalid.home.receipt.volume_id = "foreign-volume".into();
+    assert_eq!(
+        invalid.home.validate_for("foreign-sandbox"),
+        Err(AdapterError::Rejected(
+            "home storage receipt does not match its allocation".into()
+        ))
+    );
+    assert!(!invalid.matches_original(&request, &operation));
+    let mut foreign_scope = retained.clone();
+    foreign_scope.home.request.scope =
+        Some(crate::HomeVolumeScope::from_authority("fixture", &["foreign"]).unwrap());
+    foreign_scope.home.receipt.request_sha256 = foreign_scope.home.request.computed_sha256();
+    foreign_scope.creation_response_sha256.clear();
+    assert_eq!(
+        foreign_scope.validate(),
+        Err(AdapterError::Rejected(
+            "home creation receipt has another provider scope".into()
+        ))
+    );
+    assert_eq!(
+        retained.home.validate_for("foreign-sandbox"),
+        Err(AdapterError::Rejected(
+            "home storage belongs to another sandbox".into()
+        ))
+    );
+    assert!(retained.home.validate_for(&request.sandbox_id).is_ok());
+    assert!(fixture.finish().await.is_empty());
+}
+
+#[tokio::test]
 async fn original_home_creation_requires_actual_post_acknowledgement() {
     let operation = "home-original-dispatch";
     let mut created = claim("11", "original-claim-uid");

@@ -1,0 +1,5 @@
+--- a/src/home_volume_validation_spec.rs
++++ b/src/home_volume_validation_spec.rs
+@@ -10,1 +10,1 @@
+-    result <==> 1 <= capacity <= 1_024 && volume_identifier_rule(storage) && shape
++    result ==> 1 <= capacity <= 1_024 && volume_identifier_rule(storage) && shape

@@ -1,8 +1,9 @@
 //! Only the worker that creates the dispatch marker can issue the original POST.
 use super::*;
-use cma_operation_runner::fenced_timeout::cold_home_marker_rules::{
-    cold_home_marker, ColdHomeMarkerIdentity, ObservedColdHomeMarker,
+use cma_operation_runner::fenced_timeout::cold_home_marker_observation::{
+    cold_home_marker_fields, cold_home_marker_observation,
 };
+use cma_operation_runner::fenced_timeout::cold_home_marker_rules::ColdHomeMarkerIdentity;
 use cma_operation_runner::fenced_timeout::provision_store_rules::{
     cold_home_ack_write, cold_home_grant, cold_home_replay, ColdHomeAck, ColdHomeAckObservation,
     ColdHomeAckWrite, ColdHomeGrant, ColdHomeGrantObservation, ColdHomeMarker, ColdHomeReplay,
@@ -237,7 +238,7 @@ pub(super) fn unbound_original(
     replay_dispatch(row, &plain, ctx, &home.request).map(Some)
 }
 
-// formal: blocked — Decode the stored acknowledgement only when the original Home marker permits a read. | BSON and typed provider acknowledgement | fenced_timeout::provision_store_rules::cold_home_replay | outstanding_home_post_and_scoped_absence_never_grant_a_second_post
+// formal: blocked — Decode the stored acknowledgement only when the original Home marker permits a read. | BSON and typed provider acknowledgement | cold_home_replay gives decode and verify order; home_provision_original qualifies the actual decoded acknowledgement against its original request. | sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
 fn replay_dispatch(
     row: &Document,
     plain: &Document,
@@ -277,40 +278,34 @@ fn replay_dispatch(
 }
 
 /// Interpret the exact two persisted forms originally recognized by BSON equality.
-// formal: blocked — Observe both concrete marker documents before classifying dispatch custody. | BSON field accessors | fenced_timeout::cold_home_marker_rules::cold_home_marker | store::sandbox_admission::atomic_create::home_dispatch::marker_tests::cold_home_marker_projection_agrees_with_bson_equality
+// formal: blocked — Observe both concrete immutable marker documents before classifying dispatch custody. | BSON field accessors | cold_home_marker_fields consumes the original getter Results and cold_home_marker_observation rejects malformed identity or single-send field before exact classification. | store::sandbox_admission::atomic_create::home_dispatch::marker_tests::cold_home_marker_projection_agrees_with_bson_equality
 pub(super) fn observed_cold_home_marker(
     expected: &Document,
     retained: &Document,
 ) -> ColdHomeMarker {
-    let Some(expected) = home_marker_identity(expected) else {
-        return ColdHomeMarker::Other;
-    };
-    let Some(identity) = home_marker_identity(retained) else {
-        return ColdHomeMarker::Other;
-    };
-    let single_send = match retained.get("single_post") {
-        None => None,
-        Some(mongodb::bson::Bson::Boolean(value)) => Some(*value),
-        Some(_) => return ColdHomeMarker::Other,
-    };
-    cold_home_marker(
-        &expected,
-        &ObservedColdHomeMarker {
-            identity,
-            fields: retained.len(),
-            single_send,
-        },
+    let expected_identity = home_marker_identity(expected);
+    let retained_identity = home_marker_identity(retained);
+    let single_send = retained.get("single_post").map(|value| match value {
+        mongodb::bson::Bson::Boolean(value) => Ok(*value),
+        _ => Err(()),
+    });
+    cold_home_marker_observation(
+        expected_identity,
+        retained_identity,
+        retained.len(),
+        single_send,
     )
 }
 
+// formal: blocked — Read five immutable BSON fields without interpreting absence or wrong type locally. | BSON typed getters | cold_home_marker_fields selects the original payload only when all five getters succeed. | store::sandbox_admission::atomic_create::home_dispatch::marker_tests::cold_home_marker_projection_agrees_with_bson_equality
 fn home_marker_identity(marker: &Document) -> Option<ColdHomeMarkerIdentity<'_>> {
-    Some(ColdHomeMarkerIdentity {
-        operation: marker.get_str("op_id").ok()?,
-        originating_fence: marker.get_i64("origin_fence").ok()?,
-        allocation: marker.get_str("allocation_id").ok()?,
-        runtime_generation: marker.get_i64("runtime_generation").ok()?,
-        request_digest: marker.get_str("request_digest").ok()?,
-    })
+    cold_home_marker_fields(
+        marker.get_str("op_id"),
+        marker.get_i64("origin_fence"),
+        marker.get_str("allocation_id"),
+        marker.get_i64("runtime_generation"),
+        marker.get_str("request_digest"),
+    )
 }
 
 #[cfg(test)]
@@ -341,6 +336,22 @@ mod marker_tests {
         ] {
             assert_same_marker_classification(&retained, &original, &single);
         }
+        for key in [
+            "op_id",
+            "origin_fence",
+            "allocation_id",
+            "runtime_generation",
+            "request_digest",
+        ] {
+            let mut missing = original.clone();
+            missing.remove(key);
+            assert_matches_other(&original, &missing);
+            assert_matches_other(&missing, &original);
+            let mut malformed = original.clone();
+            malformed.insert(key, mongodb::bson::Bson::Boolean(true));
+            assert_matches_other(&original, &malformed);
+            assert_matches_other(&malformed, &original);
+        }
         for (key, replacement) in [
             ("single_post", mongodb::bson::Bson::Boolean(false)),
             ("single_post", mongodb::bson::Bson::String("true".into())),
@@ -355,6 +366,13 @@ mod marker_tests {
             changed.insert(key, replacement);
             assert_same_marker_classification(&changed, &original, &single);
         }
+    }
+
+    fn assert_matches_other(expected: &Document, retained: &Document) {
+        assert!(matches!(
+            observed_cold_home_marker(expected, retained),
+            ColdHomeMarker::Other
+        ));
     }
 
     fn assert_same_marker_classification(

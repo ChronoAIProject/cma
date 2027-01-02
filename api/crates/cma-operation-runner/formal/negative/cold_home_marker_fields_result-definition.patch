@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/cold_home_marker_observation_spec.rs
++++ b/src/fenced_timeout/cold_home_marker_observation_spec.rs
+@@ -12,1 +12,1 @@
+-                && identity.allocation@ == id@ && identity.runtime_generation == generation && identity.request_digest@ == digest@,
++                && identity.allocation@ == id@ && identity.request_digest@ == digest@,

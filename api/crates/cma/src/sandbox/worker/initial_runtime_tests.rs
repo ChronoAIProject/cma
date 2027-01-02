@@ -176,10 +176,21 @@ fn cold_bootstrap_managed_credential_checks_fingerprint_before_expiry() {
         Err(PhaseBError::Fatal)
     ));
     material.authority.expires_at = layer2_core::rfc3339_at(exact_margin + Duration::from_secs(1));
+    let original = material.clone();
     let plan = bootstrap_credential_at(&sandbox, material, sample).unwrap();
     assert_eq!(plan.custody_generation, Some(1));
     assert_eq!(plan.value.expose(), key.expose());
     assert_eq!(calls.get(), 4);
+    let pre_epoch = Cell::new(0);
+    let plan = bootstrap_credential_at(&sandbox, original, || {
+        pre_epoch.set(pre_epoch.get() + 1);
+        SystemTime::UNIX_EPOCH
+            .checked_sub(Duration::from_secs(1))
+            .unwrap()
+    })
+    .unwrap();
+    assert_eq!(plan.custody_generation, Some(1));
+    assert_eq!(pre_epoch.get(), 1);
 }
 
 #[test]
@@ -287,6 +298,57 @@ fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
             .unwrap()
             .identity()
             .unwrap()
+    );
+
+    let invalid_authority =
+        AdapterError::Rejected("cold bootstrap requires exact create authority".into());
+    let mut no_home = sandbox.clone();
+    no_home.lifecycle.home = None;
+    assert_eq!(
+        cold_bootstrap_request(&no_home, &ctx, credential.clone(), workspace.clone()),
+        Err(invalid_authority.clone())
+    );
+    let mut released = sandbox.clone();
+    released.lifecycle.home.as_mut().unwrap().released = true;
+    assert_eq!(
+        cold_bootstrap_request(&released, &ctx, credential.clone(), workspace.clone()),
+        Err(invalid_authority.clone())
+    );
+    let mut unbound = sandbox.clone();
+    unbound.lifecycle.home.as_mut().unwrap().receipt = None;
+    assert_eq!(
+        cold_bootstrap_request(&unbound, &ctx, credential.clone(), workspace.clone()),
+        Err(invalid_authority.clone())
+    );
+    let mut corrupt = sandbox.clone();
+    corrupt
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .receipt
+        .as_mut()
+        .unwrap()
+        .volume_id = "foreign-volume".into();
+    assert_eq!(
+        cold_bootstrap_request(&corrupt, &ctx, credential.clone(), workspace.clone()),
+        Err(invalid_authority.clone())
+    );
+    let mut invalid_execution = sandbox.clone();
+    invalid_execution
+        .work
+        .execution
+        .as_mut()
+        .unwrap()
+        .command_timeout_seconds = 601;
+    assert_eq!(
+        cold_bootstrap_request(
+            &invalid_execution,
+            &ctx,
+            credential.clone(),
+            workspace.clone()
+        ),
+        Err(invalid_authority)
     );
 
     let receipt = BootstrapRuntimeResponse::new(

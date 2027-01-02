@@ -1,0 +1,5 @@
+--- a/src/home_volume_validation_spec.rs
++++ b/src/home_volume_validation_spec.rs
+@@ -17,1 +17,1 @@
+-        Observation::Policy(Err(error), _) | Observation::Scope(Err(error)) => result == Action::Refuse(error),
++        Observation::Policy(Err(error), _) | Observation::Scope(Err(error)) => result is Refuse,

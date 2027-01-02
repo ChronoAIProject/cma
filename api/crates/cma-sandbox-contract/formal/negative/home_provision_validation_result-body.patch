@@ -1,0 +1,5 @@
+--- a/src/home_finality.rs
++++ b/src/home_finality.rs
+@@ -84,1 +84,1 @@
+-                Action::ForeignScope
++                Action::ReadIdentity

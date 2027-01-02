@@ -22,11 +22,13 @@ impl Default for ProvisioningExecution {
 }
 
 impl ProvisioningExecution {
+    // formal: blocked — Check the admitted command, total and clone values through the exact original bounds. | cross-crate rule and fixed model error | provisioning_execution_valid qualifies all three raw fields in their original order. | sandbox::execution::tests::provisioning_execution_uses_exact_original_bounds
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if !(1..=600).contains(&self.command_timeout_seconds)
-            || !(self.command_timeout_seconds..=1_800).contains(&self.total_timeout_seconds)
-            || !(1..=1_000).contains(&self.clone_depth)
-        {
+        if !cma_sandbox_domain::bootstrap_inputs::provisioning_execution_valid(
+            self.command_timeout_seconds,
+            self.total_timeout_seconds,
+            self.clone_depth,
+        ) {
             return Err(SandboxModelError::invalid_value("provisioning.execution"));
         }
         Ok(())
@@ -40,5 +42,31 @@ impl ProvisioningExecution {
             return Err(SandboxModelError::invalid_value("provisioning.execution"));
         }
         next.map_or(Ok(()), |execution| execution.validate())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provisioning_execution_uses_exact_original_bounds() {
+        for (command_timeout_seconds, total_timeout_seconds, clone_depth, expected) in [
+            (1, 1, 1, true),
+            (600, 1_800, 1_000, true),
+            (0, 1, 1, false),
+            (601, 1_800, 1, false),
+            (600, 599, 1, false),
+            (600, 1_801, 1, false),
+            (1, 1, 0, false),
+            (1, 1, 1_001, false),
+        ] {
+            let execution = ProvisioningExecution {
+                command_timeout_seconds,
+                total_timeout_seconds,
+                clone_depth,
+            };
+            assert_eq!(execution.validate().is_ok(), expected);
+        }
     }
 }

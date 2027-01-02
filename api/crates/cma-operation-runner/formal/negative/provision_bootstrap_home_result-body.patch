@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_bootstrap_inputs.rs
++++ b/src/fenced_timeout/provision_bootstrap_inputs.rs
+@@ -44,1 +44,1 @@
+-        Observation::Target(_, Err(error)) => Action::Refuse(error),
++        Observation::Target(_, Err(_error)) => Action::InvalidAuthority,

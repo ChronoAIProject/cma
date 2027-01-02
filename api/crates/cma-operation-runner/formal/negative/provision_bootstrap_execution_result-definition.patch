@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_bootstrap_inputs_spec.rs
++++ b/src/fenced_timeout/provision_bootstrap_inputs_spec.rs
+@@ -22,1 +22,1 @@
+-        Some((command,total,depth)) => provisioning_execution_valid_result(command,total,depth,result is Some) && (result is Some ==> result == execution),
++        Some((command,total,depth)) => provisioning_execution_valid_result(command,total,depth,result is Some),

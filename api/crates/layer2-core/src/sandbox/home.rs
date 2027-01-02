@@ -133,11 +133,13 @@ impl SandboxHome {
         Ok(())
     }
 
+    // formal: blocked — Borrow only the original receipt of an unreleased Home. | cross-crate receipt selection and cloning | home_attachment_receipt selects the original payload before cloning the request and receipt. | sandbox::home::attachment_tests::attachment_uses_exact_unreleased_receipt
     pub fn attachment(&self) -> Option<HomeVolumeAttachment> {
-        if self.released {
-            return None;
-        }
-        self.receipt.as_ref().map(|receipt| HomeVolumeAttachment {
+        cma_sandbox_domain::bootstrap_inputs::home_attachment_receipt(
+            self.released,
+            self.receipt.as_ref(),
+        )
+        .map(|receipt| HomeVolumeAttachment {
             request: self.request.clone(),
             receipt: receipt.clone(),
         })
@@ -228,5 +230,29 @@ mod tests {
         reopened.released = true;
         assert!(reopened.attachment().is_none());
         assert!(reopened.bind(receipt).is_err());
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+
+    #[test]
+    fn attachment_uses_exact_unreleased_receipt() {
+        let mut home = SandboxHome::reserve(&SandboxId("sandbox-fixture".into()), HomeVolumePolicy {
+            mode: Default::default(), storage_class: "storage".into(), capacity_gib: 10,
+            template_name: "template".into(), template_generation: "generation".into(),
+        }).unwrap();
+        assert!(home.attachment().is_none());
+        let receipt = HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "home-fixture".into(), storage_generation: "generation-fixture".into(),
+        };
+        home.bind(receipt.clone()).unwrap();
+        assert_eq!(home.attachment(), Some(HomeVolumeAttachment { request: home.request.clone(), receipt }));
+        home.released = true;
+        assert!(home.attachment().is_none());
     }
 }
