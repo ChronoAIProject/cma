@@ -55,12 +55,13 @@ impl TurnTimeout {
         Ok(events)
     }
 
+    // formal: blocked — Check the open turn and the actual budget without extending its clock. | Retained turn disposition and approval budget | turn_approval_wait handles the approval records and the empty budget. | sandbox::turn_timeout::approval::events::tests::timeout_or_native_winner_resolves_each_wait_without_a_native_action
     pub fn is_waiting_for_external_approval(&self) -> bool {
-        self.is_open()
-            && self
-                .approval
-                .as_ref()
-                .is_some_and(ApprovalBudget::is_waiting)
+        let open = self.is_open();
+        match &self.approval {
+            Some(budget) => budget.waiting_on_turn(open),
+            None => turn_approval_wait(open, &[]),
+        }
     }
 }
 

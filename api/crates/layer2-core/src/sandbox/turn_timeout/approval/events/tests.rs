@@ -43,6 +43,8 @@ fn pending() -> (TurnTimeout, TurnTimeout, PendingApprovalReceipt) {
 #[test]
 fn public_wait_is_opaque_stable_and_bound_to_its_original_turn() {
     let (registered, waiting, receipt) = pending();
+    assert!(!registered.is_waiting_for_external_approval());
+    assert!(waiting.is_waiting_for_external_approval());
     let events = waiting.approval_events_since(&registered).unwrap();
     let [AgentLogKind::ExternalApprovalRequested {
         approval_id,
