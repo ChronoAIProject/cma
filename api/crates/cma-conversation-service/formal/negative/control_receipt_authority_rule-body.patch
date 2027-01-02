@@ -1,0 +1,7 @@
+--- a/src/receipt_rules.rs
++++ b/src/receipt_rules.rs
+@@ -142,3 +142,3 @@
+             (None, None) => true,
+-            _ => false,
++            _ => true,
+         }

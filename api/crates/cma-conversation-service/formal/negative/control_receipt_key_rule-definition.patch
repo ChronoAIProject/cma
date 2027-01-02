@@ -1,0 +1,8 @@
+--- a/src/receipt_rules_spec.rs
++++ b/src/receipt_rules_spec.rs
+@@ -43,3 +43,4 @@
+ ) -> bool {
+-    same <==> stored.scope@ == request.scope@ && stored.digest@ == request.digest@
++    &&& same ==> stored.scope@ == request.scope@
++    &&& stored.scope@ == request.scope@ && stored.digest@ == request.digest@ ==> same
+ }

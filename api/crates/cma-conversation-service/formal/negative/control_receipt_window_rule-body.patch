@@ -1,0 +1,7 @@
+--- a/src/receipt_rules.rs
++++ b/src/receipt_rules.rs
+@@ -23,3 +23,3 @@
+ ) -> ControlReceiptWindow<R> {
+-    if credential_left == Some(0) {
++    if credential_left == Some(1) {
+         return ControlReceiptWindow::CredentialExpired;

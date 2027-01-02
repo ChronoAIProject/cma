@@ -1,0 +1,7 @@
+--- a/src/receipt_rules.rs
++++ b/src/receipt_rules.rs
+@@ -127,3 +127,3 @@
+     };
+-    actor_matches && stored.agent == request.agent && stored.created == request.created
++    actor_matches && stored.agent == request.agent && stored.created == stored.created
+ }

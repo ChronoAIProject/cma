@@ -1,0 +1,7 @@
+--- a/src/receipt_rules_spec.rs
++++ b/src/receipt_rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn control_receipt_command_rule(command: AgentOperationKind, allowed: bool) -> bool {
+-    allowed <==> command is Interrupt
++    command is Interrupt ==> allowed
+ }

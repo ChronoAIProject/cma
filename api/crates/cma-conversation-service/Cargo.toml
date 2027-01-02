@@ -3857,3 +3857,36 @@ items = [
     "QueuedCancellationWriter::new",
     "QueuedCancellationWriter::cancel_queued_response",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the original cancellation receipt only after the corresponding ViewHistory and credential checks."
+items = [
+    "TargetedControlReceiptReader",
+    "TargetedControlReceiptReader::new",
+    "TargetedControlReceiptReader::observe_control_receipt",
+    "receipt_rules",
+    "receipt_rules::ControlReceiptWindow",
+    "receipt_rules::ControlReceiptWindow::CredentialExpired",
+    "receipt_rules::ControlReceiptWindow::DeadlineElapsed",
+    "receipt_rules::ControlReceiptWindow::InTime",
+    "receipt_rules::ControlReceiptWindow::InTime::0",
+    "receipt_rules::ControlReceiptCredential",
+    "receipt_rules::ControlReceiptCredential::Refused",
+    "receipt_rules::ControlReceiptCredential::ResourceFirst",
+    "receipt_rules::ControlReceiptCredential::AuthorityFirst",
+    "receipt_rules::ControlReceiptKey",
+    "receipt_rules::ControlReceiptKey::scope",
+    "receipt_rules::ControlReceiptKey::digest",
+    "receipt_rules::ControlReceiptIdentity",
+    "receipt_rules::ControlReceiptIdentity::owner",
+    "receipt_rules::ControlReceiptIdentity::actor",
+    "receipt_rules::ControlReceiptIdentity::agent",
+    "receipt_rules::ControlReceiptIdentity::created",
+    "receipt_rules::control_receipt_window",
+    "receipt_rules::control_receipt_command",
+    "receipt_rules::control_receipt_credential",
+    "receipt_rules::control_receipt_key",
+    "receipt_rules::control_receipt_identity",
+    "receipt_rules::control_receipt_authority",
+]

@@ -1,0 +1,7 @@
+--- a/src/receipt_rules.rs
++++ b/src/receipt_rules.rs
+@@ -46,3 +46,3 @@
+ pub fn control_receipt_command(command: AgentOperationKind) -> bool {
+-    matches!(command, AgentOperationKind::Interrupt)
++    matches!(command, AgentOperationKind::Steer)
+ }

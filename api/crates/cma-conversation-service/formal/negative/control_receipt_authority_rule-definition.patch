@@ -1,0 +1,15 @@
+--- a/src/receipt_rules_spec.rs
++++ b/src/receipt_rules_spec.rs
+@@ -76,7 +76,7 @@
+ ) -> bool {
+-    same <==> stored.authority_id@ == current.authority_id@
+-        && stored.policy_revision == current.policy_revision
+-        && stored.grant_revision == current.grant_revision
+-        && control_receipt_replay_principal(&stored.replay_principal)
+-            == control_receipt_replay_principal(&current.replay_principal)
++    let exact = stored.authority_id@ == current.authority_id@
++        && stored.policy_revision == current.policy_revision && stored.grant_revision == current.grant_revision;
++    &&& same ==> exact
++    &&& exact && control_receipt_replay_principal(&stored.replay_principal)
++        == control_receipt_replay_principal(&current.replay_principal) ==> same
+ }

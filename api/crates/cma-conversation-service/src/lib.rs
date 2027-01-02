@@ -5,6 +5,9 @@
 mod agent_io;
 pub use agent_io::queued_cancellation_observation::QueuedCancellationReader;
 pub use agent_io::queued_cancellation_submit::QueuedCancellationWriter;
+pub use agent_io::targeted_control_receipt::TargetedControlReceiptReader;
+#[doc(hidden)]
+pub mod receipt_rules;
 #[doc(hidden)]
 pub mod queued_cancellation_read_rules;
 pub use agent_io::status::CommandStatusReader;

@@ -3339,3 +3339,6 @@ mod observation_read_headers;
 
 #[path = "boundary/queued_cancellation_read_rules.rs"]
 mod queued_cancellation_read_rules;
+
+#[path = "boundary/receipt_rules.rs"]
+mod receipt_rules;

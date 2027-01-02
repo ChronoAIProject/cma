@@ -48,8 +48,9 @@ async fn control_receipt_lookup_is_read_only_for_existing_and_missing() {
         command_key_digest(&original.idempotency_key).unwrap(),
         intent.command.key_sha256
     );
+    let reader = cma_conversation_service::TargetedControlReceiptReader::new(&service);
     let observe = || {
-        service.observe_control_receipt(
+        reader.observe_control_receipt(
             &context,
             "fixture",
             original.clone(),

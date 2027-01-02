@@ -1,0 +1,7 @@
+--- a/src/receipt_rules_spec.rs
++++ b/src/receipt_rules_spec.rs
+@@ -11,3 +11,3 @@
+         ControlReceiptWindow::DeadlineElapsed =>
+-            credential_left != Some(0u128) && (read_left == 0 || read is Err),
++            read_left == 0 || read is Err,
+         ControlReceiptWindow::InTime(value) =>

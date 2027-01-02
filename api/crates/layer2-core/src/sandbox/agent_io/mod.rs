@@ -148,7 +148,7 @@ pub use status_view::{CommandProjectionView, CommandReceiptView, CommandStatusVi
 pub use targeted_control::{
     steerable, AdmittedTargetedControl, ControlRevisionPolicy, ResponseControlObservation,
     ResponseControlRuntimeSupport, TargetedControlBinding, TargetedControlError,
-    TargetedControlInspection, TargetedControlReservation, TargetedControlStatusView,
+    TargetedControlInspection, TargetedControlReceiptEffects, TargetedControlReservation, TargetedControlStatusView,
     TargetedControlSubmission, TargetedResponse,
 };
 pub use trigger::{

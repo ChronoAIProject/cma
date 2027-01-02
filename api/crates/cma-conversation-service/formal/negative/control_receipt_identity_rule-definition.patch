@@ -1,0 +1,13 @@
+--- a/src/receipt_rules_spec.rs
++++ b/src/receipt_rules_spec.rs
+@@ -65,6 +65,6 @@
+ ) -> bool {
+-    same <==> crate::command_status_rules::command_status_owner_rule(stored.owner, request.owner, true)
+-        && control_receipt_actor_key(stored.actor) == control_receipt_actor_key(request.actor)
+-        && stored.agent@ == request.agent@
+-        && stored.created@ == request.created@
++    let found = crate::command_status_rules::command_status_owner_rule(stored.owner, request.owner, true)
++        && control_receipt_actor_key(stored.actor) == control_receipt_actor_key(request.actor) && stored.agent@ == request.agent@;
++    &&& same ==> found
++    &&& found && stored.created@ == request.created@ ==> same
+ }

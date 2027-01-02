@@ -84,8 +84,9 @@ async fn control_receipt_lookup_rechecks_owner_and_revocation() {
         };
     }
     assert_ne!(other_actor.actor, caller.actor);
+    let reader = crate::TargetedControlReceiptReader::new(&service);
     let (result, ()) = tokio::join!(
-        service.observe_control_receipt(&other_actor, "selected-credential", intent.clone(), end),
+        reader.observe_control_receipt(&other_actor, "selected-credential", intent.clone(), end),
         async {
             store.entered.notified().await;
             store.release.notify_one();
@@ -97,7 +98,7 @@ async fn control_receipt_lookup_rechecks_owner_and_revocation() {
     ));
 
     let (result, ()) = tokio::join!(
-        service.observe_control_receipt(&caller, "selected-credential", intent.clone(), end),
+        reader.observe_control_receipt(&caller, "selected-credential", intent.clone(), end),
         async {
             store.entered.notified().await;
             *authority.answer.lock().unwrap() = Err(CommandAuthorizationError::Revoked);
@@ -134,9 +135,10 @@ async fn control_receipt_lookup_hanging_read_obeys_shared_deadline() {
             Arc::new(ResourceAccessService::new(inner.clone(), authority.clone())),
             authority.clone(),
         );
+        let reader = crate::TargetedControlReceiptReader::new(&service);
         let start = Instant::now();
         let end = start + Duration::from_secs(2);
-        let result = service
+        let result = reader
             .observe_control_receipt(&caller, "selected-credential", intent.clone(), end)
             .await;
         assert_eq!(Instant::now(), end);
@@ -147,7 +149,7 @@ async fn control_receipt_lookup_hanging_read_obeys_shared_deadline() {
             ))
         ));
         store.release.notify_one();
-        let result = service
+        let result = reader
             .observe_control_receipt(
                 &caller,
                 "selected-credential",

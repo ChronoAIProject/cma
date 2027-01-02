@@ -137,8 +137,7 @@ async fn lookup_receipt(
     };
     let data_end = Instant::now() + DATA_BUDGET;
     let end = deadline.map_or(data_end, |Extension(deadline)| deadline.0.min(data_end));
-    match state
-        .commands
+    match cma_conversation_service::TargetedControlReceiptReader::new(&state.commands)
         .observe_control_receipt(&auth.context, credential.value(), intent, end)
         .await
     {

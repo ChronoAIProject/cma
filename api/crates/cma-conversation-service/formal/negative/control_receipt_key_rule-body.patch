@@ -1,0 +1,7 @@
+--- a/src/receipt_rules.rs
++++ b/src/receipt_rules.rs
+@@ -77,3 +77,3 @@
+ pub fn control_receipt_key(stored: ControlReceiptKey<'_>, request: ControlReceiptKey<'_>) -> bool {
+-    stored.scope == request.scope && stored.digest == request.digest
++    stored.scope == request.scope && stored.digest == stored.digest
+ }
