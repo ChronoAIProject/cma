@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/remove_workspace_rules.rs
 +++ b/src/fenced_timeout/remove_workspace_rules.rs
-@@ -339,2 +339,2 @@
+@@ -333,2 +333,2 @@
 -        Some(true) => RemovalUnavailability::Settled,
 -        Some(false) | None => RemovalUnavailability::Retry(error),
 +        Some(_) => RemovalUnavailability::Settled,

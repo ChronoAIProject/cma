@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -212,4 +212,4 @@
+-    &&& (result is FinishRetired <==> retired_final)
+-    &&& (result is SettleRetained <==> paused_eligible)
+-    &&& (result is Wait <==> status is Paused && !paused_eligible)
+-    &&& (result is Refuse <==> !(status is Paused || retired_final))
++    &&& (result is FinishRetired ==> retired_final)
++    &&& (result is SettleRetained <==> paused_eligible)
++    &&& (result is Wait <==> status is Paused && !paused_eligible)
++    &&& (result is Refuse ==> !(status is Paused))

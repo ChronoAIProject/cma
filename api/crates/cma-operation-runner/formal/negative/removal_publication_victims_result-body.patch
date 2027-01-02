@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -692,1 +692,1 @@
+-            worktrees: &worktree_ids,
++            worktrees: &admitted_worktrees,
