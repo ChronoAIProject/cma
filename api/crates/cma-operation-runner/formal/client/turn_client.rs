@@ -182,4 +182,30 @@ pub fn check_turn_inline(interrupt: bool, authority: bool, expiry: &str, deadlin
     assert(exact); // checks turn_inline_result with turn_client::check_turn_inline in fenced_timeout::turn::inline_prediction_requires_authority_and_exact_deadline
 }
 
+pub fn check_turn_missed(read: MissedClaim) {
+    let step = turn_missed_claim(read);
+    let base = MissedClaim {
+        unchanged: true,
+        followup: Some(FollowupTarget { active_parent: true, ready_agent: true, blocking_interrupt: true }),
+        recovery: None, ready_append: None, interrupt: true, next_check: None,
+    };
+    let changed = turn_missed_claim(MissedClaim { unchanged: false, ..base });
+    let ask = turn_missed_claim(base);
+    let retired = turn_missed_claim(MissedClaim { recovery: Some(true), ..base });
+    let follow = MissedClaim { recovery: Some(false), ..base };
+    let wait = turn_missed_claim(MissedClaim {
+        ready_append: Some(AppendWait { operation: true, timeout: true, message: true }), ..follow
+    });
+    let clock = turn_missed_claim(follow);
+    let due = turn_missed_claim(MissedClaim {
+        next_check: Some(TurnClock { now: Some(5), deadline: Some(5) }), ..follow
+    });
+    let ghost exact = (step is Changed <==> !read.unchanged)
+        && (step is ReadClock ==> read.interrupt && read.ready_append is None && read.next_check is None)
+        && (step is Retired ==> read.recovery == Some(true) && read.unchanged)
+        && changed is Changed && ask is ReadRecovery && retired is Retired
+        && wait is PreviousOperation && clock is ReadClock && due is RecheckControl;
+    assert(exact); // checks turn_missed_result with turn_client::check_turn_missed in fenced_timeout::turn::a_missed_claim_recovers_before_sampling_the_next_check
+}
+
 }

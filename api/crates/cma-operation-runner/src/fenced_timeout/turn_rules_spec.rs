@@ -150,4 +150,29 @@ pub open spec fn turn_inline_result(
     }
 }
 
+pub open spec fn turn_missed_result(read: MissedClaim, step: MissedStep) -> bool {
+    let prior_stop = read.followup matches Some(t)
+        && t.active_parent && t.ready_agent && t.blocking_interrupt;
+    let proceed = read.unchanged && (!prior_stop || (read.recovery is Some && !read.recovery.unwrap()));
+    let wait = proceed && read.ready_append is Some;
+    let free = proceed && read.ready_append is None;
+    let due = read.next_check matches Some(c)
+        && c.now matches Some(next) && c.deadline matches Some(end) && end <= next;
+    match step {
+        MissedStep::Changed => !read.unchanged,
+        MissedStep::ReadRecovery => read.unchanged && prior_stop && read.recovery is None,
+        MissedStep::Retired => read.unchanged && prior_stop && (read.recovery is Some && read.recovery.unwrap()),
+        MissedStep::PreviousOperation => wait && read.ready_append.unwrap().operation,
+        MissedStep::TurnTimeout => wait && !read.ready_append.unwrap().operation
+            && read.ready_append.unwrap().timeout,
+        MissedStep::PreviousMessage => wait && !read.ready_append.unwrap().operation
+            && !read.ready_append.unwrap().timeout && read.ready_append.unwrap().message,
+        MissedStep::LaneUnclaimed => wait && !read.ready_append.unwrap().operation
+            && !read.ready_append.unwrap().timeout && !read.ready_append.unwrap().message,
+        MissedStep::ReadClock => free && read.interrupt && read.next_check is None,
+        MissedStep::RecheckControl => free && read.interrupt && due,
+        MissedStep::Prepare => free && (!read.interrupt || (read.next_check is Some && !due)),
+    }
+}
+
 }

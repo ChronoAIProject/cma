@@ -516,3 +516,88 @@ pub fn turn_inline(
         InlineObservation::Claimed => InlineStep::Execute,
     }
 }
+
+/// Readiness of the issuing snapshot. A fresh approval is still required for every write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FollowupTarget {
+    pub active_parent: bool,
+    pub ready_agent: bool,
+    pub blocking_interrupt: bool,
+}
+
+/// The reason recorded for a ready append after a missed claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AppendWait {
+    pub operation: bool,
+    pub timeout: bool,
+    pub message: bool,
+}
+
+/// Observations collected in order after a successful reread.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MissedClaim {
+    pub unchanged: bool,
+    pub followup: Option<FollowupTarget>,
+    pub recovery: Option<bool>,
+    pub ready_append: Option<AppendWait>,
+    pub interrupt: bool,
+    pub next_check: Option<TurnClock>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissedStep {
+    Changed,
+    ReadRecovery,
+    Retired,
+    PreviousOperation,
+    TurnTimeout,
+    PreviousMessage,
+    LaneUnclaimed,
+    ReadClock,
+    RecheckControl,
+    Prepare,
+}
+
+// Rule — Recovery precedes readiness, and a missed Interrupt samples its next check only if still eligible.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_missed_result(read, step),
+))]
+pub fn turn_missed_claim(read: MissedClaim) -> MissedStep {
+    if !read.unchanged {
+        return MissedStep::Changed;
+    }
+    if let Some(target) = read.followup {
+        if target.active_parent && target.ready_agent && target.blocking_interrupt {
+            match read.recovery {
+                None => return MissedStep::ReadRecovery,
+                Some(true) => return MissedStep::Retired,
+                Some(false) => {}
+            }
+        }
+    }
+    if let Some(wait) = read.ready_append {
+        if wait.operation {
+            return MissedStep::PreviousOperation;
+        }
+        if wait.timeout {
+            return MissedStep::TurnTimeout;
+        }
+        if wait.message {
+            return MissedStep::PreviousMessage;
+        }
+        return MissedStep::LaneUnclaimed;
+    }
+    if read.interrupt {
+        let Some(check) = read.next_check else {
+            return MissedStep::ReadClock;
+        };
+        if matches!((check.now, check.deadline), (Some(next), Some(end)) if next >= end) {
+            return MissedStep::RecheckControl;
+        }
+    }
+    MissedStep::Prepare
+}

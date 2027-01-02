@@ -694,3 +694,88 @@ fn inline_prediction_requires_authority_and_exact_deadline() {
         );
     }
 }
+
+#[test]
+fn a_missed_claim_recovers_before_sampling_the_next_check() {
+    use MissedStep::*;
+    let base = MissedClaim {
+        unchanged: true,
+        followup: Some(FollowupTarget {
+            active_parent: true,
+            ready_agent: true,
+            blocking_interrupt: true,
+        }),
+        recovery: None,
+        ready_append: None,
+        interrupt: true,
+        next_check: None,
+    };
+    assert_eq!(
+        turn_missed_claim(MissedClaim {
+            unchanged: false,
+            ..base
+        }),
+        Changed
+    );
+    assert_eq!(turn_missed_claim(base), ReadRecovery);
+    assert_eq!(
+        turn_missed_claim(MissedClaim {
+            recovery: Some(true),
+            ..base
+        }),
+        Retired
+    );
+    let follow = MissedClaim {
+        recovery: Some(false),
+        ..base
+    };
+    assert_eq!(turn_missed_claim(follow), ReadClock);
+    for (operation, timeout, message, outcome) in [
+        (true, true, true, PreviousOperation),
+        (false, true, true, TurnTimeout),
+        (false, false, true, PreviousMessage),
+        (false, false, false, LaneUnclaimed),
+    ] {
+        let ready_append = Some(AppendWait {
+            operation,
+            timeout,
+            message,
+        });
+        assert_eq!(
+            turn_missed_claim(MissedClaim {
+                ready_append,
+                ..follow
+            }),
+            outcome
+        );
+    }
+    let next_check = Some(TurnClock {
+        now: Some(5),
+        deadline: Some(5),
+    });
+    assert_eq!(
+        turn_missed_claim(MissedClaim {
+            next_check,
+            ..follow
+        }),
+        RecheckControl
+    );
+    let next_check = Some(TurnClock {
+        now: Some(4),
+        deadline: Some(5),
+    });
+    assert_eq!(
+        turn_missed_claim(MissedClaim {
+            next_check,
+            ..follow
+        }),
+        Prepare
+    );
+    assert_eq!(
+        turn_missed_claim(MissedClaim {
+            interrupt: false,
+            ..follow
+        }),
+        Prepare
+    );
+}
