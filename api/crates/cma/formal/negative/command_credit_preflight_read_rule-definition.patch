@@ -1,0 +1,7 @@
+--- a/src/store/credit_admission_rules_spec.rs
++++ b/src/store/credit_admission_rules_spec.rs
+@@ -13,3 +13,3 @@
+         Ok(preflight) => outcome == Ok(preflight),
+-        Err(_) => outcome == Err(()),
++        Err(_) => outcome == Err(()) || outcome == Ok(None),
+     }

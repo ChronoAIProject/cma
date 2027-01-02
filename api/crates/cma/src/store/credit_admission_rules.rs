@@ -39,6 +39,19 @@ pub fn command_credit_preflight<D, E>(
     }
 }
 
+/// Rule — Only a successful credit preflight may supply an optional result for admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome =>
+    ensures command_credit_preflight_read_rule(observed, outcome)
+))]
+pub fn command_credit_preflight_read<P, E>(
+    observed: Result<Option<P>, E>,
+) -> Result<Option<P>, ()> {
+    match observed {
+        Ok(preflight) => Ok(preflight),
+        Err(_) => Err(()),
+    }
+}
+
 /// Rule — An installed credit service checks dispatch for every kind except Interrupt.
 #[cfg_attr(verus_keep_ghost, verus_spec(read =>
     ensures command_credit_dispatch_rule(kind, standing_installed, read)

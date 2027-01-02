@@ -6,6 +6,15 @@ pub open spec fn command_credit_preflight_rule<D, E>(
     read == (!(kind is Interrupt) && !(receipt matches Some(Ok(Some(_)))))
 }
 
+pub open spec fn command_credit_preflight_read_rule<P, E>(
+    observed: Result<Option<P>, E>, outcome: Result<Option<P>, ()>,
+) -> bool {
+    match observed {
+        Ok(preflight) => outcome == Ok(preflight),
+        Err(_) => outcome == Err(()),
+    }
+}
+
 pub open spec fn command_credit_dispatch_rule(
     kind: AgentOperationKind, standing_installed: bool, read: bool,
 ) -> bool {

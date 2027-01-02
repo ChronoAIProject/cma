@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::store::credit_admission_rules::command_credit_preflight;
+use crate::store::credit_admission_rules::{command_credit_preflight, command_credit_preflight_read};
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
 use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::agent_io::{
@@ -229,15 +229,17 @@ impl CommandAdmissionRetries {
     }
 }
 
-// formal: core — Apply the command kind and actual receipt lookup before reading the original Sandbox. | store::credit_admission_rules::command_credit_preflight
+// formal: blocked — Read the original receipt and Sandbox credit preflight. | MongoDB and credit standing reads | command_credit_preflight selects the reads and command_credit_preflight_read preserves the successful optional result or stops admission. | store::sandbox_mongo_integration_tests::command_ledger_tests::admission_tests::failed_credit_preflight_does_not_fall_back_to_cached_admission
 pub(super) async fn credit_preflight(
     store: &MongoSandboxStore,
     request: &CommandReservation,
-) -> Option<CreditPreflight> {
-    store.credit_standing()?;
+) -> Result<Option<CreditPreflight>, CommandLedgerError> {
+    if store.credit_standing().is_none() {
+        return Ok(None);
+    }
     let kind = command_kind_for_credit(&request.envelope.command);
     if !command_credit_preflight::<Document, Error>(kind, None) {
-        return None;
+        return Ok(None);
     }
     // A known receipt cannot need NyxID. This read only avoids external I/O.
     // The reservation transaction still qualifies replay and any fresh write.
@@ -247,13 +249,12 @@ pub(super) async fn credit_preflight(
         .projection(doc! { "_id": 1 })
         .await;
     if !command_credit_preflight(kind, Some(receipt)) {
-        return None;
+        return Ok(None);
     }
-    store
+    let observed = store
         .credit_preflight_for_sandbox(&request.parent.sandbox_id)
-        .await
-        .ok()
-        .flatten()
+        .await;
+    command_credit_preflight_read(observed).map_err(|()| CommandLedgerError::Unavailable)
 }
 
 pub(super) async fn reserve_command(
@@ -261,7 +262,7 @@ pub(super) async fn reserve_command(
     request: &CommandReservation,
     guard: reserve::ReservationGuard<'_>,
 ) -> Result<CommandReservationResult, CommandLedgerError> {
-    let credit = credit_preflight(store, request).await;
+    let credit = credit_preflight(store, request).await?;
     let mut retries = CommandAdmissionRetries::new(request.authority_deadline);
     let mut transient_abort = false;
     while retries.next().await {
