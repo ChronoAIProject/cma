@@ -112,6 +112,44 @@ impl MongoAuthStore {
         }
     }
 
+    // formal: core — Serialize a first binding with erasure before sending the insert. Commit resolution stays on this transaction. | transactions::rules::body_retry
+    async fn insert_access(&self, state: SubjectAuthState) -> Result<bool, Failure> {
+        let db = self.client.database(&self.subjects.namespace().db);
+        let subject = state.subject.clone();
+        let row = self.subject_to_doc(state)?;
+        let mut session = self.client.start_session().await?;
+        start_transaction(&mut session).await?;
+        let result = async {
+            if crate::store::account_deletions::fence_subject_in_session(
+                &db,
+                &subject,
+                &mut session,
+            )
+            .await?
+            {
+                return Ok(false);
+            }
+            self.subjects.insert_one(row).session(&mut session).await?;
+            Ok::<_, mongodb::error::Error>(true)
+        }
+        .await;
+        match result {
+            Ok(true) => match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(true),
+                CommitOutcome::Retry(_) => Ok(false),
+                CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => Err(error.into()),
+            },
+            other => {
+                session.abort_guarded().await?;
+                match other {
+                    Ok(_) => Ok(false),
+                    Err(error) if is_confirmed_body_retry(&error) => Ok(false),
+                    Err(error) => Err(error.into()),
+                }
+            }
+        }
+    }
+
     async fn write_subject(
         &self,
         previous: SignInSubject<'_>,
@@ -119,6 +157,9 @@ impl MongoAuthStore {
     ) -> Result<bool, Failure> {
         let mut filter = doc! { "_id": state.subject.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION };
         match previous {
+            SignInSubject::Absent if state.access_handle.is_some() => {
+                return self.insert_access(state).await
+            }
             SignInSubject::Absent => {
                 let result = self.subjects.insert_one(self.subject_to_doc(state)?).await;
                 return match result {

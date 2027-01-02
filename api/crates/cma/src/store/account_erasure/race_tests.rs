@@ -295,3 +295,84 @@ async fn stale_inventory_cannot_erase_another_persons_live_sandbox() {
     }
     db.drop().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn a_delayed_first_binding_cannot_restore_the_subject_after_removal() {
+    use crate::store::{
+        account_deletions::MongoAccountDeletionStore, auth::SUBJECTS, AuthEncryptionKey,
+        MongoAuthStore,
+    };
+    use cma_auth::{
+        person_access::{unconfirmed_write, RowState, UnconfirmedWrite},
+        AccessHandle, AuthStore, DurableSubjectTokens, SecretValue, SubjectAuthState,
+    };
+    use layer2_core::{account_deletion::AccountDeletionStore, Authorization};
+    use std::time::{Duration, SystemTime};
+    let (db, other, notice, release) = intercepted("update", "sandbox_admissions").await;
+    let deletions = MongoAccountDeletionStore::open(&other).await.unwrap();
+    let key =
+        AuthEncryptionKey::from_base64("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
+    let first = MongoAuthStore::open(db.client(), db.name(), "access", &key)
+        .await
+        .unwrap();
+    let second = MongoAuthStore::open(other.client(), other.name(), "access", &key)
+        .await
+        .unwrap();
+    let owner = SubjectId::new("owner");
+    let state = || {
+        SubjectAuthState::new(
+            owner.clone(),
+            Authorization::none(),
+            Default::default(),
+            Some(DurableSubjectTokens {
+                access_token: SecretValue::new("fixture-access".into()),
+                refresh_token: None,
+                expires_at: SystemTime::now() + Duration::from_secs(300),
+            }),
+        )
+    };
+    let mut delayed = state();
+    delayed.access_handle = Some(AccessHandle {
+        binding_id: SecretValue::new("offered".into()),
+        signing_key: SecretValue::new("fixture-signing".into()),
+    });
+    let task = tokio::spawn(async move { first.insert_subject(delayed).await });
+    tokio::time::timeout(Duration::from_secs(15), notice.notified())
+        .await
+        .unwrap();
+    let mut winner = state();
+    winner.tokens.as_mut().unwrap().refresh_token =
+        Some(SecretValue::new("fixture-refresh".into()));
+    assert!(second.insert_subject(winner).await.unwrap());
+    let read = second.subject(&owner).await.unwrap().unwrap();
+    assert_eq!(
+        unconfirmed_write(
+            "offered",
+            Some(RowState::Absent),
+            Some(RowState::Row {
+                incarnation: &read.incarnation,
+                revision: read.revision
+            }),
+            None
+        ),
+        UnconfirmedWrite::Leave
+    );
+    deletions
+        .request(&owner, "erase", &layer2_core::now_rfc3339())
+        .await
+        .unwrap();
+    let rows = other.collection::<Document>(SUBJECTS);
+    assert_eq!(
+        rows.delete_one(doc! {"_id":owner.as_str(),"incarnation":read.incarnation})
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
+    assert!(!task.is_finished());
+    release.send(()).unwrap();
+    assert!(!task.await.unwrap().unwrap());
+    assert!(second.subject(&owner).await.unwrap().is_none());
+    other.drop().await.unwrap();
+}
