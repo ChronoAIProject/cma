@@ -201,34 +201,89 @@ impl RetainedRevivePort for RetainedReviveEffects<'_> {
         Ok((handle, status))
     }
 
-    // formal: core — Pass the Wire validation result and the same status's boot and readiness to the final successor decision. | fenced_timeout::revive_rules::qualify_revive_successor
+    // formal: blocked — Validate and return the exact successor status. | Runtime Status and Wire error representations | cma_operation_runner::fenced_timeout::revive_rules::qualify_revive_successor preserves the status refusal before the boot decision. | sandbox::worker::lifecycle::home_recovery::tests::revive_successor_checks_the_actual_status_and_boot
     fn verify_successor(
         &self,
         dispatch: Option<&Self::Dispatch>,
         (handle, status): Self::Receipt,
     ) -> Result<Self::Receipt, Self::Error> {
-        let validated = status.validate_for(&layer3_adapter::RuntimeStatusRequest {
+        let request = layer3_adapter::RuntimeStatusRequest {
             sandbox_id: self.sandbox.id.to_string(),
             generation: self.ctx.runtime_generation,
             home_identity: self.home_identity.to_owned(),
-        });
-        qualify_revive_successor(
-            validated,
+        };
+        validate_revive_successor(
+            &request,
             self.previous_boot,
             dispatch.map(|record| record.boot_id.as_str()),
-            ReviveBoot {
-                id: &status.boot_id,
-                installation_ready: status.installation_ready,
-                restore_pending: status.restore_pending,
-            },
-        )
-        .map_err(|refusal| match refusal {
+            &status,
+        )?;
+        Ok((handle, status))
+    }
+}
+
+// formal: blocked — Qualify the actual Wire observation with its original request. | Runtime Status and Wire error representations | qualify_revive_successor combines the actual Wire validation and the boot in the same status, selecting the original refusal. | sandbox::worker::lifecycle::home_recovery::tests::revive_successor_checks_the_actual_status_and_boot
+fn validate_revive_successor(
+    request: &layer3_adapter::RuntimeStatusRequest,
+    predecessor: Option<&str>,
+    dispatched: Option<&str>,
+    status: &RuntimeStatus,
+) -> Result<(), RetainedEffectError> {
+    qualify_revive_successor(
+        status.validate_for(request),
+        predecessor,
+        dispatched,
+        ReviveBoot {
+            id: &status.boot_id,
+            installation_ready: status.installation_ready,
+            restore_pending: status.restore_pending,
+        },
+    )
+    .map_err(|refusal| {
+        match refusal {
             ReviveSuccessorRefusal::Status(error) => AdapterError::from(error),
             ReviveSuccessorRefusal::Boot => {
                 AdapterError::Rejected("Op 7 successor boot did not confirm the retained home".into())
             }
-        })?;
-        Ok((handle, status))
+        }
+        .into()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revive_successor_checks_the_actual_status_and_boot() {
+        let mut status: RuntimeStatus = serde_json::from_value(serde_json::json!({
+            "sandbox_id": "sandbox",
+            "generation": 8,
+            "home_identity": "a".repeat(43),
+            "boot_id": "b".repeat(32),
+            "installation_ready": true,
+            "credential_ready": true,
+            "restore_pending": false,
+            "agent_processes": 0,
+        }))
+        .unwrap();
+        let request = layer3_adapter::RuntimeStatusRequest {
+            sandbox_id: status.sandbox_id.clone(),
+            generation: status.generation,
+            home_identity: status.home_identity.clone(),
+        };
+        assert!(validate_revive_successor(&request, None, Some(&status.boot_id), &status).is_ok());
+        assert!(matches!(
+            validate_revive_successor(&request, Some(&status.boot_id), None, &status),
+            Err(RetainedEffectError::Adapter(AdapterError::Rejected(message)))
+                if message == "Op 7 successor boot did not confirm the retained home"
+        ));
+        status.generation += 1;
+        assert!(matches!(
+            validate_revive_successor(&request, Some(&status.boot_id), None, &status),
+            Err(RetainedEffectError::Adapter(AdapterError::Rejected(message)))
+                if message == "runtime status does not prove the requested identity"
+        ));
     }
 }
 

@@ -429,6 +429,11 @@ mod tests {
         assert_eq!(outcome, &receipt.receipt.agents[0]);
         assert!(verified.acknowledged_tombstones().is_empty());
         let attachment = verified.attachment_identity(&agent.id).unwrap();
+        assert_eq!(
+            verified.revive_attachments(std::slice::from_ref(&agent)),
+            [(agent.id.clone(), attachment.clone())],
+        );
+        assert!(verified.revive_attachments(&[]).is_empty());
         assert_eq!(attachment.runtime, runtime);
         assert_eq!(attachment.slot, slot);
         assert_eq!(attachment.authority_fence, receipt.authority_fence);

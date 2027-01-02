@@ -48,7 +48,7 @@ impl VerifiedRetainedReopen {
         Some(self.reopened_attachment(slot))
     }
 
-    // formal: core — Supply the original Agent and receipt lists, then construct the exact selected attachments. | fenced_timeout::revive_rules::revive_reopened_roster
+    // formal: blocked — Construct attachments from the exact selected verified slots. | Agent and Wire representations | cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_roster selects every matching receipt in original order. | sandbox::worker::lifecycle::reopen_owned::tests::retained_publication_preserves_the_original_conversation_and_output_position
     pub(crate) fn revive_attachments(
         &self,
         agents: &[Agent],

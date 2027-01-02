@@ -81,7 +81,7 @@ impl RetainedReviveRollback {
             .await
     }
 
-    // formal: core — Apply the exact retained parent, stopped generation and event-time decision. | fenced_timeout::revive_rules::revive_rollback_publication
+    // formal: open — The retained parent, stopped generation and event time are checked; the rollback Home, pending image and aggregate postimage need a complete rule.
     fn prepare_publication(
         self,
         current: &Sandbox,

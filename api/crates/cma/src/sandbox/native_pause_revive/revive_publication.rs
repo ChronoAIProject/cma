@@ -10,7 +10,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::MongoSandboxStore;
 
 impl RetainedReviveBatch {
-    // formal: core — Supply the original confirmed write and post-write continuation. | fenced_timeout::revive::publish_revive_reopen
+    // formal: blocked — Apply the confirmed write and selected continuation using the same held owner epoch. | MongoDB and follow-up admission awaits | fenced_timeout::revive_rules::revive_continues_image_update chooses whether the already admitted target may continue. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::mixed_revive_publication_continues_the_retained_update_on_two_mib_workers
     pub(in crate::sandbox) async fn publish(
         self,
         store: &MongoSandboxStore,
@@ -29,7 +29,7 @@ impl RetainedReviveBatch {
         .await
     }
 
-    // formal: core — Check the stored renewal against the dispatched credential before publication. | fenced_timeout::revive_rules::revive_publication_credential_matches
+    // formal: open — The credential comparison and verified receipt precede the successor writer; the complete publication plan is still due.
     async fn commit_publication(
         self,
         store: &MongoSandboxStore,
