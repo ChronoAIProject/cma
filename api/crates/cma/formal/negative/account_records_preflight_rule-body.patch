@@ -3,5 +3,5 @@
 @@ -75,3 +75,3 @@
  ) -> RecordPreflight {
 -    if !released || native != Some(0) {
-+    if !released || native.is_some_and(|count| count != 0) {
++    if !released || (native != Some(0) && native != None) {
          RecordPreflight::Wait
