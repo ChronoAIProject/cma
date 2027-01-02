@@ -40,8 +40,9 @@ pub fn check_turn_interrupt() {
     let foreign = turn_interrupt::<u64, u64>(facts, InterruptLane::Claimed {
         actual: Some(TurnClaim { holder: "other", ..claim }), live: true, result: 5,
     });
-    assert(ask == InterruptStep::Claim { agent: "a", holder: "worker", deadline: "deadline" }
+    let ghost exact = ask == InterruptStep::Claim { agent: "a", holder: "worker", deadline: "deadline" }
         && expired is Stale && competing is Stale && busy is Stale && failed == InterruptStep::Failed(23u64)
-        && granted == InterruptStep::Granted(5u64) && stale is Stale && foreign is Stale); // checks turn_interrupt_result with turn_claim_client::check_turn_interrupt in fenced_timeout::turn_claim::only_the_observed_live_interrupt_keeps_its_exact_lane
+        && granted == InterruptStep::Granted(5u64) && stale is Stale && foreign is Stale;
+    assert(exact); // checks turn_interrupt_result with turn_claim_client::check_turn_interrupt in fenced_timeout::turn_claim::only_the_observed_live_interrupt_keeps_its_exact_lane
 }
 }
