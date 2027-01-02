@@ -1,11 +1,17 @@
 use cma_core_store::transaction_terminal::publication_rules::{
-    abort_confirmed, barrier_cleanup, commit_admission, commit_notifies_observer, fence_cleanup, first_read,
+    abort_confirmed, abort_route, barrier_cleanup, commit_admission, commit_notifies_observer, fence_cleanup, first_read,
     precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
 use cma_kit_mongo::transactions::CommitFailure;
 use vstd::prelude::*;
 
 verus! {
+    pub fn check_abort_route() {
+        let unused = abort_route(false);
+        let used = abort_route(true);
+        assert(unused is Local && used is Acknowledge); // checks abort_route_result with transaction_publication_client::check_abort_route in transaction_publication::only_a_used_transaction_sends_an_abort
+    }
+
     pub fn a_scoped_start_reads_before_its_fence() {
         let scoped = first_read(true);
         let ordinary = first_read(false);

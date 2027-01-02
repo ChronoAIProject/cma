@@ -5,16 +5,14 @@ use crate::store::{
     agent_ownership::MongoAgentOwnership,
     contention::backoff,
     member_write_diagnostics::driver_code,
-    sandbox_mongo::{
-        abort_with_acknowledgment, commit_transaction, confirm_precommit_abort, is_transient,
-        CommitOutcome,
-    },
+    sandbox_mongo::{commit_transaction, confirm_precommit_abort, is_transient, CommitOutcome},
     transaction_terminal::{run_admitted_until_settled, AdmittedTransaction},
 };
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_core_store::operation_rules::startup_custody_rules::{
     startup_postimage, unknown_startup_step, UnknownFacts, UnknownStep, WrittenStartup,
 };
+use cma_core_store::transaction_terminal::publication::abort_with_activity;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, STORE_DEADLINE_MS};
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::AgentStartupClaim};
@@ -69,6 +67,7 @@ pub(in crate::store) fn run<'a, C: Sync, T: Send + 'static>(
         operation,
         deadline,
         context,
+        |_| None,
         move |context, scope| {
             let staged = stage(context, scope);
             Box::pin(async move { staged.await.map_err(WriteError::from) })
@@ -83,13 +82,14 @@ pub(crate) fn run_boxed<'a, C: Sync, T: Send + 'a>(
     operation: &'static str,
     deadline: Instant,
     context: &'a C,
+    refuse: impl Fn(&C) -> Option<T> + Send + Sync + 'a,
     stage: impl for<'s> Fn(&'s C, TransactionScope<'s>) -> BoxFuture<'s, Result<(T, bool), WriteError>>
         + Send
         + Sync
         + 'a,
 ) -> BoxFuture<'a, Result<Outcome<T>, SandboxStoreError>> {
     Box::pin(run_attempts(
-        target, member, operation, deadline, context, stage,
+        target, member, operation, deadline, context, refuse, stage,
     ))
 }
 
@@ -125,6 +125,7 @@ async fn run_attempts<C: Sync, T: Send>(
     operation: &'static str,
     deadline: Instant,
     context: &C,
+    refuse: impl Fn(&C) -> Option<T> + Send + Sync,
     stage: impl for<'s> Fn(&'s C, TransactionScope<'s>) -> BoxFuture<'s, Result<(T, bool), WriteError>>
         + Send
         + Sync,
@@ -158,13 +159,16 @@ async fn run_attempts<C: Sync, T: Send>(
             admission,
             || async {
                 let staged = timeout_at(deadline, async {
-                    match TransactionScope::start_agent_control(&mut session).await {
-                        Ok(scope) => Ok(stage(context, scope).await),
+                    match TransactionScope::start_agent_control_with_activity(&mut session).await {
+                        Ok((scope, initial_activity)) => match refuse(context) {
+                            Some(value) => Ok((Ok((value, false)), initial_activity)),
+                            None => Ok((stage(context, scope).await, true)),
+                        },
                         Err(error) => Err(error),
                     }
                 })
                 .await;
-                let result = match staged {
+                let (result, may_have_sent) = match staged {
                     Ok(Ok(result)) => result,
                     Ok(Err(failure)) if failure.confirmed_fence_abort => {
                         return Ok(Attempt::Aborted(failure.error));
@@ -182,7 +186,7 @@ async fn run_attempts<C: Sync, T: Send>(
                     }
                     Ok((_, true)) => Ok(Attempt::Deadline),
                     Ok((value, false)) => {
-                        abort_with_acknowledgment(&mut session)
+                        abort_with_activity(&mut session, may_have_sent)
                             .await
                             .map_err(unavailable)?;
                         Ok(Attempt::Settled(value))

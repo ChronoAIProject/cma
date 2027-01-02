@@ -1,7 +1,7 @@
 use cma_core_store::transaction_terminal::publication::{
-    commit_observed, confirm_precommit_abort, publication_scope, start_read_first_transaction,
-    start_transaction, start_transaction_with_phase, CommitOutcome, PublicationFence,
-    WorkFenceAbort,
+    abort_with_activity, commit_observed, confirm_precommit_abort, publication_scope,
+    start_read_first_transaction, start_transaction, start_transaction_with_activity,
+    start_transaction_with_phase, CommitOutcome, PublicationFence, WorkFenceAbort,
 };
 use cma_core_store::transaction_terminal::publication_rules::{
     barrier_cleanup, commit_admission, fence_cleanup, first_read, precommit_refusal,
@@ -133,6 +133,50 @@ async fn an_unanswered_abort_is_not_confirmed() {
     let mut session = local_session().await;
     assert!(session.start_transaction().await.is_err());
     assert!(!confirm_precommit_abort(&mut session).await);
+}
+
+#[tokio::test]
+async fn only_a_used_transaction_sends_an_abort() {
+    let (mut options, server) = super::played_server::options().await;
+    options.default_database = None;
+    let client = Client::with_options(options).unwrap();
+    let mut session = client.start_session().await.unwrap();
+
+    let used = start_transaction_with_activity(&mut session, WorkFenceAbort::BestEffort)
+        .await
+        .ok()
+        .unwrap();
+    assert!(!used);
+    abort_with_activity(&mut session, used).await.unwrap();
+    assert!(take(&server).is_empty());
+
+    let used = start_transaction_with_activity(&mut session, WorkFenceAbort::BestEffort)
+        .await
+        .ok()
+        .unwrap();
+    assert!(!used);
+    client
+        .database(super::played_server::DATABASE)
+        .collection::<Document>("rows")
+        .find_one(doc! {})
+        .session(&mut session)
+        .await
+        .unwrap();
+    let commands = take(&server);
+    assert_eq!(commands.len(), 1);
+    let opened = &commands[0];
+    assert!(opened.contains_key("find"));
+    assert_eq!(opened.get_bool("startTransaction"), Ok(true));
+
+    abort_with_activity(&mut session, true).await.unwrap();
+    let commands = take(&server);
+    let abort = commands
+        .first()
+        .expect("the used transaction sends its abort");
+    assert!(abort.contains_key("abortTransaction"));
+    assert_eq!(abort.get("lsid"), opened.get("lsid"));
+    assert_eq!(abort.get("txnNumber"), opened.get("txnNumber"));
+    assert_ne!(abort.get_bool("startTransaction"), Ok(true));
 }
 
 struct ObservedFence {

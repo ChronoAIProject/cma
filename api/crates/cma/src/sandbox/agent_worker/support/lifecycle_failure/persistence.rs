@@ -114,6 +114,10 @@ impl ScopedTimeout<'_> {
             "startup_rollback_lease",
             startup_transaction::cutoff(None),
             &(self, context),
+            |&(persistence, context)| {
+                (!persistence.startup_context_is_current(context))
+                    .then_some(TimeoutCustodyRefresh::Missing)
+            },
             |&(persistence, context), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
@@ -336,6 +340,10 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             "startup_fencing_rollback",
             startup_transaction::cutoff(None),
             &(self, context, cause),
+            |&(persistence, context, _)| {
+                (!persistence.startup_context_is_current(context))
+                    .then_some((Confirmed::Superseded, None))
+            },
             |&(persistence, context, cause), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
@@ -488,6 +496,10 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             "startup_schedule_retry",
             startup_transaction::cutoff(Some(context.lease.deadline_at_ms)),
             &(self, context, ready_at_ms, &ready_at),
+            |&(persistence, context, ..)| {
+                (!persistence.startup_context_is_current(context))
+                    .then_some((Confirmed::Superseded, None))
+            },
             |&(persistence, context, ready_at_ms, ready_at), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();

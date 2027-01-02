@@ -118,7 +118,7 @@ items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Bind a database and open consistent snapshots without a collection lock."
-items = ["session", "session::bind", "session::open", "session::start_snapshot_transaction"]
+items = ["session", "session::bind", "session::open", "session::open_observed", "session::start_snapshot_transaction"]
 
 [[package.metadata.cma.does_not]]
 check = "person"
