@@ -1,0 +1,9 @@
+name: "Build the failed task cleanup test archive"
+on:
+  push:
+    branches: ["proof-diagnostic/failed-task-binding-r033-a0f61a38f046"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
