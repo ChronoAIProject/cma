@@ -2,25 +2,35 @@
 use super::*;
 
 impl MongoAuthStore {
-    // formal: no decision — Read only the owner and the two sealed fields needed for the provider request.
+    // formal: blocked — Read a single owner under the running verification lease before opening either envelope. | async, MongoDB | Decided by access_publication::publication. | only_the_current_verification_lease_may_read_the_binding
     pub(super) async fn read_erasure_binding(
         &self,
         deletion: &layer2_core::account_deletion::AccountDeletion,
     ) -> Result<Option<cma_auth::AccessHandle>, StoreError> {
         use crate::store::account_deletions::RECORDS;
+        use cma_auth::access_publication::{publication, Action, Observation};
         use futures_util::TryStreamExt;
         use mongodb::{bson::Bson, options::ReadConcern};
 
         let unavailable = || StoreError::Unavailable("cannot confirm erasure binding".into());
-        let owner = deletion.subject.as_ref().ok_or_else(unavailable)?;
-        let lease = deletion.work.lease.as_ref().ok_or_else(unavailable)?;
+        let receipt = publication(Observation::Receipt {
+            owner: deletion.subject.is_some(),
+            lease: Some(deletion.work.lease.is_some()),
+        });
+        let (Action::Read { status, step }, Some(owner), Some(lease)) = (
+            receipt,
+            deletion.subject.as_ref(),
+            deletion.work.lease.as_ref(),
+        ) else {
+            return Err(unavailable());
+        };
         // One snapshot prevents an old worker from reading a new sign-in after
         // another worker completed its receipt and reopened this account.
         let db = self.client.database(&self.subjects.namespace().db);
         let pipeline = [
             doc! {"$match": {
-                "_id":deletion.id.as_str(), "subject":owner.as_str(), "status":"running",
-                "step":"verify_no_residue", "work.lease.token": &lease.token,
+                "_id":deletion.id.as_str(), "subject":owner.as_str(), "status":status,
+                "step":step, "work.lease.token": &lease.token,
                 "$expr": {"$gt":[{"$dateFromString":{"dateString":"$work.lease.expires_at"}}, "$$NOW"]}
             }},
             doc! {"$lookup": {
@@ -40,24 +50,27 @@ impl MongoAuthStore {
             .await
             .map_err(|_| unavailable())?
             .ok_or_else(unavailable)?;
-        let row = match selected
-            .get_array("subjects")
-            .map_err(|_| unavailable())?
-            .as_slice()
-        {
-            [] => return Ok(None),
-            [Bson::Document(row)] => row,
+        let rows = selected.get_array("subjects").ok();
+        let row = rows.and_then(|all| all.first()).and_then(Bson::as_document);
+        let id = owner.as_str();
+        let row = match publication(Observation::Selection {
+            rows: rows.map(Vec::len),
+            owner: row.map(|doc| doc.get_str("_id").ok() == Some(id)),
+            id: row.is_some_and(|doc| doc.contains_key("access_binding_id")),
+            key: row.is_some_and(|doc| doc.contains_key("access_signing_key")),
+        }) {
+            Action::Done => return Ok(None),
+            Action::InvalidOwner => {
+                return Err(StoreError::Unavailable(
+                    "cannot confirm binding owner".into(),
+                ))
+            }
+            Action::Invalid => {
+                return Err(StoreError::Malformed("invalid binding envelope".into()))
+            }
+            Action::Open => row.ok_or_else(unavailable)?,
             _ => return Err(unavailable()),
         };
-        let id = owner.as_str();
-        if row.get_str("_id").ok() != Some(id) {
-            return Err(StoreError::Unavailable(
-                "cannot confirm binding owner".into(),
-            ));
-        }
-        if !row.contains_key("access_binding_id") && !row.contains_key("access_signing_key") {
-            return Ok(None);
-        }
         let open = |field: &str| {
             let malformed = || StoreError::Malformed("invalid binding envelope".into());
             let envelope =

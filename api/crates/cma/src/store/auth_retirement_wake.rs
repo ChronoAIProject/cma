@@ -8,8 +8,12 @@ use crate::store::{
     },
     transaction_terminal::GuardedTerminal as _,
 };
-use cma_auth::SignInSubject;
+use cma_auth::{
+    access_publication::{publication, Action, MarkRead, Observation, Transaction},
+    SignInSubject,
+};
 use mongodb::ClientSession;
+use std::ops::ControlFlow;
 
 enum Failure {
     Driver(mongodb::error::Error),
@@ -112,7 +116,7 @@ impl MongoAuthStore {
         }
     }
 
-    // formal: no decision — Read the shared mark before the provider exchange and create it only under the subject fence.
+    // formal: blocked — Reuse an open owner's mark or fence, create and read the winning mark before commit. | async, MongoDB | Decided by access_publication::publication. | marked_publication_checks_deletion_under_the_fence_before_writing
     pub(super) async fn take_access_mark(
         &self,
         owner: &SubjectId,
@@ -122,18 +126,6 @@ impl MongoAuthStore {
         let admissions: Collection<Document> = majority_collection(&db, "sandbox_admissions");
         let filter = doc! { "_id":owner.as_str() };
         let projection = doc! { "_id":1, "access_mark":1 };
-        let read = |row: Document| {
-            if row.get_str("_id").ok() != Some(owner.as_str()) {
-                return Err(StoreError::Malformed("invalid access owner".into()));
-            }
-            match row.get("access_mark") {
-                None => Ok(None),
-                Some(mongodb::bson::Bson::String(value)) if !value.is_empty() => {
-                    Ok(Some(value.clone()))
-                }
-                _ => Err(StoreError::Malformed("invalid access mark".into())),
-            }
-        };
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         let row = admissions
             .find_one(filter.clone())
@@ -141,18 +133,31 @@ impl MongoAuthStore {
             .session(&mut session)
             .await
             .map_err(unavailable)?;
-        if let Some(mark) = row.map(read).transpose()?.flatten() {
+        if let Some(mark) = access_mark_read(owner, row.as_ref(), MarkRead::Initial)? {
             let closed = erasing_in_session(&db, owner, &mut session)
                 .await
                 .map_err(unavailable)?;
-            return Ok((!closed).then_some(mark));
+            return match publication(Observation::Admission {
+                closed,
+                reuse: true,
+            }) {
+                Action::UseMark => Ok(Some(mark)),
+                Action::Closed => Ok(None),
+                _ => Err(StoreError::Unavailable("missing access mark".into())),
+            };
         }
         for attempt in 0..TRANSACTION_ATTEMPTS {
             tokio::time::sleep(crate::store::sandbox_mongo::transient_retry_delay(attempt)).await;
             start_transaction(&mut session).await.map_err(unavailable)?;
             let result = async {
-                if fence_subject_in_session(&db, owner, &mut session).await? {
-                    return Ok(None);
+                let closed = fence_subject_in_session(&db, owner, &mut session).await?;
+                match publication(Observation::Admission {
+                    closed,
+                    reuse: false,
+                }) {
+                    Action::CreateMark => {}
+                    Action::Closed => return Ok(None),
+                    _ => return Err(StoreError::Unavailable("missing access mark".into()).into()),
                 }
                 admissions
                     .update_one(
@@ -166,31 +171,13 @@ impl MongoAuthStore {
                     .projection(projection.clone())
                     .session(&mut session)
                     .await?;
-                let mark = row
-                    .map(read)
-                    .transpose()?
-                    .flatten()
-                    .ok_or_else(|| StoreError::Unavailable("missing access mark".into()))?;
-                Ok::<_, Failure>(Some(mark))
+                let mark = access_mark_read(owner, row.as_ref(), MarkRead::Winner)?;
+                Ok::<_, Failure>(mark)
             }
             .await;
-            match result {
-                Ok(Some(mark)) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(Some(mark)),
-                    CommitOutcome::Retry(_) => continue,
-                    CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                        return Err(unavailable(error))
-                    }
-                },
-                other => {
-                    session.abort_guarded().await.map_err(unavailable)?;
-                    match other {
-                        Ok(_) => return Ok(None),
-                        Err(Failure::Driver(error)) if is_confirmed_body_retry(&error) => continue,
-                        Err(Failure::Driver(error)) => return Err(unavailable(error)),
-                        Err(Failure::Invalid(error)) => return Err(error),
-                    }
-                }
+            match finish_access(&mut session, result, true).await? {
+                ControlFlow::Break(mark) => return Ok(mark),
+                ControlFlow::Continue(()) => continue,
             }
         }
         Err(StoreError::Unavailable(
@@ -198,7 +185,7 @@ impl MongoAuthStore {
         ))
     }
 
-    // formal: core — A scalar equality write holds the original owner's mark until standing and the subject write commit. | person_access::may_publish
+    // formal: blocked — Fence the original mark, read deletion under the fence and write the expected subject in that transaction. | async, MongoDB | Decided by access_publication::publication. | marked_publication_checks_deletion_under_the_fence_before_writing
     pub(super) async fn publish_marked_access(
         &self,
         mark: &str,
@@ -206,11 +193,18 @@ impl MongoAuthStore {
         state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
         use crate::store::account_deletions::erasing_in_session;
-        if mark.is_empty()
-            || state.access_handle.is_none()
-            || matches!(previous, SignInSubject::Unfenced)
-        {
-            return Ok(false);
+        match publication(Observation::Prepare {
+            mark,
+            handle: state.access_handle.is_some(),
+            expected: previous,
+        }) {
+            Action::TakeFence => {}
+            Action::Refuse => return Ok(false),
+            _ => {
+                return Err(StoreError::Unavailable(
+                    "could not persist authorization".into(),
+                ))
+            }
         }
         let db = self.client.database(&self.subjects.namespace().db);
         let mut session = self.client.start_session().await.map_err(unavailable)?;
@@ -229,33 +223,44 @@ impl MongoAuthStore {
                 )
                 .session(&mut session)
                 .await?;
-            let now = (held.matched_count == 1).then_some(mark);
-            let erasing =
-                now.is_some() && erasing_in_session(&db, &state.subject, &mut session).await?;
-            if !cma_auth::person_access::may_publish(mark, now, erasing) {
-                return Ok(false);
+            let fence = |closed| {
+                publication(Observation::Fence {
+                    before: mark,
+                    now: (held.matched_count == 1).then_some(mark),
+                    expected: previous,
+                    closed,
+                })
+            };
+            match fence(None) {
+                Action::CheckStanding => {}
+                Action::Refuse => return Ok(None),
+                _ => {
+                    return Err(Failure::Driver(mongodb::error::Error::custom(
+                        "could not persist authorization",
+                    )))
+                }
             }
-            self.write_subject(previous, state, Some(&mut session))
-                .await
+            let closed = erasing_in_session(&db, &state.subject, &mut session).await?;
+            let previous = match fence(Some(closed)) {
+                Action::Write(version) => version,
+                Action::Refuse => return Ok(None),
+                _ => {
+                    return Err(Failure::Driver(mongodb::error::Error::custom(
+                        "could not persist authorization",
+                    )))
+                }
+            };
+            let written = self
+                .write_subject(previous, state, Some(&mut session))
+                .await?;
+            Ok::<_, Failure>(written.then_some(()))
         }
         .await;
-        match result {
-            Ok(true) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(true),
-                CommitOutcome::Retry(_) => Ok(false),
-                CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
-                    Err(unavailable(error))
-                }
-            },
-            other => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                match other {
-                    Ok(_) => Ok(false),
-                    Err(Failure::Driver(error)) if is_confirmed_body_retry(&error) => Ok(false),
-                    Err(Failure::Driver(error)) => Err(unavailable(error)),
-                    Err(Failure::Invalid(error)) => Ok(false),
-                }
-            }
+        match finish_access(&mut session, result, false).await? {
+            ControlFlow::Break(value) => Ok(value.is_some()),
+            ControlFlow::Continue(()) => Err(StoreError::Unavailable(
+                "could not persist authorization".into(),
+            )),
         }
     }
 
@@ -332,4 +337,68 @@ fn unavailable(error: mongodb::error::Error) -> StoreError {
         "Authorization persistence failed"
     );
     StoreError::Unavailable("could not persist authorization".into())
+}
+
+// formal: core — Preserve missing fields separately from invalid BSON and decode the winning scalar mark. | access_publication::publication
+fn access_mark_read(
+    owner: &SubjectId,
+    row: Option<&Document>,
+    stage: MarkRead,
+) -> Result<Option<String>, StoreError> {
+    let text = row.and_then(|doc| doc.get_str("access_mark").ok());
+    let choice = publication(Observation::Mark {
+        owner: row.is_none_or(|doc| doc.get_str("_id").ok() == Some(owner.as_str())),
+        present: row.is_some_and(|doc| doc.contains_key("access_mark")),
+        text,
+        stage,
+    });
+    match (choice, text) {
+        (Action::InvalidOwner, _) => Err(StoreError::Malformed("invalid access owner".into())),
+        (Action::InvalidMark, _) => Err(StoreError::Malformed("invalid access mark".into())),
+        (Action::CheckStanding | Action::UseMark, Some(value)) => Ok(Some(value.to_owned())),
+        (Action::CreateMark, None) => Ok(None),
+        _ => Err(StoreError::Unavailable("missing access mark".into())),
+    }
+}
+
+// formal: blocked — Abort every unwritten body and await the terminal command before reporting a mark or publication. | async, MongoDB | Decided by access_publication::publication. | marked_publication_checks_deletion_under_the_fence_before_writing
+async fn finish_access<T>(
+    session: &mut ClientSession,
+    result: Result<Option<T>, Failure>,
+    admission: bool,
+) -> Result<ControlFlow<Option<T>>, StoreError> {
+    use ControlFlow::{Break, Continue};
+    let finish = |outcome| publication(Observation::Finish { admission, outcome });
+    let body = match &result {
+        Ok(Some(_)) => Transaction::Written,
+        Ok(None) => Transaction::Refused,
+        Err(Failure::Invalid(_)) => Transaction::Invalid,
+        Err(Failure::Driver(error)) if is_confirmed_body_retry(error) => {
+            Transaction::ConfirmedRetry
+        }
+        Err(Failure::Driver(_)) => Transaction::Uncertain,
+    };
+    let (decision, result) = match finish(body) {
+        Action::Commit => match commit_transaction(session).await {
+            CommitOutcome::Committed => (finish(Transaction::Committed), result),
+            CommitOutcome::Retry(_) => (finish(Transaction::ConfirmedRetry), result),
+            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                (finish(Transaction::Uncertain), Err(Failure::Driver(error)))
+            }
+        },
+        decision => {
+            session.abort_guarded().await.map_err(unavailable)?;
+            (decision, result)
+        }
+    };
+    match (decision, result) {
+        (Action::Confirmed, Ok(Some(value))) => Ok(Break(Some(value))),
+        (Action::Refuse | Action::Closed, _) => Ok(Break(None)),
+        (Action::RetryTransaction, _) => Ok(Continue(())),
+        (Action::Invalid, Err(Failure::Invalid(error))) => Err(error),
+        (Action::Unavailable, Err(Failure::Driver(error))) => Err(unavailable(error)),
+        _ => Err(StoreError::Unavailable(
+            "could not persist authorization".into(),
+        )),
+    }
 }
