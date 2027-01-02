@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_ready_record_rules.rs
++++ b/src/operation_rules/startup_ready_record_rules.rs
+@@ -89,1 +89,1 @@
+-    ready_record_equal(Some(entries.0), Some(entries.1), compare) && current_head >= recorded_second
++    ready_record_equal(Some(entries.0), Some(entries.1), compare) && current_head > recorded_second

@@ -143,3 +143,5 @@ pub mod agent_tool_open_admission;
 pub mod checkpoint_publication_replay;
 
 pub mod agent_tool_attachment_admission;
+
+pub mod operation_rules;
