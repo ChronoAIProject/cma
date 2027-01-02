@@ -1,6 +1,11 @@
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
+use cma_operation_runner::fenced_timeout::image_provider_rules::{
+    image_takeover_original, image_takeover_receiver, image_takeover_recovery,
+    image_takeover_source, ImageTakeoverDispatch, ImageTakeoverHome, ImageTakeoverReceiver,
+    ImageTakeoverSource,
+};
 use cma_operation_runner::receiver::{
     image_update_home_eligible, image_update_replacement_generation,
 };
@@ -144,13 +149,14 @@ impl ReceiverTarget {
             .then_some(target)
     }
 
+    // formal: blocked — Use the exact live admission before resolving the native Home and receiver. | Runner and retained Home boundary | The Runner checks the actual retained binding before the existing Home and receiver reads. | agent_manager::takeover::tests::image_update_qualifies_only_the_admitted_original_boot
     pub(super) fn image_update_original(
         ctx: &OperationContext,
         sandbox: &Sandbox,
         original: &RuntimeBinding,
         target_generation: u64,
     ) -> Option<Self> {
-        if sandbox.runtime.as_ref() != Some(original) {
+        if !image_takeover_original(sandbox.runtime.as_ref(), original) {
             return None;
         }
         let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
@@ -160,6 +166,7 @@ impl ReceiverTarget {
     /// Qualify a replacement named by the admitted launch and its dispatch.
     /// For unpublished recovery, the suspended binding cannot grant its old
     /// receiver, but it still identifies the source of the replacement.
+    // formal: blocked — Qualify the admitted dispatch against the original source and exact native Home. | Runner and retained Home boundary | Read unpublished recovery only for the exact suspended binding; derive the original Home identity after source, target generation and address checks. | agent_manager::takeover::tests::image_update_replacement_requires_the_matching_leg_and_a_fresh_boot
     pub(super) fn image_update_replacement(
         ctx: &OperationContext,
         sandbox: &Sandbox,
@@ -169,33 +176,58 @@ impl ReceiverTarget {
         runtime: RuntimeIdentity,
     ) -> Option<Self> {
         let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
-        let source_matches = match &sandbox.runtime {
-            Some(binding) => {
-                binding == original
-                    && binding
-                        .boot_id
-                        .as_ref()
-                        .is_some_and(|boot| !boot.is_empty())
-            }
-            None => {
-                sandbox.lifecycle.suspended_runtime.as_deref() == Some(original)
-                    && sandbox
-                        .lifecycle
-                        .unpublished_recovery
-                        .as_ref()
-                        .is_some_and(|recovery| {
-                            recovery.quiescence.is_some() && recovery.validate_for(sandbox).is_ok()
-                        })
+        let source = image_takeover_source(
+            sandbox.runtime.as_ref(),
+            sandbox.lifecycle.suspended_runtime.as_deref(),
+            original,
+        );
+        let source_matches = match source {
+            ImageTakeoverSource::Original => true,
+            ImageTakeoverSource::Refused => false,
+            ImageTakeoverSource::ReadRecovery => {
+                image_takeover_recovery(sandbox.lifecycle.unpublished_recovery.as_ref().and_then(
+                    |recovery| {
+                        recovery
+                            .quiescence
+                            .as_ref()
+                            .map(|_| recovery.validate_for(sandbox))
+                    },
+                ))
             }
         };
-        let generation = image_update_replacement_generation(ctx.lease.phase, target_generation)?;
-        if !source_matches
-            || original.runtime_id != runtime_id
-            || sandbox.id.as_str() != runtime.sandbox_id
-            || attachment.identity().ok()? != runtime.home_identity
-            || original.boot_id.as_ref() == Some(&runtime.boot_id)
-            || runtime.generation != generation
-        {
+        let generation = image_update_replacement_generation(ctx.lease.phase, target_generation);
+        let dispatch = ImageTakeoverDispatch {
+            handle: &runtime_id,
+            sandbox: &runtime.sandbox_id,
+            home: &runtime.home_identity,
+            boot: &runtime.boot_id,
+            generation: runtime.generation,
+        };
+        if !matches!(
+            image_takeover_receiver(
+                source_matches,
+                original,
+                sandbox.id.as_str(),
+                generation,
+                &dispatch,
+                ImageTakeoverHome::Unread,
+            ),
+            ImageTakeoverReceiver::ReadHome,
+        ) {
+            return None;
+        }
+        let home = attachment.identity().ok();
+        if !matches!(
+            image_takeover_receiver(
+                source_matches,
+                original,
+                sandbox.id.as_str(),
+                generation,
+                &dispatch,
+                ImageTakeoverHome::Observed(home.as_deref()),
+            ),
+            ImageTakeoverReceiver::Grant,
+        ) {
             return None;
         }
         Some(Self {
@@ -206,6 +238,7 @@ impl ReceiverTarget {
         })
     }
 
+    // formal: blocked — Resolve the original native Home under the admitted operation. | Runner and retained Home boundary | Apply the actual operation, status and generation gate before resolving the original attachment and native authority. | agent_manager::takeover::tests::image_update_qualifies_only_the_admitted_original_boot
     fn image_update_home(
         ctx: &OperationContext,
         sandbox: &Sandbox,

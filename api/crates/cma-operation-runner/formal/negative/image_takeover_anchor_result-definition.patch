@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -119,3 +119,3 @@
+     if let Some((recorded, held)) = anchor {
+-        &&& (generation == recorded ==> deadline == Some(held))
++        &&& (generation == recorded ==> (deadline == Some(held) || deadline is None))
+         &&& (generation != recorded ==> deadline is None)
