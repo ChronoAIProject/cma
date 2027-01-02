@@ -1,7 +1,5 @@
 //! Settle the prior writers named by an admitted retained reopen.
 
-use std::time::Duration;
-
 use layer2_core::agent_ownership::{AgentPlacementTarget, OwnershipCoordinator};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::wire::v4::{MutationProvenance, StopAgentPayload};
@@ -86,23 +84,18 @@ pub(in crate::sandbox) async fn stop_removed_agents(
         with_confirmed_sandbox_receiver(ctx, runtime, receiver, effect)
             .await
             .map_err(retained_store_error)?
-            .ok_or(RetainedEffectError::CustodyLost)??;
+            .ok_or(RetainedEffectError::CustodyLost)?
+            .map_err(stop_error)?;
     }
     Ok(())
 }
 
-pub(in crate::sandbox) fn image_update_stop_error(
-    error: RetainedEffectError,
-) -> super::super::fenced_timeout::PhaseBError {
-    use super::super::fenced_timeout::PhaseBError;
+fn stop_error(error: AdapterError) -> RetainedEffectError {
     match error {
-        RetainedEffectError::CustodyLost => PhaseBError::CustodyLost,
-        RetainedEffectError::Adapter(
-            AdapterError::AccessRevoked | AdapterError::StaleFence { .. },
-        ) => PhaseBError::CustodyLost,
-        RetainedEffectError::Adapter(
-            AdapterError::Unavailable(_) | AdapterError::RuntimeCapacity(_),
-        ) => PhaseBError::RetryAfter(Duration::from_secs(1)),
-        RetainedEffectError::Adapter(_) => PhaseBError::Fatal,
+        AdapterError::AccessRevoked | AdapterError::StaleFence { .. } => {
+            RetainedEffectError::CustodyLost
+        }
+        AdapterError::RuntimeCapacity(_) => AdapterError::Unavailable(error.to_string()).into(),
+        other => other.into(),
     }
 }

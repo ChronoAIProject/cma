@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn removed_agent_home_result(
+    slot: &str,
+    incarnation: &str,
+    home: &str,
+    expected_home: &str,
+    slot_allowed: bool,
+    survives: bool,
+    result: bool,
+) -> bool {
+    result <==> !survives && slot_allowed && slot@ == incarnation@ && home@ == expected_home@
+}
+
 pub open spec fn valid_markers(markers: Seq<RemovedAgentMarker>, end: int) -> bool {
     forall|index: int| 0 <= index < end ==>
         !(#[trigger] markers[index] is ConflictingAgent)

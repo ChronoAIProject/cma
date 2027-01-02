@@ -13,6 +13,20 @@ pub enum RemovedAgentMarker {
     ConflictingAgent,
 }
 
+/// A parsed Agent-home marker must bind the exact slot outside the reopen roster.
+// Rule — An Agent-home marker names its original Home and exact non-surviving slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removed_agent_home_result(slot, incarnation, home, expected_home, slot_allowed, survives, result)))]
+pub fn removed_agent_home(
+    slot: &str,
+    incarnation: &str,
+    home: &str,
+    expected_home: &str,
+    slot_allowed: bool,
+    survives: bool,
+) -> bool {
+    slot_allowed && slot == incarnation && home == expected_home && !survives
+}
+
 /// Select every qualified Agent marker in dispatch order, or refuse the whole batch.
 // Rule — A conflicting marker anywhere refuses. Otherwise preserve every and only deleted Agent position in dispatch order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures selected_removed_agents(markers@, result)))]
@@ -95,7 +109,9 @@ pub fn retained_delete_fence(
 
 #[cfg(test)]
 mod tests {
-    use super::{removed_agent_positions, retained_delete_fence, RemovedAgentMarker::*};
+    use super::{
+        removed_agent_home, removed_agent_positions, retained_delete_fence, RemovedAgentMarker::*,
+    };
 
     #[test]
     fn selects_all_removed_agent_positions_or_refuses_the_batch() {
@@ -120,5 +136,19 @@ mod tests {
             None
         );
         assert_eq!(retained_delete_fence(0, None), None);
+    }
+    #[test]
+    fn agent_home_requires_the_original_removed_slot() {
+        assert!(removed_agent_home("done", "done", "a", "a", true, false));
+        assert!(!removed_agent_home(
+            "done",
+            "different",
+            "a",
+            "a",
+            true,
+            false
+        ));
+        assert!(!removed_agent_home("done", "done", "b", "a", true, false));
+        assert!(!removed_agent_home("done", "done", "a", "a", true, true));
     }
 }

@@ -2,9 +2,10 @@
 
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_access_requests::collections::contains_text;
 use cma_core_store::delete_publication::offline_path::offline_delete_slot;
 use cma_core_store::retained_delete_selection::{
-    removed_agent_positions, retained_delete_fence, RemovedAgentMarker,
+    removed_agent_home, removed_agent_positions, retained_delete_fence, RemovedAgentMarker,
 };
 use cma_core_store::retained_provider_readback::{encode_revive_dispatch, ReviveBatchDispatch};
 use cma_core_store::workspace_removal_child_finality::qualified_child_delete;
@@ -50,6 +51,12 @@ impl MongoSandboxStore {
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?
             .runtime;
+        let retained_slots = request
+            .request
+            .agents
+            .iter()
+            .map(|agent| agent.agent_id.as_str())
+            .collect::<Vec<_>>();
         let markers = request
             .request
             .pending_dir_tombstones
@@ -58,14 +65,14 @@ impl MongoSandboxStore {
                 None => RemovedAgentMarker::OtherDirectory,
                 Some(suffix)
                     if suffix.strip_suffix("/home").is_some_and(|slot| {
-                        offline_delete_slot(slot.as_bytes())
-                            && slot == marker.incarnation_id
-                            && marker.home_identity == receiver.home_identity
-                            && !request
-                                .request
-                                .agents
-                                .iter()
-                                .any(|agent| agent.agent_id.as_str() == slot)
+                        removed_agent_home(
+                            slot,
+                            &marker.incarnation_id,
+                            &marker.home_identity,
+                            &receiver.home_identity,
+                            offline_delete_slot(slot.as_bytes()),
+                            contains_text(&retained_slots, retained_slots.len(), slot),
+                        )
                     }) =>
                 {
                     RemovedAgentMarker::DeletedAgent

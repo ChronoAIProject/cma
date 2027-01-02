@@ -1,9 +1,22 @@
 use cma_core_store::retained_delete_selection::{
-    removed_agent_positions, retained_delete_fence, RemovedAgentMarker,
+    removed_agent_home, removed_agent_positions, retained_delete_fence, RemovedAgentMarker,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn exact_agent_home_refuses_surviving_slot_and_mismatched_home(
+    slot: &str,
+    home: &str,
+    other: &str,
+)
+    requires home@ != other@,
+{
+    let exact = removed_agent_home(slot, slot, home, home, true, false);
+    let survives = removed_agent_home(slot, slot, home, home, true, true);
+    let wrong_home = removed_agent_home(slot, slot, other, home, true, false);
+    assert(exact && !survives && !wrong_home); // checks removed_agent_home_result with retained_delete_selection_client::exact_agent_home_refuses_surviving_slot_and_mismatched_home in retained_delete_selection::tests::agent_home_requires_the_original_removed_slot
+}
 
 pub fn selects_original_positions_of_every_removed_agent(input: &[RemovedAgentMarker])
     requires

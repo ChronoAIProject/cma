@@ -1,0 +1,7 @@
+--- a/src/retained_delete_selection_spec.rs
++++ b/src/retained_delete_selection_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    result <==> !survives && slot_allowed && slot@ == incarnation@ && home@ == expected_home@
++    result ==> !survives && slot_allowed && slot@ == incarnation@ && home@ == expected_home@
+ }
