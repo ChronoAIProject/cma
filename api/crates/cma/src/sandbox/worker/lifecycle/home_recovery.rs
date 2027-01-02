@@ -21,7 +21,7 @@ use super::support::RetainedEffectError;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
 
 /// The durable dispatch and the outbound payload must name the same receiver.
-// formal: core — Compare the actual observation and batch provenance; materialize the accepted receiver. | fenced_timeout::revive_rules::revive_payload_receiver_matches
+// formal: blocked — Bind the Wire observation to the requested receiver before dispatch. | Runtime Status and Wire batch representations | cma_operation_runner::fenced_timeout::revive_rules::revive_payload_receiver_matches decides the exact provenance comparison. | sandbox::worker::lifecycle::reopen_owned::tests::revive_rejects_a_changed_payload_receiver_before_dispatch
 pub(super) fn revive_receiver_identity(
     batch: &super::reopen_owned::RetainedReopenBatch,
     observed: &RuntimeStatus,

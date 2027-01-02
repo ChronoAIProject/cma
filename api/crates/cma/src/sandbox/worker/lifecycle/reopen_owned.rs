@@ -291,6 +291,39 @@ mod tests {
     }
 
     #[test]
+    fn revive_rejects_a_changed_payload_receiver_before_dispatch() {
+        let lease = lease(MajorOpKind::ReviveSandbox);
+        let authority = authority(&lease);
+        let runtime = authority.runtime.clone();
+        let batch = batch(authority).unwrap();
+        let mut observed: layer3_adapter::RuntimeStatus = serde_json::from_value(
+            serde_json::json!({
+                "sandbox_id": runtime.sandbox_id,
+                "generation": runtime.generation,
+                "home_identity": runtime.home_identity,
+                "boot_id": runtime.boot_id,
+                "installation_ready": true,
+                "credential_ready": true,
+                "restore_pending": false,
+                "agent_processes": 0,
+            }),
+        )
+        .unwrap();
+        // This is the same check the dispatch worker runs before encoding and
+        // confirming the batch.
+        assert_eq!(
+            super::super::home_recovery::revive_receiver_identity(&batch, &observed).unwrap(),
+            runtime
+        );
+        observed.boot_id = "c".repeat(32);
+        assert!(matches!(
+            super::super::home_recovery::revive_receiver_identity(&batch, &observed),
+            Err(super::super::support::RetainedEffectError::Adapter(AdapterError::Rejected(message)))
+                if message == "Revive payload receiver differs from verified boot"
+        ));
+    }
+
+    #[test]
     fn retained_reopen_retries_the_admitted_key_across_takeover() {
         let incumbent = lease(MajorOpKind::ReviveSandbox);
         let first = batch(authority(&incumbent)).unwrap();
