@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_seal_plan_spec.rs
++++ b/src/sandbox_storage/retirement_seal_plan_spec.rs
+@@ -31,3 +31,3 @@
+                 &&& (!(previous is Retiring) ==> (events[children] matches RetirementSealEvent::Started(from)
+-                    && from == previous))
++                    && (from == previous || from is Active)))
+             },

@@ -4252,6 +4252,36 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Plan ordered retirement seal events and retain the exact folded claim on either write route."
+items = [
+    "sandbox_storage::retirement_seal_plan",
+    "sandbox_storage::retirement_seal_plan::retirement_deferred_agents",
+    "sandbox_storage::retirement_seal_plan::retirement_seal_events",
+    "sandbox_storage::retirement_seal_plan::retirement_seal_write",
+    "sandbox_storage::retirement_seal_plan::RetirementDeferredAgents",
+    "sandbox_storage::retirement_seal_plan::RetirementDeferredAgents::None",
+    "sandbox_storage::retirement_seal_plan::RetirementDeferredAgents::Complete",
+    "sandbox_storage::retirement_seal_plan::RetirementDeferredAgents::Complete::0",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvent",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvent::AgentDeleted",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvent::AgentDeleted::0",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvent::WorkspaceRemoved",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvent::WorkspaceRemoved::0",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvent::Started",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvent::Started::0",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvents",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvents::child_count",
+    "sandbox_storage::retirement_seal_plan::RetirementSealEvents::events",
+    "sandbox_storage::retirement_seal_plan::RetirementSealWrite",
+    "sandbox_storage::retirement_seal_plan::RetirementSealWrite::Merged",
+    "sandbox_storage::retirement_seal_plan::RetirementSealWrite::Merged::parent",
+    "sandbox_storage::retirement_seal_plan::RetirementSealWrite::Merged::folded_claim",
+    "sandbox_storage::retirement_seal_plan::RetirementSealWrite::Unmerged",
+    "sandbox_storage::retirement_seal_plan::RetirementSealWrite::Unmerged::folded_claim",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Match a migrated retirement debt to an exact original key and fence."
 items = [
     "sandbox_storage::retirement_prefetch::matches_migrated_debt",

@@ -1497,6 +1497,9 @@ mod retirement_prefetch;
 #[path = "boundary/retirement_operator.rs"]
 mod retirement_operator;
 
+#[path = "boundary/retirement_seal_plan.rs"]
+mod retirement_seal_plan;
+
 #[path = "boundary/retirement_parent_custody.rs"]
 mod retirement_parent_custody;
 
