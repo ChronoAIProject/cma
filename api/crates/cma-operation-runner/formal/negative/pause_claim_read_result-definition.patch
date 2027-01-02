@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/pause_store_rules_spec.rs
++++ b/src/fenced_timeout/pause_store_rules_spec.rs
+@@ -28,1 +27,0 @@
+-    &&& (result matches PauseClaimRead::SampleClock(lease) ==> stored == Some(lease))

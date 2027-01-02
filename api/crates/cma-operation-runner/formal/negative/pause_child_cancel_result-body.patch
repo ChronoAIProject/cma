@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_store_rules.rs
++++ b/src/fenced_timeout/pause_store_rules.rs
+@@ -371,1 +371,1 @@
+-        && child_owner == owner
++        && child_owner != owner

@@ -8,6 +8,7 @@ pub mod startup_rollback_rules;
 pub use driver_rules::RollbackObservation;
 pub mod pause;
 pub mod pause_rules;
+pub mod pause_store_rules;
 pub mod revive_rules;
 
 pub use context::{

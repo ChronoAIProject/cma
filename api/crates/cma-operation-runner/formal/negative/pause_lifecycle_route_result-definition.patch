@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/pause_store_rules_spec.rs
++++ b/src/fenced_timeout/pause_store_rules_spec.rs
+@@ -177,1 +176,0 @@
+-    &&& (result.park_cohort <==> numbered && prior is Active && proposed is Pausing)

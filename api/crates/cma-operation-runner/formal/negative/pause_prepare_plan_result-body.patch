@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/pause_store_rules.rs
++++ b/src/fenced_timeout/pause_store_rules.rs
+@@ -680,5 +680,1 @@
+-        Some(Ok((permit, agents))) => PausePreparation::Prepared {
+-            request,
+-            permit,
+-            agents,
+-        },
++        Some(Ok((_permit, _agents))) => PausePreparation::ReadPermitAndRoster(request),

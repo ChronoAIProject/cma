@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_store_rules.rs
++++ b/src/fenced_timeout/pause_store_rules.rs
+@@ -470,1 +470,1 @@
+-        || at_ms >= observed.until_ms
++        || at_ms > observed.until_ms

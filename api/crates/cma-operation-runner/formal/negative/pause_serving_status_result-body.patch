@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_store_rules.rs
++++ b/src/fenced_timeout/pause_store_rules.rs
+@@ -259,1 +259,1 @@
+-        observed.credentials_ready,
++        !observed.credentials_ready,

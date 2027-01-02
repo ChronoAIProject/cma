@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_store_rules.rs
++++ b/src/fenced_timeout/pause_store_rules.rs
+@@ -597,1 +597,1 @@
+-    Some((checkpoint?, agent?))
++    None

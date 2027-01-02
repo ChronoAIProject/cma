@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/pause_store_rules_spec.rs
++++ b/src/fenced_timeout/pause_store_rules_spec.rs
+@@ -84,1 +83,0 @@
+-    &&& (result matches Some((cohort, retained)) ==> parking matches Some(observed) && cohort == observed.cohort && home == Some(retained))

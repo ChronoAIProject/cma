@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_store_rules_spec.rs
++++ b/src/fenced_timeout/pause_store_rules_spec.rs
+@@ -209,1 +209,1 @@
+-    result <==> !owner_present && (agent matches Some((agent_parent, revision)) && agent_parent@ == parent@ && revision == expected_revision) && checkpoint_matches
++    result ==> !owner_present && (agent matches Some((agent_parent, revision)) && agent_parent@ == parent@ && revision == expected_revision) && checkpoint_matches

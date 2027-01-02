@@ -755,3 +755,6 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+#[path = "pause_store_client.rs"]
+mod pause_store_client;
