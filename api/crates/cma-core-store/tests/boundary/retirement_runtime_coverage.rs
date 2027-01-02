@@ -19,7 +19,7 @@ fn checks_runtime_and_provision_in_original_order() {
     let reservation = (17_u64, "provision-original");
     let calls = RefCell::new(Vec::new());
 
-    let check = |ids: &[String], recorded: &[u64], op, legacy_current, legacy_suspended, legacy_provision| {
+    let check = |ids: &[&str], recorded: &[u64], op, legacy_current, legacy_suspended, legacy_provision| {
         calls.borrow_mut().clear();
         validate_retirement_runtime_coverage(
             RetirementRuntimeEvidence {
@@ -47,8 +47,8 @@ fn checks_runtime_and_provision_in_original_order() {
             },
         )
     };
-    let native = ["native-current".to_owned(), "native-suspended".to_owned()];
-    let foreign = ["native-current-other".to_owned(), "native-suspended-other".to_owned()];
+    let native = ["native-current", "native-suspended"];
+    let foreign = ["native-current-other", "native-suspended-other"];
     let original = Some("provision-original");
     assert_eq!(check(&foreign, &[17], original, false, false, false), Err(UncoveredRetirementRuntime::Current));
     assert_eq!(*calls.borrow(), ["legacy-current"]);
