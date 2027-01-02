@@ -268,6 +268,22 @@ verus! {
         });
         assert(subject_read is ReadStored && stored_read is ReadOffline && offline_read is CheckOffline);
         assert(exact_offline is Accept && wrong_marker is Refuse && wrong_subject is Refuse);
+        proof {
+            use cma_core_store::delete_publication::terminal_receipt::delete_receipt_marker_result;
+            use cma_core_store::rules::empty_effect_journal_evidence;
+            use cma_sandbox_domain::agent_transition::agent_runtime_effects_rule;
+
+            // The prover does not connect an equal value with the field of the receipt that carries it.
+            assert(delete_receipt_marker_result(&lease, local.revision, marker, true));
+            assert(delete_receipt_marker_result(&lease, receiver.revision, marker, true));
+            let completion = DeleteReceiptCompletion::Journal {
+                lifecycle_origin: true, runtime, markers: quiet_markers, arrays: full_arrays,
+            };
+            if let DeleteReceiptCompletion::Journal { lifecycle_origin, runtime: effects, markers, arrays } = completion {
+                assert(agent_runtime_effects_rule(lifecycle_origin, effects, true));
+                assert(empty_effect_journal_evidence(markers@, arrays@, true));
+            }
+        }
         assert(clean is Accept && partial is Refuse && retained is Refuse);
         assert(exact_key is Accept && wrong_key is Refuse); // checks delete_receipt_read_result with delete_publication_client::claimed_receipt_readback in delete_publication::claimed_receipt_requires_the_observed_journal_or_exact_key
     }
