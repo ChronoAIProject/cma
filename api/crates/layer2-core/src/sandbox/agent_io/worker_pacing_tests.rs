@@ -173,6 +173,31 @@ fn queued(
     }
 }
 
+#[test]
+fn preparation_rechecks_channel_and_interrupt_after_turn_without_aging() {
+    let now = SystemTime::now();
+    let deadline = now + Duration::from_secs(300);
+    let mut message = queued(AgentCommand::message("channel"), now, deadline);
+    message.receipt.envelope.actor = AgentActor::Channel {
+        bridge_id: "bridge".into(),
+        grant_id: "grant".into(),
+        platform: "platform".into(),
+        chat_id: "chat".into(),
+        sender_id: "sender".into(),
+    };
+    assert_eq!(prepare_recheck_delay(&message), UNCLAIMED_RECHECK_DELAY);
+    message.receipt.envelope.source.kind = AgentSourceKind::Channel;
+    assert_eq!(prepare_recheck_delay(&message), Duration::from_millis(250));
+    let urgent = queued(AgentCommand::Message {
+        input: AgentInput::text("next"),
+        order: AgentInputOrder::InterruptAfterTurn { turn_sequence: 1 },
+        metadata: Default::default(),
+    }, now, deadline);
+    assert_eq!(prepare_recheck_delay(&urgent), Duration::from_millis(250));
+    let interrupt = queued(AgentCommand::Interrupt, now, deadline);
+    assert_eq!(prepare_recheck_delay(&interrupt), UNCLAIMED_RECHECK_DELAY);
+}
+
 #[tokio::test(start_paused = true)]
 async fn short_lease_defers_plain_and_interrupt_successors_without_refreshing_deadlines() {
     use crate::agent_ownership::{

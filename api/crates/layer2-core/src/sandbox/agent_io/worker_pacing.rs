@@ -1,4 +1,6 @@
-use cma_operation_runner::fenced_timeout::turn_rules::{turn_pacing, PacingInput, PacingStep};
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_pacing, turn_preparation, PacingInput, PacingStep, PreparationCheck, PreparationStep,
+};
 
 use super::{
     now_rfc3339, AdmittedAgentCommand, AgentActor, AgentCommand, AgentCommandEnvelope,
@@ -89,11 +91,14 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
     }
 }
 
+// formal: blocked — Select the preparation delay before reading the admission age. | Wall clock and retained command queue priority | turn_preparation chooses the fast path and turn_pacing ages the other messages. | sandbox::agent_io::worker::pacing_tests::preparation_rechecks_channel_and_interrupt_after_turn_without_aging
 pub(super) fn prepare_recheck_delay(current: &AdmittedAgentCommand) -> Duration {
-    if (matches!(current.receipt.envelope.actor, AgentActor::Channel { .. })
-        && current.receipt.envelope.source.kind == AgentSourceKind::Channel)
-        || current.queue_priority().0 == 0
-    {
+    let delay = PreparationCheck::Delay {
+        channel_actor: matches!(current.receipt.envelope.actor, AgentActor::Channel { .. }),
+        channel_source: current.receipt.envelope.source.kind == AgentSourceKind::Channel,
+        priority: current.queue_priority().0,
+    };
+    if turn_preparation::<()>(delay) == PreparationStep::Fast {
         Duration::from_millis(250)
     } else {
         api_message_recheck_delay(

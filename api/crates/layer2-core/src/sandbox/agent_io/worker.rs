@@ -6,10 +6,10 @@ use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_attachment, turn_claim_receipt, turn_claim_window, turn_drive, turn_inline, turn_missed_claim, turn_settlement,
+    turn_attachment, turn_claim_receipt, turn_claim_window, turn_drive, turn_inline, turn_missed_claim, turn_preparation, turn_settlement,
     AppendWait, AttachmentStep, ClaimReceipt, ClaimWindow, ClaimedTurn, DriveObservation, DriveStep, ExpectedClaim, FollowupTarget,
     InlineObservation, InlineStep, MissedClaim, MissedStep, TurnAttempt, TurnClaim, TurnClock,
-    TurnReadback, TurnSettlement,
+    PreparationCheck, PreparationStep, TurnReadback, TurnSettlement,
 };
 use std::{
     sync::Arc,
@@ -648,6 +648,7 @@ impl AgentCommandWorker {
         self.settle(&command, Some(claim), attempt).await
     }
 
+    // formal: blocked — Prepare an eligible command and apply a guarded refusal or recheck. | Clock, asynchronous preparation and the retained revival proof | turn_preparation checks the queue window, exact revival authority and observed rejection before pacing. | sandbox::agent_io::worker::renew::renew_tests::paused_revival_precedes_owner_claim_but_delivery_still_requires_the_owner
     async fn prepare_unclaimed(
         &self,
         id: &AgentCommandId,
@@ -655,36 +656,55 @@ impl AgentCommandWorker {
         authority: Option<QueuedCommandAuthorization>,
     ) -> Result<Duration, CommandLedgerError> {
         let now = now_rfc3339();
-        if !current.awaiting_claim(&now) || current.queue_expired(&now) {
+        let row = PreparationCheck::Row {
+            queued: current.status == AgentResponseStatus::Queued,
+            dispatched: current.work.dispatch.is_some(),
+            lease_until: current.work.lease.as_ref()
+                .and_then(|lease| crate::seconds_from_rfc3339(&lease.expires_at)),
+            now: crate::seconds_from_rfc3339(&now),
+            deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
+        };
+        if turn_preparation::<CommandFailureCode>(row) == PreparationStep::Stop {
             return Ok(Duration::ZERO);
         }
-        let prepare = match authority {
-            Some(QueuedCommandAuthorization::Revive(proof)) if proof.command() == &current => {
+        let authorization = PreparationCheck::Authority {
+            supplied: authority.is_some(),
+            exact_revival: matches!(&authority, Some(QueuedCommandAuthorization::Revive(proof))
+                if proof.command() == &current),
+        };
+        let prepare = match (turn_preparation::<CommandFailureCode>(authorization), authority) {
+            (PreparationStep::PrepareRevival, Some(QueuedCommandAuthorization::Revive(proof))) => {
                 self.execution.prepare_authorized_revival(proof)
             }
-            Some(_) => return Err(CommandLedgerError::Corrupt),
-            None => self.execution.prepare_queued(&current),
+            (PreparationStep::PrepareQueued, None) => self.execution.prepare_queued(&current),
+            _ => return Err(CommandLedgerError::Corrupt),
         };
         let preparation = tokio::time::timeout(IO_BOUND, prepare)
             .await
             .unwrap_or(Err(CommandPreparationError::TimedOut));
-        if let Err(error) = preparation {
+        if let Err(error) = &preparation {
             tracing::warn!(event = "command_preparation", command_id = %id,
                 agent_id = %current.receipt.envelope.agent_id,
                 boundary = "prepare_queued", error_kind = ?error,
                 "Queued command preparation failed");
-            if let CommandPreparationError::Rejected(code) = error {
-                // The revision CAS refuses stale rejection after another
-                // worker claims, dispatches, edits or cancels this command.
-                return bounded(self.store.reject_unclaimed_command(
-                    id,
-                    current.revision,
-                    code,
-                    now_rfc3339(),
-                ))
-                .await
-                .map(|()| Duration::ZERO);
-            }
+        }
+        let outcome = PreparationCheck::Outcome {
+            rejection: match preparation {
+                Err(CommandPreparationError::Rejected(code)) => Some(code),
+                _ => None,
+            },
+        };
+        if let PreparationStep::Reject(code) = turn_preparation(outcome) {
+            // The revision CAS refuses stale rejection after another
+            // worker claims, dispatches, edits or cancels this command.
+            return bounded(self.store.reject_unclaimed_command(
+                id,
+                current.revision,
+                code,
+                now_rfc3339(),
+            ))
+            .await
+            .map(|()| Duration::ZERO);
         }
         // Channel preparation or an explicit interruption may have just
         // cancelled the active turn. Revisit its replacement promptly,
