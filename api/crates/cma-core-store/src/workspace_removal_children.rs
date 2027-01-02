@@ -22,9 +22,19 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    parse_victim_agent, victim_agent_admission, victim_backlinks_complete, victim_lock_fields,
-    victim_verdict, victims_are_terminal, victims_can_settle_offline, VictimAgent, VictimField,
-    VictimVerdict, VictimWorktree,
+    parse_victim_agent,
+    paused_removal_reread,
+    paused_removal_reuses_victims,
+    victim_agent_admission,
+    victim_backlinks_complete,
+    victim_lock_fields,
+    victim_verdict,
+    victims_are_terminal,
+    victims_can_settle_offline,
+    VictimAgent,
+    VictimField,
+    VictimVerdict,
+    VictimWorktree,
 };
 
 /// The Agents and Worktrees that belong to one Workspace removal.
@@ -98,6 +108,35 @@ impl RemovalChildren {
     pub fn is_terminal(&self) -> bool {
         let (agents, worktrees) = self.victims();
         victims_are_terminal(&agents, &worktrees)
+    }
+
+    // formal: core — Decide if the original Paused roster can bypass the child controls. | Domain aggregates | Pass the same actual Agent and Worktree status rows as the terminal reader. | workspace_removal_children::rules::paused_removal_reuses_victims
+    pub fn paused_can_reuse_victims(&self) -> bool {
+        let (agents, worktrees) = self.victims();
+        paused_removal_reuses_victims(&agents, &worktrees)
+    }
+
+    // formal: core — Qualify the complete Paused roster reread after child controls. | Domain aggregates | Compare both original sorted ID lists, then require the actual reread statuses to be terminal. | workspace_removal_children::rules::paused_removal_reread
+    pub fn paused_can_settle_reread(&self, admitted: &Self) -> bool {
+        let (admitted_agents, admitted_worktrees) = admitted.victim_ids();
+        let mut agents: Vec<_> = self.agents.iter().map(victim_agent).collect();
+        agents.sort_unstable_by_key(|agent| agent.id);
+        let worktrees: Vec<_> = self
+            .worktrees
+            .iter()
+            .map(|(id, tree)| VictimWorktree {
+                id: id.as_str(),
+                ..victim_worktree(tree)
+            })
+            .collect();
+        paused_removal_reread(
+            RemovalVictims {
+                agents: &admitted_agents,
+                worktrees: &admitted_worktrees,
+            },
+            &agents,
+            &worktrees,
+        )
     }
 
     // formal: core — Decide if a paused parent can finish the removal without a runtime. | Domain aggregates | Project the stored IDs, backlinks and statuses. | workspace_removal_children::rules::victims_can_settle_offline

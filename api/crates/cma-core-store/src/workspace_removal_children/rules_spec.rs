@@ -106,4 +106,21 @@ pub open spec fn victim_observation_result<F: FnOnce() -> bool>(
     &&& (result is Accepted && deleted ==> settled.ensures((), true))
 }
 
+pub open spec fn paused_removal_reuses_victims_result(
+    agents: Seq<VictimAgent<'_>>, worktrees: Seq<VictimWorktree<'_>>, reuse: bool,
+) -> bool {
+    reuse <==> agents.len() == 0
+        && (forall |index: int| 0 <= index < worktrees.len() ==> (#[trigger] worktrees[index]).status@ == "removed"@)
+}
+
+pub open spec fn paused_removal_reread_result(
+    admitted: &RemovalVictims<'_>,
+    agents: Seq<VictimAgent<'_>>, worktrees: Seq<VictimWorktree<'_>>, ready: bool,
+) -> bool {
+    ready <==> cma_operation_runner::removal::same_victim_ids(admitted.agents@, agents.map_values(|row: VictimAgent| row.id))
+        && cma_operation_runner::removal::same_victim_ids(admitted.worktrees@, worktrees.map_values(|row: VictimWorktree| row.id))
+        && (forall |index: int| 0 <= index < agents.len() ==> (#[trigger] agents[index]).status@ == "deleted"@)
+        && (forall |index: int| 0 <= index < worktrees.len() ==> (#[trigger] worktrees[index]).status@ == "removed"@)
+}
+
 }

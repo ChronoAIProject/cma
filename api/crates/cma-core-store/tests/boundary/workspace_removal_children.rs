@@ -1,7 +1,7 @@
 use cma_core_store::workspace_removal_children::rules::{
-    victim_agent_admission, victim_backlinks_complete, victims_are_terminal,
-    victims_can_settle_offline, victims_name_each_other, VictimAgent, VictimAgentAdmission,
-    VictimWorktree,
+    paused_removal_reread, paused_removal_reuses_victims, victim_agent_admission,
+    victim_backlinks_complete, victims_are_terminal, victims_can_settle_offline,
+    victims_name_each_other, VictimAgent, VictimAgentAdmission, VictimWorktree,
 };
 
 #[test]
@@ -383,4 +383,79 @@ fn the_victim_lists_are_sorted_and_complete() {
         assert!(!victims.matches_children(&other), "{}", other.identities());
         assert!(!other.matches_children(&victims), "{}", other.identities());
     }
+}
+
+#[test]
+fn paused_removal_reuses_only_an_agentless_terminal_snapshot() {
+    let removed = VictimWorktree {
+        id: "tree",
+        agent: None,
+        status: "removed",
+    };
+    let live = VictimWorktree {
+        status: "ready",
+        ..removed
+    };
+    let deleted = VictimAgent {
+        id: "agent",
+        worktree: "tree",
+        status: "deleted",
+    };
+    assert!(paused_removal_reuses_victims(&[], &[]));
+    assert!(paused_removal_reuses_victims(&[], &[removed]));
+    assert!(!paused_removal_reuses_victims(&[], &[live]));
+    assert!(!paused_removal_reuses_victims(&[deleted], &[removed]));
+}
+
+#[test]
+fn paused_removal_reread_requires_exact_ids_and_terminal_rows() {
+    use cma_operation_runner::removal::RemovalVictims;
+    let deleted = VictimAgent {
+        id: "agent",
+        worktree: "tree",
+        status: "deleted",
+    };
+    let removed = VictimWorktree {
+        id: "tree",
+        agent: Some("agent"),
+        status: "removed",
+    };
+    let admitted = RemovalVictims {
+        agents: &["agent"],
+        worktrees: &["tree"],
+    };
+    let accepted = |agents: &[VictimAgent<'_>], trees: &[VictimWorktree<'_>]| {
+        paused_removal_reread(RemovalVictims { ..admitted }, agents, trees)
+    };
+    assert!(accepted(&[deleted], &[removed]));
+    assert!(!accepted(
+        &[VictimAgent {
+            id: "other-agent",
+            ..deleted
+        }],
+        &[removed]
+    ));
+    assert!(!accepted(
+        &[deleted],
+        &[VictimWorktree {
+            id: "other-tree",
+            ..removed
+        }]
+    ));
+    assert!(!accepted(
+        &[VictimAgent {
+            status: "deleting",
+            ..deleted
+        }],
+        &[removed]
+    ));
+    assert!(!accepted(
+        &[deleted],
+        &[VictimWorktree {
+            status: "removing",
+            ..removed
+        }]
+    ));
+    assert!(!accepted(&[], &[removed]));
+    assert!(!accepted(&[deleted], &[]));
 }
