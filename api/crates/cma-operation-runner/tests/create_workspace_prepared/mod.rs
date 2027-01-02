@@ -517,3 +517,28 @@ async fn prepared_transfer_records_read_completion_order() {
         assert_eq!(*port.calls.lock().unwrap(), calls);
     }
 }
+
+#[test]
+fn prepared_inspection_requires_retained_binding_before_read() {
+    assert_eq!(prepared_inspection_binding(Some(7)), Ok(7));
+    assert_eq!(
+        prepared_inspection_binding(None::<u64>),
+        Err(PreparedInspectionAction::MissingBinding)
+    );
+}
+
+#[test]
+fn prepared_process_observation_preserves_invalid_foreign_and_same() {
+    assert!(matches!(
+        prepared_process_observation::<u64>(Err(9)),
+        PreparedProcess::Invalid
+    ));
+    assert!(matches!(
+        prepared_process_observation::<u64>(Ok(false)),
+        PreparedProcess::Foreign
+    ));
+    assert!(matches!(
+        prepared_process_observation::<u64>(Ok(true)),
+        PreparedProcess::Same
+    ));
+}

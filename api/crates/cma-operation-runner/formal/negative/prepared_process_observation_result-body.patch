@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -342,3 +342,3 @@
+     match observed {
+-        Err(_) => PreparedProcess::Invalid,
++        Err(_) => PreparedProcess::Foreign,
+         Ok(false) => PreparedProcess::Foreign,

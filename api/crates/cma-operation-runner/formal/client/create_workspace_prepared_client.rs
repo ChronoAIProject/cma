@@ -101,4 +101,18 @@ pub fn check_prepared_completion_receipts() {
     assert(good && !credential && !nonempty && !wrong_setup); // checks prepared_completion_receipts_result with create_workspace_prepared_client::check_prepared_completion_receipts in create_workspace_prepared::prepared_transfer_requires_both_exact_empty_workspace_receipts
 }
 
+
+pub fn check_prepared_inspection_binding() {
+    let present = prepared_inspection_binding(Some(7u64));
+    let absent = prepared_inspection_binding(None::<u64>);
+    assert(present == Ok(7) && (absent matches Err(PreparedInspectionAction::MissingBinding))); // checks prepared_inspection_binding_result with create_workspace_prepared_client::check_prepared_inspection_binding in create_workspace_prepared::prepared_inspection_requires_retained_binding_before_read
+}
+
+pub fn check_prepared_process_observation() {
+    let invalid = prepared_process_observation::<u64>(Err(9));
+    let foreign = prepared_process_observation::<u64>(Ok(false));
+    let same = prepared_process_observation::<u64>(Ok(true));
+    assert(invalid is Invalid && foreign is Foreign && same is Same); // checks prepared_process_observation_result with create_workspace_prepared_client::check_prepared_process_observation in create_workspace_prepared::prepared_process_observation_preserves_invalid_foreign_and_same
+}
+
 }

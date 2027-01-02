@@ -108,4 +108,20 @@ pub open spec fn prepared_completion_receipts_result(
         && prepared_setup_receipt_valid(setup, setup_receipt)
 }
 
+
+pub open spec fn prepared_inspection_binding_result<T>(binding: Option<T>, result: Result<T,PreparedInspectionAction>) -> bool {
+    &&& (result is Ok <==> binding is Some)
+    &&& (result == Err(PreparedInspectionAction::MissingBinding) <==> binding is None)
+    &&& (result matches Ok(value) ==> binding == Some(value))
+}
+
+pub open spec fn prepared_process_observation_result<E>(observed: Result<bool,E>, process: PreparedProcess) -> bool {
+    let same = observed matches Ok(agrees) && agrees;
+    let foreign = observed matches Ok(agrees) && !agrees;
+    &&& (process is Invalid <==> observed is Err)
+    &&& (process is Foreign <==> foreign)
+    &&& (process is Same <==> same)
+    &&& (!(process is Unread))
+}
+
 }

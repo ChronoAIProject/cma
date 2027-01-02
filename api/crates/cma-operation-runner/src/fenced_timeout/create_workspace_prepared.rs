@@ -326,3 +326,22 @@ pub async fn transfer_prepared<P: PreparedTransferPort>(
     };
     prepared_transfer_settlement(port.complete(&parent, completion).await)
 }
+
+// Rule — Reading prepared runtime authority starts only with a present retained binding and preserves that exact binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_inspection_binding_result(binding, result)))]
+pub fn prepared_inspection_binding<T>(binding: Option<T>) -> Result<T, PreparedInspectionAction> {
+    match binding {
+        Some(binding) => Ok(binding),
+        None => Err(PreparedInspectionAction::MissingBinding),
+    }
+}
+
+// Rule — Process validation distinguishes invalid identity, a different valid process, and the same valid process.
+#[cfg_attr(verus_keep_ghost, verus_spec(process => ensures prepared_process_observation_result(observed, process)))]
+pub fn prepared_process_observation<E>(observed: Result<bool, E>) -> PreparedProcess {
+    match observed {
+        Err(_) => PreparedProcess::Invalid,
+        Ok(false) => PreparedProcess::Foreign,
+        Ok(true) => PreparedProcess::Same,
+    }
+}
