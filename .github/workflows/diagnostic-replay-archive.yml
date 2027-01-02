@@ -1,0 +1,78 @@
+name: "Retained reopen fixture checks"
+on:
+  push:
+    branches: ["proof-diagnostic/revive-fixture-r029-1363be559a6d"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
+  replay:
+    needs: archive
+    name: "Replay three MongoDB cases"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUST_MIN_STACK: 33554432
+      MONGO_IMAGE: "mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: "Check product tree"
+        run: test "$(git rev-parse HEAD:api)" = "57db4ec089c3208ffde2d3a453be38541e160b8c"
+      - uses: "./.github/actions/rust-archive"
+      - name: "Run against a disposable replica set"
+        timeout-minutes: 15
+        working-directory: api
+        env:
+          TEST_FILTER: >-
+            test(=sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_after_offline_workspace_removal_replays_lost_stop) | test(=sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_after_offline_agent_delete_replays_lost_stop) | test(=store::retained_delete_stops::tests::retained_stop_reservation_persists_next_boot_fence_and_preserves_delete)
+        run: |
+          set -euo pipefail
+          name="cma-mongo-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            status=$?
+            trap - EXIT
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              docker rm -fv "$name" >/dev/null || status=125
+            fi
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              status=125
+            else
+              echo "Disposable replica removed"
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 143' TERM
+          bash ../.github/scripts/pull-pinned-image.sh "$MONGO_IMAGE"
+          docker run --detach --name "$name" --publish 127.0.0.1::27017 \
+            --memory 6g --memory-swap 6g --cpus 2 --pids-limit 256 \
+            --ulimit nofile=64000:64000 --tmpfs /data/configdb:rw,size=16777216 \
+            "$MONGO_IMAGE" --replSet cma_ci --bind_ip_all --wiredTigerCacheSizeGB 0.25 \
+            --oplogSize 64 --setParameter enableTestCommands=1 >/dev/null
+          ready_by=$((SECONDS + 60))
+          until docker exec "$name" mongosh --quiet --eval 'if (db.adminCommand({ping:1}).ok !== 1) quit(1)' >/dev/null 2>&1; do
+            (( SECONDS < ready_by )) || exit 1
+            sleep 1
+          done
+          docker exec "$name" mongosh --quiet --eval \
+            'if (rs.initiate({_id:"cma_ci",members:[{_id:0,host:"localhost:27017"}]}).ok !== 1) quit(1)'
+          ready_by=$((SECONDS + 60))
+          until docker exec "$name" mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; do
+            (( SECONDS < ready_by )) || exit 1
+            sleep 1
+          done
+          endpoint=$(docker port "$name" 27017/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          export CHRONO_TEST_MONGODB_URI="mongodb://${endpoint}/?directConnection=true&replicaSet=cma_ci"
+          export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CHRONO_TEST_MONGODB_URI"
+          python3 -B ../.github/scripts/ci_tracks/known_failures.py --profile mongo-ordinary -- \
+            cargo nextest run --binaries-metadata target/nextest/binaries-metadata.json \
+            --cargo-metadata target/nextest/cargo-metadata.json --profile mongo-ordinary \
+            --run-ignored only --no-tests fail --no-fail-fast --test-threads 1 --color never \
+            -E "$TEST_FILTER" 2>&1 | tee "$RUNNER_TEMP/replica-results.log"
+          grep -Eq 'Starting[[:space:]]+3[[:space:]]+tests across' "$RUNNER_TEMP/replica-results.log"
+          test "$(grep -cE '^[[:space:]]*PASS[[:space:]]+\[' "$RUNNER_TEMP/replica-results.log")" = 3
