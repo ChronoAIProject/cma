@@ -210,3 +210,5 @@ pub fn delete_purge_action<R, E>(reply: DeletePurgeReply<R, E>) -> DeletePurgeAc
         DeletePurgeReply::AttemptExpired => DeletePurgeAction::AwaitingQuiescence,
     }
 }
+
+pub mod terminal;
