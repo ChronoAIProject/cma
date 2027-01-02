@@ -626,3 +626,44 @@ pub(in crate::store) async fn paused_finality<'a>(
         materialization_key,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{empty_effect_journal, journal_observations};
+
+    fn agent() -> layer2_core::sandbox::Agent {
+        crate::store::agent_log_segments::mongo_tests::fixtures::agent()
+    }
+
+    fn empty_row() -> mongodb::bson::Document {
+        mongodb::bson::doc! {
+            "record": {"work": {"receipts": [], "cleanup_debt": []}}
+        }
+    }
+
+    #[test]
+    fn journal_observations_reads_each_marker_and_keeps_the_two_array_lengths_in_order() {
+        let agent = agent();
+        let row = empty_row();
+        let (markers, arrays) = journal_observations(&row, &agent);
+        assert_eq!(markers, [false; 10]);
+        assert_eq!(arrays, [Some(0), Some(0)]);
+        assert!(empty_effect_journal(&row, &agent));
+
+        let mut marked = row.clone();
+        marked.insert("startup_open_payload", "present");
+        let (markers, arrays) = journal_observations(&marked, &agent);
+        assert!(markers[4]);
+        assert!(!markers[5]);
+        assert_eq!(arrays, [Some(0), Some(0)]);
+        assert!(!empty_effect_journal(&marked, &agent));
+
+        let swapped = mongodb::bson::doc! {
+            "record": {"work": {"receipts": [{}], "cleanup_debt": []}}
+        };
+        let (markers, arrays) = journal_observations(&swapped, &agent);
+        assert_eq!(markers, [false; 10]);
+        assert_eq!(arrays, [Some(1), Some(0)]);
+        assert!(!empty_effect_journal(&swapped, &agent));
+    }
+}
