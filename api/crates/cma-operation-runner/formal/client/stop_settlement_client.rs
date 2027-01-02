@@ -121,4 +121,15 @@ pub fn check_stop_readback() {
     assert(!stop_readback_comparison(Some(9u64), expected, Some(Some(stored)), unconstrained));
 }
 
+proof fn stop_readback_has_one_answer<'a, T, A, F: FnOnce(&'a A, &'a A) -> bool>(
+    time: Option<T>, expected: &'a A, observed: Option<Option<&'a A>>, same: F,
+    one: StopReadback<T>, other: StopReadback<T>,
+)
+    requires
+        stop_readback_comparison(time, expected, observed, same),
+        stop_readback_rule(time, expected, observed, same, one),
+        stop_readback_rule(time, expected, observed, same, other),
+    ensures one == other,
+{}
+
 }
