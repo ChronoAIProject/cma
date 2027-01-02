@@ -256,3 +256,175 @@ pub fn connection_plan<'a>(
     }
     result
 }
+
+#[cfg(verus_keep_ghost)]
+use crate::auth::owner_renewal_rules::service_is_covered;
+use crate::{
+    auth::owner_renewal_rules::renewal_scope_covers,
+    person_access::{service_answer, ServiceAnswer},
+};
+
+// Rule — Only a live token with both explicit claims can cover a connection. Return every missing name, or retry the entire scope if any is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures missing_names_rule(live, all, allowed, required@, result)
+))]
+pub fn missing_names<'a>(
+    live: bool,
+    all: Option<bool>,
+    allowed: Option<&[String]>,
+    required: &'a [(String, Option<String>)],
+) -> Option<Vec<&'a String>> {
+    let mut names = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= required.len(),
+            gap_names(live, all, allowed, required@, i as nat) == Some(names@),
+        decreases required.len() - i,
+    ))]
+    while i < required.len() {
+        let (id, slug) = &required[i];
+        let covered = match (live, all, allowed) {
+            (true, Some(all), Some(ids)) => Some(renewal_scope_covers(all, &[id.clone()], ids)),
+            _ => None,
+        };
+        match service_answer(true, covered) {
+            ServiceAnswer::Continue => {}
+            ServiceAnswer::NameService => {
+                let Some(name) = slug else {
+                    #[cfg(verus_keep_ghost)]
+                    proof! { unreadable_scope(live, all, allowed, required@, (i + 1) as nat); }
+                    return None;
+                };
+                names.push(name);
+            }
+            ServiceAnswer::Retry | ServiceAnswer::AskAccess => return None,
+        }
+        i += 1;
+    }
+    Some(names)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceRead {
+    Granted,
+    Unlisted,
+    Empty,
+    Failure,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewPoint {
+    Start {
+        offered: bool,
+        provider: bool,
+    },
+    Owner {
+        present: bool,
+        same: bool,
+        valid: bool,
+        handle: bool,
+        empty: bool,
+        live: bool,
+        selected: Option<bool>,
+    },
+    Connections {
+        key: bool,
+        read: ServiceRead,
+    },
+    Scope {
+        key: bool,
+        renewed: bool,
+        missing: Option<bool>,
+    },
+    Renewed {
+        offered: bool,
+        success: bool,
+        same: bool,
+        handle: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewAction {
+    Skip,
+    ReadOwner,
+    ReadConnections,
+    Compare,
+    Propagate,
+    Renew,
+    Name,
+    Unavailable,
+}
+
+// Rule — Check the selected key token before skipping, defer ungranted new connections, and renew a deficient new grant once while the same handle remains offered.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures review_services_rule(point, result)
+))]
+pub fn review_services(point: ReviewPoint) -> ReviewAction {
+    use ReviewAction::*;
+    match point {
+        ReviewPoint::Start { offered, provider } => {
+            if offered && provider {
+                ReadOwner
+            } else {
+                Skip
+            }
+        }
+        ReviewPoint::Owner {
+            present,
+            same,
+            valid,
+            handle,
+            empty,
+            live,
+            selected,
+        } => {
+            let wrong_key = match selected {
+                Some(matches) => !matches || !live,
+                None => false,
+            };
+            if !present || !same || !valid || wrong_key {
+                Unavailable
+            } else if !handle || empty {
+                Skip
+            } else if !live {
+                Unavailable
+            } else {
+                ReadConnections
+            }
+        }
+        ReviewPoint::Connections { key, read } => match read {
+            ServiceRead::Granted => Compare,
+            _ if key => Propagate,
+            ServiceRead::Unlisted | ServiceRead::Empty => Skip,
+            ServiceRead::Failure => Unavailable,
+        },
+        ReviewPoint::Scope {
+            key,
+            renewed,
+            missing,
+        } => match missing {
+            Some(false) => Skip,
+            _ if !key && !renewed => Renew,
+            Some(true) => Name,
+            None => Unavailable,
+        },
+        ReviewPoint::Renewed {
+            offered,
+            success,
+            same,
+            handle,
+        } => {
+            if !offered {
+                Skip
+            } else if success && same && handle {
+                Compare
+            } else {
+                Unavailable
+            }
+        }
+    }
+}

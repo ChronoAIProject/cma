@@ -1,0 +1,7 @@
+--- a/src/access_consent_spec.rs
++++ b/src/access_consent_spec.rs
+@@ -173,3 +173,3 @@
+     match result {
+-        Some(found) => names == Some(found@),
++        Some(found) => names == Some(found@) || (allowed is None && all == Some(true)),
+         None => names is None,

@@ -38,4 +38,25 @@ pub fn check_connection_plan() {
     assert(empty == Err::<Vec<(usize, Option<&str>)>, GrantStop>(GrantStop::Empty)); // checks connection_plan_rule with access_consent_client::check_connection_plan in access_consent::first_unresolved_request_and_first_route_per_id_win
 }
 
+
+pub fn check_missing_names() {
+    let required = [(String::new(), Some(String::new()))];
+    let absent = missing_names(true, Some(true), None, &required);
+    let complete = missing_names(true, Some(true), Some(&[]), &required);
+    proof { reveal_with_fuel(gap_names, 2); }
+    assert(complete is Some && complete.unwrap()@.len() == 0);
+    assert(absent is None); // checks missing_names_rule with access_consent_client::check_missing_names in access_consent::every_uncovered_connection_must_have_a_name
+}
+
+pub fn check_review_services() {
+    let changed = review_services(ReviewPoint::Owner {
+        present: true, same: true, valid: true, handle: false, empty: true, live: true, selected: Some(false),
+    });
+    let initial = review_services(ReviewPoint::Scope { key: false, renewed: false, missing: None });
+    let final_scope = review_services(ReviewPoint::Scope { key: false, renewed: true, missing: Some(true) });
+    let off = review_services(ReviewPoint::Renewed { offered: false, success: false, same: true, handle: true });
+    assert(changed is Unavailable && initial is Renew && final_scope is Name);
+    assert(off is Skip); // checks review_services_rule with access_consent_client::check_review_services in access_consent::key_and_new_grant_reviews_keep_their_refusal_order
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/access_consent_spec.rs
++++ b/src/access_consent_spec.rs
+@@ -208,3 +208,3 @@
+         ReviewPoint::Renewed { offered, success, same, handle } => {
+-            &&& result is Skip <==> !offered
++            &&& result is Skip ==> !offered
+             &&& result is Compare <==> offered && success && same && handle

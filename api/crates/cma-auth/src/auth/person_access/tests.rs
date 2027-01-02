@@ -10,6 +10,9 @@ mod offer_tests;
 #[path = "press_tests.rs"]
 mod press_tests;
 
+#[path = "review_tests.rs"]
+mod review_tests;
+
 use super::fetch::{self, Evidence};
 use super::publish::Fetched;
 use crate::{
@@ -75,6 +78,7 @@ fn request() -> RequestAuth {
 #[derive(Default)]
 struct Calls {
     service_reads: usize,
+    review_order: Vec<&'static str>,
     signing_key_reads: usize,
     proof_headers: Vec<String>,
     expired_sign_in: Option<StatusCode>,
@@ -212,7 +216,11 @@ impl Fixture {
             );
         let service_calls = calls.clone();
         let app = app.route("/api/v1/user-services",axum::routing::get(move || {
-            service_calls.lock().unwrap().service_reads += 1;
+            {
+                let mut calls = service_calls.lock().unwrap();
+                calls.service_reads += 1;
+                calls.review_order.push("connections");
+            }
             async {
             axum::Json(json!([
                 {"id":"first","slug":"model","credential_source":{"type":"personal"},"is_active":true},
@@ -228,6 +236,7 @@ impl Fixture {
             {
                 let mut calls = exchange.lock().unwrap();
                 calls.exchanges += 1;
+                calls.review_order.push("renew");
                 if let Some(proof) = headers.get("dpop") {
                     calls.proof_headers.push(proof.to_str().unwrap().to_owned());
                 }

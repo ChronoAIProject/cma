@@ -132,4 +132,85 @@ pub open spec fn connection_plan_rule(
     }
 }
 
+
+pub open spec fn gap_names<'a>(
+    live: bool, all: Option<bool>, allowed: Option<&[String]>,
+    required: Seq<(String, Option<String>)>, n: nat,
+) -> Option<Seq<&'a String>>
+    decreases n,
+{
+    if n == 0 { Some(seq![]) }
+    else if !live || all is None || allowed is None { None }
+    else {
+        let i = (n - 1) as int;
+        let before = gap_names(live, all, allowed, required, i as nat);
+        let (id, slug) = required[i];
+        if all.unwrap() || service_is_covered(id, allowed.unwrap()@) { before }
+        else if before is None || slug is None { None }
+        else { Some(before.unwrap().push(&slug.unwrap())) }
+    }
+}
+
+proof fn unreadable_scope(
+    live: bool, all: Option<bool>, allowed: Option<&[String]>,
+    required: Seq<(String, Option<String>)>, n: nat,
+)
+    requires n <= required.len(), gap_names(live, all, allowed, required, n) is None,
+    ensures gap_names(live, all, allowed, required, required.len()) is None,
+    decreases required.len() - n,
+{
+    if n < required.len() {
+        assert(gap_names(live, all, allowed, required, n + 1) is None);
+        unreadable_scope(live, all, allowed, required, n + 1);
+    }
+}
+
+pub open spec fn missing_names_rule(
+    live: bool, all: Option<bool>, allowed: Option<&[String]>,
+    required: Seq<(String, Option<String>)>, result: Option<Vec<&String>>,
+) -> bool {
+    let names = gap_names(live, all, allowed, required, required.len());
+    match result {
+        Some(found) => names == Some(found@),
+        None => names is None,
+    }
+}
+
+pub open spec fn review_services_rule(point: ReviewPoint, result: ReviewAction) -> bool {
+    match point {
+        ReviewPoint::Start { offered, provider } => {
+            &&& result is ReadOwner <==> offered && provider
+            &&& result is Skip <==> !offered || !provider
+        },
+        ReviewPoint::Owner { present, same, valid, handle, empty, live, selected } => {
+            let owner = present && same && valid;
+            let usable = owner && (selected is None || (live && selected == Some(true)));
+            let needs = handle && !empty;
+            &&& result is Skip <==> usable && !needs
+            &&& result is ReadConnections <==> usable && needs && live
+            &&& result is Unavailable <==> !usable || (needs && !live)
+        },
+        ReviewPoint::Connections { key, read } => {
+            let resolved = read is Granted;
+            let failed = read is Failure;
+            &&& result is Compare <==> resolved
+            &&& result is Propagate <==> key && !resolved
+            &&& result is Unavailable <==> !key && failed
+            &&& result is Skip <==> !key && !failed && !resolved
+        },
+        ReviewPoint::Scope { key, renewed, missing } => {
+            let may_renew = !key && !renewed;
+            &&& result is Skip <==> missing == Some(false)
+            &&& result is Renew <==> may_renew && missing != Some(false)
+            &&& result is Name <==> !may_renew && missing == Some(true)
+            &&& result is Unavailable <==> !may_renew && missing is None
+        },
+        ReviewPoint::Renewed { offered, success, same, handle } => {
+            &&& result is Skip <==> !offered
+            &&& result is Compare <==> offered && success && same && handle
+            &&& result is Unavailable <==> offered && (!success || !same || !handle)
+        },
+    }
+}
+
 }

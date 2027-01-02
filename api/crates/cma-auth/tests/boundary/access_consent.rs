@@ -171,3 +171,117 @@ fn first_unresolved_request_and_first_route_per_id_win() {
         Ok(vec![(1, Some("mine"))])
     );
 }
+
+#[test]
+fn every_uncovered_connection_must_have_a_name() {
+    let mut need = vec![
+        ("second".to_owned(), Some("two".to_owned())),
+        ("first".to_owned(), Some("one".to_owned())),
+        ("third".to_owned(), Some("two".to_owned())),
+        ("opaque".to_owned(), None),
+    ];
+    let read = |all, ids: Option<&[String]>, rows: &[(String, Option<String>)]| {
+        missing_names(true, all, ids, rows).map(|v| v.into_iter().cloned().collect::<Vec<_>>())
+    };
+    let ids = ["first".to_owned(), "opaque".to_owned()];
+    assert_eq!(
+        read(Some(false), Some(&ids), &need),
+        Some(vec!["two".to_owned(), "two".to_owned()])
+    );
+    assert_eq!(read(Some(false), Some(&ids[..1]), &need), None);
+    assert_eq!(read(Some(true), Some(&[]), &need), Some(vec![]));
+    assert_eq!(read(Some(true), None, &need), None);
+    assert_eq!(read(None, Some(&ids), &need), None);
+    assert_eq!(missing_names(false, Some(true), Some(&ids), &need), None);
+    assert_eq!(missing_names(false, None, None, &[]), Some(vec![]));
+    need.reverse();
+    assert_eq!(read(Some(false), Some(&[]), &need), None);
+}
+
+#[test]
+fn key_and_new_grant_reviews_keep_their_refusal_order() {
+    use ReviewAction::*;
+    use ReviewPoint::*;
+    for offered in [false, true] {
+        for provider in [false, true] {
+            assert_eq!(
+                review_services(Start { offered, provider }),
+                if offered && provider { ReadOwner } else { Skip }
+            );
+        }
+    }
+    let owner = |handle, empty, live, selected| {
+        review_services(Owner {
+            present: true,
+            same: true,
+            valid: true,
+            handle,
+            empty,
+            live,
+            selected,
+        })
+    };
+    assert_eq!(owner(false, true, false, Some(false)), Unavailable);
+    assert_eq!(owner(true, true, false, Some(true)), Unavailable);
+    assert_eq!(owner(false, true, false, None), Skip);
+    assert_eq!(owner(true, true, false, None), Skip);
+    assert_eq!(owner(true, false, false, None), Unavailable);
+    assert_eq!(owner(true, false, true, Some(true)), ReadConnections);
+    assert_eq!(owner(true, false, true, None), ReadConnections);
+    for (read, key, new) in [
+        (ServiceRead::Granted, Compare, Compare),
+        (ServiceRead::Unlisted, Propagate, Skip),
+        (ServiceRead::Empty, Propagate, Skip),
+        (ServiceRead::Failure, Propagate, Unavailable),
+    ] {
+        assert_eq!(review_services(Connections { key: true, read }), key);
+        assert_eq!(review_services(Connections { key: false, read }), new);
+    }
+    for (missing, initial, final_action) in [
+        (None, Renew, Unavailable),
+        (Some(true), Renew, Name),
+        (Some(false), Skip, Skip),
+    ] {
+        assert_eq!(
+            review_services(Scope {
+                key: false,
+                renewed: false,
+                missing
+            }),
+            initial
+        );
+        assert_eq!(
+            review_services(Scope {
+                key: false,
+                renewed: true,
+                missing
+            }),
+            final_action
+        );
+        assert_eq!(
+            review_services(Scope {
+                key: true,
+                renewed: false,
+                missing
+            }),
+            final_action
+        );
+    }
+    for (offered, success, same, handle, expected) in [
+        (false, false, false, false, Skip),
+        (true, false, true, true, Unavailable),
+        (true, true, false, true, Unavailable),
+        (true, true, true, false, Unavailable),
+        (true, true, true, true, Compare),
+    ] {
+        assert_eq!(
+            review_services(Renewed {
+                offered,
+                success,
+                same,
+                handle
+            }),
+            expected
+        );
+    }
+}

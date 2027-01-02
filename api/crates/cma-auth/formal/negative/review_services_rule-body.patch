@@ -1,0 +1,7 @@
+--- a/src/access_consent.rs
++++ b/src/access_consent.rs
+@@ -420,3 +420,3 @@
+         } => {
+-            if !offered {
++            if !offered && success {
+                 Skip
