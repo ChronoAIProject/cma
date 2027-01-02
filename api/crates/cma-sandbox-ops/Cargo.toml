@@ -778,3 +778,8 @@ instead = ["layer2-core"]
 check = "exports"
 text = "Decide admission and authority refresh for a late Revive receiver."
 items = ["revive_acquisition", "revive_acquisition::admits_late_revive_acquisition", "revive_acquisition::plan_late_revive_grant", "revive_acquisition::STARTUP_RECEIVER_REFRESH_MS", "revive_acquisition::startup_receiver_operation", "revive_acquisition::startup_receiver_opt_in", "revive_acquisition::ReviveGrantAction", "revive_acquisition::ReviveGrantAction::Admit", "revive_acquisition::ReviveGrantAction::Refuse", "revive_acquisition::ReviveGrantAction::Refresh", "revive_acquisition::ReviveGrantAction::Refresh::operation", "revive_acquisition::ReviveGrantAction::Refresh::placement"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide when a browser sign-in can advance a waiting Agent creation."
+items = ["sign_in_wake", "sign_in_wake::CMA_CREDENTIALS", "sign_in_wake::WAITING_FOR_CONNECTION", "sign_in_wake::retry_after_sign_in"]
