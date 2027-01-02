@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -236,3 +236,3 @@
+ pub open spec fn stopped_home_result<P>(source: (P, &str), home: Option<&str>, selected: Option<P>) -> bool {
+-    &&& (selected is Some <==> (home matches Some(expected) && expected@ == source.1@))
++    &&& (selected is Some ==> (home matches Some(expected) && expected@ == source.1@))
+     &&& (selected is Some ==> selected == Some(source.0))

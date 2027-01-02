@@ -101,7 +101,7 @@ verus! {
 
 pub fn boot_uses_original_home_and_predecessor(home: u64, predecessor: u64) {
     let plan = image_boot_admission::<_, _, u8>(Some(Ok(home)), Some(predecessor), OpExecPhase::FencingRollback);
-    let broken = image_boot_admission(Some(Err(7u8)), Some(predecessor), OpExecPhase::Executing);
+    let broken = image_boot_admission::<u64, _, _>(Some(Err(7u8)), Some(predecessor), OpExecPhase::Executing);
     let missing = image_boot_admission::<_, u64, u8>(Some(Ok(home)), None, OpExecPhase::Executing);
     assert(plan == Some((home, predecessor, ImageProviderReplayLeg::Anchor)) && broken is None && missing is None); // checks image_boot_admission_result with image_provider_client::boot_uses_original_home_and_predecessor in fenced_timeout::image_provider::boot_rejects_bad_home_and_preserves_status_refusal
 }

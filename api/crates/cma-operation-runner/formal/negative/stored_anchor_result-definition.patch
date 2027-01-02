@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -379,3 +379,3 @@
+ pub open spec fn stored_anchor_result(target: u64, generation: u64, deadline: i64, valid: bool) -> bool {
+-    valid <==> generation as int == target as int + 1 && deadline > 0
++    valid ==> generation as int == target as int + 1 && deadline > 0
+ }
