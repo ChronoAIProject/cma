@@ -97,7 +97,7 @@ fn historical_runtime_reaches(sandbox: &Sandbox, cutoff: u64) -> Vec<String> {
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: no decision — Supply the original reservation, legacy observation, binding and rendered request to cma_sandbox_ops::runtime_recovery_request_rules::reserved_request_route and cma_sandbox_ops::runtime_recovery_request_rules::reserved_recovery_generation. Case retained_custody::runtime_recovery_preserves_original_request_and_refusals.
+// formal: no decision — Rebuild the same-image reservation using cma_sandbox_ops::runtime_recovery_request_rules::{reserved_request_read, reserved_request_route, reserved_request_binding, reserved_recovery_generation, retained_request_diagnostic}. Read the original model reservation and legacy eligibility, then use cma_sandbox_ops::runtime_attachment::retained_runtime_request for the original binding and complete rendered request. Case retained_custody::runtime_recovery_preserves_original_request_and_refusals.
 pub fn reserved_recovery_runtime_request(
     snapshot: &layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
     deployment: &str,
@@ -143,7 +143,7 @@ pub fn reserved_recovery_runtime_request(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: no decision — Carry the original request and validated state through cma_sandbox_ops::runtime_recovery_request_rules::recovery_request_source and cma_sandbox_ops::runtime_recovery_request_rules::validated_recovery_generation. Case retained_custody::runtime_recovery_preserves_original_request_and_refusals.
+// formal: no decision — Read the original request with cma_sandbox_ops::runtime_attachment::retained_runtime_request and validate the original recovery state in the model. Apply cma_sandbox_ops::runtime_recovery_request_rules::{recovery_request_source, validated_recovery_generation, retained_request_diagnostic} to the actual validator result and retained binding. Case retained_custody::runtime_recovery_preserves_original_request_and_refusals.
 pub fn recovery_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
