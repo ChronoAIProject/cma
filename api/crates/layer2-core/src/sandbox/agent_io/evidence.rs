@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use cma_operation_runner::fenced_timeout::turn_rules::{turn_evidence, FoldEvidence, FoldStep};
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_delivery, turn_evidence, turn_finish, DeliveryStep, FinishStep, FoldEvidence, FoldStep,
+    LedgerDelivery,
+};
 
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery};
 use crate::seconds_from_rfc3339;
@@ -240,46 +243,26 @@ impl CommandEvidence {
         next: AgentOperationDelivery,
         at: &str,
     ) -> Result<(), CommandLedgerError> {
-        use AgentOperationDelivery::*;
-        if self.delivery != next
-            && !matches!(
-                (self.delivery, next),
-                (
-                    DispatchFenced,
-                    WriteConfirmed
-                        | ExecutionObserved
-                        | PreWriteFailed
-                        | RecoveryRequired
-                        | RuntimeLost
-                ) | (
-                    RecoveryRequired,
-                    // Explicit, proof-checked operator recovery can establish
-                    // that a legacy ambiguous prompt never reached the writer.
-                    WriteConfirmed | ExecutionObserved | PreWriteFailed | RuntimeLost
-                ) | (WriteConfirmed, ExecutionObserved)
-            )
-        {
+        let step = turn_delivery(
+            ledger_delivery(self.delivery),
+            ledger_delivery(next),
+            self.message,
+            self.trigger_first,
+            self.status.is_terminal(),
+            !self.approvals.is_empty(),
+        );
+        if step == DeliveryStep::Corrupt {
             return Err(CommandLedgerError::Corrupt);
         }
         self.delivery = next;
-        match next {
-            WriteConfirmed | ExecutionObserved if !self.message => {
-                self.finish(AgentResponseStatus::Completed, None)?
-            }
-            RecoveryRequired if self.trigger_first && !self.status.is_terminal() => {
-                self.status = AgentResponseStatus::WaitingAction;
-            }
-            WriteConfirmed | ExecutionObserved
-                if self.trigger_first
-                    && !self.status.is_terminal()
-                    && self.approvals.is_empty() =>
-            {
-                self.status = AgentResponseStatus::InProgress;
-            }
-            PreWriteFailed | RuntimeLost => self.finish(
+        match step {
+            DeliveryStep::Complete => self.finish(AgentResponseStatus::Completed, None)?,
+            DeliveryStep::Wait => self.status = AgentResponseStatus::WaitingAction,
+            DeliveryStep::Resume => self.status = AgentResponseStatus::InProgress,
+            DeliveryStep::PreWriteFailure | DeliveryStep::RuntimeLost => self.finish(
                 AgentResponseStatus::Failed,
                 Some(CommandFailure {
-                    code: if next == PreWriteFailed {
+                    code: if step == DeliveryStep::PreWriteFailure {
                         CommandFailureCode::RuntimeUnavailable
                     } else {
                         CommandFailureCode::RuntimeLost
@@ -287,7 +270,8 @@ impl CommandEvidence {
                     at: at.into(),
                 }),
             )?,
-            _ => {}
+            DeliveryStep::Keep => {}
+            DeliveryStep::Corrupt => return Err(CommandLedgerError::Corrupt),
         }
         Ok(())
     }
@@ -304,21 +288,25 @@ impl CommandEvidence {
                 .as_ref()
                 .is_some_and(|failure| failure.code == CommandFailureCode::RuntimeLost)
         };
-        if self.status == AgentResponseStatus::Failed
-            && lost_write(&self.failure)
-            && status == AgentResponseStatus::Cancelled
-        {
-            return Ok(());
-        }
-        let lost_interrupted_write = self.status == AgentResponseStatus::Cancelled
-            && status == AgentResponseStatus::Failed
-            && lost_write(&failure);
-        if self.status.is_terminal() && self.status != status && !lost_interrupted_write {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        self.status = status;
-        if self.failure.is_none() {
-            self.failure = failure;
+        let step = turn_finish(
+            self.status.is_terminal(),
+            self.status == status,
+            self.status == AgentResponseStatus::Failed
+                && lost_write(&self.failure)
+                && status == AgentResponseStatus::Cancelled,
+            self.status == AgentResponseStatus::Cancelled
+                && status == AgentResponseStatus::Failed
+                && lost_write(&failure),
+            self.failure.is_some(),
+        );
+        match step {
+            FinishStep::Keep => return Ok(()),
+            FinishStep::Corrupt => return Err(CommandLedgerError::Corrupt),
+            FinishStep::RetainFailure => self.status = status,
+            FinishStep::Apply => {
+                self.status = status;
+                self.failure = failure;
+            }
         }
         Ok(())
     }
@@ -538,5 +526,17 @@ impl CommandEvidence {
         next.validate()?;
         *command = next;
         Ok(true)
+    }
+}
+
+// formal: no decision — Carry each existing delivery tag to the corresponding ledger tag.
+fn ledger_delivery(delivery: AgentOperationDelivery) -> LedgerDelivery {
+    match delivery {
+        AgentOperationDelivery::DispatchFenced => LedgerDelivery::DispatchFenced,
+        AgentOperationDelivery::WriteConfirmed => LedgerDelivery::WriteConfirmed,
+        AgentOperationDelivery::ExecutionObserved => LedgerDelivery::ExecutionObserved,
+        AgentOperationDelivery::PreWriteFailed => LedgerDelivery::PreWriteFailed,
+        AgentOperationDelivery::RecoveryRequired => LedgerDelivery::RecoveryRequired,
+        AgentOperationDelivery::RuntimeLost => LedgerDelivery::RuntimeLost,
     }
 }
