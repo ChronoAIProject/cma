@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_replay_rules_spec.rs
++++ b/src/fenced_timeout/revive_replay_rules_spec.rs
+@@ -84,2 +84,1 @@
+     &&& (compared matches Err(error) ==> (!classed_native_retry(error) ==> scope_error_holds(error, outcome)))
+-    &&& (compared matches Err(error) ==> (classed_native_retry(error) ==> unavailable_outcome(outcome)))

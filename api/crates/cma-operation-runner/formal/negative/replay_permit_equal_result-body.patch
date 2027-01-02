@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/revive_replay_rules.rs
++++ b/src/fenced_timeout/revive_replay_rules.rs
+@@ -57,8 +57,1 @@
+-    let action = match stored.action {
+-        RuntimeTransitionAction::Suspend => {
+-            matches!(presented.action, RuntimeTransitionAction::Suspend)
+-        }
+-        RuntimeTransitionAction::Resume => {
+-            matches!(presented.action, RuntimeTransitionAction::Resume)
+-        }
+-    };
++    let action = generation;

@@ -49,15 +49,11 @@ pub open spec fn runtime_status_readiness_rule(
     ) {
         result matches Err(StatusRefusal::InvalidObservation)
     } else {
-        match result {
-            Ok(identity) => evidence.installation_ready && evidence.credential_ready
-                && !evidence.restore_pending
-                && (identity.sandbox_id@, identity.generation, identity.home_identity@, identity.boot_id@)
-                    == (evidence.sandbox_id@, evidence.generation, evidence.home_identity@, evidence.boot_id@),
-            Err(StatusRefusal::Unready) => !evidence.installation_ready || !evidence.credential_ready
-                || evidence.restore_pending,
-            Err(_) => false,
-        }
+        let ready = evidence.installation_ready && evidence.credential_ready && !evidence.restore_pending;
+        ||| ready && (result matches Ok(identity)
+            && (identity.sandbox_id@, identity.generation, identity.home_identity@, identity.boot_id@)
+                == (evidence.sandbox_id@, evidence.generation, evidence.home_identity@, evidence.boot_id@))
+        ||| !ready && (result matches Err(StatusRefusal::Unready))
     }
 }
 

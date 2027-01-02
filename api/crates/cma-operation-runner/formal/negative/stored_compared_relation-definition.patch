@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_replay_rules_spec.rs
++++ b/src/fenced_timeout/revive_replay_rules_spec.rs
+@@ -37,2 +37,1 @@
+     &&& (stored matches Ok(Some(permit)) ==> (permit.operation_id@ != ""@ ==> (compared matches Ok(flag) && replay_permit_equal_result(&permit, presented, flag))))
+-    &&& (stored matches Ok(Some(permit)) ==> (permit.operation_id@ == ""@ ==> (compared matches Ok(flag) && replay_permit_equal_result(&permit, presented, flag))))

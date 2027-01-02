@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -742,3 +742,3 @@
+         && cma_runtime_wire::runtime_status::home_identity_rule(home);
+-    accepted <==> live && claim.owner_epoch != 0
++    (live && claim.owner_epoch != 0 ==> accepted) && (accepted ==> live)
+ }

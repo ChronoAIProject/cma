@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -57,3 +57,3 @@
+@@ -78,3 +78,3 @@
      match status {
 -        Err(error) => result == Err(ReviveSuccessorRefusal::Status(error)),
 +        Err(_) => result matches Err(ReviveSuccessorRefusal::Status(_)),
-         Ok(()) => revive_boot_result(predecessor, dispatched, observed, result is Ok)
+         Ok(()) => {

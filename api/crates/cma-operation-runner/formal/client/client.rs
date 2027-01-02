@@ -814,3 +814,6 @@ mod receiver_renewal;
 
 #[path = "start_agent_rules_client.rs"]
 mod start_agent_rules_client;
+
+#[path = "revive_replay_client.rs"]
+mod revive_replay_client;

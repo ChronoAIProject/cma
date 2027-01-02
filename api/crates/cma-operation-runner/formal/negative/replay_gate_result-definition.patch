@@ -1,0 +1,13 @@
+--- a/src/fenced_timeout/revive_replay_rules_spec.rs
++++ b/src/fenced_timeout/revive_replay_rules_spec.rs
+@@ -121,10 +121,6 @@
+     &&& (stored matches Ok(Some(permit)) ==> exists|flag: bool|
+         #[trigger] replay_permit_equal_result(&permit, presented, flag)
+             && (flag ==> (result matches ReplayGate::Authorized(carried)
+                 && replay_permit_equal_result(&carried, presented, flag)))
+             && (!flag ==> (result matches ReplayGate::Early(outcome)
+                 && replay_scope_gate_relation::<Delay, Wake>(presented, stored, outcome))))
+-    &&& (stored matches Ok(None) ==> (result matches ReplayGate::Early(outcome)
+-        && replay_scope_gate_relation::<Delay, Wake>(presented, stored, outcome)))
+-    &&& (stored matches Err(error) ==> (result matches ReplayGate::Early(outcome)
+-        && replay_scope_gate_relation::<Delay, Wake>(presented, stored, outcome)))

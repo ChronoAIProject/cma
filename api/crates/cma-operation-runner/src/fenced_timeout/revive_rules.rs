@@ -1,10 +1,15 @@
 //! Select the retained lifecycle transitions that require current write custody.
 
-use super::{pause_rules::pause_publication_needs_current_custody, Confirmed, OperationResource};
+use super::{
+    pause_rules::pause_publication_needs_current_custody, projected_provider_object, Confirmed,
+    OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
+};
+use crate::receiver::provider_object_frame_matches;
 pub use cma_sandbox_domain::home_recovery::retained_home_resume_permit_matches;
 pub use cma_sandbox_domain::home_restore_custody::revive_restore_pin;
 use cma_sandbox_contract::runtime::{RuntimeLifecycle, RuntimeTransitionAction};
-use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
 #[cfg(verus_keep_ghost)]
@@ -43,6 +48,62 @@ pub fn revive_attachment_generation(previous: Option<u64>, runtime: u64) -> Opti
         _ => return None,
     };
     Some(if next >= runtime { next } else { runtime })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReviveAgentPublicationState {
+    pub status: AgentStatus,
+    pub active_turn: Option<u64>,
+    pub has_turn_timeout: bool,
+    pub generation: Option<u64>,
+    pub revision: u64,
+    pub sequence: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveAgentPublication<Opened, Fault> {
+    Conflict,
+    Opened { receipt: Opened, generation: u64, sequence: Option<u64> },
+    Fault { receipt: Fault, revision: u64, sequence: Option<u64> },
+}
+
+/// Rule — Publish each eligible parked Agent's exact receipt and log position, with the original admission and overflow refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures revive_agent_publication_rule(agent, runtime_generation, outcome, plan),
+))]
+pub fn revive_agent_publication<Opened, Fault>(
+    agent: ReviveAgentPublicationState,
+    runtime_generation: u64,
+    outcome: Result<Opened, Fault>,
+) -> ReviveAgentPublication<Opened, Fault> {
+    if !matches!(agent.status, AgentStatus::Paused)
+        || agent.active_turn.is_some()
+        || agent.has_turn_timeout
+    {
+        return ReviveAgentPublication::Conflict;
+    }
+    let Some(generation) = revive_attachment_generation(agent.generation, runtime_generation) else {
+        return ReviveAgentPublication::Conflict;
+    };
+    match outcome {
+        Ok(receipt) => ReviveAgentPublication::Opened {
+            receipt,
+            generation,
+            sequence: agent.sequence.checked_add(2),
+        },
+        Err(receipt) => {
+            let Some(revision) = agent.revision.checked_add(1) else {
+                return ReviveAgentPublication::Conflict;
+            };
+            ReviveAgentPublication::Fault {
+                receipt,
+                revision,
+                sequence: agent.sequence.checked_add(1),
+            }
+        }
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -123,6 +184,25 @@ pub struct ReviveParticipant<'a> {
     pub generation: Option<u64>,
 }
 
+/// Rule — Admit only the exact paused Agent and original conversation, rejecting a repeated Agent in sorted batch order.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures retained_reopen_position_rule(parents, status, position, planned, previous, allowed),
+))]
+pub fn retained_reopen_position_matches(
+    parents: (&str, &str),
+    status: AgentStatus,
+    position: ReviveParticipant<'_>,
+    planned: (&str, &str),
+    previous: Option<&str>,
+) -> bool {
+    parents.0 == parents.1
+        && matches!(status, AgentStatus::Paused)
+        && position.id == planned.0
+        && !planned.1.is_empty()
+        && matches!(position.conversation, Some(conversation) if conversation == planned.1)
+        && !matches!(previous, Some(previous) if previous == position.id)
+}
+
 // Rule — Every retained participant must still occupy the exact admitted position in this Sandbox.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     ensures revive_participant_matches_rule(sandbox, planned, current, accepted),
@@ -135,8 +215,18 @@ pub fn revive_participant_matches(
     let Some((parent, current)) = current else {
         return false;
     };
-    parent == sandbox
-        && current.id == planned.id
+    parent == sandbox && same_revive_participant_position(planned, current)
+}
+
+/// Rule — Compare every recorded Agent position field using the original conversation cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_participant_position_rule(planned, current, accepted),
+))]
+pub fn same_revive_participant_position(
+    planned: ReviveParticipant<'_>,
+    current: ReviveParticipant<'_>,
+) -> bool {
+    current.id == planned.id
         && current.owner == planned.owner
         && current.workspace == planned.workspace
         && current.worktree == planned.worktree
@@ -147,6 +237,30 @@ pub fn revive_participant_matches(
         }
         && current.sequence == planned.sequence
         && current.generation == planned.generation
+}
+
+/// Rule — Select the first row with the admitted Agent ID only when its full position matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures revive_publication_agent_rule(planned, rows@, selected),
+))]
+pub fn select_revive_publication_agent<'a, A>(
+    planned: ReviveParticipant<'_>,
+    rows: &[(ReviveParticipant<'_>, &'a A)],
+) -> Option<&'a A> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= rows@.len(),
+        forall|i: int| 0 <= i < index ==> (#[trigger] rows@[i]).0.id@ != planned.id@,
+        decreases rows@.len() - index,
+    ))]
+    while index < rows.len() {
+        let (current, agent) = rows[index];
+        if current.id == planned.id {
+            return if same_revive_participant_position(planned, current) { Some(agent) } else { None };
+        }
+        index += 1;
+    }
+    None
 }
 
 // Rule — Qualify the full retained receipt roster against the paused Agent map and its exact cardinality.
@@ -367,6 +481,75 @@ pub struct ReviveReceiverIdentity<'a> {
     pub generation: u64,
     pub home: &'a str,
     pub boot: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedReopenAttempt {
+    Revive,
+    UpdateTarget,
+    UpdateRollback(i64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedReopenClaim<'a> {
+    pub lease: &'a ActiveOpLease,
+    pub owner_epoch: u64,
+    pub attempt: RetainedReopenAttempt,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetainedReopenRefusal {
+    StaleFence(u64),
+    LostAuthority,
+}
+
+/// Rule — Report the current fence first, then require the original retained operation and runtime before verifying its receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_reopen_custody_rule(admitted, observed, now_ms, identity, result),
+))]
+pub fn retained_reopen_custody(
+    admitted: RetainedReopenClaim<'_>,
+    observed: RetainedReopenClaim<'_>,
+    now_ms: i64,
+    identity: ((u64, ReviveReceiverIdentity<'_>), Option<(u64, ReviveReceiverIdentity<'_>)>),
+) -> Result<(), RetainedReopenRefusal> {
+    let original = admitted.lease.observe();
+    let current = observed.lease.observe();
+    if current.fence != original.fence {
+        return Err(RetainedReopenRefusal::StaleFence(current.fence));
+    }
+    let (same_attempt, deadline) = match (admitted.attempt, observed.attempt) {
+        (RetainedReopenAttempt::Revive, RetainedReopenAttempt::Revive)
+        | (RetainedReopenAttempt::UpdateTarget, RetainedReopenAttempt::UpdateTarget) => {
+            (true, current.deadline_ms)
+        }
+        (RetainedReopenAttempt::UpdateRollback(old), RetainedReopenAttempt::UpdateRollback(new)) => {
+            (old == new, old)
+        }
+        _ => (false, current.deadline_ms),
+    };
+    if current.id != original.id
+        || current.kind as u8 != original.kind as u8
+        || current.owner != original.owner
+        || current.phase as u8 != original.phase as u8
+        || current.deadline_ms != original.deadline_ms
+        || observed.owner_epoch != admitted.owner_epoch
+        || !same_attempt
+        || now_ms >= current.until_ms
+        || now_ms >= deadline
+        || !match identity.1 {
+            Some((fence, receiver)) => {
+                fence == identity.0.0 && revive_payload_receiver_matches(identity.0.1, Some(receiver))
+            }
+            None => false,
+        }
+    {
+        return Err(RetainedReopenRefusal::LostAuthority);
+    }
+    Ok(())
 }
 
 /// Rule — Revive sends only to the Sandbox, generation, Home and boot named by the batch provenance.
@@ -644,6 +827,53 @@ pub fn revive_rollback_claim(claim: ReviveRollbackClaim<'_>) -> bool {
     !revive_restore_pin(claim.restore, claim.operation)
 }
 
+/// Rule — Bind Revive rollback evidence to the same Sandbox, operation, fence and exact allocation coordinates.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched =>
+    ensures revive_rollback_allocation_rule(observed, requested, matched),
+))]
+pub fn revive_rollback_allocation_matches(
+    observed: &OperationContext,
+    requested: &OperationContext,
+) -> bool {
+    let (
+        QuiescenceTarget::Allocation { allocation_id, claim, controller },
+        QuiescenceTarget::Allocation {
+            allocation_id: expected, claim: expected_claim, controller: expected_controller,
+        },
+    ) = (&observed.quiescence_target, &requested.quiescence_target) else {
+        return false;
+    };
+    let observed_lease = observed.lease.observe();
+    let requested_lease = requested.lease.observe();
+    observed.sandbox_id.as_str() == requested.sandbox_id.as_str()
+        && observed_lease.id == requested_lease.id
+        && observed_lease.fence == requested_lease.fence
+        && allocation_id.as_str() == expected.as_str()
+        && provider_object_frame_matches(projected_provider_object(claim), projected_provider_object(expected_claim))
+        && provider_object_frame_matches(projected_provider_object(controller), projected_provider_object(expected_controller))
+}
+
+/// Rule — Missing quiescence yields a stale result before selecting the exact Revive failure for a confirmed rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_rollback_failure_rule(proof, cause, codes, conflict, result),
+))]
+pub fn revive_rollback_failure<P, C, E>(
+    proof: Option<P>,
+    cause: RollbackCause,
+    codes: (C, C),
+    conflict: E,
+) -> Result<Option<(P, C)>, E> {
+    let Some(proof) = proof else {
+        return Ok(None);
+    };
+    let code = match cause {
+        RollbackCause::Deadline => codes.0,
+        RollbackCause::EffectRefused => codes.1,
+        RollbackCause::CreateCredentialExpiry => return Err(conflict),
+    };
+    Ok(Some((proof, code)))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReviveRollbackSourceDecision<B, H> {
@@ -782,6 +1012,244 @@ pub fn revive_renewal_matches(stored: Option<u64>, dispatched: Option<u64>) -> b
     stored == dispatched
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveStartRefusal {
+    CustodyLost,
+    ChangedImage,
+    MissingHome,
+}
+
+/// Rule — Retain the exact source, Home and lease after custody, image and Home checks in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_start_source_rule(status, sandboxes, generations, runtime_bound, image, source, home, lease, result),
+))]
+pub fn revive_start_source<B, H, L>(
+    status: SandboxStatus,
+    sandboxes: (&str, &str),
+    generations: (u64, u64, u64),
+    runtime_bound: bool,
+    image: &str,
+    source: Option<(&str, B)>,
+    home: Option<H>,
+    lease: Option<(MajorOpKind, L)>,
+) -> Result<(B, H, L), ReviveStartRefusal> {
+    if !matches!(status, SandboxStatus::Reviving)
+        || sandboxes.0 != sandboxes.1
+        || generations.0 != generations.1
+        || generations.0 != generations.2
+        || runtime_bound
+    {
+        return Err(ReviveStartRefusal::CustodyLost);
+    }
+    let Some((stored_image, source)) = source else {
+        return Err(ReviveStartRefusal::ChangedImage);
+    };
+    if stored_image != image {
+        return Err(ReviveStartRefusal::ChangedImage);
+    }
+    let Some(home) = home else {
+        return Err(ReviveStartRefusal::MissingHome);
+    };
+    let Some((MajorOpKind::ReviveSandbox, lease)) = lease else {
+        return Err(ReviveStartRefusal::CustodyLost);
+    };
+    Ok((source, home, lease))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveStartAdmissionError<E> {
+    Home(E),
+    ChangedAdmission,
+}
+
+/// Rule — Preserve the Home verification error, then require a nonempty admitted image and advancing generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_start_admission_rule(verified_home, image, generation, source_generation, result),
+))]
+pub fn qualify_revive_start_admission<E>(
+    verified_home: Result<(), E>,
+    image: &str,
+    generation: u64,
+    source_generation: u64,
+) -> Result<(), ReviveStartAdmissionError<E>> {
+    if let Err(error) = verified_home {
+        return Err(ReviveStartAdmissionError::Home(error));
+    }
+    if image.is_empty() || generation <= source_generation {
+        return Err(ReviveStartAdmissionError::ChangedAdmission);
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReviveActiveParent<'a, Pause> {
+    pub status: SandboxStatus,
+    pub lease: Option<&'a ActiveOpLease>,
+    pub home_resume_pause: Option<Option<&'a Pause>>,
+    pub suspended: Option<&'a RuntimeBinding>,
+    pub generation: u64,
+    pub scope_floor: Option<u64>,
+    pub last_grant_floor: Option<u64>,
+    pub credential_generation: Option<u64>,
+}
+
+/// Rule — A stored scope overrides the last grant's credential generation floor, including an explicit zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(floor =>
+    ensures service_access_floor_rule(scope, last_grant, floor),
+))]
+pub fn service_access_floor(scope: Option<u64>, last_grant: Option<u64>) -> u64 {
+    match (scope, last_grant) {
+        (Some(scope), _) => scope,
+        (None, Some(grant)) => grant,
+        (None, None) => 0,
+    }
+}
+
+/// Rule — Allow the exact held Revive to publish the same suspended image and a newer boot with its recorded credential and time bounds.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_active_parent_rule(parent, requested, binding, times, accepted),
+))]
+pub fn revive_active_parent_matches<Pause>(
+    parent: ReviveActiveParent<'_, Pause>,
+    requested: &ActiveOpLease,
+    binding: &RuntimeBinding,
+    times: (Option<u64>, Option<u64>),
+) -> bool {
+    let Some(lease) = parent.lease else {
+        return false;
+    };
+    let Some(suspended) = parent.suspended else {
+        return false;
+    };
+    let (Some(at), Some(bound)) = times else {
+        return false;
+    };
+    let requested_fields = requested.observe();
+    let newer_boot = match (&binding.boot_id, &suspended.boot_id) {
+        (Some(new), Some(old)) => new.as_str() != old.as_str(),
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let newer_generation = match suspended.provision_generation {
+        Some(previous) => parent.generation > previous,
+        None => true,
+    };
+    let floor = service_access_floor(parent.scope_floor, parent.last_grant_floor);
+    let credential_ready = floor == 0
+        || matches!(parent.credential_generation, Some(current) if current > floor);
+    matches!(parent.status, SandboxStatus::Reviving)
+        && matches!(requested_fields.kind, MajorOpKind::ReviveSandbox)
+        && matches!(requested_fields.phase, OpExecPhase::Executing)
+        && lease.renews(requested)
+        && requested.renews(lease)
+        && matches!(parent.home_resume_pause, Some(None))
+        && binding.valid_boot_id()
+        && cma_runtime_wire::provider_finality::identifier(binding.runtime_id.as_str())
+        && cma_runtime_wire::provider_finality::identifier(binding.runtime_version.as_str())
+        && binding.provision_generation == Some(parent.generation)
+        && credential_ready
+        && at >= bound
+        && binding.runtime_id.as_str() == suspended.runtime_id.as_str()
+        && binding.runtime_version.as_str() == suspended.runtime_version.as_str()
+        && newer_generation
+        && newer_boot
+}
+
+// Rule — Publish only the retained image at the admitted handle and generation on a valid Revive row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_active_source_rule(status, source, handle, generations, at, pending_credential, result),
+))]
+pub fn revive_active_source<'a>(
+    status: SandboxStatus,
+    source: Option<(&str, &'a str)>,
+    handle: &str,
+    generations: (u64, u64),
+    at: Option<u64>,
+    pending_credential: bool,
+) -> Option<&'a str> {
+    let Some((source_handle, image)) = source else {
+        return None;
+    };
+    if !matches!(status, SandboxStatus::Reviving)
+        || source_handle != handle
+        || generations.0 != generations.1
+        || at.is_none()
+        || pending_credential
+    {
+        return None;
+    }
+    Some(image)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveCredentialPublication<'a, A> {
+    Keep,
+    Refuse,
+    Install { authority: A, revoke: Option<&'a str> },
+}
+
+// Rule — Install the exact renewal and append the prior key only if it is not already queued.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_credential_publication_rule(current, renewed, queued_keys@, result),
+))]
+pub fn revive_credential_publication<'a, A>(
+    current: Option<&'a str>,
+    renewed: Option<(&str, A)>,
+    queued_keys: &[&str],
+) -> ReviveCredentialPublication<'a, A> {
+    let Some((renewed, authority)) = renewed else {
+        return ReviveCredentialPublication::Keep;
+    };
+    if matches!(current, Some(current) if current == renewed) {
+        return ReviveCredentialPublication::Refuse;
+    }
+    let revoke = match current {
+        Some(key) if revive_roster_index(queued_keys, key).is_none() => Some(key),
+        _ => None,
+    };
+    ReviveCredentialPublication::Install { authority, revoke }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RevivePublicationEvent<'a, A> {
+    BecameActive,
+    Revived,
+    CredentialChanged(u64),
+    AgentStatusChanged(&'a A, AgentStatus),
+}
+
+/// Rule — Publish the status and Revived events before the optional credential event and every Agent outcome in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(events =>
+    ensures revive_publication_events_rule(renewed, agents@, events@),
+))]
+pub fn revive_publication_events<'a, A>(
+    renewed: Option<u64>,
+    agents: &[(&'a A, AgentStatus)],
+) -> Vec<RevivePublicationEvent<'a, A>> {
+    let mut events = Vec::new();
+    events.push(RevivePublicationEvent::BecameActive);
+    events.push(RevivePublicationEvent::Revived);
+    if let Some(generation) = renewed {
+        events.push(RevivePublicationEvent::CredentialChanged(generation));
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= agents@.len(),
+        events@ == revive_publication_event_prefix(renewed, agents@, index as int),
+        decreases agents@.len() - index,
+    ))]
+    while index < agents.len() {
+        let (agent, status) = agents[index];
+        events.push(RevivePublicationEvent::AgentStatusChanged(agent, status));
+        index += 1;
+    }
+    events
+}
+
 // Rule — The original credential state and the pending renewal must both
 // survive the read that immediately precedes publication.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
@@ -796,6 +1264,28 @@ pub fn revive_publication_credential_matches<'a, C, F: FnOnce(&'a C, &'a C) -> b
     same: F,
 ) -> bool {
     same(stored, prepared) && revive_renewal_matches(renewal, dispatched)
+}
+
+/// Rule — Refuse a changed credential before verifying the receipt, and prepare the write only for the exact verified receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires revive_guarded_publication_one_answer(credential_matches, verify, prepare),
+    ensures revive_guarded_publication_rule(credential_matches, conflict, verify, prepare, result),
+))]
+pub fn revive_guarded_publication<V, M, E, F, G>(
+    credential_matches: bool,
+    conflict: E,
+    verify: F,
+    prepare: G,
+) -> Result<M, E>
+where
+    F: FnOnce() -> Result<V, E>,
+    G: FnOnce(V) -> Result<M, E>,
+{
+    if !credential_matches {
+        return Err(conflict);
+    }
+    let verified = verify()?;
+    prepare(verified)
 }
 
 // Rule — An image update can follow a confirmed publication unless its mutation explicitly has no pending update. An absent mutation observation requires checking the committed row.
@@ -884,4 +1374,105 @@ pub fn revive_roster_parent_matches(parent: (&str, &str), roster: &[(&str, &str)
         index += 1;
     }
     true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveCredentialInput<Managed, Current> {
+    Issue { manager: Managed, generation: u64 },
+    Reuse(Current),
+    Refuse,
+}
+
+/// Rule — An admitted Revive renewal requires its issuer. Otherwise reuse the exact current authority only when nothing is pending.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_credential_input_rule(admitted, managed, current, pending, result),
+))]
+pub fn revive_credential_input<Managed, Current>(
+    admitted: Option<u64>,
+    managed: Option<Managed>,
+    current: Option<Current>,
+    pending: bool,
+) -> ReviveCredentialInput<Managed, Current> {
+    match (admitted, managed, current) {
+        (Some(generation), Some(manager), _) => ReviveCredentialInput::Issue {
+            manager,
+            generation,
+        },
+        (None, _, Some(authority)) if !pending => ReviveCredentialInput::Reuse(authority),
+        _ => ReviveCredentialInput::Refuse,
+    }
+}
+
+/// Rule — A retained reopen batch requires the live lease and the exact authority for its attempt and receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures retained_reopen_live_claim_rule(claim, receiver, now_ms, accepted),
+))]
+pub fn retained_reopen_live_claim(
+    claim: RetainedReopenClaim<'_>,
+    receiver: ReviveReceiverIdentity<'_>,
+    now_ms: i64,
+) -> bool {
+    let lease = claim.lease.observe();
+    let (kind, phase, deadline) = match claim.attempt {
+        RetainedReopenAttempt::Revive => {
+            (MajorOpKind::ReviveSandbox, OpExecPhase::Executing, lease.deadline_ms)
+        }
+        RetainedReopenAttempt::UpdateTarget => {
+            (MajorOpKind::UpdateSandboxImage, OpExecPhase::Executing, lease.deadline_ms)
+        }
+        RetainedReopenAttempt::UpdateRollback(deadline) => {
+            (MajorOpKind::UpdateSandboxImage, OpExecPhase::FencingRollback, deadline)
+        }
+    };
+    let boot = receiver.boot.as_bytes();
+    lease.kind as u8 == kind as u8
+        && lease.phase as u8 == phase as u8
+        && now_ms < lease.until_ms
+        && now_ms < deadline
+        && claim.owner_epoch != 0
+        && !receiver.sandbox.is_empty()
+        && receiver.generation != 0
+        && boot.len() == 32
+        && boot.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool =>
+                ensures valid == (48 <= *byte <= 57 || 97 <= *byte <= 102)
+            ))]
+            |byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte),
+        )
+        && cma_runtime_wire::valid_home_identity(receiver.home)
+}
+
+/// Rule — Send a retained Reopen only with the runtime and payload digest recorded at admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures retained_reopen_dispatch_rule(computed, admitted, accepted),
+))]
+pub fn retained_reopen_dispatch_matches(computed: (&str, &str), admitted: (&str, &str)) -> bool {
+    let same_runtime = computed.0 == admitted.0;
+    let same_payload = computed.1 == admitted.1;
+    same_runtime && same_payload
+}
+
+/// Rule — Keep the exact status refusal, then require the dispatched boot to be ready for publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_reopen_publication_boot_rule(status, dispatched_boot, observed, credentials_ready, result),
+))]
+pub fn qualify_retained_reopen_publication_boot<E>(
+    status: Result<(), E>,
+    dispatched_boot: &str,
+    observed: ReviveBoot<'_>,
+    credentials_ready: bool,
+) -> Result<(), ReviveSuccessorRefusal<E>> {
+    if let Err(error) = status {
+        return Err(ReviveSuccessorRefusal::Status(error));
+    }
+    if observed.id == dispatched_boot
+        && observed.installation_ready
+        && credentials_ready
+        && !observed.restore_pending
+    {
+        Ok(())
+    } else {
+        Err(ReviveSuccessorRefusal::Boot)
+    }
 }
