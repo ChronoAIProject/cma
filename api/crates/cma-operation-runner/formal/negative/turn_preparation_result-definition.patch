@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -755,3 +755,3 @@
+             let fast = priority == 0 || (channel_actor && channel_source);
+-            (step is Fast && fast) || (step is ReadAge && !fast)
++            (step is Fast && fast) || step is ReadAge
+         }

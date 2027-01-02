@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2736,3 +2736,3 @@
+ pub fn turn_approval_wait(open: bool, rows: &[ApprovalWait]) -> bool {
+-    if !open {
++    if !open || rows.len() == 1 {
+         return false;

@@ -1577,3 +1577,300 @@ fn lineage_preserves_parent_identity_and_allows_revision_advances() {
         assert!(!turn_lineage(Some(row), Some(changed), true));
     }
 }
+
+#[test]
+fn preparation_stops_at_the_deadline_and_preserves_rejections() {
+    use PreparationStep::*;
+    let row = |queued, dispatched, lease_until, now, deadline| {
+        turn_preparation::<u64>(PreparationCheck::Row {
+            queued, dispatched, lease_until, now, deadline,
+        })
+    };
+    assert_eq!(row(true, false, Some(11), Some(10), Some(20)), Stop);
+    assert_eq!(row(true, false, Some(10), Some(10), Some(20)), CheckAuthority);
+    assert_eq!(row(true, false, None, Some(20), Some(20)), Stop);
+    assert_eq!(row(true, false, None, None, Some(20)), CheckAuthority);
+    assert_eq!(row(false, false, None, Some(10), Some(20)), Stop);
+    assert_eq!(row(true, true, None, Some(10), Some(20)), Stop);
+    let authority = |supplied, exact_revival| {
+        turn_preparation::<u64>(PreparationCheck::Authority { supplied, exact_revival })
+    };
+    assert_eq!(authority(false, false), PrepareQueued);
+    assert_eq!(authority(true, true), PrepareRevival);
+    assert_eq!(authority(true, false), Corrupt);
+    assert_eq!(turn_preparation(PreparationCheck::Outcome { rejection: Some(17) }), Reject(17));
+    assert_eq!(turn_preparation::<u64>(PreparationCheck::Outcome { rejection: None }), Recheck);
+    let delay = |channel_actor, channel_source, priority| {
+        turn_preparation::<u64>(PreparationCheck::Delay { channel_actor, channel_source, priority })
+    };
+    assert_eq!(delay(true, true, 1), Fast);
+    assert_eq!(delay(false, false, 0), Fast);
+    assert_eq!(delay(true, false, 1), ReadAge);
+    assert_eq!(delay(false, true, 1), ReadAge);
+}
+
+#[test]
+fn claim_access_excludes_foreign_actors_and_previously_dispatched_work() {
+    use ClaimAccessStep::*;
+    let check = |owner, direct_subject, continuation| {
+        turn_claim_access(ClaimAccess::Personal { caller: "a", owner, direct_subject, continuation })
+    };
+    let person = TurnOwner::Person("a");
+    assert_eq!(check(person, Some("a"), false), ReadLease);
+    assert_eq!(check(person, Some("b"), false), Forbidden);
+    assert_eq!(check(person, None, false), Forbidden);
+    assert_eq!(check(person, Some("a"), true), Forbidden);
+    assert_eq!(check(TurnOwner::Organization("a"), Some("a"), false), Forbidden);
+    assert_eq!(check(TurnOwner::Person("b"), Some("a"), false), Forbidden);
+    assert_eq!(turn_claim_access(ClaimAccess::Source { allowed: false }), Forbidden);
+    assert_eq!(turn_claim_access(ClaimAccess::Ledger { valid: false }), Corrupt);
+    assert_eq!(turn_claim_access(ClaimAccess::Envelope { allowed: false }), Forbidden);
+    assert_eq!(turn_claim_access(ClaimAccess::Lease { present: false }), Conflict);
+    assert_eq!(turn_claim_access(ClaimAccess::Held { valid: false, dispatched: false }), Conflict);
+    assert_eq!(turn_claim_access(ClaimAccess::Held { valid: true, dispatched: true }), Conflict);
+    assert_eq!(turn_claim_access(ClaimAccess::Held { valid: true, dispatched: false }), Fund);
+    assert_eq!(turn_claim_access(ClaimAccess::Effective { valid: true }), Execute);
+    assert_eq!(turn_claim_access(ClaimAccess::Effective { valid: false }), Conflict);
+}
+
+#[test]
+fn interrupt_preserves_status_first_send_and_dispatch_refusal_order() {
+    use InterruptStep::*;
+    let status = |mode, turn| turn_interrupt_gate(InterruptCheck::Status { mode, turn });
+    assert_eq!(status(InterruptMode::Other, None), StatusConflict);
+    assert_eq!(status(InterruptMode::Working, Some(0)), NoActiveTurn);
+    assert_eq!(status(InterruptMode::WaitingApproval, None), NoActiveTurn);
+    assert_eq!(status(InterruptMode::Working, Some(1)), RequestProof);
+    assert_eq!(status(InterruptMode::WaitingApproval, Some(9)), RequestProof);
+    let first = |delivery| turn_interrupt_gate(InterruptCheck::First { delivery });
+    for state in [FirstSend::Queued, FirstSend::DispatchFenced, FirstSend::RecoveryRequired] {
+        assert_eq!(first(Some(state)), FirstReserved);
+    }
+    for state in [FirstSend::WriteConfirmed, FirstSend::ExecutionObserved, FirstSend::Completed, FirstSend::Failed] {
+        assert_eq!(first(Some(state)), CheckOperation);
+    }
+    assert_eq!(first(None), CheckOperation);
+    let operation = |installing, dispatch| turn_interrupt_gate(InterruptCheck::Operation { installing, dispatch });
+    let fenced = Some((LedgerDelivery::DispatchFenced, 4));
+    let uncertain = Some((LedgerDelivery::RecoveryRequired, 7));
+    assert_eq!(operation(true, fenced), StatusConflict);
+    assert_eq!(operation(true, uncertain), StatusConflict);
+    assert_eq!(operation(false, fenced), InProgress(4));
+    assert_eq!(operation(false, uncertain), RecoveryRequired(7));
+    assert_eq!(operation(false, None), CheckParent);
+    assert_eq!(operation(false, Some((LedgerDelivery::WriteConfirmed, 9))), CheckParent);
+}
+
+#[test]
+fn memory_dispatch_checks_policy_and_parent_before_audit() {
+    use MemoryBindStep::*;
+    assert_eq!(turn_memory_bind(MemoryBind::Start { claim: false }), Done);
+    assert_eq!(turn_memory_bind(MemoryBind::Start { claim: true }), ReadCustody);
+    assert_eq!(turn_memory_bind(MemoryBind::Custody { lane: true, agent: false }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Custody { lane: false, agent: true }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Custody { lane: true, agent: true }), ReadPolicy);
+    assert_eq!(turn_memory_bind(MemoryBind::Policy { execution: true, policy: true }), ValidateExecution);
+    assert_eq!(turn_memory_bind(MemoryBind::Policy { execution: false, policy: true }), ReadPersonal);
+    assert_eq!(turn_memory_bind(MemoryBind::Policy { execution: false, policy: false }), ReadCommand);
+    assert_eq!(turn_memory_bind(MemoryBind::Personal { sandbox: false, personal: None }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: None }), Corrupt);
+    assert_eq!(turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: Some(false) }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: Some(true) }), ReadCommand);
+    assert_eq!(turn_memory_bind(MemoryBind::Parent { continuation: false, retained: false }), Bind);
+    assert_eq!(turn_memory_bind(MemoryBind::Parent { continuation: true, retained: false }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Parent { continuation: true, retained: true }), ValidateParent);
+    assert_eq!(turn_memory_bind(MemoryBind::Bound { execution: true }), Audit);
+    assert_eq!(turn_memory_bind(MemoryBind::Bound { execution: false }), Done);
+}
+
+#[test]
+fn reconciliation_hints_keep_the_exact_dispatch_and_streaming_prefix() {
+    use ReconcileHintStep::*;
+    let row = ReconcileHint {
+        agent: "a", dispatch_agent: "a", live: true, working: true, generation: Some(5),
+        dispatched_generation: 5, active_turn: Some(3), dispatched_turn: 3, cursor: 8, head: 8,
+        delivery: LedgerDelivery::ExecutionObserved, terminal: false, in_progress: true,
+        failure: false, leased: false, message: true, ordinary_append: true,
+    };
+    assert_eq!(turn_reconcile_hint(None), Read);
+    assert_eq!(turn_reconcile_hint(Some(row)), Current);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, ..row })), Streaming);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 7, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { live: false, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { active_turn: None, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { active_turn: None, message: false, ..row })), Current);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { leased: true, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::RecoveryRequired, ..row
+    })), Current);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, working: false, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, ordinary_append: false, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, in_progress: false, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, generation: None, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, agent: "b", ..row })), Read);
+}
+
+#[test]
+fn ownership_retries_only_a_stale_continuation_and_paces_live_work() {
+    use OwnershipStep::*;
+    assert_eq!(turn_ownership(OwnershipCheck::Scope { configured: true, needs_agent: false }), Ledger);
+    assert_eq!(turn_ownership(OwnershipCheck::Scope { configured: false, needs_agent: true }), Ledger);
+    assert_eq!(turn_ownership(OwnershipCheck::Scope { configured: true, needs_agent: true }), Acquire);
+    let prompt = |owned, message, can_start| turn_ownership(OwnershipCheck::Prompt { owned, message, can_start });
+    assert_eq!(prompt(true, true, None), CheckPrompt);
+    assert_eq!(prompt(true, true, Some(false)), Cooldown);
+    assert_eq!(prompt(true, true, Some(true)), Ready);
+    assert_eq!(prompt(true, false, None), Ready);
+    assert_eq!(prompt(false, true, None), Ready);
+    let retry = |stale, configured, continuation| turn_ownership(OwnershipCheck::Reconcile { stale, configured, continuation });
+    assert_eq!(retry(true, true, true), RetryOwned);
+    assert_eq!(retry(true, false, true), UseResult);
+    assert_eq!(retry(true, true, false), UseResult);
+    assert_eq!(retry(false, true, true), UseResult);
+    assert_eq!(turn_ownership(OwnershipCheck::Readback { missing: true, terminal: false }), Stop);
+    assert_eq!(turn_ownership(OwnershipCheck::Readback { missing: false, terminal: true }), Stop);
+    assert_eq!(turn_ownership(OwnershipCheck::Readback { missing: false, terminal: false }), Pace);
+    assert_eq!(turn_ownership(OwnershipCheck::Refusal { available: true }), Write);
+    assert_eq!(turn_ownership(OwnershipCheck::Refusal { available: false }), Wait);
+}
+
+#[test]
+fn reconcile_head_releases_streaming_only_after_external_approval() {
+    assert!(turn_reconcile_head(true, None));
+    assert!(turn_reconcile_head(true, Some(false)));
+    assert!(!turn_reconcile_head(true, Some(true)));
+    for wait in [None, Some(false), Some(true)] {
+        assert!(!turn_reconcile_head(false, wait));
+    }
+}
+
+#[test]
+fn acquisition_preserves_timeout_and_the_specific_refusal() {
+    use AcquisitionReply::*;
+    use AcquisitionStep::*;
+    assert_eq!(turn_acquisition(Granted, Some("specific")), Owned);
+    assert_eq!(turn_acquisition(TimedOut, Some("specific")), Wait("ownership_timeout"));
+    for (reply, fallback) in [
+        (Missing, "no_local_owner"),
+        (Stale, "stale_authority"),
+        (Incompatible, "incompatible_protocol"),
+        (Invalid, "invalid_ownership_record"),
+        (Unavailable, "ownership_unavailable"),
+    ] {
+        assert_eq!(turn_acquisition(reply, None), Wait(fallback));
+        assert_eq!(turn_acquisition(reply, Some("specific")), Wait("specific"));
+    }
+}
+
+#[test]
+fn approval_wait_requires_an_open_turn_and_unresolved_started_work() {
+    let registered = ApprovalWait { started_at_ms: None, resolved: false };
+    let done = ApprovalWait { started_at_ms: Some(2), resolved: true };
+    let pending = ApprovalWait { started_at_ms: Some(4), resolved: false };
+    assert!(!turn_approval_wait(true, &[]));
+    assert!(!turn_approval_wait(true, &[registered, done]));
+    assert!(turn_approval_wait(true, &[pending]));
+    assert!(turn_approval_wait(true, &[registered, done, pending]));
+    assert!(turn_approval_wait(true, &[pending, done]));
+    assert!(!turn_approval_wait(false, &[pending, done]));
+}
+
+#[test]
+fn renewal_wakes_at_the_earlier_cutoff_and_retains_failure_counts() {
+    use RenewalAction::*;
+    let wake = |scheduled, remaining| turn_renew_schedule(RenewalObservation::Wake { scheduled, remaining });
+    assert_eq!(wake(0, 0), Poll);
+    assert_eq!(wake(0, 5), Poll);
+    assert_eq!(wake(5, 5), SleepUntilScheduled);
+    assert_eq!(wake(5, 6), SleepUntilScheduled);
+    assert_eq!(wake(5, 4), SleepUntilCutoff);
+    assert_eq!(wake(5, 0), SleepUntilCutoff);
+    assert_eq!(turn_renew_schedule(RenewalObservation::Confirmed { failures: 0 }), Schedule);
+    assert_eq!(turn_renew_schedule(RenewalObservation::Confirmed { failures: u32::MAX }), Recovered(u32::MAX));
+    let transient = |reply| turn_renew_schedule(RenewalObservation::Transient { reply });
+    assert_eq!(transient(RenewReply::TimedOut), Timeout);
+    assert_eq!(transient(RenewReply::Unavailable), Unavailable);
+    assert_eq!(transient(RenewReply::Refused), Stop);
+    assert_eq!(transient(RenewReply::Confirmed), Stop);
+}
+
+#[test]
+fn task_binding_preserves_the_exact_requirements_and_delivery_evidence() {
+    let header = TaskPart::Header {
+        task: "a", version: 1, turn: 7, verdict: "live", reason: None, history_incomplete: false,
+    };
+    let requirement = TaskPart::Requirement {
+        id: "report", required: true, kind: "document", value: "a", revision: Some(2),
+    };
+    let step = TaskPart::Step { id: "a" };
+    let delivery = TaskPart::Delivery { id: "report", answer: "a", delivery: "b", verified_at: "at" };
+    let row = [header, requirement, step, delivery];
+    assert!(turn_task_matches(&[], &[]));
+    assert!(turn_task_matches(&[header], &[header]));
+    assert!(turn_task_matches(&row, &row));
+    assert!(!turn_task_matches(&row, &[]));
+    assert!(!turn_task_matches(&row, &[header, step, requirement, delivery]));
+    assert!(!turn_task_matches(&row, &[header, requirement, step, TaskPart::Delivery {
+        id: "report", answer: "a", delivery: "b", verified_at: "later",
+    }]));
+    assert!(!turn_task_matches(&row, &[header, TaskPart::Requirement {
+        id: "report", required: true, kind: "document", value: "a", revision: Some(3),
+    }, step, delivery]));
+    assert!(!turn_task_matches(&row, &[TaskPart::Header {
+        task: "a", version: 1, turn: 7, verdict: "live", reason: None, history_incomplete: true,
+    }, requirement, step, delivery]));
+}
+
+#[test]
+fn interrupt_cutoff_requires_the_original_write_and_expired_lease() {
+    use InterruptEvidence::*;
+    use LedgerDelivery::*;
+    let claim = TurnClaim { agent: "a", command: "c", holder: "w", fence: 2 };
+    let retained = DispatchStamp { sequence: 6, turn: 4, generation: 3, fenced_at: "a", delivery: DispatchFenced };
+    let operation = DispatchStamp { delivery: RecoveryRequired, ..retained };
+    let ended = |now, lease, observation, active| turn_interrupt_evidence(Ended {
+        interrupt: true, operation, retained, observed: RecoveryRequired, target: Some(4),
+        status: FinishStatus::InProgress, failure: false, observation, lease, claim, now,
+        expiry: Some(10), ready: true, active, runtime: Some(3), turn: Some(4),
+    });
+    assert!(ended(Some(10), claim, None, None));
+    assert!(ended(Some(11), claim, Some(RecoveryRequired), None));
+    assert!(!ended(Some(9), claim, None, None));
+    assert!(!ended(None, claim, None, None));
+    assert!(!ended(Some(10), TurnClaim { fence: 3, ..claim }, None, None));
+    assert!(!ended(Some(10), claim, Some(WriteConfirmed), None));
+    assert!(!ended(Some(10), claim, None, Some(5)));
+    assert!(turn_interrupt_evidence(Missed { completed: true, delivery: WriteConfirmed, active: Some(5), turn: 4 }));
+    assert!(!turn_interrupt_evidence(Missed { completed: true, delivery: WriteConfirmed, active: Some(4), turn: 4 }));
+    assert!(!turn_interrupt_evidence(Missed { completed: false, delivery: WriteConfirmed, active: None, turn: 4 }));
+    assert!(turn_interrupt_evidence(Verified { missed: false, status: Some(FinishStatus::InProgress) }));
+    assert!(!turn_interrupt_evidence(Verified { missed: true, status: Some(FinishStatus::InProgress) }));
+}
+
+#[test]
+fn deferred_source_keeps_first_refusal_and_bounded_retry_delay() {
+    use DeferredAction::*;
+    use DeferredSource::*;
+    let retry = |allowed, now, stopping, ready, active, attempts, dispatch| turn_deferred(Retry {
+        allowed, clock: TurnClock { now, deadline: Some(10) }, stopping, ready, active,
+        attempts, limit: 256, dispatch,
+    });
+    assert_eq!(retry(false, Some(10), true, false, Some(4), 256, false), Revoked);
+    assert_eq!(retry(true, Some(10), true, false, Some(4), 256, false), Expired);
+    assert_eq!(retry(true, Some(9), true, true, None, 256, false), AgentUnavailable);
+    assert_eq!(retry(true, Some(9), false, false, None, 256, false), AgentUnavailable);
+    assert_eq!(retry(true, Some(9), false, true, Some(4), 256, false), AgentUnavailable);
+    assert_eq!(retry(true, Some(9), false, true, None, 256, false), AuthorityUnavailable);
+    assert_eq!(retry(true, Some(9), false, true, None, 0, false), Corrupt);
+    for attempts in 0..256 {
+        let expected = 2_u64.pow((attempts as u32 + 1).min(8)).min(300);
+        assert_eq!(retry(true, Some(9), false, true, None, attempts, true), Requeue(expected));
+    }
+    assert_eq!(retry(true, None, false, true, None, 0, true), Requeue(2));
+    for (retry, now, expected) in [
+        (Some(10), Some(9), 1), (Some(10), Some(10), 0), (Some(10), Some(11), 0),
+        (None, Some(10), 0), (Some(10), None, 0),
+    ] {
+        assert_eq!(turn_deferred(Remaining { retry, now }), Wait(expected));
+    }
+}
