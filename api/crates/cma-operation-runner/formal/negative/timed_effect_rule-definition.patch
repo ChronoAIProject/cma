@@ -1,9 +1,9 @@
 --- a/src/fenced_timeout/timeout_observation_rules_spec.rs
 +++ b/src/fenced_timeout/timeout_observation_rules_spec.rs
-@@ -3,4 +3,4 @@
- pub open spec fn timed_effect_rule<T, E>(observed: Result<T, E>, result: TimedEffect<T>) -> bool {
--    (result is LookAgain <==> observed is Err)
--        && (result matches TimedEffect::Observed(reply) ==> observed == Ok(reply))
-+    (observed is Err ==> result is LookAgain)
-+        && (result is Observed ==> observed is Ok)
- }
+@@ -8,4 +8,4 @@
+ ) -> bool {
+-    &&& (result is LookAgain <==> observed is Err && now < deadline)
+-    &&& (result is Deadline <==> observed is Err && now >= deadline)
++    &&& (result is LookAgain ==> observed is Err && now < deadline)
++    &&& ((observed is Err && now >= deadline) ==> result is Deadline)
+     &&& (result matches TimedEffect::Observed(reply) ==> observed == Ok(reply))
