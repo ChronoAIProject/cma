@@ -1164,4 +1164,58 @@ pub open spec fn turn_retained_work_result(work: RetainedWork<'_>, valid: bool) 
     valid <==> observation && lease && dispatch && (!(work.failure is Some) || work.failure.unwrap() is Some)
         && (queued ==> work.dispatch is None && work.failure is None)
 }
+
+pub open spec fn attempt_predecessor(history: AttemptHistory<'_>, index: int) -> u64 {
+    if index == 0 { 0 } else { history.attempts@[index - 1].cursor }
+}
+
+pub open spec fn turn_retained_attempt(history: AttemptHistory<'_>, index: int) -> bool {
+    let row = history.attempts@[index];
+    row.claim.agent@ == history.agent@ && row.claim.command@ == history.command@
+        && row.claim.fence > 0 && row.claim.holder@.len() > 0 && row.generation > 0
+        && row.delivery is DispatchFenced
+        && row.operation > attempt_predecessor(history, index)
+        && row.turn as int == row.operation as int + 1 && row.cursor > row.turn
+        && row.fingerprint@ == history.fingerprint@
+        && (row.fenced_at matches Some(fence) && row.failed_at matches Some(failed)
+            && row.retry_at matches Some(retry) && fence <= failed
+            && 0 < retry as int - failed as int <= 300)
+}
+
+pub open spec fn turn_attempt_history_result(history: AttemptHistory<'_>, valid: bool) -> bool {
+    valid <==> history.attempts@.len() <= history.limit
+        && (history.attempts@.len() == 0 || history.continuation)
+        && (forall |i: int| 0 <= i < history.attempts@.len() ==> #[trigger] turn_retained_attempt(history, i))
+        && (history.current_operation is None
+            || history.current_operation.unwrap() > attempt_predecessor(history, history.attempts@.len() as int))
+}
+
+pub open spec fn retained_key_byte(byte: u8) -> bool {
+    (b'0' <= byte <= b'9') || (b'a' <= byte <= b'f')
+}
+
+pub open spec fn turn_retained_record_result(record: RetainedRecord<'_>, valid: bool) -> bool {
+    match record {
+        RetainedRecord::Continuation {
+            valid: proof, grant, binding_generation, binding_authority, command,
+        } => valid <==> proof && grant == Some(binding_generation) && binding_authority
+            && (command matches Some(input) && input.append && !input.external_event && !input.has_metadata),
+        RetainedRecord::Envelope {
+            schema, expected_schema, command, agent, correlation_len, correlation_has_text,
+            authority_has_text, policy, grant, replay_principal,
+        } => valid <==> schema == expected_schema && command@.len() > 0 && agent@.len() > 0
+            && correlation_has_text && correlation_len <= 256 && authority_has_text
+            && policy > 0 && grant != Some(0) && replay_principal,
+        RetainedRecord::Fingerprint { stored, canonical } => valid <==> stored@ == canonical@,
+        RetainedRecord::Receipt { order, admission, message, response } =>
+            valid <==> order > 0 && admission is Some && (response is None && !message
+                || (response matches Some(id) && id@.len() > 0)),
+        RetainedRecord::Lifetime { key, revision, admission, deadline, source_expiry } =>
+            valid <==> key@.len() == 64 && revision > 0
+                && (forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i]))
+                && (admission matches Some(start) && deadline matches Some(end) && start < end
+                    && (source_expiry is None || (source_expiry matches Some(source)
+                        && end <= source && end as int - start as int <= 86_400))),
+    }
+}
 }

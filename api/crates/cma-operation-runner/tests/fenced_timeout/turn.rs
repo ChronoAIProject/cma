@@ -2069,3 +2069,55 @@ fn retained_work_refuses_inconsistent_custody_and_observation() {
     assert!(!turn_retained_work(RetainedWork { dispatch: Some(RetainedDispatch { timestamp: None, ..dispatch }), ..exact }));
     assert!(!turn_retained_work(RetainedWork { lease: Some((RetainedClaim { holder_has_text: false, ..claim }, Some(12))), ..exact }));
 }
+
+#[test]
+fn retained_attempts_preserve_monotonic_original_positions_and_retry_window() {
+    let row = RetainedAttempt {
+        claim: TurnClaim { agent: "a", command: "c", holder: "w", fence: 1 },
+        generation: 2, delivery: LedgerDelivery::DispatchFenced,
+        operation: 3, turn: 4, cursor: 5, fingerprint: "hash",
+        fenced_at: Some(10), failed_at: Some(10), retry_at: Some(310),
+    };
+    let second = RetainedAttempt { operation: 6, turn: 7, cursor: 8, ..row };
+    fn check(attempts: &[RetainedAttempt<'_>], continuation: bool, limit: usize, current_operation: Option<u64>) -> bool {
+        turn_attempt_history(AttemptHistory {
+            agent: "a", command: "c", fingerprint: "hash", attempts, continuation, limit, current_operation,
+        })
+    }
+    assert!(check(&[row, second], true, 2, Some(9)));
+    assert!(!check(&[row, second], true, 2, Some(8)));
+    assert!(!check(&[row, second], true, 1, None));
+    assert!(!check(&[row], false, 2, None));
+    assert!(!check(&[second, row], true, 2, None));
+    assert!(!check(&[RetainedAttempt { operation: u64::MAX, turn: 0, ..row }], true, 2, None));
+    assert!(!check(&[RetainedAttempt { retry_at: Some(311), ..row }], true, 2, None));
+    assert!(!check(&[RetainedAttempt { retry_at: Some(10), ..row }], true, 2, None));
+    assert!(!check(&[RetainedAttempt { failed_at: None, ..row }], true, 2, None));
+    assert!(!check(&[RetainedAttempt { fingerprint: "wrong", ..row }], true, 2, None));
+    assert!(check(&[], false, 2, None));
+}
+
+#[test]
+fn retained_record_preserves_exact_header_and_source_lifetime() {
+    use RetainedRecord::*;
+    let key = [b'a'; 64];
+    fn lifetime(key: &[u8], revision: u64, admission: Option<u64>, deadline: Option<u64>, source_expiry: Option<u64>) -> bool {
+        turn_retained_record(Lifetime { key, revision, admission, deadline, source_expiry })
+    }
+    assert!(lifetime(&key, 1, Some(1), Some(86_401), Some(86_401)));
+    assert!(!lifetime(&key, 1, Some(1), Some(86_401), Some(86_400)));
+    assert!(!lifetime(&key, 1, Some(1), Some(86_402), Some(90_000)));
+    assert!(lifetime(&key, 1, Some(1), Some(86_402), None));
+    assert!(!lifetime(&key, 1, Some(10), Some(10), None));
+    assert!(!lifetime(&key, 1, None, Some(10), None));
+    assert!(!lifetime(&key, 0, Some(1), Some(10), None));
+    let mut uppercase = key;
+    uppercase[63] = b'A';
+    assert!(!lifetime(&uppercase, 1, Some(1), Some(10), None));
+    assert!(!lifetime(&key[..63], 1, Some(1), Some(10), None));
+    assert!(turn_retained_record(Fingerprint { stored: "before", canonical: "before" }));
+    assert!(!turn_retained_record(Fingerprint { stored: "before", canonical: "after" }));
+    assert!(!turn_retained_record(Receipt { order: 1, admission: None, message: false, response: None }));
+    assert!(!turn_retained_record(Receipt { order: 1, admission: Some(1), message: true, response: Some("") }));
+    assert!(turn_retained_record(Receipt { order: 1, admission: Some(1), message: false, response: None }));
+}

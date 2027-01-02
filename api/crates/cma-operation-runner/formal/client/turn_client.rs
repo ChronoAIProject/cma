@@ -1869,4 +1869,75 @@ pub fn check_turn_retained_work(work: RetainedWork<'_>) {
         && same && !early && !no_dispatch && !queued && !terminal && failed && !unreadable && !foreign;
     assert(exact); // checks turn_retained_work_result with turn_client::check_turn_retained_work in fenced_timeout::turn::retained_work_refuses_inconsistent_custody_and_observation
 }
+
+pub fn check_turn_attempt_history(history: AttemptHistory<'_>) {
+    let valid = turn_attempt_history(history);
+    let row = RetainedAttempt {
+        claim: TurnClaim { agent: "a", command: "c", holder: "w", fence: 1 },
+        generation: 2, delivery: LedgerDelivery::DispatchFenced,
+        operation: 3, turn: 4, cursor: 5, fingerprint: "hash",
+        fenced_at: Some(10), failed_at: Some(10), retry_at: Some(310),
+    };
+    let rows = [row];
+    let exact = AttemptHistory { agent: "a", command: "c", fingerprint: "hash",
+        limit: 1, continuation: true, attempts: &rows, current_operation: Some(6) };
+    let accepted = turn_attempt_history(exact);
+    let no_source = turn_attempt_history(AttemptHistory { continuation: false, ..exact });
+    let overflow = [RetainedAttempt { operation: u64::MAX, turn: 0, ..row }];
+    let invalid = turn_attempt_history(AttemptHistory { attempts: &overflow, ..exact });
+    let cutoff = turn_attempt_history(AttemptHistory { current_operation: Some(5), ..exact });
+    let after = [RetainedAttempt { retry_at: Some(311), ..row }];
+    let late = turn_attempt_history(AttemptHistory { attempts: &after, ..exact });
+    let empty = turn_attempt_history(AttemptHistory { attempts: &[], continuation: false, ..exact });
+    proof {
+        reveal_strlit("w");
+        assert(turn_retained_attempt(exact, 0));
+        assert(!turn_retained_attempt(AttemptHistory { attempts: &overflow, ..exact }, 0));
+        assert(!turn_retained_attempt(AttemptHistory { attempts: &after, ..exact }, 0));
+    }
+    let ghost exact_result = (valid <==> history.attempts@.len() <= history.limit
+        && (history.continuation || history.attempts@.len() == 0)
+        && (forall |i: int| 0 <= i < history.attempts@.len() ==> #[trigger] turn_retained_attempt(history, i))
+        && (history.current_operation is None
+            || history.current_operation.unwrap() > attempt_predecessor(history, history.attempts@.len() as int)))
+        && accepted && !no_source && !invalid && !cutoff && !late && empty;
+    assert(exact_result); // checks turn_attempt_history_result with turn_client::check_turn_attempt_history in fenced_timeout::turn::retained_attempts_preserve_monotonic_original_positions_and_retry_window
+}
+
+pub fn check_turn_retained_record(key: &[u8], revision: u64, admission: Option<u64>, deadline: Option<u64>, source_expiry: Option<u64>) {
+    use RetainedRecord::*;
+    let valid = turn_retained_record(Lifetime { key, revision, admission, deadline, source_expiry });
+    let header = turn_retained_record(Envelope {
+        schema: 1, expected_schema: 1, command: "c", agent: "a",
+        correlation_len: 256, correlation_has_text: true, authority_has_text: true,
+        policy: 1, grant: None, replay_principal: true,
+    });
+    let revision_drift = turn_retained_record(Envelope {
+        schema: 1, expected_schema: 1, command: "c", agent: "a",
+        correlation_len: 256, correlation_has_text: true, authority_has_text: true,
+        policy: 1, grant: Some(0), replay_principal: true,
+    });
+    let provenance = turn_retained_record(Continuation {
+        valid: true, grant: Some(2), binding_generation: 2, binding_authority: true,
+        command: Some(RetainedMessage { append: true, external_event: false, has_metadata: false }),
+    });
+    let foreign = turn_retained_record(Continuation {
+        valid: true, grant: Some(3), binding_generation: 2, binding_authority: true,
+        command: Some(RetainedMessage { append: true, external_event: false, has_metadata: false }),
+    });
+    let message = turn_retained_record(Receipt { order: 1, admission: Some(1), message: true, response: Some("id") });
+    let control = turn_retained_record(Receipt { order: 1, admission: Some(1), message: false, response: None });
+    let missing = turn_retained_record(Receipt { order: 1, admission: Some(1), message: true, response: None });
+    let fingerprint = turn_retained_record(Fingerprint { stored: "a", canonical: "a" });
+    let changed = turn_retained_record(Fingerprint { stored: "a", canonical: "b" });
+    proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("c"); reveal_strlit("id"); }
+    let ghost ordered = admission matches Some(start) && deadline matches Some(end) && start < end
+        && (source_expiry is None || (source_expiry matches Some(source)
+            && end <= source && end as int - start as int <= 86_400));
+    let ghost exact = (valid <==> ordered && key@.len() == 64 && revision > 0
+        && (forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i])))
+        && header && !revision_drift && provenance && !foreign && message && control && !missing
+        && fingerprint && !changed;
+    assert(exact); // checks turn_retained_record_result with turn_client::check_turn_retained_record in fenced_timeout::turn::retained_record_preserves_exact_header_and_source_lifetime
+}
 }

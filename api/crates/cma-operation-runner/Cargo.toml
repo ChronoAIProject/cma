@@ -5024,3 +5024,40 @@ items = [
     "fenced_timeout::turn_rules::RetainedWork::status",
     "fenced_timeout::turn_rules::turn_retained_work",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained Turn attempt history and exact stored records."
+items = [
+    "fenced_timeout::turn_rules::RetainedAttempt",
+    "fenced_timeout::turn_rules::RetainedAttempt::claim",
+    "fenced_timeout::turn_rules::RetainedAttempt::generation",
+    "fenced_timeout::turn_rules::RetainedAttempt::delivery",
+    "fenced_timeout::turn_rules::RetainedAttempt::operation",
+    "fenced_timeout::turn_rules::RetainedAttempt::turn",
+    "fenced_timeout::turn_rules::RetainedAttempt::cursor",
+    "fenced_timeout::turn_rules::RetainedAttempt::fingerprint",
+    "fenced_timeout::turn_rules::RetainedAttempt::fenced_at",
+    "fenced_timeout::turn_rules::RetainedAttempt::failed_at",
+    "fenced_timeout::turn_rules::RetainedAttempt::retry_at",
+    "fenced_timeout::turn_rules::AttemptHistory",
+    "fenced_timeout::turn_rules::AttemptHistory::agent",
+    "fenced_timeout::turn_rules::AttemptHistory::command",
+    "fenced_timeout::turn_rules::AttemptHistory::fingerprint",
+    "fenced_timeout::turn_rules::AttemptHistory::limit",
+    "fenced_timeout::turn_rules::AttemptHistory::continuation",
+    "fenced_timeout::turn_rules::AttemptHistory::attempts",
+    "fenced_timeout::turn_rules::AttemptHistory::current_operation",
+    "fenced_timeout::turn_rules::RetainedMessage",
+    "fenced_timeout::turn_rules::RetainedMessage::append",
+    "fenced_timeout::turn_rules::RetainedMessage::external_event",
+    "fenced_timeout::turn_rules::RetainedMessage::has_metadata",
+    "fenced_timeout::turn_rules::RetainedRecord",
+    "fenced_timeout::turn_rules::RetainedRecord::Continuation",
+    "fenced_timeout::turn_rules::RetainedRecord::Envelope",
+    "fenced_timeout::turn_rules::RetainedRecord::Fingerprint",
+    "fenced_timeout::turn_rules::RetainedRecord::Receipt",
+    "fenced_timeout::turn_rules::RetainedRecord::Lifetime",
+    "fenced_timeout::turn_rules::turn_attempt_history",
+    "fenced_timeout::turn_rules::turn_retained_record",
+]

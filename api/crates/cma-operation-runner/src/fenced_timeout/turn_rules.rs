@@ -3475,3 +3475,179 @@ pub fn turn_retained_work(work: RetainedWork<'_>) -> bool {
     }
     !matches!(work.failure, Some(None))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedAttempt<'a> {
+    pub claim: TurnClaim<'a>,
+    pub generation: u64,
+    pub delivery: LedgerDelivery,
+    pub operation: u64,
+    pub turn: u64,
+    pub cursor: u64,
+    pub fingerprint: &'a str,
+    pub fenced_at: Option<u64>,
+    pub failed_at: Option<u64>,
+    pub retry_at: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AttemptHistory<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub fingerprint: &'a str,
+    pub limit: usize,
+    pub continuation: bool,
+    pub attempts: &'a [RetainedAttempt<'a>],
+    pub current_operation: Option<u64>,
+}
+
+// Rule — Validate each retained deferred attempt and leave the next dispatch beyond its last failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures turn_attempt_history_result(history, valid),
+))]
+pub fn turn_attempt_history(history: AttemptHistory<'_>) -> bool {
+    if history.attempts.len() > history.limit || (!history.attempts.is_empty() && !history.continuation) {
+        return false;
+    }
+    let mut index = 0;
+    let mut previous = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= history.attempts.len(),
+            history.attempts.len() <= history.limit,
+            history.attempts.len() == 0 || history.continuation,
+            previous == attempt_predecessor(history, index as int),
+            forall |i: int| 0 <= i < index ==> #[trigger] turn_retained_attempt(history, i),
+        decreases history.attempts.len() - index,
+    ))]
+    while index < history.attempts.len() {
+        let row = history.attempts[index];
+        let timestamps = match (row.fenced_at, row.failed_at, row.retry_at) {
+            (Some(fence), Some(failed), Some(retry)) =>
+                fence <= failed && retry > failed && retry.saturating_sub(failed) <= 300,
+            _ => false,
+        };
+        if row.claim.command != history.command || row.claim.agent != history.agent
+            || row.claim.fence == 0 || row.claim.holder.is_empty() || row.generation == 0
+            || !matches!(row.delivery, LedgerDelivery::DispatchFenced)
+            || row.operation <= previous || row.operation.checked_add(1) != Some(row.turn)
+            || row.cursor <= row.turn || row.fingerprint != history.fingerprint || !timestamps
+        {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(!turn_retained_attempt(history, index as int)); }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(turn_retained_attempt(history, index as int)); }
+        previous = row.cursor;
+        index += 1;
+    }
+    !matches!(history.current_operation, Some(operation) if operation <= previous)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedMessage {
+    pub append: bool,
+    pub external_event: bool,
+    pub has_metadata: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RetainedRecord<'a> {
+    Continuation {
+        valid: bool,
+        grant: Option<u64>,
+        binding_generation: u64,
+        binding_authority: bool,
+        command: Option<RetainedMessage>,
+    },
+    Envelope {
+        schema: u16,
+        expected_schema: u16,
+        command: &'a str,
+        agent: &'a str,
+        correlation_len: usize,
+        correlation_has_text: bool,
+        authority_has_text: bool,
+        policy: u64,
+        grant: Option<u64>,
+        replay_principal: bool,
+    },
+    Fingerprint { stored: &'a str, canonical: &'a str },
+    Receipt { order: u64, admission: Option<u64>, message: bool, response: Option<&'a str> },
+    Lifetime {
+        key: &'a [u8],
+        revision: u64,
+        admission: Option<u64>,
+        deadline: Option<u64>,
+        source_expiry: Option<u64>,
+    },
+}
+
+// Rule — Validate retained envelope, receipt and lifetime with the original fingerprint and clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures turn_retained_record_result(record, valid),
+))]
+pub fn turn_retained_record(record: RetainedRecord<'_>) -> bool {
+    match record {
+        RetainedRecord::Continuation {
+            valid, grant, binding_generation, binding_authority, command,
+        } => valid && grant == Some(binding_generation) && binding_authority
+            && matches!(command, Some(RetainedMessage { append: true, external_event: false, has_metadata: false })),
+        RetainedRecord::Envelope {
+            schema, expected_schema, command, agent, correlation_len, correlation_has_text,
+            authority_has_text, policy, grant, replay_principal,
+        } => schema == expected_schema && !command.is_empty() && !agent.is_empty()
+            && correlation_has_text && correlation_len <= 256 && authority_has_text
+            && policy > 0 && grant != Some(0) && replay_principal,
+        RetainedRecord::Fingerprint { stored, canonical } => stored == canonical,
+        RetainedRecord::Receipt { order, admission, message, response } => {
+            order > 0 && admission.is_some()
+                && match response {
+                    Some(id) => !id.is_empty(),
+                    None => !message,
+                }
+        }
+        RetainedRecord::Lifetime { key, revision, admission, deadline, source_expiry } => {
+            if key.len() != 64 || revision == 0 {
+                return false;
+            }
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    record == (RetainedRecord::Lifetime { key, revision, admission, deadline, source_expiry }),
+                    index <= key.len(),
+                    key.len() == 64,
+                    revision > 0,
+                    forall |i: int| 0 <= i < index ==> #[trigger] retained_key_byte(key@[i]),
+                decreases key.len() - index,
+            ))]
+            while index < key.len() {
+                let byte = key[index];
+                if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        assert(!retained_key_byte(key@[index as int]));
+                        assert(!(forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i])));
+                    }
+                    return false;
+                }
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(retained_key_byte(key@[index as int])); }
+                index += 1;
+            }
+            match (admission, deadline) {
+                (Some(start), Some(end)) =>
+                    end > start && (match source_expiry {
+                        Some(source) => end <= source && end.saturating_sub(start) <= 86_400,
+                        None => true,
+                    }),
+                _ => false,
+            }
+        }
+    }
+}
