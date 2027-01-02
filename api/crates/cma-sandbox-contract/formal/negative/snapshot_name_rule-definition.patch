@@ -3,5 +3,5 @@
 @@ -154,3 +154,3 @@
  ) -> bool {
 -    valid <==> snapshot_name_matches(kind, hash, observed)
-+    valid ==> snapshot_name_matches(kind, hash, observed)
++    hash.len() == 0 || (valid <==> snapshot_name_matches(kind, hash, observed))
  }

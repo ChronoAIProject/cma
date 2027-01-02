@@ -33,15 +33,19 @@ pub fn check_snapshot_export(stamp: &str) {
     assert(present == ExportStep::Parse(stamp) && missing is Invalid && ready is ValidateRoster && invalid is Invalid && early is Invalid && stale is Invalid); // checks snapshot_export_rule with home_snapshot_authority_client::check_snapshot_export in boundary::home_snapshot_authority::capture_timestamp_precedes_readiness_and_generation
 }
 
-pub fn check_snapshot_agent(name: &[u8])
-    requires snapshot_agent_matches(name@),
+pub fn check_snapshot_agent(name: &[u8], dot: &[u8], slash: &[u8], empty: &[u8])
+    requires
+        snapshot_agent_matches(name@),
+        dot@.len() > 0, dot@[0] == b'.',
+        slash@.len() > 1, slash@[1] == b'/',
+        empty@.len() == 0,
 {
+    proof! { assert(!snapshot_agent_byte(slash@[1])); }
     let valid = snapshot_agent(name);
-    let dot = snapshot_agent(b".a");
-    let slash = snapshot_agent(b"a/b");
-    let empty = snapshot_agent(b"");
-    proof! { assert(!snapshot_agent_byte(b'/')); }
-    assert(valid && !dot && !slash && !empty); // checks snapshot_agent_rule with home_snapshot_authority_client::check_snapshot_agent in boundary::home_snapshot_authority::agent_names_keep_the_original_ascii_limits
+    let dot_refused = snapshot_agent(dot);
+    let slash_refused = snapshot_agent(slash);
+    let empty_refused = snapshot_agent(empty);
+    assert(valid && !dot_refused && !slash_refused && !empty_refused); // checks snapshot_agent_rule with home_snapshot_authority_client::check_snapshot_agent in boundary::home_snapshot_authority::agent_names_keep_the_original_ascii_limits
 }
 
 pub fn check_snapshot_roster(first: &str, second: &str, x: &str, y: &str)
@@ -70,17 +74,18 @@ pub fn check_snapshot_roster(first: &str, second: &str, x: &str, y: &str)
     assert(valid && !duplicate && !wrong_order && empty); // checks snapshot_roster_rule with home_snapshot_authority_client::check_snapshot_roster in boundary::home_snapshot_authority::a_roster_is_ordered_and_both_axes_are_distinct
 }
 
-pub fn check_snapshot_name(hash: &[u8], pod: &[u8], view: &[u8], archive: &[u8])
+pub fn check_snapshot_name(hash: &[u8], pod: &[u8], view: &[u8], archive: &[u8], absent: &[u8])
     requires
         snapshot_name_matches(HistoricalName::ExportPod, hash@, pod@),
         snapshot_name_matches(HistoricalName::SnapshotView, hash@, view@),
         snapshot_name_matches(HistoricalName::Archive, hash@, archive@),
+        absent@.len() == 0,
 {
     let pod_name = snapshot_name(HistoricalName::ExportPod, hash, pod);
     let view_name = snapshot_name(HistoricalName::SnapshotView, hash, view);
     let object_name = snapshot_name(HistoricalName::Archive, hash, archive);
     let mixed = snapshot_name(HistoricalName::ExportPod, hash, view);
-    let short = snapshot_name(HistoricalName::Archive, &[], archive);
+    let short = snapshot_name(HistoricalName::Archive, absent, archive);
     assert(pod_name && view_name && object_name && !mixed && !short); // checks snapshot_name_rule with home_snapshot_authority_client::check_snapshot_name in boundary::home_snapshot_authority::each_destination_keeps_its_own_digest_width
 }
 

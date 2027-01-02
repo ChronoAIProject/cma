@@ -3,5 +3,5 @@
 @@ -158,3 +158,3 @@
  pub open spec fn snapshot_agent_rule(agent: Seq<u8>, valid: bool) -> bool {
 -    valid <==> snapshot_agent_matches(agent)
-+    valid ==> snapshot_agent_matches(agent)
++    agent.len() == 0 || (valid <==> snapshot_agent_matches(agent))
  }

@@ -1,7 +1,7 @@
 --- a/src/home_snapshot_authority.rs
 +++ b/src/home_snapshot_authority.rs
 @@ -290,3 +290,3 @@
-             matches_snapshot_name(HistoricalName::SnapshotView, stored.as_bytes(), reference.as_bytes())
+             snapshot_name(HistoricalName::SnapshotView, stored.as_bytes(), reference.as_bytes())
 -                && reference != source_volume,
 +                && reference == source_volume,
      };
