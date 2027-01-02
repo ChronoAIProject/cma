@@ -751,3 +751,15 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+#[path = "create_workspace_client.rs"]
+mod create_workspace_client;
+
+#[path = "create_workspace_runtime_client.rs"]
+mod create_workspace_runtime_client;
+
+#[path = "create_workspace_publication_client.rs"]
+mod create_workspace_publication_client;
+
+#[path = "create_workspace_prepared_client.rs"]
+mod create_workspace_prepared_client;
