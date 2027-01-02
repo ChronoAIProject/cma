@@ -59,7 +59,9 @@ struct DebtPlan<'a> {
     no_effect: Vec<RetirementNoEffectProof>,
 }
 
-// formal: core — Validate the original credential, channel and Home debt groups in order. | original outbox keys and debt references | The reached group keeps its exact no-effect identifier or all original keys, kinds and fences. Also decided by cma_core_store::sandbox_storage::retirement_parent_custody::rules::retirement_debt_expectation_valid. | cma_core_store::sandbox_storage::retirement_parent_custody::rules::retirement_debt_groups_valid
+// Exercised by store::native_retirement_action::capture::tests::retirement_expected_debts_check_every_home_reference
+// and store::native_retirement_action::capture::tests::retirement_expected_debts_refuse_foreign_evidence_and_debts.
+// formal: no decision — Supply the original groups and return their exact validation outcome from cma_core_store::sandbox_storage::retirement_parent_custody::rules::retirement_debt_groups_valid and cma_core_store::sandbox_storage::retirement_parent_custody::rules::retirement_debt_expectation_valid.
 pub(in crate::store) fn validate_expected_debts(
     origin: &Origin,
     expected: &ExpectedDebtGroups,
