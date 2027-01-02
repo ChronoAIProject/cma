@@ -448,6 +448,7 @@ mod stop_settlement;
 mod restart_agent;
 mod restart_custody;
 mod image_update;
+mod image_provider;
 mod turn_claim;
 mod restart_dispatch;
 mod create_home_store;

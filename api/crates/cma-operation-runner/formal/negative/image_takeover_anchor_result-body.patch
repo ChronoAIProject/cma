@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -205,3 +205,3 @@
+     match anchor {
+-        Some((recorded, deadline)) if generation == recorded => Some(deadline),
++        Some((_recorded, deadline)) => Some(deadline),
+         _ => None,

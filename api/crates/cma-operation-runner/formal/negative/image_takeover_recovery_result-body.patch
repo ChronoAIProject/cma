@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -123,3 +123,3 @@
+ pub fn image_takeover_recovery<E>(observed: Option<Result<(), E>>) -> bool {
+-    matches!(observed, Some(Ok(())))
++    observed.is_some()
+ }
