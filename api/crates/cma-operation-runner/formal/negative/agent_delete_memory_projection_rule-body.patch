@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_settlement_rules.rs
++++ b/src/fenced_timeout/delete_settlement_rules.rs
+@@ -185,3 +185,3 @@
+ {
+-    equal(observed, expected) && valid(expected)
++    equal(observed, expected)
+ }

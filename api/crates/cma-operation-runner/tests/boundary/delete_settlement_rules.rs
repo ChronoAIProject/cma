@@ -211,6 +211,37 @@ fn memory_purge_receipt_requires_the_exact_slot_key_and_fence() {
 }
 
 #[test]
+fn memory_delete_log_successor_refuses_overflow() {
+    assert_eq!(delete_memory_sequence(7), Some(8));
+    assert_eq!(delete_memory_sequence(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(delete_memory_sequence(u64::MAX), None);
+}
+
+#[test]
+fn memory_delete_publication_requires_whole_record_equality_and_valid_conversation() {
+    let expected = (3u64, 4u64, 5u64, Some(6u64));
+    let compare = |proposed| {
+        delete_memory_projection(&proposed, &expected, PartialEq::eq, |target| target.0 == 3)
+    };
+    assert!(compare(expected));
+    for mismatch in [
+        (1, 4, 5, Some(6)),
+        (3, 1, 5, Some(6)),
+        (3, 4, 1, Some(6)),
+        (3, 4, 5, None),
+        (3, 4, 5, Some(1)),
+    ] {
+        assert!(!compare(mismatch));
+    }
+    assert!(!delete_memory_projection(
+        &expected,
+        &expected,
+        PartialEq::eq,
+        |target| target.0 == 2
+    ));
+}
+
+#[test]
 fn memory_records_only_the_deleting_to_deleted_witness() {
     assert!(delete_memory_witness(
         AgentStatus::Deleting,

@@ -161,6 +161,31 @@ pub fn delete_memory_receipt(
         && receipt.active_turn.is_none()
 }
 
+// Rule — Delete appends one log entry and refuses sequence overflow before checking the proposed records.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures agent_delete_memory_sequence_rule(last, next)))]
+pub fn delete_memory_sequence(last: u64) -> Option<u64> {
+    last.checked_add(1)
+}
+
+// Rule — Require exact equality of all proposed publication records, then validate the projected conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    requires equal.requires((observed, expected)), valid.requires((expected,)),
+        agent_delete_one_projection_answer(observed, expected, equal, valid),
+    ensures agent_delete_memory_projection_rule(observed, expected, equal, valid, matches),
+))]
+pub fn delete_memory_projection<'a, T, E, V>(
+    observed: &'a T,
+    expected: &'a T,
+    equal: E,
+    valid: V,
+) -> bool
+where
+    E: Fn(&'a T, &'a T) -> bool,
+    V: Fn(&'a T) -> bool,
+{
+    equal(observed, expected) && valid(expected)
+}
+
 // Rule — Record a terminal Delete witness only for the transition from Deleting to Deleted.
 #[cfg_attr(verus_keep_ghost, verus_spec(record => ensures agent_delete_memory_witness_rule(current, next, record)))]
 pub fn delete_memory_witness(current: AgentStatus, next: AgentStatus) -> bool {
