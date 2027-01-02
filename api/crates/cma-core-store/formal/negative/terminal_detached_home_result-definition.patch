@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_home_spec.rs
++++ b/src/create_rollback/terminal_home_spec.rs
+@@ -9,4 +9,2 @@
+             &&& (step is Decode <==> (row is Some && expected is Some))
+-            &&& (step matches TerminalDetachedStep::Decode { row: original, expected: authority } ==>
+-                row == Some(original) && expected == Some(authority))
+             &&& (step is Conflict <==> ((row is Some) != (expected is Some)))

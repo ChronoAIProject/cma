@@ -163,3 +163,6 @@ impl<'de> Deserialize<'de> for DetachedHomeAuthority {
         })
     }
 }
+
+pub mod terminal_home;
+pub mod terminal_parent;

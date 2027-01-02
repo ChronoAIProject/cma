@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_parent_spec.rs
++++ b/src/create_rollback/terminal_parent_spec.rs
+@@ -59,3 +59,3 @@
+     let homes_match = (original.home is None && current.home is None) || matching_pair;
+-    equal == (terminal_parent_coordinates_match(original, current) && homes_match)
++    equal ==> (terminal_parent_coordinates_match(original, current) && homes_match)
+ }

@@ -1,0 +1,6 @@
+--- a/src/create_rollback/terminal_parent_spec.rs
++++ b/src/create_rollback/terminal_parent_spec.rs
+@@ -17,3 +17,2 @@
+             &&& (step is Locked <==> matched == 1)
+-            &&& (step matches CreateRollbackParentStep::Locked(original) ==> original == row)
+             &&& (matched != 1 ==> step is Conflict)

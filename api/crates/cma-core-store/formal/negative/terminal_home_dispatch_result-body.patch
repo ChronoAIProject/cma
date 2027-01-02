@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_home.rs
++++ b/src/create_rollback/terminal_home.rs
+@@ -148,3 +148,3 @@
+     match (pending, stored) {
+-        (true, TerminalHomeDispatch::Exact) | (false, TerminalHomeDispatch::Absent) => true,
++        (true, TerminalHomeDispatch::Exact | TerminalHomeDispatch::Absent) | (false, TerminalHomeDispatch::Absent) => true,
+         _ => false,
