@@ -2,6 +2,65 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn displaced_agent_lease_uses_the_server_clock_and_exact_held_row() {
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+
+    let (client, name) = database("displaced_agent_lease").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (_, _, agent) = claimed_agent_work_fixture(&store, "displaced_lease").await;
+    let mut lease = operation_lease("displaced-stop", MajorOpKind::StopAgent, NOW);
+    lease.lease_until_ms = i64::MAX;
+
+    let query = doc! {"_id": agent.id.as_str()};
+    let store_lease = |value| {
+        store
+            .agents
+            .update_one(query.clone(), doc! {"$set": {"op_lease": value}})
+    };
+    let mut rollback = lease.clone();
+    rollback.phase = OpExecPhase::FencingRollback;
+    let executing = mongodb::bson::serialize_to_document(&lease).unwrap();
+    let fencing = mongodb::bson::serialize_to_document(&rollback).unwrap();
+
+    store_lease(executing.clone()).await.unwrap();
+    assert!(!store
+        .release_displaced_agent_operation_lease(&agent.id, &rollback)
+        .await
+        .unwrap());
+    let mut wrong_owner = lease.clone();
+    wrong_owner.owner_member = "other-member".into();
+    assert!(!store
+        .release_displaced_agent_operation_lease(&agent.id, &wrong_owner)
+        .await
+        .unwrap());
+
+    let mut floating_end = fencing.clone();
+    floating_end.insert("lease_until_ms", i64::MAX as f64);
+    store_lease(floating_end).await.unwrap();
+    assert!(!store
+        .release_displaced_agent_operation_lease(&agent.id, &lease)
+        .await
+        .unwrap());
+
+    store_lease(fencing.clone()).await.unwrap();
+    assert!(store
+        .release_displaced_agent_operation_lease(&agent.id, &lease)
+        .await
+        .unwrap());
+    assert!(!store
+        .release_displaced_agent_operation_lease(&agent.id, &rollback)
+        .await
+        .unwrap());
+    let stored = store.agents.find_one(query).await.unwrap().unwrap();
+    let mut stored_lease = stored.get_document("op_lease").unwrap().clone();
+    let ended = stored_lease.insert("lease_until_ms", i64::MAX).unwrap();
+    assert!(matches!(ended, Bson::Int64(ms) if (1..i64::MAX).contains(&ms)));
+    assert_eq!(stored_lease, fencing);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn agent_control_snapshot_requires_exact_receipt_and_current_parents() {
     let (client, name) = database("agent_control_snapshot").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();

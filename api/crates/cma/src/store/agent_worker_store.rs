@@ -431,48 +431,54 @@ impl AgentWorkerStore for MongoSandboxStore {
         agent_id: &AgentId,
         lease: &ActiveOpLease,
     ) -> Result<bool, SandboxStoreError> {
-        if lease.owner_member.is_empty() {
-            return Ok(false);
-        }
-        let fence = i64::try_from(lease.op_fence)
-            .map_err(|_| SandboxStoreError::Corrupt("Agent op_fence exceeds i64".into()))?;
-        let op_kind = mongodb::bson::serialize_to_bson(&lease.op_kind)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let phases = match lease.phase {
-            layer2_core::sandbox::lifecycle::OpExecPhase::Executing => {
-                vec!["executing", "fencing_rollback"]
-            }
-            layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback => {
-                vec!["fencing_rollback"]
-            }
+        use cma_core_store::operation_rules::displaced_lease_rules::{
+            ended_lease, held_lease, lease_release, LeaseRelease,
         };
+
+        let observed = lease.observe();
+        let fence = match lease_release(observed.owner, observed.fence) {
+            LeaseRelease::Unowned => return Ok(false),
+            LeaseRelease::Unreadable => {
+                return Err(SandboxStoreError::Corrupt("Agent op_fence exceeds i64".into()));
+            }
+            LeaseRelease::Held { fence } => fence,
+        };
+        let held = held_lease(agent_id.as_str(), &observed, fence);
+        let op_kind = mongodb::bson::serialize_to_bson(&held.kind)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let phases = mongodb::bson::serialize_to_bson(&held.phases)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let (first_type, second_type) = held.end_types;
         let filter = doc! {
-            "_id": agent_id.as_str(),
-            "op_lease.op_id": &lease.op_id,
+            "_id": held.row,
+            "op_lease.op_id": held.operation,
             "op_lease.op_kind": op_kind,
-            "op_lease.op_fence": fence,
-            "op_lease.owner_member": &lease.owner_member,
-            "op_lease.deadline_at_ms": lease.deadline_at_ms,
+            "op_lease.op_fence": held.fence,
+            "op_lease.owner_member": held.owner,
+            "op_lease.deadline_at_ms": held.deadline_ms,
             "op_lease.phase": { "$in": phases },
             "$expr": { "$and": [
-                { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
+                { "$in": [{ "$type": "$op_lease.lease_until_ms" }, [first_type, second_type]] },
                 { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
             ] },
         };
+        let ended = ended_lease();
         let updated = self
             .agents
             .update_one(
                 filter,
                 vec![doc! { "$set": {
                     "op_lease.lease_until_ms": { "$max": [
-                        1_i64,
-                        { "$subtract": [{ "$toLong": "$$NOW" }, 1_000_i64] },
+                        ended.first_ms,
+                        { "$subtract": [{ "$toLong": "$$NOW" }, ended.before_now_ms] },
                     ] },
                 } }],
             )
             .write_concern(mongodb::options::WriteConcern::majority())
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        Ok(updated.matched_count == 1)
+        Ok(cma_core_store::worktrees::rules::cas_matched_one(
+            updated.matched_count,
+        ))
     }
 }
