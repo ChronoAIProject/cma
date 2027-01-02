@@ -1,0 +1,7 @@
+--- a/src/agent_skills/response_rules_spec.rs
++++ b/src/agent_skills/response_rules_spec.rs
+@@ -26,3 +26,3 @@
+         Err(OrnnMaterialError::IdentityChanged) => visible && !exact,
+-        Ok(()) => visible && exact,
++        Ok(()) => exact,
+     }

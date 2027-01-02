@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn skill_id_rule(id: &[u8], result: bool) -> bool {
+-    result == id_valid(id@)
++    result ==> id_valid(id@)
+ }

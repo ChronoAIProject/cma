@@ -1,0 +1,7 @@
+--- a/src/agent_skills/response_rules.rs
++++ b/src/agent_skills/response_rules.rs
+@@ -82,3 +82,3 @@
+     if !crate::skill_rules::skill_name(name) {
+-        return Err(OrnnReplyFieldsError::Name);
++        return Err(OrnnReplyFieldsError::Digest);
+     }

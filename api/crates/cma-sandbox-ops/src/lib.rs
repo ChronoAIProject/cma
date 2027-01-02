@@ -2,6 +2,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod agent_lifecycle_profiles;
+pub mod agent_skills;
 pub mod agent_worker {
     pub mod create_completion;
     pub mod reconcile {
@@ -43,3 +44,6 @@ pub mod worker {
 }
 
 pub mod revive_acquisition;
+
+pub mod credential_material_rules;
+pub mod skill_rules;

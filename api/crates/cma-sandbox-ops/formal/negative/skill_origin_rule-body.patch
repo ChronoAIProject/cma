@@ -1,0 +1,6 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -237,3 +237,2 @@
+     bytes <= 2048
+-        && raw == canonical
+         && scheme == "https"

@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn skill_decimal_rule(value: &[u8], result: bool) -> bool {
+-    result == decimal_valid(value@)
++    result ==> decimal_valid(value@)
+ }

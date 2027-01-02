@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -164,3 +164,3 @@
+ pub open spec fn skill_pin_rule(wanted: &OrnnReference<'_>, got: &SelectedOrnnSkill<'_>, out: bool) -> bool {
+-    out <==> ornn_pin(wanted, got)
++    (out <==> ornn_pin(wanted, got)) || (out && wanted.id@ == got.id@)
+ }

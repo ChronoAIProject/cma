@@ -1,0 +1,7 @@
+--- a/src/agent_skills/response_rules_spec.rs
++++ b/src/agent_skills/response_rules_spec.rs
+@@ -60,3 +60,3 @@
+         Err(OrnnReplyFieldsError::Name) => release && !label,
+-        Err(OrnnReplyFieldsError::Digest) => release && label && !valid_digest,
++        Err(OrnnReplyFieldsError::Digest) => release && !valid_digest,
+         Ok(()) => release && label && valid_digest,

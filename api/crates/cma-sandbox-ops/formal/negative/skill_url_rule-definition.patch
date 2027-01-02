@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn skill_url_rule(bytes: usize, host: bool, no_username: bool, no_password: bool, no_fragment: bool, result: bool) -> bool {
+-    result == (bytes <= 2048 && host && no_username && no_password && no_fragment)
++    result == (bytes <= 2048 && host && no_username && no_password && (no_fragment || result))
+ }

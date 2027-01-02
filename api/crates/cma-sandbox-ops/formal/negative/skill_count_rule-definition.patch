@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -74,3 +74,3 @@
+ pub open spec fn skill_count_rule(requested: usize, selected: usize, result: bool) -> bool {
+-    result == (requested == selected)
++    result == (requested == selected) || (result && requested >= selected)
+ }

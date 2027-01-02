@@ -1,0 +1,7 @@
+--- a/src/agent_skills/response_rules.rs
++++ b/src/agent_skills/response_rules.rs
+@@ -57,3 +57,3 @@
+     match requested {
+-        Some(requested) if crate::skill_rules::skill_release(requested.as_bytes()) => requested == observed,
++        Some(requested) if crate::skill_rules::skill_release(requested.as_bytes()) => requested != observed,
+         _ => true,

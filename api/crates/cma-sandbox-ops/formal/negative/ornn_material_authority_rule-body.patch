@@ -1,0 +1,7 @@
+--- a/src/agent_skills/response_rules.rs
++++ b/src/agent_skills/response_rules.rs
+@@ -41,3 +41,3 @@
+ ) -> Result<(), OrnnMaterialError> {
+-    if public_only && private != Some(false) {
++    if public_only && private == Some(true) {
+         return Err(OrnnMaterialError::PublicVisibilityRequired);

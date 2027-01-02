@@ -526,3 +526,8 @@ mod revive_acquisition;
 
 #[path = "sign_in_wake_client.rs"]
 mod sign_in_wake;
+
+mod agent_skill_authority_client;
+mod agent_skill_http_client;
+mod ornn_response_client;
+include!("skill.rs");

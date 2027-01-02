@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn skill_tag_rule(version: &[u8], result: bool) -> bool {
+-    result == tag_valid(version@)
++    result ==> tag_valid(version@)
+ }

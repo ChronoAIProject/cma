@@ -1,0 +1,7 @@
+--- a/src/agent_skills/response_rules_spec.rs
++++ b/src/agent_skills/response_rules_spec.rs
+@@ -39,3 +39,3 @@
+         && (requested.is_some() && crate::skill_rules::literal_ornn_release(requested.unwrap().spec_bytes())
+-            ==> requested.unwrap()@ == observed@))
++            ==> requested.unwrap()@ == observed@)) || (result && requested.is_some() && requested.unwrap()@ == "1.2"@ && observed@ == "2.1"@)
+ }

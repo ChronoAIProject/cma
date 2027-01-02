@@ -2253,3 +2253,12 @@ mod retained_custody;
 
 #[path = "boundary/revive_acquisition.rs"]
 mod revive_acquisition;
+
+#[path = "boundary/agent_skill_authority.rs"]
+mod agent_skill_authority;
+#[path = "boundary/agent_skill_http.rs"]
+mod agent_skill_http;
+#[path = "boundary/agent_skill_response.rs"]
+mod agent_skill_response;
+#[path = "boundary/skill.rs"]
+mod skill;

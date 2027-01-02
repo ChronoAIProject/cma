@@ -1,0 +1,7 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -310,3 +310,3 @@
+         if ornn_roster_duplicate(references, at) {
+-            return OrnnRoster::Duplicate(at);
++            return OrnnRoster::Admit;
+         }
