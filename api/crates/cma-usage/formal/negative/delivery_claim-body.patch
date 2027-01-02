@@ -1,0 +1,5 @@
+--- a/src/opening_delivery.rs
++++ b/src/opening_delivery.rs
+@@ -81,1 +81,1 @@
+-    if previous.destination != destination {
++    if previous.destination == destination {

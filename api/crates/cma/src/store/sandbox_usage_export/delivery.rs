@@ -12,6 +12,11 @@ mod cursor_v1;
 use cursor_v1::StoredCursorV1;
 #[cfg(test)]
 pub(super) mod compatibility_tests;
+use cma_usage::opening_delivery::{
+    delivery_claim, delivery_finish, DeliveryClaim, DeliveryFinish, DeliveryStatus as Status,
+    PreviousDelivery,
+};
+use cma_usage::opening_replay::OpeningClaim;
 use futures_util::TryStreamExt;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::{
@@ -30,15 +35,11 @@ pub(crate) struct DeliveryAttempt {
     pub attempt_id: String,
     pub generation: i64,
     pub audit: bool,
+    pub opening: OpeningClaim,
     pub retained_receipt: Option<Receipt>,
 }
 
-pub(crate) enum DeliveryOutcome {
-    Accepted(Receipt),
-    Retry { seconds: u64, reason: &'static str },
-    Hold(&'static str),
-    ProducerForbidden,
-}
+pub(crate) type DeliveryOutcome = cma_usage::opening_delivery::DeliveryOutcome<Receipt>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,15 +54,6 @@ struct State {
     reason: Option<String>,
     receipt: Option<Receipt>,
     cursor: Option<StoredCursorV1>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    Pending,
-    Accepted,
-    Held,
-    ProducerForbidden,
 }
 
 impl MongoSandboxStore {
@@ -150,22 +142,22 @@ impl CaptureStore {
             }
         }
         let previous = state(&row)?;
-        if let Some(previous) = &previous {
-            if previous.destination != destination
-                || previous.status
-                    != if audit {
-                        Status::Accepted
-                    } else {
-                        Status::Pending
-                    }
-            {
-                return Ok(None);
-            }
-        }
-        let generation = previous
-            .as_ref()
-            .map_or(Some(1), |v| v.generation.checked_add(1))
-            .ok_or_else(corrupt)?;
+        let observed = previous.as_ref().map(|state| PreviousDelivery {
+            destination: &state.destination,
+            status: state.status,
+            generation: state.generation,
+            reason: state.reason.as_deref(),
+            has_receipt: state.receipt.is_some(),
+            sequence: event.sequence,
+            part: event.part,
+            kind: event.kind.as_deref(),
+        });
+        let lease = match delivery_claim(observed.as_ref(), destination, audit) {
+            DeliveryClaim::Skip => return Ok(None),
+            DeliveryClaim::Corrupt => return Err(corrupt()),
+            DeliveryClaim::Claim(lease) => lease,
+        };
+        let generation = lease.generation;
         let claim = DeterministicKeyTree::new(
             &event.stream_id,
             &event.event_id,
@@ -179,8 +171,8 @@ impl CaptureStore {
             generation,
             lease_until: DateTime::from_millis(0),
             due_at: DateTime::from_millis(0),
-            status: Status::Pending,
-            reason: None,
+            status: lease.status,
+            reason: lease.reason.map(str::to_owned),
             receipt: previous.as_ref().and_then(|v| v.receipt.clone()),
             cursor: previous.and_then(|v| v.cursor),
         };
@@ -192,7 +184,8 @@ impl CaptureStore {
             "_id":&event.event_id,"digest":&event.digest,"payload":row.get("payload").ok_or_else(corrupt)?,
             "delivery":old,
             "$expr":{"$and":[
-                {"$lte":[{"$ifNull":["$delivery.lease_until",DateTime::from_millis(0)]},"$$NOW"]},
+                {"$lte":[{"$ifNull":["$delivery.lease_until",DateTime::from_millis(0)]},
+                    {"$dateSubtract":{"startDate":"$$NOW","unit":"second","amount":lease.pause_seconds}}]},
                 {"$lte":[{"$ifNull":["$delivery.due_at",DateTime::from_millis(0)]},"$$NOW"]}
             ]}
         }, vec![doc! {"$set":{"delivery":{"$literal":records::encode(&next)?}}},doc! {"$set":{
@@ -212,6 +205,7 @@ impl CaptureStore {
             attempt_id,
             generation,
             audit: audit || next.receipt.is_some(),
+            opening: lease.opening,
             retained_receipt: next.receipt,
         }))
     }
@@ -221,34 +215,23 @@ impl CaptureStore {
         attempt: &DeliveryAttempt,
         outcome: DeliveryOutcome,
     ) -> Result<bool, SandboxStoreError> {
-        let (status, reason, receipt, seconds) = match outcome {
-            DeliveryOutcome::Accepted(receipt) => {
-                receipt.validate(&attempt.event).map_err(|_| corrupt())?;
-                if attempt
-                    .retained_receipt
-                    .as_ref()
-                    .is_some_and(|old| old != &receipt)
-                {
-                    return Err(corrupt());
-                }
-                (Status::Accepted, None, Some(receipt), 600)
+        if let DeliveryOutcome::Accepted(receipt) = &outcome {
+            receipt.validate(&attempt.event).map_err(|_| corrupt())?;
+            if attempt
+                .retained_receipt
+                .as_ref()
+                .is_some_and(|old| old != receipt)
+            {
+                return Err(corrupt());
             }
-            DeliveryOutcome::Retry { seconds, reason } => {
-                (Status::Pending, Some(reason), None, seconds.clamp(1, 3600))
-            }
-            DeliveryOutcome::Hold(reason) => (Status::Held, Some(reason), None, 0),
-            DeliveryOutcome::ProducerForbidden => (
-                Status::ProducerForbidden,
-                Some("producer_forbidden"),
-                None,
-                0,
-            ),
-        };
+        }
+        let DeliveryFinish { claimed_status, status, reason, receipt, seconds } =
+            delivery_finish(attempt.opening, outcome);
         let filter = doc! {
             "_id":&attempt.event.event_id,"digest":&attempt.event.digest,
             "delivery.version":1_i32,"delivery.destination":&attempt.destination,
             "delivery.attempt_id":&attempt.attempt_id,"delivery.generation":attempt.generation,
-            "delivery.status":"pending","$expr":{"$and":[
+            "delivery.status":mongodb::bson::serialize_to_bson(&claimed_status).map_err(|_| corrupt())?,"$expr":{"$and":[
                 {"$eq":[{"$type":"$_id"},"string"]},
                 {"$eq":[{"$type":"$digest"},"string"]},
                 {"$eq":[{"$type":"$delivery"},"object"]},

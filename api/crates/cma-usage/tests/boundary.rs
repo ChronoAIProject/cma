@@ -14,6 +14,79 @@ mod report_query_validation;
 mod stored_certification;
 mod usage_compatibility;
 
+#[test]
+fn opening_replay_limits_resends_to_refused_unreceipted_first_events() {
+    use cma_usage::opening_replay::{opening_claim, OpeningClaim};
+
+    let opening = |held, reason, generation| {
+        opening_claim(
+            1,
+            Some(-1),
+            Some("stream_open"),
+            held,
+            reason,
+            generation,
+            false,
+        )
+    };
+    for reason in ["invalid_contract", "produced_at_in_future"] {
+        for generation in 1..=3 {
+            assert_eq!(
+                opening(true, Some(reason), generation),
+                OpeningClaim::ReplayAfter(30)
+            );
+        }
+        for generation in [i64::MIN, 0, 4, i64::MAX] {
+            assert_eq!(opening(true, Some(reason), generation), OpeningClaim::Hold);
+        }
+    }
+    for reason in [
+        None,
+        Some("invalid_request"),
+        Some("identity_conflict"),
+        Some("invalid_response"),
+    ] {
+        assert_eq!(opening(true, reason, 1), OpeningClaim::Hold);
+    }
+    for (sequence, part, kind, receipt) in [
+        (2, Some(-1), Some("stream_open"), false),
+        (1, Some(0), Some("stream_open"), false),
+        (1, None, Some("stream_open"), false),
+        (1, Some(-1), Some("usage"), false),
+        (1, Some(-1), None, false),
+        (1, Some(-1), Some("stream_open"), true),
+    ] {
+        assert_eq!(
+            opening_claim(
+                sequence,
+                part,
+                kind,
+                true,
+                Some("invalid_contract"),
+                1,
+                receipt
+            ),
+            OpeningClaim::Hold
+        );
+    }
+    assert_eq!(
+        opening(true, Some("opening_replay"), 3),
+        OpeningClaim::ReplayAfter(30)
+    );
+    assert_eq!(
+        opening(true, Some("opening_replay"), 4),
+        OpeningClaim::ReceiptOnly
+    );
+    assert_eq!(
+        opening(true, Some("opening_replay"), 5),
+        OpeningClaim::ReceiptOnly
+    );
+    assert_eq!(
+        opening(false, Some("outcome_unknown"), 4),
+        OpeningClaim::Ordinary
+    );
+}
+
 fn daily_policy() -> PlatformBudgetPolicy {
     PlatformBudgetPolicy {
         period_cap: 100,
@@ -1373,4 +1446,108 @@ fn measured_binding_overlap_uses_the_whole_minute_cohort() {
         validate(&[wrong_owner, empty]),
         Err(BindingIssue::Owner)
     ));
+}
+
+#[test]
+fn opening_delivery_keeps_the_held_fence_and_exact_wire_dispositions() {
+    use cma_usage::{opening_delivery::*, opening_replay::OpeningClaim};
+
+    let mut previous = PreviousDelivery {
+        destination: "original",
+        status: DeliveryStatus::Held,
+        generation: 1,
+        reason: Some("invalid_contract"),
+        has_receipt: false,
+        sequence: 1,
+        part: Some(-1),
+        kind: Some("stream_open"),
+    };
+    assert!(matches!(delivery_claim(Some(&previous), "other", false), DeliveryClaim::Skip));
+    assert!(matches!(delivery_claim(Some(&previous), "original", true), DeliveryClaim::Skip));
+    let DeliveryClaim::Claim(lease) = delivery_claim(Some(&previous), "original", false) else {
+        panic!("a refused opening should recover");
+    };
+    assert_eq!(lease.generation, 2);
+    assert_eq!(lease.status, DeliveryStatus::Held);
+    assert_eq!(lease.pause_seconds, 30);
+    assert_eq!(lease.reason, Some("opening_replay"));
+    assert_eq!(lease.opening, OpeningClaim::ReplayAfter(30));
+    previous.generation = 4;
+    assert!(matches!(delivery_claim(Some(&previous), "original", false), DeliveryClaim::Skip));
+    previous.reason = Some("opening_replay");
+    let DeliveryClaim::Claim(lease) = delivery_claim(Some(&previous), "original", false) else {
+        panic!("an uncertain last send needs a receipt read");
+    };
+    assert_eq!(lease.generation, 5);
+    assert_eq!(lease.status, DeliveryStatus::Held);
+    assert_eq!(lease.opening, OpeningClaim::ReceiptOnly);
+    assert_eq!(lease.pause_seconds, 0);
+    let lookup = opening_next_action::<u64>(lease.opening, false, Ok(None));
+    assert!(matches!(lookup, ReceiptAction::Refuse(TransportError::MissingFinalReceipt)));
+    let lookup = opening_next_action::<u64>(lease.opening, false, Err(TransportError::Unavailable));
+    assert!(matches!(lookup, ReceiptAction::Refuse(TransportError::Unavailable)));
+    assert!(matches!(opening_next_action(lease.opening, false, Ok(Some(9))), ReceiptAction::Use(9)));
+    assert!(matches!(opening_next_action(lease.opening, true, Ok(Some(9))), ReceiptAction::Audit(9)));
+    assert!(matches!(opening_next_action::<u64>(OpeningClaim::ReplayAfter(30), false, Ok(None)),
+        ReceiptAction::CheckCursorAndSubmit));
+    assert!(matches!(event_disposition::<u64>(Err(TransportError::MissingFinalReceipt)),
+        EventDisposition::Hold("outcome_unknown")));
+    assert!(matches!(event_disposition::<u64>(Err(TransportError::Unavailable)),
+        EventDisposition::Retry { delay: None, reason: "outcome_unknown" }));
+    assert!(matches!(event_disposition::<u64>(Err(TransportError::Invalid)),
+        EventDisposition::Hold("invalid_response")));
+    for mode in [OpeningClaim::ReplayAfter(30), OpeningClaim::ReceiptOnly] {
+        let retry = delivery_finish::<u64>(mode, DeliveryOutcome::Retry {
+            seconds: 81, reason: "outcome_unknown",
+        });
+        assert_eq!(retry.claimed_status, DeliveryStatus::Held);
+        assert_eq!(retry.status, DeliveryStatus::Held);
+        assert_eq!(retry.reason, Some("opening_replay"));
+        assert_eq!(retry.seconds, 81);
+        let end = delivery_finish::<u64>(mode, DeliveryOutcome::Hold("outcome_unknown"));
+        assert_eq!(end.status, DeliveryStatus::Held);
+        assert_eq!(end.reason, Some("outcome_unknown"));
+        assert_eq!(end.seconds, 0);
+    }
+    let normal = delivery_finish::<u64>(OpeningClaim::Ordinary, DeliveryOutcome::Retry {
+        seconds: 0, reason: "outcome_unknown",
+    });
+    assert_eq!(normal.status, DeliveryStatus::Pending);
+    assert_eq!(normal.seconds, 1);
+    let code = Some("produced_at_in_future");
+    let path = ["usage-events"];
+    assert_eq!(event_rejection(400, true, &path, code), Some(TransportError::ProducedAtInFuture));
+    assert_eq!(event_rejection(400, true, &path, Some("invalid_request")), Some(TransportError::InvalidRequest));
+    assert_eq!(event_rejection(400, true, &path, None), Some(TransportError::Invalid));
+    assert_eq!(event_rejection(400, false, &path, code), None);
+    assert_eq!(event_rejection(409, true, &path, code), None);
+    assert_eq!(event_rejection(400, true, &["usage-events", "extra"], code), None);
+    assert_eq!(event_rejection(400, true, &["usage-completeness"], code), None);
+}
+
+#[cfg(feature = "reporting")]
+#[test]
+fn nyxid_object_keeps_named_fields_and_rejects_arrays_and_duplicates() {
+    use cma_usage::nyxid_object::NyxIdObject;
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Refusal {
+        error: String,
+    }
+
+    let valid = serde_json::from_str::<NyxIdObject<Refusal>>(
+        r#"{"error":"produced_at_in_future"}"#,
+    ).unwrap();
+    assert_eq!(valid.0.error, "produced_at_in_future");
+    for malformed in [
+        r#"["produced_at_in_future"]"#,
+        r#"{"error":"produced_at_in_future","error":"invalid_request"}"#,
+        r#"{"error":"produced_at_in_future","extra":true}"#,
+        r#"{"error":null}"#,
+        r#"{}"#,
+        r#"null"#,
+    ] {
+        assert!(serde_json::from_str::<NyxIdObject<Refusal>>(malformed).is_err());
+    }
 }

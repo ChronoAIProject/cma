@@ -23,17 +23,7 @@ pub(crate) fn http_for_test(
     std::sync::Arc::new(nyxid::NyxIdUsageTransport::with_tokens(base, tokens).unwrap())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TransportError {
-    Unavailable,
-    RateLimited(u64),
-    Unauthorized,
-    Forbidden,
-    CursorChanged,
-    Prerequisite,
-    Conflict,
-    Invalid,
-}
+pub(crate) use cma_usage::opening_delivery::TransportError;
 
 #[async_trait::async_trait]
 pub(crate) trait UsageTransport: Send + Sync {

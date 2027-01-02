@@ -1,4 +1,5 @@
 use super::*;
+use cma_usage::{nyxid_object::NyxIdObject, opening_delivery::event_rejection};
 use crate::{
     config::UsageExportConfig,
     producer_token::{
@@ -148,12 +149,26 @@ impl NyxIdUsageTransport {
             }
             bytes.extend_from_slice(&chunk);
         }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Rejection {
+            error: String,
+        }
+        let rejection = if status == 400 {
+            serde_json::from_slice::<NyxIdObject<Rejection>>(&bytes).ok()
+        } else {
+            None
+        };
+        let code = rejection.as_ref().map(|row| row.0.error.as_str());
+        if let Some(error) = event_rejection(status, method == reqwest::Method::POST, path, code) {
+            return Err(error);
+        }
         if status == 409 {
             #[derive(serde::Deserialize)]
             struct ErrorCode {
                 error: String,
             }
-            let code = serde_json::from_slice::<ErrorCode>(&bytes).ok();
+            let code = serde_json::from_slice::<NyxIdObject<ErrorCode>>(&bytes).ok().map(|row| row.0);
             if method == reqwest::Method::GET
                 && path.first() == Some(&"usage-cursors")
                 && code.as_ref().is_some_and(|value| value.error == "conflict")
@@ -184,17 +199,18 @@ fn completeness_response(bytes: &[u8]) -> Result<CompletenessReceipt, TransportE
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Response {
-        receipt: CompletenessReceipt,
+        receipt: NyxIdObject<CompletenessReceipt>,
         validation: serde_json::Value,
     }
-    let response: Response = serde_json::from_slice(bytes).map_err(|_| TransportError::Invalid)?;
+    let NyxIdObject(response) =
+        serde_json::from_slice::<NyxIdObject<Response>>(bytes).map_err(|_| TransportError::Invalid)?;
     if !matches!(
         response.validation["status"].as_str(),
         Some("pending" | "validated" | "superseded" | "rejected")
     ) {
         return Err(TransportError::Invalid);
     }
-    Ok(response.receipt)
+    Ok(response.receipt.0)
 }
 
 fn token_error(error: ProducerTokenError) -> TransportError {

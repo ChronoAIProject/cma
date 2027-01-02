@@ -8,6 +8,9 @@ use crate::{
 use cma_usage::completeness_delivery::{
     delivery_disposition, StatementDelivery, StatementDisposition,
 };
+use cma_usage::opening_delivery::{
+    event_disposition, opening_next_action, EventDisposition, ReceiptAction,
+};
 use layer2_core::SubjectId;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -154,20 +157,13 @@ impl UsageExporter {
                 }
                 Ok(receipt)
             });
-            let forbidden = matches!(result, Err(TransportError::Forbidden));
-            let outcome = match result {
-                Ok(receipt) => DeliveryOutcome::Accepted(receipt),
-                Err(TransportError::Forbidden) => DeliveryOutcome::ProducerForbidden,
-                Err(TransportError::Invalid) => DeliveryOutcome::Hold("invalid_contract"),
-                Err(TransportError::Conflict) => DeliveryOutcome::Hold("identity_conflict"),
-                Err(error) => {
-                    let (reason, delay) = match error {
-                        TransportError::Unauthorized => ("producer_unauthorized", None),
-                        TransportError::CursorChanged => ("cursor_changed", None),
-                        TransportError::Prerequisite => ("prerequisite_missing", None),
-                        TransportError::RateLimited(seconds) => ("rate_limited", Some(seconds)),
-                        _ => ("outcome_unknown", None),
-                    };
+            let disposition = event_disposition(result);
+            let forbidden = matches!(&disposition, EventDisposition::ProducerForbidden);
+            let outcome = match disposition {
+                EventDisposition::Accepted(receipt) => DeliveryOutcome::Accepted(receipt),
+                EventDisposition::Hold(reason) => DeliveryOutcome::Hold(reason),
+                EventDisposition::ProducerForbidden => DeliveryOutcome::ProducerForbidden,
+                EventDisposition::Retry { delay, reason } => {
                     let seconds = reconcile::retry_seconds(
                         attempt.generation,
                         delay,
@@ -285,12 +281,13 @@ impl UsageExporter {
 
     async fn deliver(&self, attempt: &DeliveryAttempt) -> Result<Receipt, TransportError> {
         let event = &attempt.event;
-        match self.transport.receipt(&event.event_id).await? {
-            Some(receipt) if !attempt.audit => {
+        let lookup = self.transport.receipt(&event.event_id).await;
+        match opening_next_action(attempt.opening, attempt.audit, lookup) {
+            ReceiptAction::Use(receipt) => {
                 receipt.validate(event)?;
                 return Ok(receipt);
             }
-            Some(receipt) => {
+            ReceiptAction::Audit(receipt) => {
                 receipt.validate(event)?;
                 let cursor = self
                     .transport
@@ -303,7 +300,8 @@ impl UsageExporter {
                 }
                 return Ok(receipt);
             }
-            None => {}
+            ReceiptAction::Refuse(error) => return Err(error),
+            ReceiptAction::CheckCursorAndSubmit => {}
         }
         if let Some(cursor) = self.transport.cursor(&event.stream_id).await? {
             reconcile::inspect_cursor(&self.store, event, &cursor).await?;

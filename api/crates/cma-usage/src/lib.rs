@@ -37,6 +37,10 @@ pub mod inventory_budget;
 #[path = "store/model_budget/inventory_linkage.rs"]
 pub mod inventory_linkage;
 pub mod limits;
+pub mod opening_replay;
+pub mod opening_delivery;
+#[cfg(any(feature = "reporting", feature = "nyxid-standing"))]
+pub mod nyxid_object;
 pub mod receipt_authority;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod receipt_query_plan;

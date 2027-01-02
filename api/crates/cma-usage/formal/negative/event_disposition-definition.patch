@@ -1,0 +1,5 @@
+--- a/src/opening_delivery_spec.rs
++++ b/src/opening_delivery_spec.rs
+@@ -81,1 +81,1 @@
+-            || reason@ == "outcome_unknown"@ && response == Err(TransportError::MissingFinalReceipt)
++            || reason@ == "outcome_unknown"@ && (response == Err(TransportError::MissingFinalReceipt) || response == Err(TransportError::Unavailable))

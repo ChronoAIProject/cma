@@ -1,0 +1,5 @@
+--- a/src/opening_delivery_spec.rs
++++ b/src/opening_delivery_spec.rs
+@@ -123,1 +123,1 @@
+-        None => !event_post,
++        None => !event_post || future,
