@@ -1,5 +1,6 @@
 use cma_core_store::stored_value::{
-    boolean, datetime, document, double, int64, integer, readable, text, StoredNull, StoredValue,
+    array, boolean, datetime, document, double, int64, integer, readable, text, StoredNull,
+    StoredValue,
 };
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
@@ -43,6 +44,7 @@ fn an_unreadable_value_is_no_missing_one() {
     reads(&row, &["time"], datetime);
     reads(&row, &["truth"], boolean);
     reads(&row, &["row"], document);
+    reads(&row, &["list"], array);
     let null = StoredNull::IsMalformed;
     assert_eq!(text(row.get("text"), null), StoredValue::Present("7"));
     assert_eq!(double(row.get("float"), null), StoredValue::Present(7.0));
@@ -50,6 +52,8 @@ fn an_unreadable_value_is_no_missing_one() {
     for field in ["wide", "narrow"] {
         assert_eq!(integer(row.get(field), null), StoredValue::Present(7));
     }
+    let list = array(row.get("list"), null);
+    assert_eq!(list, StoredValue::Present(&vec![Bson::Int64(7)]));
     let inner = document(row.get("row"), null);
     assert_eq!(inner, StoredValue::Present(&doc! {"at": 7_i64}));
 }

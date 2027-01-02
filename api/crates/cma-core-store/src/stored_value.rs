@@ -1,5 +1,5 @@
 //! Read one stored field and keep a missing value apart from one that nobody can read.
-use mongodb::bson::{Bson, DateTime, Document};
+use mongodb::bson::{Array, Bson, DateTime, Document};
 
 pub mod rules;
 pub use rules::{readable, stored_value, StoredNull, StoredValue};
@@ -44,6 +44,11 @@ pub fn datetime(stored: Option<&Bson>, null: StoredNull) -> StoredValue<DateTime
 // formal: core — Read a stored truth value. | stored_value::rules::stored_value
 pub fn boolean(stored: Option<&Bson>, null: StoredNull) -> StoredValue<bool> {
     typed(stored, null, Bson::as_bool)
+}
+
+// formal: core — Read a stored list. Its entries are read one by one by the caller. | stored_value::rules::stored_value
+pub fn array(stored: Option<&Bson>, null: StoredNull) -> StoredValue<&Array> {
+    typed(stored, null, Bson::as_array)
 }
 
 // formal: core — Read a stored document. | stored_value::rules::stored_value

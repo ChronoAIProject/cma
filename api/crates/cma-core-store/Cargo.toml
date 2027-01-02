@@ -9011,6 +9011,7 @@ items = [
     "stored_value::StoredValue::Malformed",
     "stored_value::StoredValue::Present",
     "stored_value::StoredValue::Present::0",
+    "stored_value::array",
     "stored_value::boolean",
     "stored_value::datetime",
     "stored_value::document",
