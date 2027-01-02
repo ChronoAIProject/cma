@@ -33,39 +33,39 @@ pub fn claim_keeps_the_original_deadline_and_effect_fence(
     assert(stale is Hold && foreign is Hold && (renewed matches DeleteLeaseWrite::Replace(next) && lease_facts(&next).2 == 1 && lease_facts(&next).6 == 45_100) && (replaced matches DeleteLeaseWrite::Replace(next) && lease_facts(&next).2 == 2 && lease_facts(&next).3 == Some(1u64) && lease_facts(&next).4 == "other"@ && lease_facts(&next).6 == 45_100)); // checks agent_delete_lease_write_rule with delete_settlement_client::claim_keeps_the_original_deadline_and_effect_fence in delete_settlement_rules::claim_keeps_the_original_deadline_and_effect_fence
 }
 
-pub fn memory_delete_claims_at_both_ready_and_lease_equality() {
+pub fn memory_delete_claims_at_both_ready_and_lease_equality(ready: &str, later: &str)
+    requires
+        ready.spec_bytes() == seq![97u8],
+        later.spec_bytes() == seq![98u8],
+{
     proof {
-        reveal_strlit("a");
-        reveal_strlit("b");
         reveal_strlit("worker");
         reveal_strlit("unclaimed");
-        let at = vstd::utf8::encode_utf8("a"@);
-        let later = vstd::utf8::encode_utf8("b"@);
-        assert(vstd::utf8::encode_utf8(seq!['a']) == seq![97u8]) by (compute);
-        assert(vstd::utf8::encode_utf8(seq!['b']) == seq![98u8]) by (compute);
-        assert(at =~= seq![97u8]);
-        assert(later =~= seq![98u8]);
+        let at = vstd::utf8::encode_utf8(ready@);
+        let future = vstd::utf8::encode_utf8(later@);
+        assert(at == ready.spec_bytes());
+        assert(future == later.spec_bytes());
         assert(!lexically_before(at, at));
-        assert(lexically_before(at, later)) by {
-            assert(at[0] < later[0]);
-            assert(forall|j: int| 0 <= j < 0 ==> #[trigger] at[j] == later[j]);
+        assert(lexically_before(at, future)) by {
+            assert(at[0] < future[0]);
+            assert(forall|j: int| 0 <= j < 0 ==> #[trigger] at[j] == future[j]);
         }
     }
     let held = LeaseObservation {
         id: "delete", kind: MajorOpKind::DeleteAgent, fence: 6, owner: "worker", until_ms: 5_000,
         deadline_ms: 45_000, phase: OpExecPhase::Executing, origin: 3,
     };
-    let due = delete_memory_due(AgentStatus::Deleting, 6, "a", &held, "a", 5_000);
-    let held_live = delete_memory_due(AgentStatus::Deleting, 6, "a", &held, "a", 4_999);
-    let future_ready = delete_memory_due(AgentStatus::Deleting, 6, "b", &held, "a", 5_000);
-    let newer_fence = delete_memory_due(AgentStatus::Deleting, 7, "a", &held, "a", 5_000);
-    let wrong_status = delete_memory_due(AgentStatus::Deleted, 6, "a", &held, "a", 5_000);
+    let due = delete_memory_due(AgentStatus::Deleting, 6, ready, &held, ready, 5_000);
+    let held_live = delete_memory_due(AgentStatus::Deleting, 6, ready, &held, ready, 4_999);
+    let future_ready = delete_memory_due(AgentStatus::Deleting, 6, later, &held, ready, 5_000);
+    let newer_fence = delete_memory_due(AgentStatus::Deleting, 7, ready, &held, ready, 5_000);
+    let wrong_status = delete_memory_due(AgentStatus::Deleted, 6, ready, &held, ready, 5_000);
     let fresh = LeaseObservation { owner: "unclaimed", origin: 6, ..held };
-    let acquired = delete_memory_due(AgentStatus::Deleting, 6, "a", &fresh, "a", 1);
+    let acquired = delete_memory_due(AgentStatus::Deleting, 6, ready, &fresh, ready, 1);
     let displaced = LeaseObservation { origin: 3, ..fresh };
-    let wrong_origin = delete_memory_due(AgentStatus::Deleting, 6, "a", &displaced, "a", 5_000);
+    let wrong_origin = delete_memory_due(AgentStatus::Deleting, 6, ready, &displaced, ready, 5_000);
     let rollback = LeaseObservation { phase: OpExecPhase::FencingRollback, ..fresh };
-    let wrong_phase = delete_memory_due(AgentStatus::Deleting, 6, "a", &rollback, "a", 5_000);
+    let wrong_phase = delete_memory_due(AgentStatus::Deleting, 6, ready, &rollback, ready, 5_000);
     assert(due && !held_live && !future_ready && !newer_fence && !wrong_status && acquired && !wrong_origin && !wrong_phase); // checks agent_delete_memory_due_rule with delete_settlement_client::memory_delete_claims_at_both_ready_and_lease_equality in delete_settlement_rules::memory_delete_claims_at_both_ready_and_lease_equality
 }
 
