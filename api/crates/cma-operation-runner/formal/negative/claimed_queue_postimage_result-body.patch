@@ -1,0 +1,8 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -519,4 +519,4 @@
+         assert(same_log.requires((log, &observed[0int])));
+     }
+-    same_log(log, &observed[0])
++    !same_log(log, &observed[0])
+ }

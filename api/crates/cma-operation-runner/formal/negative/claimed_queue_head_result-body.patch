@@ -1,0 +1,9 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -488,5 +488,5 @@
+     while index < queue.len() {
+         if let Some(sequence) = queue[index] {
+-            return Some(sequence);
++            return None;
+         }
+         index += 1;

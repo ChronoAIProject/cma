@@ -300,10 +300,22 @@ fn memory_tail_then_revision_then_sequence_keep_their_exact_refusals() {
 
 #[test]
 fn supersession_requires_two_exact_records() {
-    assert!(supersession_matches(Some(&2), Some(&2), PartialEq::eq));
-    assert!(!supersession_matches(Some(&2), Some(&3), PartialEq::eq));
-    assert!(!supersession_matches::<u64, _>(None, None, PartialEq::eq));
-    assert!(!supersession_matches(Some(&2), None, PartialEq::eq));
+    assert!(publication_record_matches(
+        Some(&2),
+        Some(&2),
+        PartialEq::eq
+    ));
+    assert!(!publication_record_matches(
+        Some(&2),
+        Some(&3),
+        PartialEq::eq
+    ));
+    assert!(!publication_record_matches::<u64, _>(
+        None,
+        None,
+        PartialEq::eq
+    ));
+    assert!(!publication_record_matches(Some(&2), None, PartialEq::eq));
 }
 
 #[test]
@@ -331,4 +343,89 @@ fn approvals_preserve_the_last_payload_and_order() {
         &[&left],
         PartialEq::eq
     ));
+}
+
+#[test]
+fn recovery_uses_first_unfinished_queue_entry() {
+    assert_eq!(claimed_queue_head(&[None, Some(5), Some(7)]), Some(5));
+    assert_eq!(claimed_queue_head(&[None, None]), None);
+}
+
+#[test]
+fn recovery_requires_exact_agent_and_single_log() {
+    assert!(claimed_queue_postimage(
+        &4,
+        &4,
+        &7,
+        &[7],
+        PartialEq::eq,
+        PartialEq::eq
+    ));
+    assert!(!claimed_queue_postimage(
+        &4,
+        &5,
+        &7,
+        &[7],
+        PartialEq::eq,
+        PartialEq::eq
+    ));
+    assert!(!claimed_queue_postimage(
+        &4,
+        &4,
+        &7,
+        &[8],
+        PartialEq::eq,
+        PartialEq::eq
+    ));
+    assert!(!claimed_queue_postimage(
+        &4,
+        &4,
+        &7,
+        &[7, 9],
+        PartialEq::eq,
+        PartialEq::eq
+    ));
+}
+
+#[test]
+fn context_refresh_reads_only_its_own_unfinished_commands() {
+    use ClaimedContextStep::*;
+    let operation = Some(ContextOperation {
+        refresh: true,
+        dispatch_fenced: true,
+    });
+    let foreign = ContextCommand {
+        agent: "there",
+        terminal: false,
+    };
+    let own = ContextCommand {
+        agent: "here",
+        terminal: false,
+    };
+    assert_eq!(claimed_context(true, operation, "here", None), ReadCommands);
+    assert_eq!(claimed_context(false, operation, "here", None), Bind);
+    assert_eq!(claimed_context(true, None, "here", None), Bind);
+    assert_eq!(
+        claimed_context(true, operation, "here", Some(&[foreign])),
+        Bind
+    );
+    assert_eq!(
+        claimed_context(true, operation, "here", Some(&[foreign, own])),
+        Conflict
+    );
+    assert_eq!(
+        claimed_context(
+            true,
+            operation,
+            "here",
+            Some(&[
+                foreign,
+                ContextCommand {
+                    terminal: true,
+                    ..own
+                }
+            ])
+        ),
+        Bind
+    );
 }

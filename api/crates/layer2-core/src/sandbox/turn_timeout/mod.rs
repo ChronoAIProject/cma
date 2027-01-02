@@ -452,7 +452,7 @@ pub fn validate_ordinary_publication(
     mutation: &super::store::AgentConversationMutation,
 ) -> Result<(), super::store::SandboxStoreError> {
     use cma_operation_runner::turn_publication::{
-        approval_publication_matches, ordinary_timeout, supersession_matches, OrdinaryTimeoutStep,
+        approval_publication_matches, ordinary_timeout, publication_record_matches, OrdinaryTimeoutStep,
     };
 
     use super::{store::SandboxStoreError, AgentLogKind};
@@ -473,7 +473,7 @@ pub fn validate_ordinary_publication(
     }
     let previous = previous.ok_or(SandboxStoreError::Conflict)?;
     let expected = previous.supersede(previous.revision()).ok();
-    if !supersession_matches(expected.as_ref(), next, PartialEq::eq) {
+    if !publication_record_matches(expected.as_ref(), next, PartialEq::eq) {
         return Err(SandboxStoreError::Conflict);
     }
     let next = next.ok_or(SandboxStoreError::Conflict)?;

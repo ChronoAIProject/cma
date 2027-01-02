@@ -1,6 +1,7 @@
 use cma_operation_runner::turn_publication::{
-    claimed_position, timeout_settlement, ClaimedPosition, ClaimedPositionStep,
-    PublicationPosition, RetainedTimeout, TimeoutSettlementStep,
+    claimed_context, claimed_position, timeout_settlement, ClaimedContextStep, ClaimedPosition,
+    ClaimedPositionStep, ContextCommand, ContextOperation, PublicationPosition, RetainedTimeout,
+    TimeoutSettlementStep,
 };
 
 use super::*;
@@ -178,7 +179,9 @@ fn apply_conversation(
         return Err(SandboxStoreError::AgentLogCapacityExceeded);
     }
     validate_mutation(candidate, &mutation)?;
-    if mutation.is_managed_context_admission()
+    if mutation.command_claim.is_some() {
+        require_claimed_context(candidate, &mutation)?;
+    } else if mutation.is_managed_context_admission()
         && candidate.agent_commands.values().any(|command| {
             command.receipt.envelope.agent_id == mutation.agent.id && !command.status.is_terminal()
         })
@@ -239,6 +242,49 @@ fn apply_conversation(
     }
     super::suggestions::enqueue(candidate, &id);
     Ok(appended)
+}
+
+// formal: open — Apply the exact context-refresh gate to the locked command roster when the rule requests it. | cma_operation_runner::turn_publication::claimed_context
+fn require_claimed_context(
+    state: &State,
+    mutation: &AgentConversationMutation,
+) -> Result<(), SandboxStoreError> {
+    use crate::sandbox::{AgentOperationDelivery, AgentOperationIntent};
+
+    let operation = mutation
+        .agent
+        .conversation
+        .operation
+        .as_ref()
+        .map(|operation| ContextOperation {
+            refresh: matches!(
+                operation.intent,
+                AgentOperationIntent::RefreshContext { .. }
+            ),
+            dispatch_fenced: operation.state == AgentOperationDelivery::DispatchFenced,
+        });
+    let guard = mutation.admission_guard.is_some();
+    let agent = mutation.agent.id.as_str();
+    match claimed_context(guard, operation, agent, None) {
+        ClaimedContextStep::Bind => Ok(()),
+        ClaimedContextStep::ReadCommands => {
+            let commands: Vec<_> = state
+                .agent_commands
+                .values()
+                .map(|command| ContextCommand {
+                    agent: command.receipt.envelope.agent_id.as_str(),
+                    terminal: command.status.is_terminal(),
+                })
+                .collect();
+            match claimed_context(guard, operation, agent, Some(&commands)) {
+                ClaimedContextStep::Bind => Ok(()),
+                ClaimedContextStep::Conflict | ClaimedContextStep::ReadCommands => {
+                    Err(SandboxStoreError::Conflict)
+                }
+            }
+        }
+        ClaimedContextStep::Conflict => Err(SandboxStoreError::Conflict),
+    }
 }
 
 fn validate_mutation(

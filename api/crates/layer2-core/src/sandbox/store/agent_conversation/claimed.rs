@@ -1,13 +1,10 @@
 use cma_operation_runner::turn_publication::{
-    claimed_admission, claimed_input, claimed_parent, claimed_timeout_allows, ClaimedAdmission,
-    ClaimedAdmissionStep, ClaimedParent, ClaimedParentStep, InputChange, PublicationScope,
-    SkillLog,
+    claimed_admission, claimed_input, claimed_parent, claimed_queue_head, claimed_queue_postimage,
+    claimed_timeout_allows, publication_record_matches, ClaimedAdmission, ClaimedAdmissionStep,
+    ClaimedParent, ClaimedParentStep, InputChange, PublicationScope, SkillLog,
 };
 
-use super::{
-    queued_dispatch_recovery, Agent, AgentConversationMutation, AgentLogKind, Sandbox,
-    SandboxStoreError,
-};
+use super::{Agent, AgentConversationMutation, AgentLogKind, Sandbox, SandboxStoreError};
 
 /// Borrow the sequences and event kinds from both original conversation records.
 fn input_change(current: &Agent, mutation: &AgentConversationMutation) -> bool {
@@ -109,7 +106,7 @@ pub(super) fn validate(
         },
         status: parent.status,
         checkpoint_capture: parent.lifecycle.checkpoint_capture.is_some(),
-        queue_recovery: queued_dispatch_recovery(current, parent, mutation),
+        queue_recovery: queue_recovery(current, parent, mutation),
     });
     match claimed_parent(
         observed,
@@ -130,10 +127,57 @@ pub(super) fn validate(
         ClaimedParentStep::CheckGuard => {}
     }
     let parent = parent.ok_or(SandboxStoreError::Conflict)?;
-    if mutation.admission_guard.as_ref() != Some(&super::SandboxMutationGuard::capture(parent)) {
+    let captured = super::SandboxMutationGuard::capture(parent);
+    if !publication_record_matches(
+        mutation.admission_guard.as_ref(),
+        Some(&captured),
+        PartialEq::eq,
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     parent
         .validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+// formal: open — Select the first retained queue entry and compare the full proposal and exact singleton log. The inherited recovery builder owns the resulting Agent. | cma_operation_runner::turn_publication::{claimed_queue_head, claimed_queue_postimage}
+fn queue_recovery(current: &Agent, parent: &Sandbox, mutation: &AgentConversationMutation) -> bool {
+    use crate::sandbox::QueuedMessageState;
+    use cma_operation_runner::writer::next_revision;
+
+    let queue: Vec<_> = current
+        .conversation
+        .queued_messages
+        .iter()
+        .map(|message| (message.state != QueuedMessageState::Delivered).then_some(message.sequence))
+        .collect();
+    let Some(sequence) = claimed_queue_head(&queue) else {
+        return false;
+    };
+    let Ok((mut expected, log)) =
+        crate::sandbox::agent_operation_queue::propose_stale_queue_recovery(
+            parent,
+            current,
+            sequence,
+            &mutation.appended_at,
+        )
+    else {
+        return false;
+    };
+    let Some((revision, last_seq)) =
+        next_revision(current.revision).zip(next_revision(current.conversation.last_seq))
+    else {
+        return false;
+    };
+    expected.revision = revision;
+    expected.updated_at.clone_from(&mutation.appended_at);
+    expected.conversation.last_seq = last_seq;
+    claimed_queue_postimage(
+        &expected,
+        &mutation.agent,
+        &log,
+        &mutation.agent_logs,
+        PartialEq::eq,
+        PartialEq::eq,
+    )
 }

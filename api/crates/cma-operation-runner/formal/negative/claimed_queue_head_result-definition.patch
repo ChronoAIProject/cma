@@ -1,0 +1,8 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -223,4 +223,4 @@
+ pub open spec fn claimed_queue_head_result(queue: &[Option<u64>], sequence: Option<u64>) -> bool {
+-    ||| sequence is None && (forall|i: int| 0 <= i < queue.len() ==> (#[trigger] queue[i] is None))
++    ||| sequence is None
+     ||| (exists|i: int| 0 <= i < queue.len() && sequence is Some
+         && #[trigger] queue[i] == sequence

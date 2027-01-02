@@ -1,6 +1,6 @@
 --- a/src/turn_publication.rs
 +++ b/src/turn_publication.rs
-@@ -370,4 +370,4 @@
+@@ -379,4 +379,4 @@
      if position.log_tail != position.current.sequence {
 -        return SequenceConflict;
 +        return Conflict;

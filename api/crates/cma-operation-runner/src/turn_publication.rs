@@ -249,33 +249,42 @@ pub fn ordinary_timeout(
     if equal {
         let mut index = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant index <= logs.len(),
+            invariant index <= logs.len(), equal,
                 forall|i: int| 0 <= i < index ==> !(#[trigger] logs[i] is ExternalApproval),
             decreases logs.len() - index,
         ))]
         while index < logs.len() {
             if matches!(logs[index], PublicationLog::ExternalApproval) {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(logs[index as int] is ExternalApproval);
+                }
                 return Conflict;
             }
             index += 1;
         }
         return Accept;
     }
-    let Some(turn) = turn else {
+    let Some(original_turn) = turn else {
         return Conflict;
     };
-    if active != Some(turn) || proposed_active.is_some() {
+    if active != Some(original_turn) || proposed_active.is_some() {
         return Conflict;
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= logs.len(),
-            forall|i: int| 0 <= i < index ==> !terminal_for(#[trigger] logs[i], turn),
+        invariant index <= logs.len(), !equal,
+            turn == Some(original_turn), active == turn, proposed_active is None,
+            forall|i: int| 0 <= i < index ==> !terminal_for(#[trigger] logs[i], original_turn),
         decreases logs.len() - index,
     ))]
     while index < logs.len() {
         if let PublicationLog::TurnEnd(sequence) = logs[index] {
-            if sequence == turn {
+            if sequence == original_turn {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(terminal_for(logs[index as int], original_turn));
+                }
                 return Supersede;
             }
         }
@@ -403,12 +412,12 @@ pub fn claimed_position(position: ClaimedPosition<'_>) -> ClaimedPositionStep {
     }
 }
 
-// Rule — Treat a missing supersession or proposed policy as a refusal and compare the complete records when both exist.
+// Rule — Require both records and compare their complete content.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires supersession_one_answer(expected, proposed, equal),
-    ensures supersession_result(expected, proposed, equal, matches),
+    requires publication_record_one_answer(expected, proposed, equal),
+    ensures publication_record_matches_result(expected, proposed, equal, matches),
 ))]
-pub fn supersession_matches<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
+pub fn publication_record_matches<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
     expected: Option<&'a T>,
     proposed: Option<&'a T>,
     equal: Eq,
@@ -463,4 +472,114 @@ pub fn approval_publication_matches<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
         index += 1;
     }
     true
+}
+
+// Rule — The first undelivered entry in the ordered queue owns recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(sequence =>
+    ensures claimed_queue_head_result(queue, sequence),
+))]
+pub fn claimed_queue_head(queue: &[Option<u64>]) -> Option<u64> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= queue.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] queue[i] is None),
+        decreases queue.len() - index,
+    ))]
+    while index < queue.len() {
+        if let Some(sequence) = queue[index] {
+            return Some(sequence);
+        }
+        index += 1;
+    }
+    None
+}
+
+// Rule — Accept recovery only for the complete reconstructed Agent and its single expected log.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    requires claimed_queue_answers(expected, proposed, log, observed, same_agent, same_log),
+    ensures claimed_queue_postimage_result(expected, proposed, log, observed, same_agent, same_log, matches),
+))]
+pub fn claimed_queue_postimage<'a, A, L, AgentEq, LogEq>(
+    expected: &'a A,
+    proposed: &'a A,
+    log: &'a L,
+    observed: &'a [L],
+    same_agent: AgentEq,
+    same_log: LogEq,
+) -> bool
+where
+    AgentEq: Fn(&'a A, &'a A) -> bool,
+    LogEq: Fn(&'a L, &'a L) -> bool,
+{
+    if !same_agent(expected, proposed) || observed.len() != 1 {
+        return false;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(same_log.requires((log, &observed[0int])));
+    }
+    same_log(log, &observed[0])
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ContextOperation {
+    pub refresh: bool,
+    pub dispatch_fenced: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ContextCommand<'a> {
+    pub agent: &'a str,
+    pub terminal: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimedContextStep {
+    Bind,
+    ReadCommands,
+    Conflict,
+}
+
+// Rule — A guarded context refresh requires a roster with no live command of this Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures claimed_context_result(guard, operation, agent, commands, step),
+))]
+pub fn claimed_context(
+    guard: bool,
+    operation: Option<ContextOperation>,
+    agent: &str,
+    commands: Option<&[ContextCommand<'_>]>,
+) -> ClaimedContextStep {
+    use ClaimedContextStep::*;
+
+    if !guard || !matches!(operation, Some(op) if op.refresh && op.dispatch_fenced) {
+        return Bind;
+    }
+    let Some(rows) = commands else {
+        return ReadCommands;
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(), commands == Some(rows),
+            guarded_context_refresh(guard, operation),
+            forall|i: int| 0 <= i < index ==> !blocks_context(#[trigger] rows[i], agent),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let command = rows[index];
+        if command.agent == agent && !command.terminal {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(context_has_blocker(rows, agent)) by {
+                    assert(blocks_context(rows[index as int], agent));
+                }
+            }
+            return Conflict;
+        }
+        index += 1;
+    }
+    Bind
 }

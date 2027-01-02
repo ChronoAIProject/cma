@@ -19,8 +19,27 @@ pub fn input_checks_every_retained_sequence() {
         old_first_message: Some((1, 2)),
         new_first_message: Some((1, 2)),
     };
+    proof {
+        assert(old@ == seq![3u64, 7u64]);
+        assert(exact@ == seq![7u64, 3u64]);
+        assert(newer@ == seq![7u64, 4u64]);
+        assert(queued_sequence_present(old, 3, true));
+        assert(queued_sequence_present(old, 7, true));
+        assert(!queued_sequence_present(old, 4, true));
+        assert(forall|i: int| 0 <= i < exact.len() ==> queued_sequence_present(old, #[trigger] exact[i], true));
+        assert(!log_admits_input(empty));
+        assert(log_admits_input(logs));
+        assert(exact.len() == 2 && newer[1int] == 4);
+    }
     let unchanged = claimed_input(base);
-    let tail = claimed_input(InputChange { new_queue: newer, ..base });
+    let new_tail = InputChange { new_queue: newer, ..base };
+    proof {
+        assert(exists|i: int| 0 <= i < new_tail.new_queue.len()
+            && !queued_sequence_present(new_tail.old_queue, #[trigger] new_tail.new_queue[i], true)) by {
+            assert(new_tail.new_queue[1int] == 4);
+        }
+    }
+    let tail = claimed_input(new_tail);
     let owner_log = claimed_input(InputChange { logs, ..base });
     let operation = claimed_input(InputChange { new_operation: Some(10), ..base });
     let first_message = claimed_input(InputChange { new_first_message: Some((1, 3)), ..base });
@@ -160,10 +179,10 @@ pub fn supersession_requires_two_exact_records() {
     let equal = |a: &u64, b: &u64| -> (same: bool)
         ensures same <==> *a == *b,
     { *a == *b };
-    let both = supersession_matches(Some(&old), Some(&old), equal);
-    let different = supersession_matches(Some(&old), Some(&changed), equal);
-    let absent = supersession_matches::<u64, _>(None, None, equal);
-    assert(both && !different && !absent); // checks supersession_result as supersession_result with turn_publication_client::supersession_requires_two_exact_records in turn_publication::supersession_requires_two_exact_records
+    let both = publication_record_matches(Some(&old), Some(&old), equal);
+    let different = publication_record_matches(Some(&old), Some(&changed), equal);
+    let absent = publication_record_matches::<u64, _>(None, None, equal);
+    assert(both && !different && !absent); // checks publication_record_matches_result as publication_record_matches_result with turn_publication_client::supersession_requires_two_exact_records in turn_publication::supersession_requires_two_exact_records
 }
 
 pub fn approvals_preserve_the_last_payload_and_order() {
@@ -193,5 +212,97 @@ pub fn approvals_preserve_the_last_payload_and_order() {
     let missing = approval_publication_matches(expected, short, equal);
     assert(same && !tail && !order && !missing); // checks approval_publication_result as approval_publication_result with turn_publication_client::approvals_preserve_the_last_payload_and_order in turn_publication::approvals_preserve_the_last_payload_and_order
 }
+
+
+pub fn recovery_uses_first_unfinished_queue_entry() {
+    let queue: &[Option<u64>] = &[None, Some(5), Some(7)];
+    let delivered: &[Option<u64>] = &[None, None];
+    let selected = claimed_queue_head(queue);
+    let empty = claimed_queue_head(delivered);
+    assert(selected == Some(5) && empty.is_none()); // checks claimed_queue_head_result as claimed_queue_head_result with turn_publication_client::recovery_uses_first_unfinished_queue_entry in turn_publication::recovery_uses_first_unfinished_queue_entry
+}
+
+pub fn recovery_requires_exact_agent_and_single_log() {
+    let expected = 4u64;
+    let other = 5u64;
+    let log = 7u64;
+    let rows: &[u64] = &[7];
+    let different: &[u64] = &[8];
+    let extra: &[u64] = &[7, 9];
+    let equality = |a: &u64, b: &u64| -> (same: bool)
+        ensures same <==> *a == *b,
+    { *a == *b };
+    let _ = equality(&expected, &expected);
+    let _ = equality(&expected, &other);
+    let _ = equality(&log, &rows[0]);
+    let _ = equality(&log, &different[0]);
+    let exact = claimed_queue_postimage(&expected, &expected, &log, rows, equality, equality);
+    let agent = claimed_queue_postimage(&expected, &other, &log, rows, equality, equality);
+    let changed = claimed_queue_postimage(&expected, &expected, &log, different, equality, equality);
+    let tail = claimed_queue_postimage(&expected, &expected, &log, extra, equality, equality);
+    assert(exact && !agent && !changed && !tail); // checks claimed_queue_postimage_result as claimed_queue_postimage_result with turn_publication_client::recovery_requires_exact_agent_and_single_log in turn_publication::recovery_requires_exact_agent_and_single_log
+}
+
+
+pub fn context_refresh_reads_only_its_own_unfinished_commands() {
+    let operation = Some(ContextOperation { refresh: true, dispatch_fenced: true });
+    let before = claimed_context(true, operation, "here", None);
+    let skip = claimed_context(false, operation, "here", None);
+    let other = claimed_context(true, None, "here", None);
+    let good: &[ContextCommand] = &[
+        ContextCommand { agent: "there", terminal: false },
+        ContextCommand { agent: "here", terminal: true },
+    ];
+    let bad: &[ContextCommand] = &[
+        ContextCommand { agent: "there", terminal: false },
+        ContextCommand { agent: "here", terminal: false },
+    ];
+    proof {
+        assert(!context_has_blocker(good, "here")) by {
+            assert(forall|i: int| 0 <= i < good.len() ==> !blocks_context(#[trigger] good[i], "here"));
+        }
+        assert(context_has_blocker(bad, "here")) by {
+            assert(blocks_context(bad[1int], "here"));
+        }
+    }
+    let proceed = claimed_context(true, operation, "here", Some(good));
+    let refuse = claimed_context(true, operation, "here", Some(bad));
+    let ghost exactly = before is ReadCommands && skip is Bind && other is Bind && proceed is Bind && refuse is Conflict;
+    assert(exactly); // checks claimed_context_result as claimed_context_result with turn_publication_client::context_refresh_reads_only_its_own_unfinished_commands in turn_publication::context_refresh_reads_only_its_own_unfinished_commands
+}
+
+
+proof fn timeout_replay_and_command_comparison_have_one_answer<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
+    timeout: Option<RetainedTimeout<'_>>,
+    action: &str,
+    failed: bool,
+    recorded: &'a T,
+    expected: &'a T,
+    equal: Eq,
+    first: TimeoutSettlementStep,
+    second: TimeoutSettlementStep,
+)
+    requires
+        timeout_command_one_answer(timeout, action, failed, recorded, expected, equal),
+        timeout_settlement_result(timeout, action, failed, recorded, expected, equal, first),
+        timeout_settlement_result(timeout, action, failed, recorded, expected, equal, second),
+    ensures first == second,
+{}
+
+proof fn publication_comparisons_have_one_answer<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
+    expected: Option<&'a T>,
+    observed: Option<&'a T>,
+    events: &'a [&'a T],
+    logs: &'a [&'a T],
+    equal: Eq,
+    first: bool,
+    second: bool,
+)
+    ensures
+        (publication_record_matches_result(expected, observed, equal, first)
+            && publication_record_matches_result(expected, observed, equal, second)) ==> first == second,
+        (approval_publication_result(events, logs, equal, first)
+            && approval_publication_result(events, logs, equal, second)) ==> first == second,
+{}
 
 }

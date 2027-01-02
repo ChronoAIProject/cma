@@ -174,7 +174,7 @@ pub open spec fn claimed_position_result(
 }
 
 #[verifier::prophetic]
-pub open spec fn supersession_one_answer<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
+pub open spec fn publication_record_one_answer<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
     expected: Option<&'a T>, proposed: Option<&'a T>, equal: Eq,
 ) -> bool {
     (expected is Some && proposed is Some) ==> {
@@ -186,7 +186,7 @@ pub open spec fn supersession_one_answer<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
 }
 
 #[verifier::prophetic]
-pub open spec fn supersession_result<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
+pub open spec fn publication_record_matches_result<'a, T, Eq: Fn(&'a T, &'a T) -> bool>(
     expected: Option<&'a T>, proposed: Option<&'a T>, equal: Eq, matches: bool,
 ) -> bool {
     matches <==> (expected matches Some(a) && proposed matches Some(b)
@@ -218,6 +218,81 @@ pub open spec fn approval_publication_result<'a, T, Eq: Fn(&'a T, &'a T) -> bool
 ) -> bool {
     matches <==> (expected.len() == recorded.len()
         && approval_prefix(expected, recorded, equal, expected.len() as int))
+}
+
+pub open spec fn claimed_queue_head_result(queue: &[Option<u64>], sequence: Option<u64>) -> bool {
+    ||| sequence is None && (forall|i: int| 0 <= i < queue.len() ==> (#[trigger] queue[i] is None))
+    ||| (exists|i: int| 0 <= i < queue.len() && sequence is Some
+        && #[trigger] queue[i] == sequence
+        && (forall|j: int| 0 <= j < i ==> (#[trigger] queue[j] is None)))
+}
+
+#[verifier::prophetic]
+pub open spec fn claimed_queue_answers<'a, A, L, AgentEq, LogEq>(
+    expected: &'a A,
+    proposed: &'a A,
+    log: &'a L,
+    observed: &'a [L],
+    same_agent: AgentEq,
+    same_log: LogEq,
+) -> bool
+where
+    AgentEq: Fn(&'a A, &'a A) -> bool,
+    LogEq: Fn(&'a L, &'a L) -> bool,
+{
+    same_agent.requires((expected, proposed))
+        && same_agent.ensures((expected, proposed), true)
+            != same_agent.ensures((expected, proposed), false)
+        && ((observed.len() == 1 && same_agent.ensures((expected, proposed), true)) ==> {
+            same_log.requires((log, &observed[0]))
+                && same_log.ensures((log, &observed[0]), true)
+                    != same_log.ensures((log, &observed[0]), false)
+        })
+}
+
+#[verifier::prophetic]
+pub open spec fn claimed_queue_postimage_result<'a, A, L, AgentEq, LogEq>(
+    expected: &'a A,
+    proposed: &'a A,
+    log: &'a L,
+    observed: &'a [L],
+    same_agent: AgentEq,
+    same_log: LogEq,
+    matched: bool,
+) -> bool
+where
+    AgentEq: Fn(&'a A, &'a A) -> bool,
+    LogEq: Fn(&'a L, &'a L) -> bool,
+{
+    matched <==> (observed.len() == 1
+        && same_agent.ensures((expected, proposed), true)
+        && same_log.ensures((log, &observed[0]), true))
+}
+
+pub open spec fn guarded_context_refresh(guard: bool, operation: Option<ContextOperation>) -> bool {
+    guard && (operation matches Some(op) && op.refresh && op.dispatch_fenced)
+}
+
+pub open spec fn blocks_context(command: ContextCommand<'_>, agent: &str) -> bool {
+    command.agent@ == agent@ && !command.terminal
+}
+
+pub open spec fn context_has_blocker(rows: &[ContextCommand<'_>], agent: &str) -> bool {
+    exists|i: int| 0 <= i < rows.len() && blocks_context(#[trigger] rows[i], agent)
+}
+
+pub open spec fn claimed_context_result(
+    guard: bool,
+    operation: Option<ContextOperation>,
+    agent: &str,
+    commands: Option<&[ContextCommand<'_>]>,
+    step: ClaimedContextStep,
+) -> bool {
+    let guarded = guarded_context_refresh(guard, operation);
+    let blocked = commands matches Some(rows) && context_has_blocker(rows, agent);
+    (step is Bind && (!guarded || (commands is Some && !blocked)))
+        || (step is ReadCommands && guarded && commands is None)
+        || (step is Conflict && guarded && blocked)
 }
 
 }
