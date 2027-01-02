@@ -16,6 +16,18 @@ async fn replaced_runtime_settles_its_pinned_workspace_once() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn legacy_initialization_uses_the_pause_retained_by_revive() {
+    exercise_replacement(StopFixture::LegacyPause).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn legacy_initialization_without_any_exact_stop_stays_preparing() {
+    exercise_replacement(StopFixture::LegacyUnknown).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_loss_resume_retains_the_original_workspace_stop() {
     exercise_replacement(StopFixture::RuntimeLoss).await;
 }
@@ -181,6 +193,8 @@ async fn native_initialization_pins_the_pod_before_sending() {
 #[derive(Clone, Copy)]
 enum StopFixture {
     Pause,
+    LegacyPause,
+    LegacyUnknown,
     RuntimeLoss,
     ForeignReplacement,
     ForeignPause,
@@ -275,6 +289,24 @@ async fn exercise_replacement(fixture: StopFixture) {
         successor.lifecycle.runtime_generation_high_water
             > parent.lifecycle.runtime_generation_high_water
     );
+
+    if matches!(fixture, StopFixture::LegacyPause | StopFixture::LegacyUnknown) {
+        let legacy = store.workspaces.update_one(
+            doc! {"_id": candidate.id.as_str()},
+            doc! {"$unset": {
+                "workspace_initialization_stop_v1": "",
+                "workspace_effect_predecessor_pod_v1": "",
+            }},
+        ).await.unwrap();
+        assert_eq!(legacy.modified_count, 1);
+    }
+    if matches!(fixture, StopFixture::LegacyUnknown) {
+        let missing = store.sandboxes.update_one(
+            doc! {"_id": successor.id.as_str()},
+            doc! {"$unset": {"op_revive_owner_stop_pause_proof": ""}},
+        ).await.unwrap();
+        assert_eq!(missing.modified_count, 1);
+    }
 
     let fresh = matches!(
         fixture,
@@ -406,7 +438,7 @@ async fn exercise_replacement(fixture: StopFixture) {
         .unwrap();
     if matches!(
         fixture,
-        StopFixture::ForeignReplacement
+        StopFixture::LegacyUnknown | StopFixture::ForeignReplacement
             | StopFixture::ForeignPause
             | StopFixture::ForeignOwner
             | StopFixture::ForeignResume

@@ -229,6 +229,17 @@ pub fn retained_successor(
         && !captured_pod.is_empty()
 }
 
+/// Rule — Inspect replacement inventory only for a different Pod belonging to the captured member.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures replacement_member_rule(captured_member, captured_pod, observed_member, observed_pod, accepted)))]
+pub fn replacement_member(
+    captured_member: &str,
+    captured_pod: &str,
+    observed_member: &str,
+    observed_pod: &str,
+) -> bool {
+    captured_member == observed_member && captured_pod != observed_pod
+}
+
 /// The full Pod binding sampled on each side of the Runtime status exchange.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

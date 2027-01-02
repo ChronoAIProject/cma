@@ -6,11 +6,11 @@ use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
-    interruption_readback, workspace_capture_matches, workspace_displacement, workspace_displacement_claim, workspace_interruption_write, workspace_pause_stop,
-    workspace_pinned_capture, workspace_pinned_stops, workspace_recorded_pause,
+    interruption_readback, workspace_capture_matches, workspace_displacement, workspace_displacement_claim, workspace_historical_pause, workspace_interruption_write, workspace_pause_stop,
+    workspace_pin_candidate, workspace_pinned_capture, workspace_pinned_stops, workspace_recorded_pause,
     workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_runtime_loss_source, workspace_stop_claim_matches,
     workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceObservedParent,
-    WorkspacePinnedCapture, WorkspacePinnedStop, WorkspacePredecessorCapture,
+    WorkspacePinCandidate, WorkspacePinnedCapture, WorkspacePinnedStop, WorkspacePredecessorCapture,
     WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
     WorkspaceDisplacementClaim, WorkspaceInterruptionWrite, WorkspaceRuntimeLossSource, WorkspaceStopClaim, WorkspaceStopSource,
 };
@@ -325,7 +325,7 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
     let mut rows = store
         .workspaces
         .find(pinned_initializations(parent, pinned)?)
-        .projection(doc! {"_id": 1, "owner": 1, "workspace_operation_claim.originating_fence": 1, (EFFECT_TARGET): 1, (STOP): 1, (WORKSPACE_PREDECESSOR_POD): 1})
+        .projection(pinned_initialization_projection())
         .session(&mut *session)
         .await
         .map_err(LifecycleError::Driver)?;
@@ -335,6 +335,7 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
         .transpose()
         .map_err(LifecycleError::Driver)?
     {
+        check_pinned_initialization(&row, parent, pinned).map_err(LifecycleError::Domain)?;
         let recorded_pause = pinned_pause_is_recorded(&row, pinned);
         let recorded_runtime_loss = if recorded_pause {
             false
@@ -376,18 +377,11 @@ pub(in crate::store) async fn runtime_loss_predecessor_pod(
         boot_id: binding.boot_id.as_deref().ok_or_else(conflict)?,
         home_identity: &home.home_identity,
     };
-    let mut rows = store
-        .workspaces
-        .find(pinned_initializations(parent, pinned)?)
-        .projection(doc! {"_id": 1, "owner": 1, "workspace_operation_claim.originating_fence": 1, (EFFECT_TARGET): 1, (STOP): 1, (WORKSPACE_PREDECESSOR_POD): 1})
-        .session(&mut *session)
-        .await
-        .map_err(LifecycleError::Driver)?;
     let mut claims = Vec::new();
     let mut rows = store
         .workspaces
         .find(pinned_initializations(parent, pinned)?)
-        .projection(doc! {"_id": 1, "owner": 1, "workspace_operation_claim.originating_fence": 1, (EFFECT_TARGET): 1, (STOP): 1, (WORKSPACE_PREDECESSOR_POD): 1})
+        .projection(pinned_initialization_projection())
         .session(&mut *session)
         .await
         .map_err(LifecycleError::Driver)?;
@@ -397,6 +391,7 @@ pub(in crate::store) async fn runtime_loss_predecessor_pod(
         .transpose()
         .map_err(LifecycleError::Driver)?
     {
+        check_pinned_initialization(&row, parent, pinned).map_err(LifecycleError::Domain)?;
         let recorded_pause = pinned_pause_is_recorded(&row, pinned);
         let capture = if recorded_pause {
             Ok(None)
@@ -619,6 +614,47 @@ fn pinned_initializations(
     })
 }
 
+// formal: no decision — Read the same explicit columns in every pinned Workspace scan.
+fn pinned_initialization_projection() -> Document {
+    doc! {
+        "_id": 1, "sandbox_id": 1, "record.sandbox_id": 1,
+        "owner": 1, "record.owner": 1, "status": 1,
+        "op_lease.op_kind": 1, "op_lease.op_id": 1,
+        "workspace_operation_claim.originating_fence": 1,
+        (EFFECT_TARGET): 1, (STOP): 1, (WORKSPACE_PREDECESSOR_POD): 1,
+    }
+}
+
+// formal: blocked — Decode each selected Workspace and bind it to the exact predecessor target. | BSON | Pass actual scalar values to the Workspace pin rule. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
+fn check_pinned_initialization(
+    row: &Document,
+    parent: &Sandbox,
+    predecessor: WorkspaceRuntimePin<'_>,
+) -> Result<(), SandboxStoreError> {
+    let record = row.get_document("record").map_err(corrupt)?;
+    let lease = row.get_document("op_lease").map_err(corrupt)?;
+    let target: EffectTarget = bson::deserialize_from_document(
+        row.get_document(EFFECT_TARGET).map_err(corrupt)?.clone(),
+    ).map_err(corrupt)?;
+    let sandbox = row.get_str("sandbox_id").map_err(corrupt)?;
+    let origin = row.get_document("workspace_operation_claim").map_err(corrupt)?;
+    let candidate = WorkspacePinCandidate {
+        sandbox,
+        record_sandbox: record.get_str("sandbox_id").map_err(corrupt)?,
+        owner: row.get_str("owner").map_err(corrupt)?,
+        record_owner: record.get_str("owner").map_err(corrupt)?,
+        status: row.get_str("status").map_err(corrupt)?,
+        kind: lease.get_str("op_kind").map_err(corrupt)?,
+        operation: lease.get_str("op_id").map_err(corrupt)?,
+        target_operation: &target.operation,
+        has_originating_fence: matches!(origin.get("originating_fence"), Some(bson::Bson::Int32(_) | bson::Bson::Int64(_))),
+        runtime: target.runtime.borrow(sandbox),
+    };
+    workspace_pin_candidate(candidate, predecessor, parent.owner.as_str())
+        .then_some(())
+        .ok_or(SandboxStoreError::Conflict)
+}
+
 // formal: blocked — Match the recorded physical Pause and the envelope to this exact Workspace pin. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
 fn pinned_pause_is_recorded(row: &Document, pinned: WorkspaceRuntimePin<'_>) -> bool {
     let Some(proof) = row
@@ -710,7 +746,7 @@ async fn retain_stop(
     let mut rows = store
         .workspaces
         .find(filter.clone())
-        .projection(doc! {"_id": 1, "owner": 1, "workspace_operation_claim.originating_fence": 1, (EFFECT_TARGET): 1, (STOP): 1})
+        .projection(pinned_initialization_projection())
         .session(&mut *session)
         .await
         .map_err(LifecycleError::Driver)?;
@@ -720,6 +756,7 @@ async fn retain_stop(
         .transpose()
         .map_err(LifecycleError::Driver)?
     {
+        check_pinned_initialization(&row, parent, pin).map_err(LifecycleError::Domain)?;
         if pinned_pause_is_recorded(&row, pin) {
             continue;
         }
@@ -1058,6 +1095,54 @@ async fn observe_replacement(
     }))
 }
 
+// formal: blocked — Recover a Workspace's older physical Pause from the exact committed same-Home Revive. | BSON | The existing receiver readback supplies the committed replacement, and workspace_historical_pause checks the original pin. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
+fn historical_pause_stop(
+    row: &Document,
+    parent_row: &Document,
+    parent: &Sandbox,
+) -> Result<Option<RuntimeStop>, SandboxStoreError> {
+    use crate::store::agent_receiver_pause::committed_replacement;
+    use crate::store::agent_stop_runtime::PAUSE_PROOF;
+    use layer3_adapter::owner_protocol::ReceiverReplacement;
+
+    let Some(revive) = parent.operation_lease() else {
+        return Ok(None);
+    };
+    let Some((original, ReceiverReplacement::Revive(successor))) =
+        committed_replacement(parent_row, parent, revive)
+    else {
+        return Ok(None);
+    };
+    let Some(pause) = parent_row.get_document(PAUSE_PROOF).ok() else {
+        return Ok(None);
+    };
+    let pause: RevivePauseProof = bson::deserialize_from_document(pause.clone()).map_err(corrupt)?;
+    let Some(previous) = parent_row.get_document("op_revive_predecessor_operation").ok() else {
+        return Ok(None);
+    };
+    let previous: ActiveOpLease = bson::deserialize_from_document(previous.clone()).map_err(corrupt)?;
+    let Some(paused) = recorded_pause_runtime(&pause) else {
+        return Ok(None);
+    };
+    let target: EffectTarget = bson::deserialize_from_document(
+        row.get_document(EFFECT_TARGET).map_err(corrupt)?.clone(),
+    ).map_err(corrupt)?;
+    if !workspace_historical_pause(
+        target.runtime.borrow(parent.id.as_str()),
+        paused,
+        &successor.home_identity,
+        pause.matches_pause_lease(&previous) && pause.matches_binding(&original),
+        pause.precedes_revive(&revive.op_id, revive.originating_fence()),
+    ) {
+        return Ok(None);
+    }
+    Ok(Some(RuntimeStop {
+        sandbox: parent.id.to_string(),
+        runtime: target.runtime,
+        physical: PhysicalStop::Pause(pause),
+    }))
+}
+
 // formal: blocked — Before contacting a Runtime, inspect the current pinned attempt and settle only from exact stop evidence, fenced again in the transaction. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 pub(in crate::store) async fn reconcile(
     store: &MongoSandboxStore,
@@ -1096,7 +1181,10 @@ pub(in crate::store) async fn reconcile(
         WorkspaceDisplacement::WaitForStop => {
             let stopped = match RevivePauseProof::capture(&parent_row, &parent) {
                 Some(proof) => paused_runtime(&parent, proof),
-                None => observe_replacement(&row, &parent, adapter, deployment).await?,
+                None => match historical_pause_stop(&row, &parent_row, &parent)? {
+                    Some(stop) => Some(stop),
+                    None => observe_replacement(&row, &parent, adapter, deployment).await?,
+                },
             };
             let Some(stopped) = stopped else {
                 return Ok(disposition);

@@ -117,6 +117,12 @@ pub open spec fn retained_successor_rule(
     }
 }
 
+pub open spec fn replacement_member_rule(
+    captured_member: &str, captured_pod: &str, observed_member: &str, observed_pod: &str, accepted: bool,
+) -> bool {
+    accepted <==> captured_member@ == observed_member@ && captured_pod@ != observed_pod@
+}
+
 pub open spec fn optional_container_id(id: Option<&str>) -> Option<Seq<char>> {
     match id {
         Some(id) => Some(id@),

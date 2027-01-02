@@ -1805,6 +1805,7 @@ items = [
     "provider::retained_receiver_rules::RetainedRuntimeIdentity::boot",
     "provider::retained_receiver_rules::RetainedRuntimeIdentity::home",
     "provider::retained_receiver_rules::replacement_observation",
+    "provider::retained_receiver_rules::replacement_member",
     "provider::retained_receiver_rules::RetainedPodBinding",
     "provider::retained_receiver_rules::RetainedPodBinding::sandbox_name",
     "provider::retained_receiver_rules::RetainedPodBinding::sandbox_uid",

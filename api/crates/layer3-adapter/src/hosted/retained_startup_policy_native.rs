@@ -1,6 +1,6 @@
 use super::AgentSandboxBackend;
 use crate::provider::retained_receiver_rules::{
-    exact_owned_pod, replacement_observation, retained_pod_capture, retained_runtime_boot,
+    exact_owned_pod, replacement_member, replacement_observation, retained_pod_capture, retained_runtime_boot,
     retained_successor, RetainedPodBinding, RetainedRuntimeIdentity,
 };
 use crate::{provider::ProviderSandboxRequest, AdapterError, Result, RuntimeHandle};
@@ -159,7 +159,12 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(missing)?;
-        if captured.member_uid != pod.sandbox_uid || captured.pod_uid == pod.pod_uid {
+        if !replacement_member(
+            &captured.member_uid,
+            &captured.pod_uid,
+            &pod.sandbox_uid,
+            &pod.pod_uid,
+        ) {
             return Err(missing());
         }
         let owned = self

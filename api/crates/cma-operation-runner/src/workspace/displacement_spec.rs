@@ -52,9 +52,9 @@ pub open spec fn workspace_displacement_rule(
 }
 
 pub open spec fn workspace_resume_stop_rule(
-    resume: bool, runtime_loss: bool, evidence: bool, pinned: Option<bool>, result: WorkspaceResumeStop,
+    forward: bool, resume: bool, runtime_loss: bool, evidence: bool, pinned: Option<bool>, result: WorkspaceResumeStop,
 ) -> bool {
-    if resume && runtime_loss && !evidence {
+    if forward && resume && runtime_loss && !evidence {
         match pinned {
             None => result is ObservePins,
             Some(true) => result is WaitForStop,
@@ -114,6 +114,7 @@ pub open spec fn native_workspace_pin_rule(
 ) -> bool {
     &&& (result is SaveCapture <==> target != Some(false) && stored is None && fresh == Some(true))
     &&& (result is ReuseCapture <==> target == Some(true) && stored == Some(true) && fresh != Some(false))
+    &&& (result is WaitForCapture <==> stored is None && fresh is None)
 }
 
 pub open spec fn workspace_runtime_loss_predecessor_rule(
@@ -256,6 +257,30 @@ pub open spec fn workspace_interruption_write_rule(
 ) -> bool {
     &&& (action is CheckStop <==> aggregate_matches && disposition is None)
     &&& (action is Publish <==> aggregate_matches && disposition == Some(WorkspaceDisplacement::SettleInterrupted))
+}
+
+pub open spec fn workspace_pin_candidate_rule(
+    candidate: WorkspacePinCandidate<'_>, pinned: WorkspaceRuntimePin<'_>, owner: &str, selected: bool,
+) -> bool {
+    selected <==> {
+        &&& (candidate.sandbox@, candidate.record_sandbox@) == (pinned.sandbox_id@, pinned.sandbox_id@)
+        &&& (candidate.owner@, candidate.record_owner@) == (owner@, owner@)
+        &&& (candidate.status@, candidate.kind@) == ("preparing"@, "create_workspace"@)
+        &&& candidate.operation@ == candidate.target_operation@
+        &&& candidate.has_originating_fence
+        &&& same_workspace_runtime_rule(pinned, candidate.runtime, true)
+    }
+}
+
+pub open spec fn workspace_historical_pause_rule(
+    pinned: WorkspaceRuntimePin<'_>, paused: WorkspaceRuntimePin<'_>,
+    successor_home: &str, pause_matches_lease: bool, pause_precedes_revive: bool, accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& pause_matches_lease && pause_precedes_revive
+        &&& successor_home@ == pinned.home_identity@
+        &&& same_workspace_runtime_rule(pinned, paused, true)
+    }
 }
 
 }

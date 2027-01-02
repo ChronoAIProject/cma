@@ -212,6 +212,14 @@ fn replacement_requires_a_single_owned_pod() {
 }
 
 #[test]
+fn replacement_requires_a_different_pod_on_the_captured_member() {
+    use layer3_adapter::provider::retained_receiver_rules::replacement_member;
+    assert!(replacement_member("member", "old", "member", "new"));
+    assert!(!replacement_member("member", "old", "foreign", "new"));
+    assert!(!replacement_member("member", "old", "member", "old"));
+}
+
+#[test]
 fn replacement_requires_the_same_member_and_pod() {
     use layer3_adapter::provider::retained_receiver_rules::RetainedPodBinding;
     let pod = RetainedPodBinding {

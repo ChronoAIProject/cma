@@ -15,6 +15,9 @@ use cma_core_store::retained_provider_readback::{
     check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
     read_forward_provider_permit, ExpectedProviderPermit,
 };
+use cma_operation_runner::workspace::displacement::{
+    resume_workspace_stop, WorkspaceResumeStop,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -52,7 +55,13 @@ impl MongoSandboxStore {
             layer3_adapter::RuntimeTransitionAction::Resume,
             "revive.resume",
         )?;
-        if dispatch_open(ctx.lease.phase) && sandbox.is_runtime_loss_revive(&ctx.lease) {
+        if resume_workspace_stop(
+            dispatch_open(ctx.lease.phase),
+            permit.action == RuntimeTransitionAction::Resume,
+            sandbox.is_runtime_loss_revive(&ctx.lease),
+            false,
+            None,
+        ) == WorkspaceResumeStop::ObservePins {
             return match self.retained_transition_permit(ctx, &sandbox, None).await? {
                 Confirmed::Replayed(Some(current)) if current == permit => Ok(Some(current)),
                 _ => Err(SandboxStoreError::Conflict),
@@ -263,17 +272,23 @@ impl MongoSandboxStore {
                     if let Some(permit) = &stored {
                         // The rollback uses the original permit to prevent an effect.
                         // A forward Resume must also have the original physical stop.
-                        if dispatch_open(ctx.lease.phase)
-                            && permit.action == RuntimeTransitionAction::Resume
-                            && expected.is_runtime_loss_revive(&ctx.lease)
-                            && crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
+                        let forward = dispatch_open(ctx.lease.phase);
+                        let resume = permit.action == RuntimeTransitionAction::Resume;
+                        let runtime_loss = expected.is_runtime_loss_revive(&ctx.lease);
+                        if resume_workspace_stop(forward, resume, runtime_loss, false, None)
+                            == WorkspaceResumeStop::ObservePins
+                        {
+                            let pending = crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
                                 self, &mut session, expected,
                                 Some((&ctx.lease, permit, row.get(WORKSPACE_RUNTIME_STOP))),
-                            ).await?
-                        {
-                            return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
-                                "Workspace predecessor observation is pending".into(),
-                            )));
+                            ).await?;
+                            if resume_workspace_stop(forward, resume, runtime_loss, false, Some(pending))
+                                != WorkspaceResumeStop::Admit
+                            {
+                                return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
+                                    "Workspace predecessor observation is pending".into(),
+                                )));
+                            }
                         }
                     }
                     return Ok(Confirmed::Replayed(stored));
@@ -287,19 +302,16 @@ impl MongoSandboxStore {
                 return Ok(Confirmed::Replayed(None));
             };
             validate(permit)?;
-            use cma_operation_runner::workspace::displacement::{
-                resume_workspace_stop, WorkspaceResumeStop,
-            };
             let resume = permit.action == RuntimeTransitionAction::Resume;
             let runtime_loss = expected.is_runtime_loss_revive(&ctx.lease);
             let has_evidence = stopped.is_some();
-            let mut decision = resume_workspace_stop(resume, runtime_loss, has_evidence, None);
+            let mut decision = resume_workspace_stop(true, resume, runtime_loss, has_evidence, None);
             if decision == WorkspaceResumeStop::ObservePins {
                 let pinned =
                     crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
                         self, &mut session, expected, None,
                     ).await?;
-                decision = resume_workspace_stop(resume, runtime_loss, has_evidence, Some(pinned));
+                decision = resume_workspace_stop(true, resume, runtime_loss, has_evidence, Some(pinned));
             }
             if decision != WorkspaceResumeStop::Admit {
                 return Err(ApplyError::Domain(SandboxStoreError::Unavailable(

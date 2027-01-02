@@ -1,0 +1,7 @@
+--- a/src/provider/retained_receiver_rules_spec.rs
++++ b/src/provider/retained_receiver_rules_spec.rs
+@@ -122,3 +122,3 @@
+ ) -> bool {
+-    accepted <==> captured_member@ == observed_member@ && captured_pod@ != observed_pod@
++    (captured_member@ == observed_member@ && captured_pod@ != observed_pod@) ==> accepted
+ }

@@ -57,14 +57,15 @@ pub proof fn workspace_displacement_has_one_answer(
 }
 
 pub fn check_workspace_resume_stop() {
-    let unread = resume_workspace_stop(true, true, false, None);
-    let pinned = resume_workspace_stop(true, true, false, Some(true));
-    let unpinned = resume_workspace_stop(true, true, false, Some(false));
+    let unread = resume_workspace_stop(true, true, true, false, None);
+    let pinned = resume_workspace_stop(true, true, true, false, Some(true));
+    let unpinned = resume_workspace_stop(true, true, true, false, Some(false));
     assert(unread is ObservePins && pinned is WaitForStop && unpinned is Admit); // checks workspace_resume_stop_rule with workspace_displacement_client::check_workspace_resume_stop in workspace_displacement::only_missing_stop_for_a_pinned_runtime_loss_resume_defers
-    let recorded = resume_workspace_stop(true, true, true, None);
-    let suspend = resume_workspace_stop(false, true, false, None);
-    let ordinary = resume_workspace_stop(true, false, false, None);
-    assert(recorded is Admit && suspend is Admit && ordinary is Admit);
+    let recorded = resume_workspace_stop(true, true, true, true, None);
+    let suspend = resume_workspace_stop(true, false, true, false, None);
+    let ordinary = resume_workspace_stop(true, true, false, false, None);
+    let rollback = resume_workspace_stop(false, true, true, false, None);
+    assert(recorded is Admit && suspend is Admit && ordinary is Admit && rollback is Admit);
 }
 
 pub fn check_interruption_readback() {
@@ -151,7 +152,7 @@ pub fn check_workspace_capture() {
 
 pub fn check_native_workspace_pin() {
     let first_without_pod = native_workspace_pin(None, None, None);
-    assert(first_without_pod is Refuse); // checks native_workspace_pin_rule with workspace_displacement_client::check_native_workspace_pin in workspace_displacement::native_pin_waits_for_an_exact_pod
+    assert(first_without_pod is WaitForCapture); // checks native_workspace_pin_rule with workspace_displacement_client::check_native_workspace_pin in workspace_displacement::native_pin_waits_for_an_exact_pod
     let first = native_workspace_pin(None, None, Some(true));
     let backfill = native_workspace_pin(Some(true), None, Some(true));
     let reuse = native_workspace_pin(Some(true), Some(true), None);
@@ -160,6 +161,8 @@ pub fn check_native_workspace_pin() {
     let conflicting = native_workspace_pin(Some(true), Some(false), Some(true));
     let orphan = native_workspace_pin(None, Some(true), Some(true));
     assert(moved is Refuse && conflicting is Refuse && orphan is Refuse);
+    let moved_without_capture = native_workspace_pin(Some(false), None, None);
+    assert(moved_without_capture is WaitForCapture);
 }
 
 pub fn check_workspace_runtime_loss_predecessor() {
@@ -322,6 +325,37 @@ pub fn check_workspace_interruption_write() {
     let waiting = workspace_interruption_write(true, Some(WorkspaceDisplacement::WaitForStop));
     let stale = workspace_interruption_write(false, Some(WorkspaceDisplacement::SettleInterrupted));
     assert(before_stop is CheckStop && settled is Publish && waiting is Refuse && stale is Refuse); // checks workspace_interruption_write_rule with workspace_displacement_client::check_workspace_interruption_write in workspace_displacement::locked_claim_and_stop_are_both_required_for_interruption
+}
+
+pub fn check_workspace_pin_candidate() {
+    proof { reveal_strlit("another"); reveal_strlit("preparing"); reveal_strlit("create_workspace"); }
+    let pinned = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4, boot_id: "boot", home_identity: "home",
+    };
+    let candidate = WorkspacePinCandidate {
+        sandbox: "parent", record_sandbox: "parent", owner: "owner", record_owner: "owner",
+        status: "preparing", kind: "create_workspace", operation: "op", target_operation: "op",
+        has_originating_fence: true, runtime: pinned,
+    };
+    let exact = workspace_pin_candidate(candidate, pinned, "owner");
+    let wrong_operation = workspace_pin_candidate(WorkspacePinCandidate { operation: "another", ..candidate }, pinned, "owner");
+    assert(exact && !wrong_operation); // checks workspace_pin_candidate_rule with workspace_displacement_client::check_workspace_pin_candidate in workspace_displacement::only_exact_workspace_initializations_enter_the_stop_scan
+    let wrong_owner = workspace_pin_candidate(WorkspacePinCandidate { record_owner: "another", ..candidate }, pinned, "owner");
+    let wrong_boot = workspace_pin_candidate(WorkspacePinCandidate { runtime: WorkspaceRuntimePin { boot_id: "another", ..pinned }, ..candidate }, pinned, "owner");
+    assert(!wrong_owner && !wrong_boot);
+}
+
+pub fn check_workspace_historical_pause() {
+    proof { reveal_strlit("home"); reveal_strlit("foreign"); }
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4, boot_id: "boot", home_identity: "home",
+    };
+    let exact = workspace_historical_pause(pin, pin, "home", true, true);
+    let wrong_home = workspace_historical_pause(pin, pin, "foreign", true, true);
+    let wrong_order = workspace_historical_pause(pin, pin, "home", true, false);
+    assert(exact && !wrong_home && !wrong_order); // checks workspace_historical_pause_rule with workspace_displacement_client::check_workspace_historical_pause in workspace_displacement::historical_pause_requires_the_exact_predecessor_and_home
+    let wrong_lease = workspace_historical_pause(pin, pin, "home", false, true);
+    assert(!wrong_lease);
 }
 
 }

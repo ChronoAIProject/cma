@@ -73,6 +73,14 @@ pub fn check_retained_successor() {
     assert(valid && !reused);
 }
 
+pub fn check_replacement_member() {
+    proof { reveal_strlit("member"); reveal_strlit("foreign"); reveal_strlit("old"); reveal_strlit("new"); }
+    let successor = replacement_member("member", "old", "member", "new");
+    let wrong_member = replacement_member("member", "old", "foreign", "new");
+    let old_pod = replacement_member("member", "old", "member", "old");
+    assert(successor && !wrong_member && !old_pod); // checks replacement_member_rule with retained_receiver_client::check_replacement_member in retained_receiver::replacement_requires_a_different_pod_on_the_captured_member
+}
+
 pub fn check_replacement_observation() {
     proof { reveal_strlit("rev"); reveal_strlit("pod"); reveal_strlit("other"); }
     let pod = RetainedPodBinding {

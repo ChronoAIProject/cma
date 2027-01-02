@@ -1,0 +1,17 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -278,3 +278,3 @@
+ ) -> bool {
+-    accepted <==> {
++    accepted || !({
+         &&& pause_matches_lease && pause_precedes_revive
+@@ -282,5 +282,5 @@
+         &&& same_workspace_runtime_rule(pinned, paused, true)
+-    }
+-}
+-
+-}
++    })
++}
++
++}

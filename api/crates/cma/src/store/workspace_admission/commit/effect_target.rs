@@ -230,7 +230,7 @@ async fn pin_native_initialization(
             );
         }
         NativeWorkspacePin::ReuseCapture => {}
-        NativeWorkspacePin::Refuse if old_capture.is_none() && pod.is_none() => {
+        NativeWorkspacePin::WaitForCapture => {
             return Err(SandboxStoreError::Unavailable(
                 "Workspace initialization is waiting for its Runtime Pod".into(),
             ));

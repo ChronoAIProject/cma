@@ -137,27 +137,31 @@ fn only_missing_stop_for_a_pinned_runtime_loss_resume_defers() {
         resume_workspace_stop, WorkspaceResumeStop,
     };
     assert_eq!(
-        resume_workspace_stop(true, true, false, None),
+        resume_workspace_stop(false, true, true, false, None),
+        WorkspaceResumeStop::Admit,
+    );
+    assert_eq!(
+        resume_workspace_stop(true, true, true, false, None),
         WorkspaceResumeStop::ObservePins
     );
     assert_eq!(
-        resume_workspace_stop(true, true, false, Some(true)),
+        resume_workspace_stop(true, true, true, false, Some(true)),
         WorkspaceResumeStop::WaitForStop
     );
     assert_eq!(
-        resume_workspace_stop(true, true, false, Some(false)),
+        resume_workspace_stop(true, true, true, false, Some(false)),
         WorkspaceResumeStop::Admit
     );
     assert_eq!(
-        resume_workspace_stop(true, true, true, None),
+        resume_workspace_stop(true, true, true, true, None),
         WorkspaceResumeStop::Admit
     );
     assert_eq!(
-        resume_workspace_stop(false, true, false, None),
+        resume_workspace_stop(true, false, true, false, None),
         WorkspaceResumeStop::Admit
     );
     assert_eq!(
-        resume_workspace_stop(true, false, false, None),
+        resume_workspace_stop(true, true, false, false, None),
         WorkspaceResumeStop::Admit
     );
 }
@@ -488,13 +492,14 @@ fn recorded_pause_matches_both_runtime_identities() {
 #[test]
 fn native_pin_waits_for_an_exact_pod() {
     use cma_operation_runner::workspace::displacement::{native_workspace_pin, NativeWorkspacePin};
-    use NativeWorkspacePin::{Refuse, ReuseCapture, SaveCapture};
+    use NativeWorkspacePin::{Refuse, ReuseCapture, SaveCapture, WaitForCapture};
     for target in [None, Some(false), Some(true)] {
         for stored in [None, Some(false), Some(true)] {
             for fresh in [None, Some(false), Some(true)] {
                 let wanted = match (target, stored, fresh) {
                     (None, None, Some(true)) | (Some(true), None, Some(true)) => SaveCapture,
                     (Some(true), Some(true), None | Some(true)) => ReuseCapture,
+                    (_, None, None) => WaitForCapture,
                     _ => Refuse,
                 };
                 assert_eq!(native_workspace_pin(target, stored, fresh), wanted);
@@ -681,4 +686,45 @@ fn locked_claim_and_stop_are_both_required_for_interruption() {
     assert_eq!(workspace_interruption_write(false, Some(WorkspaceDisplacement::SettleInterrupted)), Refuse);
     assert_eq!(workspace_interruption_write(true, Some(WorkspaceDisplacement::WaitForStop)), Refuse);
     assert_eq!(workspace_interruption_write(true, Some(WorkspaceDisplacement::Continue)), Refuse);
+}
+
+#[test]
+fn only_exact_workspace_initializations_enter_the_stop_scan() {
+    use cma_operation_runner::workspace::displacement::{workspace_pin_candidate, WorkspacePinCandidate};
+
+    let pinned = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4, boot_id: "boot", home_identity: "home",
+    };
+    let candidate = WorkspacePinCandidate {
+        sandbox: "parent", record_sandbox: "parent", owner: "owner", record_owner: "owner",
+        status: "preparing", kind: "create_workspace", operation: "op", target_operation: "op",
+        has_originating_fence: true, runtime: pinned,
+    };
+    assert!(workspace_pin_candidate(candidate, pinned, "owner"));
+    for changed in [
+        WorkspacePinCandidate { record_sandbox: "foreign", ..candidate },
+        WorkspacePinCandidate { record_owner: "foreign", ..candidate },
+        WorkspacePinCandidate { status: "ready", ..candidate },
+        WorkspacePinCandidate { kind: "remove_workspace", ..candidate },
+        WorkspacePinCandidate { operation: "foreign", ..candidate },
+        WorkspacePinCandidate { has_originating_fence: false, ..candidate },
+        WorkspacePinCandidate { runtime: WorkspaceRuntimePin { generation: 5, ..pinned }, ..candidate },
+    ] {
+        assert!(!workspace_pin_candidate(changed, pinned, "owner"));
+    }
+}
+
+#[test]
+fn historical_pause_requires_the_exact_predecessor_and_home() {
+    use cma_operation_runner::workspace::displacement::workspace_historical_pause;
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4, boot_id: "boot", home_identity: "home",
+    };
+    assert!(workspace_historical_pause(pin, pin, "home", true, true));
+    assert!(!workspace_historical_pause(pin, pin, "foreign", true, true));
+    assert!(!workspace_historical_pause(pin, pin, "home", false, true));
+    assert!(!workspace_historical_pause(pin, pin, "home", true, false));
+    assert!(!workspace_historical_pause(
+        pin, WorkspaceRuntimePin { boot_id: "another", ..pin }, "home", true, true,
+    ));
 }

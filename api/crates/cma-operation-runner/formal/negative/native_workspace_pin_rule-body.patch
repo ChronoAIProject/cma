@@ -1,6 +1,7 @@
 --- a/src/workspace/displacement.rs
 +++ b/src/workspace/displacement.rs
-@@ -240,2 +240,3 @@
+@@ -241,3 +241,3 @@
          (Some(true), Some(true), None | Some(true)) => NativeWorkspacePin::ReuseCapture,
-+        (None, None, None) => NativeWorkspacePin::SaveCapture,
+-        (_, None, None) => NativeWorkspacePin::WaitForCapture,
++        (_, None, None) => NativeWorkspacePin::Refuse,
          _ => NativeWorkspacePin::Refuse,

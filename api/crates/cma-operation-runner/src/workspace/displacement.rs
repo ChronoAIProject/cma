@@ -112,16 +112,17 @@ pub enum WorkspaceResumeStop {
     WaitForStop,
 }
 
-/// Rule — A fresh detached Runtime Resume without stop evidence reads the pinned initializations before deciding.
+/// Rule — A forward Runtime-loss Resume without newly qualified stop evidence checks every pinned initialization before deciding.
 /// `pinned` is absent until the caller reads the Workspace rows in its transaction.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_resume_stop_rule(resume, runtime_loss, evidence, pinned, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_resume_stop_rule(forward, resume, runtime_loss, evidence, pinned, result)))]
 pub fn resume_workspace_stop(
+    forward: bool,
     resume: bool,
     runtime_loss: bool,
     evidence: bool,
     pinned: Option<bool>,
 ) -> WorkspaceResumeStop {
-    if !resume || !runtime_loss || evidence {
+    if !forward || !resume || !runtime_loss || evidence {
         return WorkspaceResumeStop::Admit;
     }
     match pinned {
@@ -225,6 +226,7 @@ pub fn workspace_capture_matches(
 pub enum NativeWorkspacePin {
     SaveCapture,
     ReuseCapture,
+    WaitForCapture,
     Refuse,
 }
 
@@ -238,6 +240,7 @@ pub fn native_workspace_pin(
     match (target, stored, fresh) {
         (None | Some(true), None, Some(true)) => NativeWorkspacePin::SaveCapture,
         (Some(true), Some(true), None | Some(true)) => NativeWorkspacePin::ReuseCapture,
+        (_, None, None) => NativeWorkspacePin::WaitForCapture,
         _ => NativeWorkspacePin::Refuse,
     }
 }
@@ -552,4 +555,53 @@ pub fn workspace_interruption_write(
         (true, Some(WorkspaceDisplacement::SettleInterrupted)) => Publish,
         _ => Refuse,
     }
+}
+
+/// Literal data from a Preparing candidate and its persisted initialization pin.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspacePinCandidate<'a> {
+    pub sandbox: &'a str,
+    pub record_sandbox: &'a str,
+    pub owner: &'a str,
+    pub record_owner: &'a str,
+    pub status: &'a str,
+    pub kind: &'a str,
+    pub operation: &'a str,
+    pub target_operation: &'a str,
+    pub has_originating_fence: bool,
+    pub runtime: WorkspaceRuntimePin<'a>,
+}
+
+// Rule — Only a Preparing CreateWorkspace of the same owner with the exact original target participates in the predecessor scan.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures workspace_pin_candidate_rule(candidate, pinned, owner, selected)))]
+pub fn workspace_pin_candidate(
+    candidate: WorkspacePinCandidate<'_>,
+    pinned: WorkspaceRuntimePin<'_>,
+    owner: &str,
+) -> bool {
+    candidate.sandbox == pinned.sandbox_id
+        && candidate.record_sandbox == candidate.sandbox
+        && candidate.owner == owner
+        && candidate.record_owner == candidate.owner
+        && candidate.status == "preparing"
+        && candidate.kind == "create_workspace"
+        && candidate.operation == candidate.target_operation
+        && candidate.has_originating_fence
+        && workspace_pause_stop(pinned, candidate.runtime)
+}
+
+// Rule — An older pinned initialization may use the committed Pause retained by its exact same-Home Revive.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_historical_pause_rule(pinned, paused, successor_home, pause_matches_lease, pause_precedes_revive, accepted)))]
+pub fn workspace_historical_pause(
+    pinned: WorkspaceRuntimePin<'_>,
+    paused: WorkspaceRuntimePin<'_>,
+    successor_home: &str,
+    pause_matches_lease: bool,
+    pause_precedes_revive: bool,
+) -> bool {
+    pause_matches_lease
+        && pause_precedes_revive
+        && successor_home == pinned.home_identity
+        && workspace_pause_stop(pinned, paused)
 }
