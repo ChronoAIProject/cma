@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_rollback_rules_spec.rs
++++ b/src/fenced_timeout/restart_rollback_rules_spec.rs
+@@ -36,4 +36,4 @@
+     &&& (plan is Live <==> executing && cause == Some(RollbackCause::EffectRefused))
+-    &&& (plan is Resume <==> resume)
+-    &&& (plan is Refuse <==> !resume && !(executing && (cause == Some(RollbackCause::Deadline)
++    &&& (plan is Resume ==> resume)
++    &&& (plan is Refuse ==> !(executing && (cause == Some(RollbackCause::Deadline)
+         || cause == Some(RollbackCause::EffectRefused))))

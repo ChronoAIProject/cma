@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_rollback_rules.rs
++++ b/src/fenced_timeout/restart_rollback_rules.rs
+@@ -117,3 +117,3 @@
+         (RollbackPhase::Executing, Some(RollbackCause::EffectRefused)) => RollbackReservation::Live,
+-        (RollbackPhase::FencingRollback, None) => RollbackReservation::Resume,
++        (RollbackPhase::FencingRollback, None) => RollbackReservation::Refuse,
+         _ => RollbackReservation::Refuse,

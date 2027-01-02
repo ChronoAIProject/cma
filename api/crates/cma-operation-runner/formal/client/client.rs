@@ -71,6 +71,9 @@ mod restart_dispatch_client;
 
 include!("create_home_store_client.rs");
 
+#[path = "restart_rollback_client.rs"]
+mod restart_rollback_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

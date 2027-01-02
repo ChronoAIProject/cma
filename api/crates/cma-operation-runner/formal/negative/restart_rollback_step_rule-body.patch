@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_rollback_rules.rs
++++ b/src/fenced_timeout/restart_rollback_rules.rs
+@@ -72,3 +72,3 @@
+         None => RollbackStep::Write(stopped),
+-        Some(false) => RollbackStep::Superseded,
++        Some(false) => RollbackStep::AppendEvent,
+         Some(true) if !facts.event_written => RollbackStep::AppendEvent,

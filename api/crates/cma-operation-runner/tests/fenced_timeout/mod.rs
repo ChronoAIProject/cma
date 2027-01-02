@@ -451,4 +451,5 @@ mod image_update;
 mod turn_claim;
 mod restart_dispatch;
 mod create_home_store;
+mod restart_rollback;
 mod retained_revive;
