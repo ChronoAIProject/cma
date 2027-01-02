@@ -60,8 +60,8 @@ pub fn check_create_rollback_parent(
     );
     let precise = terminal_parent_matches(
         &CreateRollbackParent { owner: "owner", origin: None, revision: 7, runtime: None, home: None },
-        same,
         &CreateRollbackParent { owner: "owner", origin: None, revision: 7, runtime: None, home: None },
+        same,
     );
     let ghost original_runtime_fields = exact_runtime_binding_fields(original_runtime);
     let ghost current_runtime_fields = exact_runtime_binding_fields(current_runtime);

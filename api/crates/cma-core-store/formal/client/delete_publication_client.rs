@@ -206,22 +206,56 @@ verus! {
         };
         let local = DeleteReceiptStored { kind: Some(Some("undispatched")), ..stored };
         let undispatched = DeleteReceiptEvidence::Undispatched { fields: 1 };
+        let quiet_markers: &[bool] = &[false];
+        let retained_markers: &[bool] = &[true];
+        let full_arrays: &[Option<usize>] = &[Some(0), Some(0)];
+        let missing_array: &[Option<usize>] = &[Some(0), None];
+        proof {
+            use cma_core_store::delete_publication::terminal_receipt::{
+                delete_receipt_marker_result, delete_receipt_subject_result,
+            };
+            use cma_core_store::rules::empty_effect_journal_evidence;
+            use cma_sandbox_domain::agent_transition::agent_runtime_effects_rule;
+
+            assert(exists |exact: bool| #[trigger] delete_receipt_subject_result(subject.status, subject.deleted_at, subject.expected, subject.row, exact) && exact) by {
+                assert(delete_receipt_subject_result(subject.status, subject.deleted_at, subject.expected, subject.row, true));
+            };
+            assert(exists |exact: bool| #[trigger] delete_receipt_marker_result(&lease, 7, marker, exact) && exact) by {
+                assert(delete_receipt_marker_result(&lease, 7, marker, true));
+            };
+            assert(quiet_markers@ =~= seq![false]);
+            assert(retained_markers@ =~= seq![true]);
+            assert(full_arrays@ =~= seq![Some(0usize), Some(0usize)]);
+            assert(missing_array@ =~= seq![Some(0usize), None]);
+            assert(exists |empty: bool| #[trigger] agent_runtime_effects_rule(true, runtime, empty) && empty) by {
+                assert(agent_runtime_effects_rule(true, runtime, true));
+            };
+            assert(exists |empty: bool| #[trigger] empty_effect_journal_evidence(quiet_markers@, full_arrays@, empty) && empty) by {
+                assert(empty_effect_journal_evidence(quiet_markers@, full_arrays@, true));
+            };
+            assert forall |empty: bool| #[trigger] empty_effect_journal_evidence(quiet_markers@, missing_array@, empty) implies !empty by {
+                if empty { assert(missing_array@[1] == Some(0usize)); }
+            };
+            assert forall |empty: bool| #[trigger] empty_effect_journal_evidence(retained_markers@, full_arrays@, empty) implies !empty by {
+                if empty { assert(!retained_markers@[0]); }
+            };
+        }
         let clean = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
             subject, stored: local, evidence: undispatched,
             completion: DeleteReceiptCompletion::Journal {
-                lifecycle_origin: true, runtime, markers: &[false], arrays: &[Some(0), Some(0)],
+                lifecycle_origin: true, runtime, markers: quiet_markers, arrays: full_arrays,
             },
         });
         let partial = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
             subject, stored: local, evidence: undispatched,
             completion: DeleteReceiptCompletion::Journal {
-                lifecycle_origin: true, runtime, markers: &[false], arrays: &[Some(0), None],
+                lifecycle_origin: true, runtime, markers: quiet_markers, arrays: missing_array,
             },
         });
         let retained = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
             subject, stored: local, evidence: undispatched,
             completion: DeleteReceiptCompletion::Journal {
-                lifecycle_origin: true, runtime, markers: &[true], arrays: &[Some(0), Some(0)],
+                lifecycle_origin: true, runtime, markers: retained_markers, arrays: full_arrays,
             },
         });
         let receiver = DeleteReceiptStored { kind: Some(None), ..stored };
@@ -233,7 +267,9 @@ verus! {
             subject, stored: receiver, evidence: purge, completion: DeleteReceiptCompletion::PurgeKey { expected: "key-b" },
         });
         assert(subject_read is ReadStored && stored_read is ReadOffline && offline_read is CheckOffline);
-        assert(exact_offline is Accept && wrong_marker is Refuse && wrong_subject is Refuse && clean is Accept && partial is Refuse && retained is Refuse && exact_key is Accept && wrong_key is Refuse); // checks delete_receipt_read_result with delete_publication_client::claimed_receipt_readback in delete_publication::claimed_receipt_requires_the_observed_journal_or_exact_key
+        assert(exact_offline is Accept && wrong_marker is Refuse && wrong_subject is Refuse);
+        assert(clean is Accept && partial is Refuse && retained is Refuse);
+        assert(exact_key is Accept && wrong_key is Refuse); // checks delete_receipt_read_result with delete_publication_client::claimed_receipt_readback in delete_publication::claimed_receipt_requires_the_observed_journal_or_exact_key
     }
 
     fn claimed_terminal_checks_authority_in_order() {
