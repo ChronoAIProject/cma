@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -27,5 +27,5 @@
+ 
+ pub open spec fn same_owner_result(left: SandboxOwnerToken<'_>, right: SandboxOwnerToken<'_>, same: bool) -> bool {
+-    same <==> (left.protocol, left.epoch, left.generation) == (right.protocol, right.epoch, right.generation)
++    same <==> (left.protocol, left.epoch) == (right.protocol, right.epoch)
+         && left.member@ == right.member@ && left.sandbox@ == right.sandbox@
+         && left.boot@ == right.boot@ && left.home@ == right.home@

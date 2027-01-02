@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -454,3 +454,3 @@
+-    required <==> exists|i: int| 0 <= i < stops@.len() && !#[trigger] pinned_stop_covered(stops@[i])
++    required ==> exists|i: int| 0 <= i < stops@.len() && !#[trigger] pinned_stop_covered(stops@[i])
+ }
+ }

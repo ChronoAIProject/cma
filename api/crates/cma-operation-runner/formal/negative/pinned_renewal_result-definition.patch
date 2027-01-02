@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -46,5 +46,5 @@
+     placed: bool, admitted: bool,
+ ) -> bool {
+-    admitted <==> placed && handle@ == pinned_handle@ && one_owner(acknowledged, pinned)
++    admitted <==> placed && one_owner(acknowledged, pinned)
+ }
+ 

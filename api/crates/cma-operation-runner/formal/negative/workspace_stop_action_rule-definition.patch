@@ -1,0 +1,12 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -375,7 +375,7 @@
+     observed: WorkspaceStopObservation<T>, action: WorkspaceStopAction<T>,
+ ) -> bool {
+-    &&& (action is ReadHistorical <==> observed == WorkspaceStopObservation::Current(None))
++    &&& (action is ReadHistorical ==> observed is Current)
+     &&& (action is ObserveReplacement <==> observed == WorkspaceStopObservation::Historical(None))
+-    &&& (action is Wait <==> (observed == WorkspaceStopObservation::Current(Some(None))
++    &&& (action is Wait <==> ((observed == WorkspaceStopObservation::Current(Some(None)) && !(action is ReadHistorical))
+         || observed == WorkspaceStopObservation::Replacement(None)))
+     &&& (action matches WorkspaceStopAction::Publish(stop) ==>

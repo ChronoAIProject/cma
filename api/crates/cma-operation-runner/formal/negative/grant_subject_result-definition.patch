@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -13,5 +13,5 @@
+                 observed == generation
+             },
+-            GrantSource::AgentSlot => !named,
++            GrantSource::AgentSlot => named == (observed == generation),
+         },
+     }

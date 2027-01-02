@@ -1,0 +1,5 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -184,1 +184,1 @@
+-    sort_entries(keyed.as_mut_slice());
++    keyed.as_mut_slice();

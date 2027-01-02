@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -209,5 +209,5 @@
+ 
+ pub open spec fn earlier_deadline_result<T>(until: T, limit: T, excess_ns: u128, result: T) -> bool {
+-    &&& (excess_ns > 0 ==> result == limit)
++    &&& (excess_ns > 1 ==> result == limit)
+     &&& (excess_ns == 0 ==> result == until)
+ }

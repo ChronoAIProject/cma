@@ -1,0 +1,12 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -77,8 +77,5 @@
+             renewed: true,
+         }),
+-        LeaseRenewal::AtDeadline => Some(HeldClaim {
+-            claim: incumbent,
+-            renewed: false,
+-        }),
++        LeaseRenewal::AtDeadline => None,
+         LeaseRenewal::Mismatch => None,
+     }

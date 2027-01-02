@@ -154,7 +154,9 @@ fn routing_identity_requires_a_nonempty_value_distinct_from_the_predecessor() {
 #[test]
 fn eligibility_checks_protocol_before_sorting_and_ignores_claim_capacity() {
     let a = member("a", 1);
+    let prefixed = member("aa", 1);
     let z = member("z", 1);
+    let non_ascii = member("é", 1);
     let incompatible = Member {
         draining: true,
         ..member("", 2)
@@ -179,9 +181,31 @@ fn eligibility_checks_protocol_before_sorting_and_ignores_claim_capacity() {
     );
     let accepted = Membership {
         now_ms: 20,
-        members: vec![z.clone(), a.clone()],
+        members: vec![non_ascii.clone(), z.clone(), prefixed.clone(), a.clone()],
     };
-    assert_eq!(eligible_members(&accepted), Ok(vec![&a, &z]));
+    assert_eq!(
+        eligible_members(&accepted),
+        Ok(vec![&a, &prefixed, &z, &non_ascii])
+    );
+
+    let duplicate = Membership {
+        now_ms: 20,
+        members: vec![
+            z,
+            Member {
+                expires_at_ms: 20,
+                ..a.clone()
+            },
+            prefixed,
+            a,
+        ],
+    };
+    assert_eq!(
+        eligible_members(&duplicate),
+        Err(OwnershipError::Invalid(
+            "invalid or duplicate membership identity".into()
+        ))
+    );
 }
 
 #[test]

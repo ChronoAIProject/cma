@@ -635,3 +635,91 @@ fn retirement_home_plan_keeps_the_exact_stored_evidence() {
         );
     }
 }
+
+#[test]
+fn retirement_home_write_keeps_reservation_attachment_and_error() {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+        retirement_home_write, RetirementCleanupWrite, RetirementNativeHome,
+    };
+
+    let original = || RetirementNativeHome {
+        request: &"request",
+        claim: Some(&"claim"),
+        cleanup_present: false,
+    };
+    let attached = retirement_home_write(
+        Some(original()),
+        false,
+        Some(("attachment", true)),
+        |attachment| Ok::<_, &str>((attachment, "constructed")),
+    )
+    .unwrap();
+    assert!(attached.released);
+    let attached = attached.native.unwrap();
+    assert!(attached.cleaned);
+    assert!(matches!(
+        attached.cleanup,
+        RetirementCleanupWrite::Attachment(("attachment", "constructed"))
+    ));
+
+    let reservation = retirement_home_write(
+        Some(original()),
+        true,
+        Some(("attachment", true)),
+        |_| -> Result<(), &str> { panic!("a released Home has no live attachment") },
+    )
+    .unwrap();
+    assert!(matches!(
+        reservation.native.unwrap().cleanup,
+        RetirementCleanupWrite::Reservation {
+            request: &"request",
+            claim: Some(&"claim")
+        }
+    ));
+
+    let retained = retirement_home_write(
+        Some(RetirementNativeHome {
+            cleanup_present: true,
+            ..original()
+        }),
+        false,
+        Some(("attachment", true)),
+        |_| -> Result<(), &str> { panic!("retained cleanup must win") },
+    )
+    .unwrap();
+    assert!(matches!(
+        retained.native.unwrap().cleanup,
+        RetirementCleanupWrite::Keep
+    ));
+
+    let refused =
+        retirement_home_write(Some(original()), false, Some(("attachment", true)), |_| {
+            Err::<(), _>("original error")
+        });
+    assert!(matches!(refused, Err("original error")));
+}
+
+#[test]
+fn retirement_home_validates_preimage_then_exact_postimage() {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::retirement_home_commit;
+
+    let invalid = |home: &u64| if *home == 8 { Err("invalid") } else { Ok(()) };
+    assert_eq!(
+        retirement_home_commit(5, invalid, |home| Ok(home + 1)),
+        Ok(6)
+    );
+    assert_eq!(
+        retirement_home_commit(5, invalid, |home| Ok(home + 3)),
+        Err("invalid")
+    );
+    assert_eq!(
+        retirement_home_commit(5, invalid, |_| Err("cleanup")),
+        Err("cleanup")
+    );
+    assert_eq!(
+        retirement_home_commit(8, invalid, |_| panic!(
+            "invalid original must prevent writing"
+        )),
+        Err("invalid")
+    );
+}

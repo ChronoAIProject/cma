@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -75,5 +75,5 @@
+ ) -> bool {
+     &&& (next is Conflict <==> !accepted)
+-    &&& (next is Confirm <==> accepted && window_open && nonce@.len() > 0 && one_owner(owner, challenged))
++    &&& (next is Confirm <==> accepted && window_open && one_owner(owner, challenged))
+ }
+ 

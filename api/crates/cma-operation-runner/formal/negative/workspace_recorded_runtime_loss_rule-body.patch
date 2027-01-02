@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -627,3 +627,2 @@
+         && expected.member_uid == actual.member_uid
+-        && expected.pod_uid == actual.pod_uid
+         && expected.request_digest == actual.request_digest

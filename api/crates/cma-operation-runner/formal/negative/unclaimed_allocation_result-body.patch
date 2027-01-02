@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -136,5 +136,5 @@
+             claim_present,
+             controller_present,
+-        } => !claim_present && !controller_present,
++        } => !claim_present,
+         TakeoverTarget::RetainedRuntime | TakeoverTarget::AgentSlot => false,
+     }

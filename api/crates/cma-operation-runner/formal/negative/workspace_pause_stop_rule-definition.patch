@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -61,3 +61,3 @@
+ ) -> bool {
+-    same_workspace_runtime_rule(pinned, paused, accepted)
++    if pinned.boot_id@ != paused.boot_id@ { true } else { same_workspace_runtime_rule(pinned, paused, accepted) }
+ }

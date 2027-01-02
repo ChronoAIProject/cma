@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -214,5 +214,5 @@
+ 
+ pub open spec fn created_receiver_lent_result(undispatched: bool, result: bool) -> bool {
+-    result <==> !undispatched
++    result ==> !undispatched
+ }
+ 

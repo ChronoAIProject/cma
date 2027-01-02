@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -126,5 +126,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures operation_renewal_result(in_scope, valid_owner, handle, admitted)))]
+ pub fn operation_renewal_admitted(in_scope: bool, valid_owner: bool, handle: &str) -> bool {
+-    in_scope && valid_owner && !handle.is_empty()
++    in_scope && valid_owner
+ }
+ 

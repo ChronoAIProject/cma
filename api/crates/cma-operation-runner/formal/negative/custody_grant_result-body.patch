@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -84,5 +84,5 @@
+ ) -> bool {
+     let observed = grant.generation;
+-    receiver_grant_matches(sandbox, custody, grant) && grant_subject_named(observed, subject)
++    receiver_grant_matches(sandbox, custody, grant) || grant_subject_named(observed, subject)
+ }
+ 

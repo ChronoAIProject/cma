@@ -1,0 +1,11 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -365,6 +365,6 @@
+     let retiring = status is Retiring || status is Retired;
+     let wrong = target matches Some(Some(saved)) && saved@ != operation@;
+-    &&& (action is Conflict <==> !same || (same && !retiring && wrong))
+-    &&& (action is Continue <==> same && (retiring || target is None))
++    &&& (action is Conflict ==> !same || (same && !retiring && wrong))
++    &&& (action is Continue <==> (same && (retiring || target is None)) || (!same && !(action is Conflict)))
+     &&& (action is Decode <==> same && !retiring && target == Some(None))
+     &&& (action is CheckStop <==> same && !retiring

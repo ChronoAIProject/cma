@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -133,3 +133,2 @@
+         && !stopped.request_sha256.is_empty()
+-        && stopped.request_sha256 == captured.request_sha256
+         && !stopped_version.is_empty()

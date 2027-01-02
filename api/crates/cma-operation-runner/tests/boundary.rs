@@ -304,3 +304,13 @@ mod remove_workspace_boundary;
 mod startup_rollback_rules;
 
 mod start_agent_rules;
+
+mod workspace_displacement;
+
+mod workspace_native_pin;
+
+#[path = "boundary/receiver_claim_rules.rs"]
+mod receiver_claim_rules;
+
+#[path = "boundary/receiver_custody_rules.rs"]
+mod receiver_custody_rules;

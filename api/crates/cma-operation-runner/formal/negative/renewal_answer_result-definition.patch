@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -181,5 +181,5 @@
+     match renewed {
+         Ok(Some(until)) => {
+-            &&& (placed ==> result == RenewalAnswer::<T, E>::Continue(until))
++            &&& (placed ==> result is Continue)
+             &&& (!placed ==> result is PlacementChanged)
+         },

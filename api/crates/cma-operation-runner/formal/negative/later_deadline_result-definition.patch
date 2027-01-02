@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -204,5 +204,5 @@
+ 
+ pub open spec fn later_deadline_result<T>(previous: T, renewed: T, extension_ns: u128, result: T) -> bool {
+-    &&& (extension_ns > 0 ==> result == renewed)
++    &&& (extension_ns > 1 ==> result == renewed)
+     &&& (extension_ns == 0 ==> result == previous)
+ }

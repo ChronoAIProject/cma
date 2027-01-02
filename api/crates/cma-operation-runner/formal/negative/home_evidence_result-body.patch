@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -361,5 +361,5 @@
+     if claim && authority {
+         HomeEvidence::CompareClaim
+-    } else if !claim && !authority && !pool {
++    } else if !claim && !authority {
+         HomeEvidence::Unclaimed
+     } else {

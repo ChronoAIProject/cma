@@ -1,0 +1,13 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -421,9 +421,5 @@
+     match renewed {
+         Ok(Some(until)) => {
+-            if placed {
+-                RenewalAnswer::Continue(until)
+-            } else {
+-                RenewalAnswer::PlacementChanged
+-            }
++            RenewalAnswer::Continue(until)
+         }
+         Ok(None) => RenewalAnswer::NotProved,

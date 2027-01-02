@@ -1,0 +1,13 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -397,9 +397,5 @@
+         None => Err("its placement is unavailable"),
+         Some(placed) => {
+-            if placed {
+-                Ok(())
+-            } else {
+-                Err("its placement changed")
+-            }
++            Ok(())
+         }
+     }

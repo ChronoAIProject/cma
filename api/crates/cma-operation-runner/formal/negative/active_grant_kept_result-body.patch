@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -254,5 +254,5 @@
+     current_write_fence: u64,
+ ) -> bool {
+-    epoch == current_epoch && write_fence == current_write_fence
++    epoch == current_epoch
+ }
+ 

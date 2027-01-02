@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -281,3 +281,3 @@
+                     && (native_write.cleanup matches RetirementCleanupWrite::Reservation { request, claim }
+-                        && request == original.request && claim == original.claim)),
++                        && request == original.request)),
+         },

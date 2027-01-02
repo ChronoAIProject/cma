@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -67,5 +67,5 @@
+ 
+ pub open spec fn pinned_start_result(remaining_ns: u128, member: &str, holder: &str, matched: bool, starts: bool) -> bool {
+-    !starts <==> (remaining_ns == 0 || member@ != holder@ || !matched)
++    !starts <==> (member@ != holder@ || !matched)
+ }
+ 
