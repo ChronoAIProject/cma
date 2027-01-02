@@ -5,7 +5,13 @@ use super::*;
 use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
-use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_attachment, turn_claim_receipt, turn_claim_window, turn_drive, turn_inline, turn_missed_claim, turn_preparation, turn_settlement,
+    AppendWait, AttachmentStep, ClaimReceipt, ClaimWindow, ClaimedTurn, DriveObservation, DriveStep, ExpectedClaim, FollowupTarget,
+    InlineObservation, InlineStep, MissedClaim, MissedStep, TurnAttempt, TurnClaim, TurnClock,
+    PreparationCheck, PreparationStep, TurnReadback, TurnSettlement,
+    turn_worker, WorkerCheck, WorkerReadiness, WorkerStep,
+};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
@@ -215,79 +221,112 @@ impl AgentCommandWorker {
 
     /// A control scan already read the durable row. Only use it for the
     /// immediate attempt, whose claim still checks its revision and owner.
+    // formal: blocked — Drive the observed command through ownership and readiness under live custody. | Ledger, funding, wall clock and runtime checks | turn_worker selects the original pickup, refusal, recheck and execution routes. blocked_adoption_skips_new_authorization_but_keeps_the_local_owner_runnable covers the local owner exception. | sandbox::agent_io::worker::renew::renew_tests::settlement::interrupt_pickup_reauthorizes_without_rereading_and_cannot_dispatch_twice
     pub async fn run_with_pickup(
         &self,
         id: &AgentCommandId,
         pending: Option<Box<InterruptPickup>>,
     ) -> Result<Duration, CommandLedgerError> {
         let now = now_rfc3339();
-        let (candidate, lane) = match pending {
-            Some(pickup)
-                if pickup.command.receipt.envelope.command == AgentCommand::Interrupt
-                    && pickup.command.awaiting_claim(&now)
-                    && !pickup.command.queue_expired(&now) =>
-            {
-                (Some(pickup.command), Some(pickup.lane))
-            }
-            _ => (bounded(self.store.get_command(id)).await?, None),
+        let pickup = pending.filter(|pickup| {
+            let command = &pickup.command;
+            let check = WorkerCheck::Pickup {
+                interrupt: matches!(command.receipt.envelope.command, AgentCommand::Interrupt),
+                status: super::evidence::finish_status(command.status),
+                dispatch: command.work.dispatch.is_some(),
+                lease: command.work.lease.as_ref()
+                    .and_then(|lease| crate::seconds_from_rfc3339(&lease.expires_at)),
+                clock: TurnClock {
+                    now: crate::seconds_from_rfc3339(&now),
+                    deadline: crate::seconds_from_rfc3339(&command.queue_deadline),
+                },
+            };
+            turn_worker::<CommandFailureCode>(check) == WorkerStep::UsePickup
+        });
+        let (candidate, lane) = match pickup {
+            Some(pickup) => (Some(pickup.command), Some(pickup.lane)),
+            None => (bounded(self.store.get_command(id)).await?, None),
         };
         let Some(candidate) = candidate else {
             // An unconfirmed admission may still be visible in funding discovery.
-            let delay = self
-                .model_funding
-                .as_ref()
-                .map_or(Duration::ZERO, |_| UNCLAIMED_RECHECK_DELAY);
-            return Ok(delay);
+            let missing = WorkerCheck::Missing { funding: self.model_funding.is_some() };
+            return Ok(match turn_worker::<CommandFailureCode>(missing) {
+                WorkerStep::RecheckFunding => UNCLAIMED_RECHECK_DELAY,
+                _ => Duration::ZERO,
+            });
         };
         candidate.validate()?;
-        if &candidate.receipt.envelope.command_id != id {
+        let identity = WorkerCheck::Identity {
+            expected: id.as_str(),
+            observed: candidate.receipt.envelope.command_id.as_str(),
+        };
+        if turn_worker::<CommandFailureCode>(identity) != WorkerStep::Funding {
             return Err(CommandLedgerError::Corrupt);
         }
         let funding_delay = self.reconcile_funding(&candidate).await;
-        if candidate.status.is_terminal() {
-            return Ok(funding_delay);
-        }
-        if candidate.work.dispatch.is_some() {
-            return self
-                .reconcile_dispatched(id, &candidate)
-                .await
-                .map(|delay| delay.max(funding_delay));
+        let retained = WorkerCheck::Retained {
+            status: super::evidence::finish_status(candidate.status),
+            dispatch: candidate.work.dispatch.is_some(),
+        };
+        match turn_worker::<CommandFailureCode>(retained) {
+            WorkerStep::Terminal => return Ok(funding_delay),
+            WorkerStep::Reconcile => {
+                return self.reconcile_dispatched(id, &candidate).await
+                    .map(|delay| delay.max(funding_delay));
+            }
+            WorkerStep::CheckDelay => {}
+            _ => return Err(CommandLedgerError::Corrupt),
         }
         let delay = candidate.continuation_retry_delay(&now_rfc3339());
-        if !delay.is_zero() && !candidate.queue_expired(&now_rfc3339()) {
-            return Ok(delay);
+        let deferred = WorkerCheck::Deferred {
+            delay: delay.as_secs(),
+            expired: !delay.is_zero() && candidate.queue_expired(&now_rfc3339()),
+        };
+        if let WorkerStep::Wait(seconds) = turn_worker::<CommandFailureCode>(deferred) {
+            return Ok(Duration::from_secs(seconds));
         }
-        if !candidate.awaiting_claim(&now_rfc3339()) {
+        let check = WorkerCheck::Awaiting {
+            status: super::evidence::finish_status(candidate.status),
+            dispatch: candidate.work.dispatch.is_some(),
+            lease: candidate.work.lease.as_ref()
+                .and_then(|lease| crate::seconds_from_rfc3339(&lease.expires_at)),
+            now: crate::seconds_from_rfc3339(&now_rfc3339()),
+        };
+        if turn_worker::<CommandFailureCode>(check) != WorkerStep::CheckOwner {
             return Ok(Duration::ZERO);
         }
         let envelope = &candidate.receipt.envelope;
-        if (envelope.is_interactive_followup()
-            || matches!(envelope.command, AgentCommand::Interrupt))
-            && !candidate.queue_expired(&now_rfc3339())
-        {
-            if let Some(owner) = &self.ownership {
-                if !owner.is_ready() || owner.new_acquisition_deferred(&envelope.agent_id) {
-                    self.record_wait(&candidate, "acquisition_deferred");
-                    return Ok(unclaimed_cooldown(
-                        &candidate,
-                        scope_recheck_delay(&candidate),
-                    ));
-                }
-                // Defer only. Acquiring ownership or reviving a paused home still
-                // requires fresh authorization, and the lease may change during it.
-                if let Some(held) = owner.local(&envelope.agent_id).await {
-                    if let Some(delay) =
-                        ownership::WriteScope::Owned(held).prompt_cooldown(&candidate)
-                    {
-                        self.record_wait(&candidate, "local_heartbeat_due");
-                        return Ok(delay);
-                    }
+        let followup = envelope.is_interactive_followup();
+        let interrupt = matches!(envelope.command, AgentCommand::Interrupt);
+        let owner = WorkerCheck::Owner {
+            followup,
+            interrupt,
+            expired: (followup || interrupt) && candidate.queue_expired(&now_rfc3339()),
+            configured: self.ownership.is_some(),
+        };
+        if turn_worker::<CommandFailureCode>(owner) == WorkerStep::InspectOwner {
+            let owner = self.ownership.as_ref().ok_or(CommandLedgerError::Corrupt)?;
+            let ready = owner.is_ready();
+            let adoption = WorkerCheck::Adoption {
+                ready,
+                deferred: ready && owner.new_acquisition_deferred(&envelope.agent_id),
+            };
+            if turn_worker::<CommandFailureCode>(adoption) == WorkerStep::Cooldown {
+                self.record_wait(&candidate, "acquisition_deferred");
+                return Ok(unclaimed_cooldown(&candidate, scope_recheck_delay(&candidate)));
+            }
+            // A lease may change before fresh authorization or revival.
+            if let Some(held) = owner.local(&envelope.agent_id).await {
+                if let Some(delay) = ownership::WriteScope::Owned(held).prompt_cooldown(&candidate) {
+                    self.record_wait(&candidate, "local_heartbeat_due");
+                    return Ok(delay);
                 }
             }
         }
         let checked_at = tokio::time::Instant::now();
         let mut readiness_timed_out = false;
-        let (readiness, authority) = if candidate.queue_expired(&now_rfc3339()) {
+        let check = WorkerCheck::Readiness { expired: candidate.queue_expired(&now_rfc3339()) };
+        let (readiness, authority) = if turn_worker::<CommandFailureCode>(check) == WorkerStep::Timeout {
             (
                 CommandReadiness::Reject(CommandFailureCode::QueueTimeout),
                 None,
@@ -335,19 +374,27 @@ impl AgentCommandWorker {
                 "Queued command is not ready"
             );
         }
-        match readiness {
-            CommandReadiness::Ready => {}
+        let reply = match readiness {
+            CommandReadiness::Ready => WorkerReadiness::Ready,
+            CommandReadiness::NeedsPreparation => WorkerReadiness::NeedsPreparation,
+            CommandReadiness::WaitingForActiveTurn => WorkerReadiness::WaitingForActiveTurn,
+            CommandReadiness::WaitingForAttachment => WorkerReadiness::WaitingForAttachment,
+            CommandReadiness::Retry => WorkerReadiness::Retry,
+            CommandReadiness::Reject(code) => WorkerReadiness::Reject(code),
+        };
+        match turn_worker(WorkerCheck::Checked { reply }) {
+            WorkerStep::Acquire => {}
             // A paused parent is revived by a fenced Sandbox transaction. It
             // parks this exact command without dispatching input to the Agent.
-            CommandReadiness::NeedsPreparation => {
+            WorkerStep::Prepare => {
                 return self.prepare_unclaimed(id, candidate, authority).await;
             }
-            CommandReadiness::WaitingForActiveTurn | CommandReadiness::WaitingForAttachment => {
+            WorkerStep::WaitForTurn => {
                 self.record_wait(&candidate, "active_turn_or_attachment");
                 let delay = prepare_recheck_delay(&candidate);
                 return Ok(unclaimed_cooldown(&candidate, delay));
             }
-            CommandReadiness::Retry => {
+            WorkerStep::Retry => {
                 let delay = unclaimed_recheck_delay(&candidate);
                 if is_channel_message(&candidate) {
                     tracing::info!(
@@ -363,21 +410,30 @@ impl AgentCommandWorker {
                 }
                 return Ok(unclaimed_cooldown(&candidate, delay));
             }
-            CommandReadiness::Reject(code) => {
+            WorkerStep::Reject(code) => {
                 return self.reject_without_dispatch(id, &candidate, code).await;
             }
+            _ => return Err(CommandLedgerError::Corrupt),
+        }
+        let authorization = WorkerCheck::Authority {
+            revival: matches!(&authority, Some(QueuedCommandAuthorization::Revive(_))),
+        };
+        if turn_worker::<CommandFailureCode>(authorization) != WorkerStep::Acquire {
+            return Err(CommandLedgerError::Corrupt);
         }
         let authority = match authority {
             Some(QueuedCommandAuthorization::Execute(proof)) => Some(proof),
             Some(QueuedCommandAuthorization::Revive(_)) => return Err(CommandLedgerError::Corrupt),
             None => None,
         };
-        let Some(scope) = self.scope(&candidate, true).await else {
+        let scope = self.scope(&candidate, true).await;
+        if turn_worker::<CommandFailureCode>(WorkerCheck::Scope { available: scope.is_some() }) == WorkerStep::Cooldown {
             return Ok(unclaimed_cooldown(
                 &candidate,
                 scope_recheck_delay(&candidate),
             ));
-        };
+        }
+        let scope = scope.ok_or(CommandLedgerError::Corrupt)?;
         if let Some(delay) = scope.prompt_cooldown(&candidate) {
             self.record_wait(&candidate, "acquired_heartbeat_due");
             return Ok(delay);
@@ -403,11 +459,14 @@ impl AgentCommandWorker {
         if matches!(candidate.receipt.envelope.command, AgentCommand::Interrupt) {
             // A lost worker cannot dispatch an unbound Stop after its queue
             // deadline. Do not hold the next message for a full prompt lease.
-            if candidate.queue_expired(&requested_at) {
-                return Ok(Duration::ZERO);
-            }
-            if candidate.queue_expired(&expires_at) {
-                expires_at.clone_from(&candidate.queue_deadline);
+            match turn_claim_window(
+                crate::seconds_from_rfc3339(&requested_at),
+                crate::seconds_from_rfc3339(&expires_at),
+                crate::seconds_from_rfc3339(&candidate.queue_deadline),
+            ) {
+                ClaimWindow::Expired => return Ok(Duration::ZERO),
+                ClaimWindow::QueueDeadline => expires_at.clone_from(&candidate.queue_deadline),
+                ClaimWindow::LeaseDeadline => {}
             }
         }
         let request = CommandClaimRequest {
@@ -418,25 +477,53 @@ impl AgentCommandWorker {
         };
         let mut authority = authority;
         // Expiry is capped above. Longer waits need a stored claim that can be renewed.
-        if matches!(candidate.receipt.envelope.command, AgentCommand::Interrupt)
-            && request.expires_at == candidate.queue_deadline
-            && authority.is_some()
-        {
-            let lane = match observed_lane {
-                Some(lane) => Some(lane),
-                None => bounded(self.store.interrupt_lane(&request.agent_id)).await?,
-            };
-            if let Some(mut lane) = lane {
-                if authority
-                    .as_mut()
-                    .is_some_and(|a| a.plan_interrupt(&candidate))
-                {
-                    // No lease exists until the conversation transaction commits.
-                    // A stale prediction can neither renew nor release a real claim.
-                    let mut proposed = candidate.clone();
-                    if !lane.claim(&mut proposed, &request)? {
-                        return Ok(unclaimed_cooldown(&candidate, CONTROL_RETRY_DELAY));
-                    }
+        let interrupt = matches!(candidate.receipt.envelope.command, AgentCommand::Interrupt);
+        let authorized = authority.is_some();
+        let inline = |observed| {
+            turn_inline(
+                interrupt,
+                authorized,
+                &request.expires_at,
+                &candidate.queue_deadline,
+                observed,
+            )
+        };
+        let mut lane = observed_lane;
+        let mut step = inline(if lane.is_some() {
+            InlineObservation::Lane
+        } else {
+            InlineObservation::NoLaneRead
+        });
+        if step == InlineStep::ReadLane {
+            lane = bounded(self.store.interrupt_lane(&request.agent_id)).await?;
+            step = inline(if lane.is_some() {
+                InlineObservation::Lane
+            } else {
+                InlineObservation::NoLane
+            });
+        }
+        if step == InlineStep::Plan {
+            let planned = authority
+                .as_mut()
+                .is_some_and(|a| a.plan_interrupt(&candidate));
+            step = inline(if planned {
+                InlineObservation::Planned
+            } else {
+                InlineObservation::PlanRefused
+            });
+        }
+        if step == InlineStep::Predict {
+            // The predicted claim is only durable with the conversation transaction.
+            let mut proposed = candidate.clone();
+            let mut lane = lane.ok_or(CommandLedgerError::Corrupt)?;
+            let claimed = lane.claim(&mut proposed, &request)?;
+            match inline(if claimed {
+                InlineObservation::Claimed
+            } else {
+                InlineObservation::Busy
+            }) {
+                InlineStep::Wait => return Ok(unclaimed_cooldown(&candidate, CONTROL_RETRY_DELAY)),
+                InlineStep::Execute => {
                     let attempt = tokio::time::timeout(
                         ATTEMPT_BOUND,
                         self.execution.execute_with_authority(&proposed, authority),
@@ -445,6 +532,7 @@ impl AgentCommandWorker {
                     .unwrap_or(CommandAttempt::Retry);
                     return self.settle(&candidate, None, attempt).await;
                 }
+                _ => return Err(CommandLedgerError::Corrupt),
             }
         }
         let selected = bounded(
@@ -459,125 +547,159 @@ impl AgentCommandWorker {
                 .await?
                 .ok_or(CommandLedgerError::NotFound)?;
             current.validate()?;
-            if current != candidate {
+            let mut read = MissedClaim {
+                unchanged: current.same_command_as(&candidate),
+                followup: None,
+                recovery: None,
+                ready_append: None,
+                interrupt: matches!(current.receipt.envelope.command, AgentCommand::Interrupt),
+                next_check: None,
+            };
+            if turn_missed_claim(read) == MissedStep::Changed {
                 return Ok(Duration::ZERO);
             }
-            // A prior command can still hold this lane. An active parent
-            // needs no revival. The next attempt checks readiness afresh.
+            // A prior command can still hold the lane. Recover it under this
+            // observation before reading readiness or sampling the retry clock.
             let envelope = &current.receipt.envelope;
-            if let Some((agent, _)) = authority
+            if let Some((agent, parent)) = authority
                 .as_ref()
                 .and_then(|proof| proof.readiness_target(envelope))
-                .filter(|(agent, parent)| {
-                    envelope.is_interactive_followup()
-                        && parent.status == crate::sandbox::SandboxStatus::Active
-                        && agent.status == crate::sandbox::AgentStatus::Ready
-                        && agent.conversation.operation.as_ref().is_some_and(|op| {
-                            op.blocks_dispatch()
-                                && op.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
-                        })
-                })
+                .filter(|_| envelope.is_interactive_followup())
             {
-                if bounded(self.store.recover_ended_interrupt(agent)).await? {
-                    tracing::info!(
-                        event = "ended_interrupt_retired",
-                        command_id = %envelope.command_id,
-                        agent_id = %envelope.agent_id,
-                        "Retired an expired Stop after its turn ended"
-                    );
-                    return Ok(Duration::ZERO);
+                read.followup = Some(FollowupTarget {
+                    active_parent: parent.status == crate::sandbox::SandboxStatus::Active,
+                    ready_agent: agent.status == crate::sandbox::AgentStatus::Ready,
+                    blocking_interrupt: agent.conversation.operation.as_ref().is_some_and(|op| {
+                        op.blocks_dispatch()
+                            && op.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
+                    }),
+                });
+                if turn_missed_claim(read) == MissedStep::ReadRecovery {
+                    read.recovery = Some(bounded(self.store.recover_ended_interrupt(agent)).await?);
+                    if turn_missed_claim(read) == MissedStep::Retired {
+                        tracing::info!(
+                            event = "ended_interrupt_retired",
+                            command_id = %envelope.command_id,
+                            agent_id = %envelope.agent_id,
+                            "Retired an expired Stop after its turn ended"
+                        );
+                        return Ok(Duration::ZERO);
+                    }
+                    self.record_wait(&current, "interrupt_recovery_unproven");
                 }
-                self.record_wait(&current, "interrupt_recovery_unproven");
             }
             if let Some(proof) = authority
                 .as_ref()
-                .filter(|proof| proof.ready_append(&current.receipt.envelope))
+                .filter(|proof| proof.ready_append(envelope))
             {
-                let reason = match proof.readiness_target(&current.receipt.envelope) {
-                    Some((agent, _))
-                        if agent
-                            .conversation
-                            .operation
-                            .as_ref()
-                            .is_some_and(|op| op.blocks_dispatch()) =>
-                    {
-                        "previous_operation"
-                    }
-                    Some((agent, _))
-                        if agent
-                            .conversation
-                            .turn_timeout
-                            .as_ref()
-                            .is_some_and(|timeout| timeout.blocks_dispatch()) =>
-                    {
-                        "turn_timeout"
-                    }
-                    Some((agent, _))
-                        if agent.conversation.queued_messages.iter().any(|item| {
-                            item.state != crate::sandbox::QueuedMessageState::Delivered
-                        }) =>
-                    {
-                        "previous_message"
-                    }
-                    _ => "lane_unclaimed",
-                };
-                self.record_wait(&current, reason);
-                return Ok(unclaimed_cooldown(
-                    &current,
-                    prepare_recheck_delay(&current),
-                ));
+                let target = proof.readiness_target(envelope);
+                read.ready_append =
+                    Some(AppendWait {
+                        operation: target.is_some_and(|(agent, _)| {
+                            agent
+                                .conversation
+                                .operation
+                                .as_ref()
+                                .is_some_and(|op| op.blocks_dispatch())
+                        }),
+                        timeout: target.is_some_and(|(agent, _)| {
+                            agent
+                                .conversation
+                                .turn_timeout
+                                .as_ref()
+                                .is_some_and(|timeout| timeout.blocks_dispatch())
+                        }),
+                        message: target.is_some_and(|(agent, _)| {
+                            agent.conversation.queued_messages.iter().any(|item| {
+                                item.state != crate::sandbox::QueuedMessageState::Delivered
+                            })
+                        }),
+                    });
             }
-            // Interrupt needs no revival. If normal preparation pacing would
-            // reach expiry, revisit the lane while its original Turn is eligible.
-            if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
-                && current.queue_expired(&rfc3339_at(SystemTime::now() + UNCLAIMED_RECHECK_DELAY))
-            {
-                return Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY));
+            let mut step = turn_missed_claim(read);
+            if step == MissedStep::ReadClock {
+                let next = rfc3339_at(SystemTime::now() + UNCLAIMED_RECHECK_DELAY);
+                read.next_check = Some(TurnClock {
+                    now: crate::seconds_from_rfc3339(&next),
+                    deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
+                });
+                step = turn_missed_claim(read);
             }
-            return self.prepare_unclaimed(id, current, None).await;
+            let reason = match step {
+                MissedStep::PreviousOperation => "previous_operation",
+                MissedStep::TurnTimeout => "turn_timeout",
+                MissedStep::PreviousMessage => "previous_message",
+                MissedStep::LaneUnclaimed => "lane_unclaimed",
+                MissedStep::RecheckControl => {
+                    return Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY))
+                }
+                MissedStep::Prepare => return self.prepare_unclaimed(id, current, None).await,
+                _ => return Err(CommandLedgerError::Corrupt),
+            };
+            self.record_wait(&current, reason);
+            return Ok(unclaimed_cooldown(
+                &current,
+                prepare_recheck_delay(&current),
+            ));
         };
         command.validate()?;
-        let claim = command
+        let lease = command
             .work
             .lease
             .as_ref()
-            .ok_or(CommandLedgerError::Corrupt)?
-            .claim
-            .clone();
-        if claim.holder != self.holder
-            || claim.agent_id != candidate.receipt.envelope.agent_id
-            || command.receipt != candidate.receipt
-            || command.key_sha256 != candidate.key_sha256
-            || command.target_turn != candidate.target_turn
-            || command.revision
-                != candidate
-                    .revision
-                    .checked_add(1)
-                    .ok_or(CommandLedgerError::Corrupt)?
-            || command.work.dispatch.is_some()
-        {
-            return Err(CommandLedgerError::Corrupt);
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let claim = &lease.claim;
+        let expected = ExpectedClaim {
+            agent: candidate.receipt.envelope.agent_id.as_str(),
+            holder: &self.holder,
+            key: &candidate.key_sha256,
+            turn: candidate.target_turn,
+            revision: candidate.revision,
+        };
+        let observed = ClaimedTurn {
+            agent: claim.agent_id.as_str(),
+            holder: &claim.holder,
+            key: &command.key_sha256,
+            turn: command.target_turn,
+            revision: command.revision,
+            dispatched: command.work.dispatch.is_some(),
+            lease_until: crate::seconds_from_rfc3339(&lease.expires_at),
+        };
+        let same_receipt = command.same_receipt_as(&candidate);
+        let mut step = turn_claim_receipt(expected, observed, same_receipt, None);
+        if step == ClaimReceipt::ReadClock {
+            let clock = TurnClock {
+                now: crate::seconds_from_rfc3339(&now_rfc3339()),
+                deadline: crate::seconds_from_rfc3339(&command.queue_deadline),
+            };
+            step = turn_claim_receipt(expected, observed, same_receipt, Some(clock));
         }
-        let now = now_rfc3339();
-        if command.queue_expired(&now) {
-            return self
-                .settle(
-                    &command,
-                    Some(&claim),
-                    CommandAttempt::Reject(CommandFailureCode::QueueTimeout),
-                )
-                .await;
+        match step {
+            ClaimReceipt::Corrupt | ClaimReceipt::ReadClock => {
+                return Err(CommandLedgerError::Corrupt)
+            }
+            ClaimReceipt::Stale => return Err(CommandLedgerError::StaleClaim),
+            ClaimReceipt::SettleTimeout => {
+                return self
+                    .settle(
+                        &command,
+                        Some(claim),
+                        CommandAttempt::Reject(CommandFailureCode::QueueTimeout),
+                    )
+                    .await;
+            }
+            ClaimReceipt::Drive => {}
         }
-        command.require_claim(&claim, &now)?;
         let attempt = self
-            .drive(&command, &claim, claim_started_at, authority)
+            .drive(&command, claim, claim_started_at, authority)
             .await;
         if matches!(attempt, CommandAttempt::Retry) {
             self.record_wait(&command, "execution_retry");
         }
-        self.settle(&command, Some(&claim), attempt).await
+        self.settle(&command, Some(claim), attempt).await
     }
 
+    // formal: blocked — Prepare an eligible command and apply a guarded refusal or recheck. | Clock, asynchronous preparation and the retained revival proof | turn_preparation checks the queue window, exact revival authority and observed rejection before pacing. | sandbox::agent_operation_tests::command_driver_tests::preparation::another_workers_claim_fences_a_late_preparation_refusal
     async fn prepare_unclaimed(
         &self,
         id: &AgentCommandId,
@@ -585,36 +707,55 @@ impl AgentCommandWorker {
         authority: Option<QueuedCommandAuthorization>,
     ) -> Result<Duration, CommandLedgerError> {
         let now = now_rfc3339();
-        if !current.awaiting_claim(&now) || current.queue_expired(&now) {
+        let row = PreparationCheck::Row {
+            queued: current.status == AgentResponseStatus::Queued,
+            dispatched: current.work.dispatch.is_some(),
+            lease_until: current.work.lease.as_ref()
+                .and_then(|lease| crate::seconds_from_rfc3339(&lease.expires_at)),
+            now: crate::seconds_from_rfc3339(&now),
+            deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
+        };
+        if turn_preparation::<CommandFailureCode>(row) == PreparationStep::Stop {
             return Ok(Duration::ZERO);
         }
-        let prepare = match authority {
-            Some(QueuedCommandAuthorization::Revive(proof)) if proof.command() == &current => {
+        let authorization = PreparationCheck::Authority {
+            supplied: authority.is_some(),
+            exact_revival: matches!(&authority, Some(QueuedCommandAuthorization::Revive(proof))
+                if proof.command().same_command_as(&current)),
+        };
+        let prepare = match (turn_preparation::<CommandFailureCode>(authorization), authority) {
+            (PreparationStep::PrepareRevival, Some(QueuedCommandAuthorization::Revive(proof))) => {
                 self.execution.prepare_authorized_revival(proof)
             }
-            Some(_) => return Err(CommandLedgerError::Corrupt),
-            None => self.execution.prepare_queued(&current),
+            (PreparationStep::PrepareQueued, None) => self.execution.prepare_queued(&current),
+            _ => return Err(CommandLedgerError::Corrupt),
         };
         let preparation = tokio::time::timeout(IO_BOUND, prepare)
             .await
             .unwrap_or(Err(CommandPreparationError::TimedOut));
-        if let Err(error) = preparation {
+        if let Err(error) = &preparation {
             tracing::warn!(event = "command_preparation", command_id = %id,
                 agent_id = %current.receipt.envelope.agent_id,
                 boundary = "prepare_queued", error_kind = ?error,
                 "Queued command preparation failed");
-            if let CommandPreparationError::Rejected(code) = error {
-                // The revision CAS refuses stale rejection after another
-                // worker claims, dispatches, edits or cancels this command.
-                return bounded(self.store.reject_unclaimed_command(
-                    id,
-                    current.revision,
-                    code,
-                    now_rfc3339(),
-                ))
-                .await
-                .map(|()| Duration::ZERO);
-            }
+        }
+        let outcome = PreparationCheck::Outcome {
+            rejection: match preparation {
+                Err(CommandPreparationError::Rejected(code)) => Some(code),
+                _ => None,
+            },
+        };
+        if let PreparationStep::Reject(code) = turn_preparation(outcome) {
+            // The revision CAS refuses stale rejection after another
+            // worker claims, dispatches, edits or cancels this command.
+            return bounded(self.store.reject_unclaimed_command(
+                id,
+                current.revision,
+                code,
+                now_rfc3339(),
+            ))
+            .await
+            .map(|()| Duration::ZERO);
         }
         // Channel preparation or an explicit interruption may have just
         // cancelled the active turn. Revisit its replacement promptly,
@@ -625,6 +766,7 @@ impl AgentCommandWorker {
         ))
     }
 
+    // formal: blocked — Poll the lease before the timed runtime attempt. | Async biased select | turn_drive preserves the cutoff and renewal-first result. | sandbox::agent_io::worker::renew::renew_cutoff_tests::simultaneous_claim_loss_beats_a_ready_successful_runtime_attempt
     async fn drive(
         &self,
         command: &AdmittedAgentCommand,
@@ -632,7 +774,11 @@ impl AgentCommandWorker {
         claim_started_at: tokio::time::Instant,
         authority: Option<CommandExecutionAuthorization>,
     ) -> CommandAttempt {
-        if tokio::time::Instant::now() >= renew::abort_deadline(claim_started_at) {
+        let now = tokio::time::Instant::now();
+        let remaining = renew::abort_deadline(claim_started_at).saturating_duration_since(now);
+        if turn_drive::<CommandAttempt>(DriveObservation::Start {
+            remaining: remaining.as_nanos(),
+        }) == DriveStep::Abort {
             renew::log_abort_before_execute(claim);
             return CommandAttempt::Retry;
         }
@@ -641,13 +787,18 @@ impl AgentCommandWorker {
             claim,
             claim_started_at,
         ));
-        tokio::select! {
+        let observed = tokio::select! {
             biased;
-            () = renew => CommandAttempt::Retry,
-            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute_with_authority(command, authority)) => result.unwrap_or(CommandAttempt::Retry),
+            () = renew => DriveObservation::Poll { renewal_ended: true, completed: None },
+            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute_with_authority(command, authority)) => DriveObservation::Poll { renewal_ended: false, completed: result.ok() },
+        };
+        match turn_drive(observed) {
+            DriveStep::Settle(attempt) => attempt,
+            _ => CommandAttempt::Retry,
         }
     }
 
+    // formal: blocked — Execute exact readback, guarded refusal or release, and bounded pacing. | Async command ledger | turn_settlement and turn_attachment choose the effects after readback and the original clock sample. | sandbox::agent_io::worker::renew::renew_tests::settlement::expired_retries_reconcile_a_dispatch_recovered_after_an_unknown_commit
     async fn settle(
         &self,
         original: &AdmittedAgentCommand,
@@ -661,100 +812,121 @@ impl AgentCommandWorker {
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         current.validate()?;
-        let expected = ReadbackIdentity {
-            key: &original.key_sha256,
-            target_turn: original.target_turn,
-        };
-        let observed = ReadbackIdentity {
+        let mut read = TurnReadback {
+            same_receipt: current.same_receipt_as(original),
+            expected_key: &original.key_sha256,
             key: &current.key_sha256,
-            target_turn: current.target_turn,
+            expected_turn: original.target_turn,
+            turn: current.target_turn,
+            terminal: current.status.is_terminal(),
+            dispatch: current
+                .work
+                .dispatch
+                .as_ref()
+                .map(|sent| sent.operation_sequence),
+            claim: claim.map(turn_claim),
+            lease: current.work.lease.as_ref().map(|lease| {
+                (
+                    turn_claim(&lease.claim),
+                    crate::seconds_from_rfc3339(&lease.expires_at),
+                )
+            }),
+            clock: None,
+            unchanged_record: current.same_command_as(original),
+            queued: current.status == AgentResponseStatus::Queued,
+            interrupt: matches!(original.receipt.envelope.command, AgentCommand::Interrupt),
         };
-        match settlement_readback(
-            expected,
-            observed,
-            current.receipt == original.receipt,
-            current.status.is_terminal(),
-            current.work.dispatch.is_some(),
-        ) {
-            SettlementReadback::Corrupt => return Err(CommandLedgerError::Corrupt),
-            SettlementReadback::Terminal => return Ok(Duration::ZERO),
-            SettlementReadback::ReconcileBound => {
+        let outcome = match attempt {
+            CommandAttempt::Finished => TurnAttempt::Finished,
+            CommandAttempt::Retry => TurnAttempt::Retry,
+            CommandAttempt::RetryAttachment => TurnAttempt::RetryAttachment,
+            CommandAttempt::Reject(code) => TurnAttempt::Reject(code),
+        };
+        let mut action = turn_settlement(read, outcome);
+        let mut now = None;
+        if action == TurnSettlement::ReadClock {
+            let sample = now_rfc3339();
+            if let Some(claim) = claim.filter(|_| !read.interrupt) {
+                current.require_claim(claim, &sample)?;
+            }
+            read.clock = Some(TurnClock {
+                now: crate::seconds_from_rfc3339(&sample),
+                deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
+            });
+            now = Some(sample);
+            action = turn_settlement(read, outcome);
+        }
+        match action {
+            TurnSettlement::Corrupt | TurnSettlement::ReadClock => Err(CommandLedgerError::Corrupt),
+            TurnSettlement::Terminal | TurnSettlement::Superseded => Ok(Duration::ZERO),
+            TurnSettlement::Reconcile => {
                 let copied = bounded(self.store.reconcile_command(id)).await?;
                 self.execution.result_copied(&copied);
-                return Ok(Duration::ZERO);
+                Ok(Duration::ZERO)
             }
-            SettlementReadback::SettleUnbound => {}
-        }
-        let now = now_rfc3339();
-        let Some(claim) = claim else {
-            if current != *original {
-                return Ok(Duration::ZERO);
+            TurnSettlement::StaleClaim => Err(CommandLedgerError::StaleClaim),
+            TurnSettlement::Wait => Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY)),
+            TurnSettlement::RejectUnclaimed(code) => {
+                self.reject_without_dispatch(id, &current, code).await
             }
-            let code = match attempt {
-                _ if current.queue_expired(&now) => CommandFailureCode::QueueTimeout,
-                CommandAttempt::Reject(code) => code,
-                CommandAttempt::Finished => return Err(CommandLedgerError::Corrupt),
-                _ => return Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY)),
-            };
-            return self.reject_without_dispatch(id, &current, code).await;
-        };
-        // A Stop lease may end at the queue deadline. Settle the exact
-        // expired claim by revision, never by extending its authority.
-        if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
-            && current.awaiting_claim(&now)
-            && current.queue_expired(&now)
-            && current
-                .work
-                .lease
-                .as_ref()
-                .is_some_and(|lease| &lease.claim == claim)
-        {
-            return self
-                .reject_without_dispatch(
-                    &claim.command_id,
-                    &current,
-                    CommandFailureCode::QueueTimeout,
-                )
-                .await;
-        }
-        current.require_claim(claim, &now)?;
-        match attempt {
-            CommandAttempt::Finished => Err(CommandLedgerError::Corrupt),
-            CommandAttempt::Retry | CommandAttempt::RetryAttachment
-                if current.queue_expired(&now) =>
-            {
+            TurnSettlement::TimeoutUnclaimed => {
+                self.reject_without_dispatch(id, &current, CommandFailureCode::QueueTimeout)
+                    .await
+            }
+            TurnSettlement::RejectClaimed(code) => {
+                let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                let now = now.ok_or(CommandLedgerError::Corrupt)?;
+                bounded(self.store.reject_command(claim, code, now)).await?;
+                Ok(Duration::ZERO)
+            }
+            TurnSettlement::TimeoutClaimed => {
+                let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                let now = now.ok_or(CommandLedgerError::Corrupt)?;
                 bounded(
                     self.store
                         .reject_command(claim, CommandFailureCode::QueueTimeout, now),
                 )
-                .await
-                .map(|_| Duration::ZERO)
+                .await?;
+                Ok(Duration::ZERO)
             }
-            CommandAttempt::Retry | CommandAttempt::RetryAttachment => {
+            step @ (TurnSettlement::Release | TurnSettlement::ReleaseForAttachment) => {
+                let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                let now = now.ok_or(CommandLedgerError::Corrupt)?;
                 bounded(self.store.release_command_claim(claim, now.clone())).await?;
-                // Receiver publication wakes this Agent's queued append. Only
-                // re-claim on the fallback tick if that wake never arrived.
-                let delay = if attempt == CommandAttempt::RetryAttachment {
-                    if current.receipt.envelope.is_ordinary_append() {
-                        api_message_recheck_delay(
-                            &current.receipt.envelope,
-                            &current.receipt.admitted_at,
-                            &current.queue_deadline,
-                            &now,
-                        )
-                        .max(Duration::from_secs(5))
-                    } else {
-                        CONTROL_RETRY_DELAY
-                    }
-                } else {
-                    Duration::ZERO
+                // Keep attachment waits tied to receiver publication and the original row.
+                let waiting = step == TurnSettlement::ReleaseForAttachment;
+                let append = waiting && !read.interrupt && current.receipt.envelope.is_ordinary_append();
+                let floor = Duration::from_secs(5).as_nanos();
+                let mut pacing = turn_attachment(waiting, append, None, floor);
+                if pacing == AttachmentStep::ReadDelay {
+                    let delay = api_message_recheck_delay(
+                        &current.receipt.envelope,
+                        &current.receipt.admitted_at,
+                        &current.queue_deadline,
+                        &now,
+                    );
+                    pacing = turn_attachment(waiting, append, Some(delay.as_nanos()), floor);
+                }
+                let delay = match pacing {
+                    AttachmentStep::Immediate => Duration::ZERO,
+                    AttachmentStep::Control => CONTROL_RETRY_DELAY,
+                    // The existing API delay is at most fifteen seconds.
+                    AttachmentStep::Append(nanos) => Duration::from_nanos(nanos as u64),
+                    AttachmentStep::ReadDelay => return Err(CommandLedgerError::Corrupt),
                 };
                 Ok(unclaimed_cooldown(&current, delay))
             }
-            CommandAttempt::Reject(code) => bounded(self.store.reject_command(claim, code, now))
-                .await
-                .map(|_| Duration::ZERO),
         }
+    }
+}
+
+// formal: no decision — Borrow the four fields of the retained command claim.
+pub(super) fn turn_claim(claim: &CommandClaim) -> TurnClaim<'_> {
+    TurnClaim {
+        agent: claim.agent_id.as_str(),
+        command: claim.command_id.as_str(),
+        holder: &claim.holder,
+        fence: claim.fence,
     }
 }
 

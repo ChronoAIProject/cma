@@ -12,6 +12,33 @@ use super::renew_tests::{RenewOutcome, ScriptedHarness};
 use super::*;
 
 #[tokio::test(start_paused = true)]
+async fn simultaneous_claim_loss_beats_a_ready_successful_runtime_attempt() {
+    let origin = Instant::now();
+    let harness = ScriptedHarness::new(
+        Duration::ZERO,
+        [RenewOutcome::Err(CommandLedgerError::StaleClaim)],
+        RenewOutcome::Ok,
+        Some(RENEW_INTERVAL),
+    );
+    let worker = AgentCommandWorker::new(harness.clone(), harness.clone(), "worker".into()).unwrap();
+    let id = harness.command_id();
+    let mut run = Box::pin(worker.run_one(&id));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(matches!(run.as_mut().poll(&mut context), Poll::Pending));
+
+    // Both sleeps now expire at the same instant. Poll neither branch until both are ready.
+    tokio::time::advance(RENEW_INTERVAL).await;
+    run.await.unwrap();
+
+    let state = harness.state.lock().unwrap();
+    assert_eq!(state.renew_starts, vec![origin + RENEW_INTERVAL]);
+    assert!(!state.completed);
+    assert!(state.command.work.dispatch.is_none());
+    assert_eq!((state.reconciles, state.releases), (0, 1));
+    assert_eq!(*harness.dropped_at.lock().unwrap(), Some(origin + RENEW_INTERVAL));
+}
+
+#[tokio::test(start_paused = true)]
 async fn delayed_positive_ack_polled_with_elapsed_timeout_after_cutoff_aborts_execution() {
     let t0 = Instant::now();
     // Old cutoff is 27s. A renewal started at 26s whose positive ack arrives at

@@ -10,6 +10,10 @@ struct Case {
 
 impl Case {
     async fn new() -> Self {
+        Self::new_at(crate::now_rfc3339()).await
+    }
+
+    async fn new_at(at: String) -> Self {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
         admit(
             &store,
@@ -21,7 +25,6 @@ impl Case {
         .await;
         let mut command = claimed(&store, &agent).await;
         command.status = AgentResponseStatus::InProgress;
-        let at = crate::now_rfc3339();
         command.work.dispatch = Some(CommandDispatch {
             claim: command.work.lease.as_ref().unwrap().claim.clone(),
             operation_sequence: 3,
@@ -157,6 +160,88 @@ impl Case {
         assert_eq!(lane, other);
         left
     }
+}
+
+#[tokio::test]
+async fn terminal_readback_requires_the_exact_original_history_and_record() {
+    let mut case = Case::new().await;
+    case.push(delivery(AgentOperationDelivery::WriteConfirmed));
+    case.push(AgentLogKind::TurnFailed {
+        turn_sequence: 4,
+        failure: TypedFailure { class: "execution_failed".into(), detail: "refused".into() },
+    });
+    case.agent.conversation.active_turn = None;
+    let mut proof = CommandEvidence::from_trusted_message_prefix(&case.command).unwrap();
+    for row in &case.log[2..] {
+        proof.observe(row).unwrap();
+    }
+    let settled = case.parity();
+    assert!(proof.matches_terminal_observation(&settled, &case.agent).unwrap());
+    let mut wrong = settled.clone();
+    wrong.work.failure.as_mut().unwrap().code = CommandFailureCode::RuntimeLost;
+    assert!(!proof.matches_terminal_observation(&wrong, &case.agent).unwrap());
+    let mut wrong = settled.clone();
+    wrong.work.failure.as_mut().unwrap().at = NOW.to_owned();
+    assert!(!proof.matches_terminal_observation(&wrong, &case.agent).unwrap());
+    let mut wrong = settled.clone();
+    wrong.work.observation.as_mut().unwrap().delivery = AgentOperationDelivery::RecoveryRequired;
+    assert!(!proof.matches_terminal_observation(&wrong, &case.agent).unwrap());
+    let mut wrong = settled.clone();
+    wrong.work.observation.as_mut().unwrap().event_cursor += 1;
+    assert_eq!(proof.verified_status(&wrong, &case.agent), Err(CommandLedgerError::Corrupt));
+    let mut wrong = case.agent.clone();
+    wrong.conversation.last_seq += 1;
+    assert_eq!(proof.verified_status(&settled, &wrong), Err(CommandLedgerError::Corrupt));
+}
+
+#[tokio::test]
+async fn missed_interrupt_requires_the_confirmed_write_before_the_original_turn_end() {
+    let mut case = Case::new().await;
+    case.command.work.dispatch.as_mut().unwrap().operation_sequence = 6;
+    case.command.receipt.envelope.command = AgentCommand::Interrupt;
+    case.command.receipt.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
+    case.command.receipt.response_id = None;
+    case.command.receipt.event_cursor = 5;
+    case.command.target_turn = Some(4);
+    let delivery = |state| AgentLogKind::OperationDeliveryChanged {
+        operation_sequence: 6,
+        operation: AgentOperationKind::Interrupt,
+        state,
+    };
+    case.push(delivery(AgentOperationDelivery::DispatchFenced));
+    case.push(delivery(AgentOperationDelivery::WriteConfirmed));
+    case.push(AgentLogKind::TurnCompleted { turn_sequence: 4 });
+    case.agent.conversation.active_turn = None;
+
+    let fold = |rows: &[AgentLogEntry]| {
+        let mut proof = CommandEvidence::new(&case.command).unwrap();
+        for entry in rows {
+            proof.observe(entry).unwrap();
+        }
+        proof
+    };
+    let proof = fold(&case.log);
+    assert_eq!(
+        proof.verified_missed_interrupt(&case.command, &case.agent),
+        case.log.last()
+    );
+    let mut pending = case.command.clone();
+    let mut lane = CommandLane {
+        last_order: 1,
+        lease: pending.work.lease.clone(),
+        ..Default::default()
+    };
+    let before = lane.clone();
+    assert!(!fold(&case.log).apply_pending_interrupt(&mut pending, &mut lane, &case.agent).unwrap());
+    assert_eq!(pending, case.command);
+    assert_eq!(lane, before);
+    let mut active = case.agent.clone();
+    active.conversation.active_turn = Some(4);
+    assert!(proof.verified_missed_interrupt(&case.command, &active).is_none());
+    let mut late = case.log.clone();
+    late[6].kind = case.log[7].kind.clone();
+    late[7].kind = case.log[6].kind.clone();
+    assert!(fold(&late).verified_missed_interrupt(&case.command, &case.agent).is_none());
 }
 
 #[tokio::test]
@@ -463,7 +548,9 @@ async fn certified_control_uses_original_turn_and_cannot_release_another_claim()
 #[tokio::test]
 async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_authority() {
     for fault in 0..4 {
-        let mut case = Case::new().await;
+        let failure_at = crate::rfc3339_at(std::time::SystemTime::now() - std::time::Duration::from_secs(5));
+        let mut case = Case::new_at(failure_at.clone()).await;
+        case.command.receipt.admitted_at = failure_at.clone();
         let envelope = &mut case.command.receipt.envelope;
         envelope.authorization.authority_id = "binding:certified".into();
         envelope.authorization.grant_revision = Some(1);
@@ -495,7 +582,13 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
                 detail,
             },
         });
+        let failure_cursor = case.log.last().unwrap().seq;
         case.agent.conversation.active_turn = None;
+        case.push(AgentLogKind::StatusChanged {
+            from: AgentStatus::Working,
+            to: AgentStatus::Ready,
+        });
+        case.log.last_mut().unwrap().appended_at = crate::now_rfc3339();
         let evidence =
             CommandEvidence::from_certified_source(&case.command, case.source()).unwrap();
         let mut full = CommandEvidence::new(&case.command).unwrap();
@@ -518,6 +611,22 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
             command.work.deferred_attempts.len(),
             usize::from(fault == 0)
         );
+        if fault == 0 {
+            let attempt = &command.work.deferred_attempts[0];
+            assert_eq!(attempt.dispatch, *case.command.work.dispatch.as_ref().unwrap());
+            assert_eq!(attempt.failed_at, failure_at);
+            assert_eq!(attempt.failure_cursor, failure_cursor);
+            assert_eq!(attempt.fingerprint, case.command.receipt.envelope.request_fingerprint);
+            assert!(attempt.failure_cursor < case.agent.conversation.last_seq);
+            assert_ne!(attempt.failed_at, case.log.last().unwrap().appended_at);
+            assert_eq!(command.continuation_retry_delay(&attempt.failed_at), std::time::Duration::from_secs(2));
+            assert_eq!(command.continuation_retry_delay(&attempt.retry_after), std::time::Duration::ZERO);
+            assert_eq!(command.continuation_retry_delay("invalid"), std::time::Duration::ZERO);
+            assert!(command.work.lease.is_none());
+            assert!(command.work.dispatch.is_none());
+            assert!(command.work.failure.is_none());
+            assert!(command.work.observation.is_none());
+        }
         if fault == 3 {
             assert_eq!(
                 command.work.failure.unwrap().code,

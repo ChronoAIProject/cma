@@ -286,6 +286,8 @@ async fn command_status_uses_the_same_external_wait_without_native_approval_acti
     let (store, mut agent, command, now) = armed().await;
     let now_ms = crate::seconds_from_rfc3339(&now).unwrap() as i64 * 1_000;
     let previous = agent.conversation.turn_timeout.take().unwrap();
+    assert!(previous.is_open());
+    assert!(!previous.is_waiting_for_external_approval());
     let admitted = TurnTimeout::admit_approval(
         previous.binding().clone(),
         uuid::Uuid::new_v4().to_string(),
@@ -322,6 +324,10 @@ async fn command_status_uses_the_same_external_wait_without_native_approval_acti
         .unwrap();
     agent.conversation.turn_timeout = Some(pending.clone());
     store.seed_turn_policy_fixture(agent.clone());
+    let heads = store.command_reconcile_heads(std::slice::from_ref(&agent.id)).await.unwrap();
+    assert_eq!(heads.len(), 1);
+    assert_eq!(heads[0].status, AgentStatus::Working);
+    assert!(!heads[0].working_without_approval);
     let waiting = store
         .reconcile_command(&command.receipt.envelope.command_id)
         .await
@@ -345,7 +351,11 @@ async fn command_status_uses_the_same_external_wait_without_native_approval_acti
         )
         .unwrap();
     agent.conversation.turn_timeout = Some(approved);
-    store.seed_turn_policy_fixture(agent);
+    store.seed_turn_policy_fixture(agent.clone());
+    let heads = store.command_reconcile_heads(std::slice::from_ref(&agent.id)).await.unwrap();
+    assert_eq!(heads.len(), 1);
+    assert_eq!(heads[0].status, AgentStatus::Working);
+    assert!(heads[0].working_without_approval);
     assert_eq!(
         store
             .reconcile_command(&command.receipt.envelope.command_id)

@@ -1,4 +1,5 @@
 use super::*;
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_approval_rollback, ApprovalRollback};
 pub(super) fn append_pre_write_rollback(
     current: &Agent,
     next: &mut Agent,
@@ -41,19 +42,34 @@ pub(super) fn append_pre_write_rollback(
                 to: AgentStatus::Ready,
             });
         }
-        PreWriteRollback::Approval(snapshot)
+        PreWriteRollback::Approval(_) | PreWriteRollback::WaitingApproval => {
+            let step = turn_approval_rollback(
+                matches!(prepared.rollback, PreWriteRollback::Approval(_)),
+                current.status == AgentStatus::Working,
+                current.status == AgentStatus::WaitingApproval,
+                current.conversation.active_turn,
+                prepared.turn_sequence,
+            );
             if matches!(
-                current.status,
-                AgentStatus::Working | AgentStatus::WaitingApproval
-            ) && current.conversation.active_turn == Some(prepared.turn_sequence) =>
-        {
-            logs.push(AgentLogKind::ApprovalRequested {
-                approval_id: snapshot.approval_id.clone(),
-                action: snapshot.action.clone(),
-                detail: snapshot.detail.clone(),
-                runtime_locator: snapshot.runtime_locator.clone(),
-            });
-            if current.status == AgentStatus::Working {
+                step,
+                ApprovalRollback::RestoreRequest | ApprovalRollback::RestoreRequestAndStatus
+            ) {
+                let PreWriteRollback::Approval(snapshot) = &prepared.rollback else {
+                    return Err(AgentOperationError::Corrupt(
+                        "approval rollback lost its request".into(),
+                    ));
+                };
+                logs.push(AgentLogKind::ApprovalRequested {
+                    approval_id: snapshot.approval_id.clone(),
+                    action: snapshot.action.clone(),
+                    detail: snapshot.detail.clone(),
+                    runtime_locator: snapshot.runtime_locator.clone(),
+                });
+            }
+            if matches!(
+                step,
+                ApprovalRollback::RestoreStatus | ApprovalRollback::RestoreRequestAndStatus
+            ) {
                 next.transition(AgentStatus::WaitingApproval, at.to_owned(), None)
                     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
                 logs.push(AgentLogKind::StatusChanged {
@@ -61,17 +77,6 @@ pub(super) fn append_pre_write_rollback(
                     to: AgentStatus::WaitingApproval,
                 });
             }
-        }
-        PreWriteRollback::WaitingApproval
-            if current.status == AgentStatus::Working
-                && current.conversation.active_turn == Some(prepared.turn_sequence) =>
-        {
-            next.transition(AgentStatus::WaitingApproval, at.to_owned(), None)
-                .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-            logs.push(AgentLogKind::StatusChanged {
-                from: AgentStatus::Working,
-                to: AgentStatus::WaitingApproval,
-            });
         }
         _ => {}
     }

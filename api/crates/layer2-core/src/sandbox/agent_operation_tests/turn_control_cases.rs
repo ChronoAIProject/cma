@@ -143,6 +143,36 @@ async fn interrupt_accepts_only_active_working_or_waiting_agents() {
 }
 
 #[tokio::test]
+async fn interrupt_requests_send_proof_before_refusing_a_reserved_first_message() {
+    for reserved in [true, false] {
+        let store = Arc::new(InMemorySandboxStore::default());
+        seed_active_parent(&store).await;
+        let mut agent = test_agent(AgentStatus::Working, reserved.then_some("first"));
+        let mut operation = operation_record(AgentOperationIntent::steer("more"));
+        operation.require_recovery(
+            AgentOperationFailure::new("ambiguous", "receipt lost", LATER).unwrap(),
+        ).unwrap();
+        let sequence = operation.sequence;
+        agent.conversation.last_seq = sequence;
+        agent.conversation.operation = Some(operation);
+        store.create_agent(agent.clone()).await.unwrap();
+        let (sender, inputs) = recording_sender(Ok(()));
+        let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
+        let service = AgentOperationService::new(store.clone(), registry.clone());
+        let expected = if reserved {
+            AgentOperationError::FirstMessageReserved { state: FirstMessageDelivery::Queued }
+        } else {
+            AgentOperationError::DispatchRecoveryRequired { operation_sequence: sequence }
+        };
+        assert_eq!(service.interrupt(&owner(), &agent.id).await, Err(expected));
+        assert_eq!(registry.unclear_sends(), 1);
+        assert_eq!(registry.resolutions(), 0);
+        assert!(inputs.lock().unwrap().is_empty());
+        assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    }
+}
+
+#[tokio::test]
 async fn interrupt_waiting_for_approval_can_complete_immediately() {
     let store = Arc::new(InMemorySandboxStore::default());
     let waiting = seed_waiting_approval(&store).await;

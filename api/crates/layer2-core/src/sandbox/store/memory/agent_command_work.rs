@@ -1,50 +1,83 @@
 use crate::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use async_trait::async_trait;
+use cma_operation_runner::fenced_timeout::turn_claim_rules::{
+    turn_queue_entry, TurnQueueAgent, TurnQueueFacts,
+};
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_lease_matches, turn_memory_bind, turn_memory_scan, turn_memory_work, turn_reconcile_head, turn_renewal, turn_selection,
+    MemoryBind, MemoryBindStep, MemoryScan, MemoryWork, MemoryWorkStep, Renewal, SelectedCommand,
+};
 
 use crate::sandbox::agent_io::{
-    command_ready_for_claim, AdmittedAgentCommand, AgentCommand, AgentCommandWorkerStore,
-    CommandClaim, CommandClaimRequest, CommandFailureCode, CommandLedgerError,
+    is_bound_trigger_first, AdmittedAgentCommand, AgentActor, AgentCommand,
+    AgentCommandWorkerStore, AgentInputOrder, AgentResponseStatus, AgentSourceKind, CommandClaim,
+    CommandClaimRequest, CommandFailureCode, CommandLedgerError,
 };
 use crate::sandbox::store::InMemorySandboxStore;
+use crate::sandbox::{AgentStatus, QueuedMessageState};
 
 #[cfg(test)]
 #[path = "agent_command_order_tests.rs"]
 mod order_tests;
 
+#[cfg(test)]
+thread_local! {
+    static BIND_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// formal: open — Apply the selected policy, continuation and audit gates under the memory transaction. Actual policy, binding and guarded writer checks still decide custody. | cma_operation_runner::fenced_timeout::turn_rules::turn_memory_bind
 pub(super) fn bind_dispatch(
     state: &mut super::State,
     mutation: &crate::sandbox::store::AgentConversationMutation,
 ) -> Result<(), crate::sandbox::store::SandboxStoreError> {
     use crate::sandbox::store::SandboxStoreError;
-    let Some(claim) = &mutation.command_claim else {
+    let start = MemoryBind::Start { claim: mutation.command_claim.is_some() };
+    if turn_memory_bind(start) == MemoryBindStep::Done {
         return Ok(());
+    }
+    let claim = mutation.command_claim.as_ref().ok_or(SandboxStoreError::Conflict)?;
+    let lane = state.agent_command_orders.get(&claim.agent_id);
+    let current = state.agents.get(&claim.agent_id);
+    let custody = MemoryBind::Custody { lane: lane.is_some(), agent: current.is_some() };
+    if turn_memory_bind(custody) != MemoryBindStep::ReadPolicy {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let lane = lane.ok_or(SandboxStoreError::Conflict)?;
+    let current = current.ok_or(SandboxStoreError::Conflict)?;
+    let fence = mutation.execution_fence.as_ref();
+    let policy = if fence.is_none() {
+        state.resource_policies.get(&current.sandbox_id)
+    } else {
+        None
     };
-    let lane = state
-        .agent_command_orders
-        .get(&claim.agent_id)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let current = state
-        .agents
-        .get(&claim.agent_id)
-        .ok_or(SandboxStoreError::Conflict)?;
-    if let Some(fence) = &mutation.execution_fence {
-        super::bindings::require_conversation_authority(state, fence.binding_authority())?;
-        let snapshot = super::resource_access::snapshot(state, &fence.target())
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        fence
-            .validate_snapshot(&snapshot)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-    } else if let Some(policy) = state.resource_policies.get(&current.sandbox_id) {
-        let sandbox = state
-            .sandboxes
-            .get(&current.sandbox_id)
-            .ok_or(SandboxStoreError::Conflict)?;
-        if !policy
-            .personal_owner_of(sandbox)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-        {
-            return Err(SandboxStoreError::Conflict);
+    let authority = MemoryBind::Policy { execution: fence.is_some(), policy: policy.is_some() };
+    match turn_memory_bind(authority) {
+        MemoryBindStep::ValidateExecution => {
+            let fence = fence.ok_or(SandboxStoreError::Conflict)?;
+            super::bindings::require_conversation_authority(state, fence.binding_authority())?;
+            let snapshot = super::resource_access::snapshot(state, &fence.target())
+                .map_err(|_| SandboxStoreError::Conflict)?;
+            fence.validate_snapshot(&snapshot).map_err(|_| SandboxStoreError::Conflict)?;
         }
+        MemoryBindStep::ReadPersonal => {
+            let policy = policy.ok_or(SandboxStoreError::Conflict)?;
+            let sandbox = state.sandboxes.get(&current.sandbox_id);
+            let owner = sandbox.map(|sandbox| policy.personal_owner_of(sandbox));
+            let check = MemoryBind::Personal {
+                sandbox: sandbox.is_some(),
+                personal: owner.as_ref().and_then(|result| result.as_ref().ok().copied()),
+            };
+            match turn_memory_bind(check) {
+                MemoryBindStep::ReadCommand => {}
+                MemoryBindStep::Corrupt => {
+                    let error = owner.and_then(Result::err).ok_or(SandboxStoreError::Conflict)?;
+                    return Err(SandboxStoreError::Corrupt(error.to_string()));
+                }
+                _ => return Err(SandboxStoreError::Conflict),
+            }
+        }
+        MemoryBindStep::ReadCommand => {}
+        _ => return Err(SandboxStoreError::Conflict),
     }
     let latest_turn = state
         .agent_logs
@@ -62,19 +95,24 @@ pub(super) fn bind_dispatch(
         .ok_or(SandboxStoreError::Conflict)?
         .receipt
         .envelope;
-    if let Some(proof) = &envelope.continuation {
-        let parent = state
-            .agent_commands
-            .get(&proof.parent_command_id)
-            .ok_or(SandboxStoreError::Conflict)?;
-        proof
-            .require_parent(envelope, &parent.receipt)
-            .map_err(|_| SandboxStoreError::Conflict)?;
+    let proof = envelope.continuation.as_ref();
+    let parent = proof.and_then(|proof| state.agent_commands.get(&proof.parent_command_id));
+    let continuation = MemoryBind::Parent { continuation: proof.is_some(), retained: parent.is_some() };
+    match turn_memory_bind(continuation) {
+        MemoryBindStep::ValidateParent => {
+            let proof = proof.ok_or(SandboxStoreError::Conflict)?;
+            let parent = parent.ok_or(SandboxStoreError::Conflict)?;
+            proof.require_parent(envelope, &parent.receipt).map_err(|_| SandboxStoreError::Conflict)?;
+        }
+        MemoryBindStep::Bind => {}
+        _ => return Err(SandboxStoreError::Conflict),
     }
     let command = state
         .agent_commands
         .get_mut(&claim.command_id)
         .ok_or(SandboxStoreError::Conflict)?;
+    #[cfg(test)]
+    BIND_ENTRIES.with(|entries| entries.set(entries.get() + 1));
     let dispatch = crate::sandbox::agent_io::bind_command_dispatch(
         command,
         lane,
@@ -87,7 +125,8 @@ pub(super) fn bind_dispatch(
         CommandLedgerError::Corrupt => SandboxStoreError::Corrupt(error.to_string()),
         _ => SandboxStoreError::Conflict,
     })?;
-    if let Some(fence) = &mutation.execution_fence {
+    if turn_memory_bind(MemoryBind::Bound { execution: fence.is_some() }) == MemoryBindStep::Audit {
+        let fence = fence.ok_or(SandboxStoreError::Conflict)?;
         let evidence = fence
             .authorization_audit()
             .map_err(|_| SandboxStoreError::Conflict)?;
@@ -113,7 +152,11 @@ pub(super) fn reconcile(
         .cloned()
         .ok_or(CommandLedgerError::NotFound)?;
     command.validate()?;
-    if command.work.dispatch.is_none() || command.status.is_terminal() {
+    let observed = MemoryWork::Readback {
+        dispatched: command.work.dispatch.is_some(),
+        terminal: command.status.is_terminal(),
+    };
+    if turn_memory_work(observed) == MemoryWorkStep::Return {
         return Ok(command);
     }
     let agent_id = command.receipt.envelope.agent_id.clone();
@@ -130,9 +173,13 @@ pub(super) fn reconcile(
     for entry in state.agent_logs.get(&agent_id).into_iter().flatten() {
         evidence.observe(entry)?;
     }
-    let retry_current = evidence.has_source_deferred()
+    let retry = MemoryWork::RetryAuthority {
+        deferred: evidence.has_source_deferred(),
+    };
+    let retry_current = turn_memory_work(retry) == MemoryWorkStep::VerifyRetry
         && super::bindings::continuation_retry_authority(state, &command.receipt.envelope);
-    if evidence.apply_with_continuation_retry(&mut command, &mut lane, agent, retry_current)? {
+    let changed = evidence.apply_with_continuation_retry(&mut command, &mut lane, agent, retry_current)?;
+    if turn_memory_work(MemoryWork::Evidence { changed }) == MemoryWorkStep::Publish {
         state.agent_commands.insert(id.clone(), command.clone());
         state.agent_command_orders.insert(agent_id, lane);
     }
@@ -160,12 +207,12 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
                 sandbox_id: Some(agent.sandbox_id.clone()),
                 last_seq: agent.conversation.last_seq,
                 status: agent.status,
-                working_without_approval: agent.status == crate::sandbox::AgentStatus::Working
-                    && !agent
-                        .conversation
-                        .turn_timeout
-                        .as_ref()
-                        .is_some_and(|policy| policy.is_waiting_for_external_approval()),
+                // formal: blocked — Qualify the working head using the retained external wait. | TurnTimeout approval lookup | turn_reconcile_head consumes the actual status and optional wait. | sandbox::agent_operation_tests::turn_timeout_tests::command_status_uses_the_same_external_wait_without_native_approval_actions
+                working_without_approval: turn_reconcile_head(
+                    agent.status == AgentStatus::Working,
+                    agent.conversation.turn_timeout.as_ref()
+                        .map(|policy| policy.is_waiting_for_external_approval()),
+                ),
                 runtime_generation: agent.conversation.runtime_generation,
                 active_turn: agent.conversation.active_turn,
             })
@@ -185,7 +232,10 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .get(id)
             .cloned()
             .ok_or(CommandLedgerError::NotFound)?;
-        if super::startup_commands::pending_startup(&state, &command) {
+        let pending = MemoryWork::Refuse {
+            startup: super::startup_commands::pending_startup(&state, &command),
+        };
+        if turn_memory_work(pending) == MemoryWorkStep::Stale {
             return Err(CommandLedgerError::StaleClaim);
         }
         command.reject_unclaimed(expected_revision, code, now)?;
@@ -271,17 +321,18 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
                 .lease
                 .as_ref()
                 .ok_or(CommandLedgerError::StaleClaim)?;
-            if crate::seconds_from_rfc3339(&expires_at)
-                < crate::seconds_from_rfc3339(&previous.expires_at)
-            {
-                return Err(CommandLedgerError::Invalid);
-            }
+            let next = match turn_renewal(
+                crate::seconds_from_rfc3339(&previous.expires_at),
+                crate::seconds_from_rfc3339(&expires_at),
+                command.revision,
+            ) {
+                Renewal::Invalid => return Err(CommandLedgerError::Invalid),
+                Renewal::Corrupt => return Err(CommandLedgerError::Corrupt),
+                Renewal::Extend(next) => next,
+            };
             command.work.lease.as_mut().unwrap().expires_at = expires_at.clone();
             lane.lease.as_mut().unwrap().expires_at = expires_at;
-            command.revision = command
-                .revision
-                .checked_add(1)
-                .ok_or(CommandLedgerError::Corrupt)?;
+            command.revision = next;
             Ok(())
         })
         .map(|_| ())
@@ -293,12 +344,15 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
         now: String,
     ) -> Result<(), CommandLedgerError> {
         change(self, claim, &now, |command, lane| {
+            let release = MemoryWork::Release {
+                revision: command.revision,
+            };
+            let MemoryWorkStep::Release(revision) = turn_memory_work(release) else {
+                return Err(CommandLedgerError::Corrupt);
+            };
             command.work.lease = None;
             lane.lease = None;
-            command.revision = command
-                .revision
-                .checked_add(1)
-                .ok_or(CommandLedgerError::Corrupt)?;
+            command.revision = revision;
             Ok(())
         })
         .map(|_| ())
@@ -340,7 +394,13 @@ fn change(
         .ok_or(CommandLedgerError::StaleClaim)?;
     lane.require_claim(claim, now)?;
     command.require_claim(claim, now)?;
-    if lane.lease != command.work.lease {
+    let mutation = MemoryWork::Mutation {
+        same_lease: turn_lease_matches(
+            lane.lease.as_ref().map(crate::sandbox::agent_io::CommandLease::turn_lease),
+            command.work.lease.as_ref().map(crate::sandbox::agent_io::CommandLease::turn_lease),
+        ),
+    };
+    if turn_memory_work(mutation) != MemoryWorkStep::Update {
         return Err(CommandLedgerError::Corrupt);
     }
     update(&mut command, &mut lane)?;
@@ -361,16 +421,18 @@ fn claim_next(
 ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
     request.validate()?;
     let mut state = store.lock();
-    let Some(mut lane) = state.agent_command_orders.get(&request.agent_id).cloned() else {
-        return Ok(None);
+    let lane = state.agent_command_orders.get(&request.agent_id).cloned();
+    let availability = MemoryWork::Lane {
+        live: lane.as_ref().map(|lane| {
+            lane.lease.as_ref().is_some_and(|lease| lease.live_at(&request.now))
+        }),
     };
-    if lane
-        .lease
-        .as_ref()
-        .is_some_and(|lease| lease.live_at(&request.now))
-    {
+    if turn_memory_work(availability) == MemoryWorkStep::Skip {
         return Ok(None);
     }
+    let Some(mut lane) = lane else {
+        return Ok(None);
+    };
     let agent = state.agents.get(&request.agent_id);
     let mut waiting: Vec<_> = state
         .agent_commands
@@ -378,34 +440,93 @@ fn claim_next(
         .filter(|command| command.receipt.envelope.agent_id == request.agent_id)
         .collect();
     waiting.sort_by_key(|command| command.queue_priority());
+    let mut held = false;
     let mut selected = None;
-    let mut message_held = false;
     for command in waiting {
         command.validate()?;
-        if super::startup_commands::pending_startup(&state, command) {
-            message_held = true;
+        let startup = super::startup_commands::pending_startup(&state, command);
+        let message = matches!(
+            command.receipt.envelope.command,
+            AgentCommand::Message { .. }
+        );
+        let holds = command.holds_message_order(&request.now);
+        if turn_memory_scan(held, startup, holds, message, None) == MemoryScan::Hold {
+            held = true;
             continue;
         }
-        message_held |= command.holds_message_order(&request.now);
-        if message_held
-            && matches!(
-                command.receipt.envelope.command,
-                AgentCommand::Message { .. }
-            )
-        {
-            continue;
-        }
-        if command_ready_for_claim(command, agent, &request.now) {
-            selected = Some(command.clone());
-            break;
+        let envelope = &command.receipt.envelope;
+        let facts = TurnQueueFacts {
+            order: command.receipt.agent_order,
+            replacement: matches!(
+                envelope.command,
+                AgentCommand::Message {
+                    order: AgentInputOrder::InterruptAfterTurn { .. },
+                    ..
+                }
+            ),
+            message: matches!(envelope.command, AgentCommand::Message { .. }),
+            onboarding: envelope.source.kind == AgentSourceKind::Onboarding,
+            queued: command.status == AgentResponseStatus::Queued,
+            waiting_channel: command.status == AgentResponseStatus::WaitingAction
+                && matches!(envelope.actor, AgentActor::Channel { .. }),
+            dispatched: command.work.dispatch.is_some(),
+            live_lease: command
+                .work
+                .lease
+                .as_ref()
+                .is_some_and(|lease| lease.live_at(&request.now)),
+            expired: command.queue_expired(&request.now),
+            deferred: !command.continuation_retry_delay(&request.now).is_zero(),
+            agent: agent.map(|agent| TurnQueueAgent {
+                restart_order: agent.work.pre_restart_command_order,
+                live: agent.status.is_live(),
+                stopping: agent.requested_stop_reason.is_some(),
+                operation_blocks: agent
+                    .conversation
+                    .operation
+                    .as_ref()
+                    .is_some_and(|operation| operation.blocks_dispatch()),
+                timeout_blocks: agent
+                    .conversation
+                    .turn_timeout
+                    .as_ref()
+                    .is_some_and(|timeout| timeout.blocks_dispatch()),
+                ready: agent.status == AgentStatus::Ready,
+                work_settled: agent.work.is_settled(),
+                active_turn: agent.conversation.active_turn.is_some(),
+                prior_messages_delivered: agent
+                    .conversation
+                    .queued_messages
+                    .iter()
+                    .all(|message| message.state == QueuedMessageState::Delivered),
+                first_message_allows: agent.conversation.first_message.as_ref().is_none_or(
+                    |first| first.is_terminal() || is_bound_trigger_first(command, agent),
+                ),
+            }),
+        };
+        let (_, row) = turn_queue_entry(facts);
+        match turn_memory_scan(held, startup, holds, message, Some(row.ready)) {
+            MemoryScan::Select => {
+                selected = Some(command.clone());
+                break;
+            }
+            MemoryScan::Skip => {}
+            MemoryScan::SkipWithHold => held = true,
+            MemoryScan::Hold | MemoryScan::Readiness => return Err(CommandLedgerError::Corrupt),
         }
     }
     let Some(mut command) = selected else {
         return Ok(None);
     };
-    if observed.is_some_and(|(id, revision)| {
-        id != &command.receipt.envelope.command_id || revision != command.revision
-    }) {
+    let selected = SelectedCommand {
+        id: command.receipt.envelope.command_id.as_str(),
+        revision: command.revision,
+    };
+    let observed = observed.map(|(id, revision)| SelectedCommand {
+        id: id.as_str(),
+        revision,
+    });
+    if !turn_selection(observed, selected) {
         return Ok(None);
     }
     if !lane.claim(&mut command, &request)? {

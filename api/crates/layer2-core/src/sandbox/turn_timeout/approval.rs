@@ -1,4 +1,5 @@
 //! Accounting for authenticated, pre-bound approval operations in one turn.
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_approval_wait, ApprovalWait};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -323,10 +324,21 @@ impl ApprovalBudget {
         Ok(next)
     }
 
+    // formal: open — Forward every retained approval to the wait predicate with an open disposition. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
     pub fn is_waiting(&self) -> bool {
-        self.operations
-            .iter()
-            .any(|operation| operation.started_at_ms.is_some() && operation.resolution.is_none())
+        self.waiting_on_turn(true)
+    }
+
+    // formal: open — Observe each original approval start and resolution in stored order. An empty projection for a closed turn preserves the exact predicate. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
+    fn waiting_on_turn(&self, open: bool) -> bool {
+        if !open {
+            return turn_approval_wait(open, &[]);
+        }
+        let rows: Vec<_> = self.operations.iter().map(|operation| ApprovalWait {
+            started_at_ms: operation.started_at_ms,
+            resolved: operation.resolution.is_some(),
+        }).collect();
+        turn_approval_wait(open, &rows)
     }
 
     pub(super) fn has_operations(&self) -> bool {

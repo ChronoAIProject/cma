@@ -371,6 +371,106 @@ async fn held_proof_expires_without_renewal_and_cannot_adopt_changed_command() {
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
 }
 
+#[tokio::test(start_paused = true)]
+async fn execution_fence_rejects_changed_ancestry_and_regressing_revisions() {
+    let (store, access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let mut workspace = store.get_workspace(&agent.workspace_id).await.unwrap().unwrap();
+    let revision = workspace.revision;
+    workspace.revision += 1;
+    store.save_workspace(revision, workspace).await.unwrap();
+    let mut worktree = store.get_worktree(&agent.worktree_id).await.unwrap().unwrap();
+    let revision = worktree.revision;
+    worktree.revision += 1;
+    store.save_worktree(revision, worktree).await.unwrap();
+    grant(&store, ShareMode::OrgRoles).await;
+    let command = claim(&store, &agent, "admin").await;
+    let authority = access
+        .authorize_command_execution(
+            &context("admin"),
+            "selected-credential",
+            &command.receipt.envelope,
+        )
+        .await
+        .unwrap();
+    authority.require_source_guard().unwrap();
+    let snapshot = authority.current_snapshot().await.unwrap();
+    let fence = authority.fence();
+    fence.require_current().unwrap();
+    fence.validate_snapshot(&snapshot).unwrap();
+
+    let mut advanced = snapshot.clone();
+    advanced.lineage.agent.as_mut().unwrap().revision += 1;
+    advanced.lineage.workspace.as_mut().unwrap().revision += 1;
+    advanced.lineage.worktree.as_mut().unwrap().revision += 1;
+    fence.validate_snapshot(&advanced).unwrap();
+
+    let expect_conflict = |changed: &ResourceAccessSnapshot| {
+        changed.scope(&fence.target()).unwrap();
+        assert!(matches!(
+            fence.validate_snapshot(changed),
+            Err(ResourceAccessError::Store(ResourceAccessStoreError::Conflict))
+        ));
+    };
+    let mut changed = snapshot.clone();
+    changed.lineage.worktree.as_mut().unwrap().base_commit.push('x');
+    expect_conflict(&changed);
+    let mut changed = snapshot.clone();
+    changed
+        .lineage
+        .agent
+        .as_mut()
+        .unwrap()
+        .profile
+        .content
+        .system_prompt
+        .push('x');
+    expect_conflict(&changed);
+    let mut changed = snapshot.clone();
+    changed.lineage.agent.as_mut().unwrap().profile.content.model = Some("changed".into());
+    expect_conflict(&changed);
+    let mut changed = snapshot.clone();
+    changed.lineage.agent.as_mut().unwrap().profile.content.skills.push(crate::profiles::SkillRef {
+        source: crate::profiles::SkillSource::Ornn,
+        id: crate::ids::SkillId("skill_fixture".into()),
+        version: Some("1".into()),
+    });
+    expect_conflict(&changed);
+    let mut original = snapshot.lineage.clone();
+    let skills = &mut original.agent.as_mut().unwrap().profile.content.skills;
+    skills.clear();
+    skills.push(crate::profiles::SkillRef {
+        source: crate::profiles::SkillSource::Ornn,
+        id: crate::ids::SkillId("first".into()),
+        version: Some("1".into()),
+    });
+    skills.push(crate::profiles::SkillRef {
+        source: crate::profiles::SkillSource::Ornn,
+        id: crate::ids::SkillId("second".into()),
+        version: None,
+    });
+    use crate::sandbox::agent_io::execution_authority::same_ancestry;
+    assert!(same_ancestry(&original, &original.clone()));
+    let mut reordered = original.clone();
+    reordered.agent.as_mut().unwrap().profile.content.skills.swap(0, 1);
+    assert!(!same_ancestry(&original, &reordered));
+    let mut version = original.clone();
+    version.agent.as_mut().unwrap().profile.content.skills[0].version = Some("2".into());
+    assert!(!same_ancestry(&original, &version));
+
+    let mut changed = snapshot.clone();
+    changed.lineage.workspace.as_mut().unwrap().created_at = "2025-01-01T00:00:00Z".into();
+    expect_conflict(&changed);
+    let mut changed = snapshot.clone();
+    changed.lineage.worktree.as_mut().unwrap().revision -= 1;
+    expect_conflict(&changed);
+    let mut changed = snapshot.clone();
+    changed.lineage.agent.as_mut().unwrap().revision -= 1;
+    expect_conflict(&changed);
+    let mut changed = snapshot.clone();
+    changed.lineage.workspace.as_mut().unwrap().revision -= 1;
+    expect_conflict(&changed);
+}
+
 struct OwnerConnections(Arc<Mutex<Vec<SubjectId>>>);
 #[async_trait]
 impl SandboxCredentialPrerequisite for OwnerConnections {
@@ -438,6 +538,56 @@ async fn organization_owned_execution_keeps_runtime_credentials_with_resource_ow
     );
     assert_eq!(retained.receipt.envelope.actor, context("admin").actor);
     assert_eq!(sends.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn execution_grant_requires_the_original_owner_and_message_or_interrupt() {
+    use crate::guild_shares::{
+        launch::{GuildLaunchGrant, Instant}, GuildShare, GuildShareId, GuildShareState,
+    };
+    use crate::sandbox::agent_io::{AgentActor, AgentSourceKind};
+
+    let (store, access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let command = claim(&store, &agent, "owner").await;
+    let share = GuildShare {
+        share_id: GuildShareId::generate(),
+        owner: agent.owner.clone(),
+        guild_workspace_id: "gws_alpha".into(),
+        current_agent_id: agent.id.clone(),
+        agent_lineage: vec![agent.id.clone()],
+        state: GuildShareState::Active,
+        mapping_version: 1,
+        created_at: "2026-12-23T10:00:00Z".into(),
+        updated_at: "2026-12-23T10:00:00Z".into(),
+    };
+    let now = Instant::parse(share.created_at.clone()).unwrap();
+    let grant = GuildLaunchGrant::new(&share, "a".repeat(64), &now, "2026-12-30T10:00:00Z").unwrap();
+    let mut envelope = command.receipt.envelope.clone();
+    envelope.authorization = grant.command_authority();
+    envelope.source.kind = AgentSourceKind::Api;
+    envelope.actor = AgentActor::Api { subject: agent.owner.clone(), delegation_id: None };
+    envelope.command = AgentCommand::message("send");
+    envelope.request_fingerprint = envelope.command.fingerprint().unwrap();
+    assert!(grant.admits(&envelope));
+    access.authorize_guild_grant_execution(&grant, &envelope).await.unwrap();
+
+    let mut foreign = envelope.clone();
+    foreign.actor = AgentActor::Api { subject: SubjectId::new("foreign"), delegation_id: None };
+    assert!(matches!(
+        access.authorize_guild_grant_execution(&grant, &foreign).await,
+        Err(ResourceAccessError::Access(AccessError::NotFound))
+    ));
+    let mut malformed = envelope.clone();
+    malformed.request_fingerprint.push('x');
+    assert!(matches!(
+        access.authorize_guild_grant_execution(&grant, &malformed).await,
+        Err(ResourceAccessError::Access(AccessError::NotFound))
+    ));
+    envelope.command = AgentCommand::Interrupt;
+    envelope.request_fingerprint = envelope.command.fingerprint().unwrap();
+    assert!(grant.interrupts(&envelope));
+    access.authorize_guild_grant_execution(&grant, &envelope).await.unwrap();
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
 }
 
 #[tokio::test]

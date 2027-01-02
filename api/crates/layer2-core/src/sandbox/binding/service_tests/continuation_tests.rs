@@ -144,8 +144,19 @@ async fn continuation_is_exact_parent_append_replay_and_fresh_source_authority()
         .authorize_command_execution(&context, "", &saved.receipt.envelope)
         .await
         .unwrap();
+    let service = AgentOperationService::new(f.store.clone(), Arc::new(Registry));
+    let mut malformed = saved.clone();
+    malformed.revision = 0;
+    assert_eq!(
+        service.execute_resource_claim(&execution, &malformed).await.unwrap_err(),
+        AgentOperationError::Forbidden
+    );
     assert!(execution.current_snapshot().await.is_err());
     let execution = execution.with_source_guard(source.clone());
+    assert_eq!(
+        service.execute_resource_claim(&execution, &malformed).await.unwrap_err(),
+        AgentOperationError::Corrupt("command ledger is invalid".into())
+    );
     execution.current_snapshot().await.unwrap();
     source.0.store(false, Ordering::SeqCst);
     assert!(execution.current_snapshot().await.is_err());

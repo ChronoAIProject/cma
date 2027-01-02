@@ -61,6 +61,24 @@ async fn interrupt_pickup_reauthorizes_without_rereading_and_cannot_dispatch_twi
         },
         command: candidate,
     };
+    let mut expired = candidate.clone();
+    expired.command.queue_deadline = expired.command.receipt.admitted_at.clone();
+    let mut held = candidate.clone();
+    let now = SystemTime::now();
+    let request = CommandClaimRequest {
+        agent_id: held.command.receipt.envelope.agent_id.clone(),
+        holder: "other".into(),
+        now: rfc3339_at(now),
+        expires_at: rfc3339_at(now + secs(30)),
+    };
+    held.command.claim(&request, 1).unwrap();
+    for ineligible in [expired, held] {
+        assert_eq!(
+            worker.run_with_pickup(&id, Some(Box::new(ineligible))).await,
+            Err(CommandLedgerError::Unavailable)
+        );
+        assert_eq!(store.state.lock().unwrap().checked, 0);
+    }
     // Settlement must still read the authoritative result after execution.
     assert_eq!(
         worker
@@ -151,6 +169,47 @@ async fn blocked_adoption_skips_new_authorization_but_keeps_the_local_owner_runn
             }
         }
     }
+}
+
+#[tokio::test]
+async fn changed_receipt_and_changed_inline_row_cannot_publish_a_refusal() {
+    let (store, worker, original, claim) = claimed(false);
+    let mut changed = original.clone();
+    changed.receipt.event_cursor += 1;
+    changed.validate().unwrap();
+    store.state.lock().unwrap().command = changed.clone();
+    let reject = CommandAttempt::Reject(CommandFailureCode::ExecutionFailed);
+    assert_eq!(
+        worker.settle(&original, Some(&claim), reject).await,
+        Err(CommandLedgerError::Corrupt)
+    );
+    assert_eq!(store.state.lock().unwrap().command, changed);
+
+    let mut changed = original.clone();
+    changed.receipt.envelope.correlation_id.push('x');
+    changed.validate().unwrap();
+    store.state.lock().unwrap().command = changed.clone();
+    assert_eq!(
+        worker.settle(&original, Some(&claim), reject).await,
+        Err(CommandLedgerError::Corrupt)
+    );
+    assert_eq!(store.state.lock().unwrap().command, changed);
+
+    let mut changed = original.clone();
+    changed.work.lease.as_mut().unwrap().expires_at = rfc3339_at(SystemTime::now() + secs(45));
+    changed.validate().unwrap();
+    store.state.lock().unwrap().command = changed.clone();
+    assert_eq!(worker.settle(&original, None, reject).await, Ok(Duration::ZERO));
+    assert_eq!(store.state.lock().unwrap().command, changed);
+
+    let mut changed = original.clone();
+    changed.revision += 1;
+    changed.validate().unwrap();
+    store.state.lock().unwrap().command = changed.clone();
+    assert_eq!(worker.settle(&original, None, reject).await, Ok(Duration::ZERO));
+    let state = store.state.lock().unwrap();
+    assert_eq!(state.command, changed);
+    assert_eq!((state.releases, state.reconciles), (0, 0));
 }
 
 #[tokio::test]

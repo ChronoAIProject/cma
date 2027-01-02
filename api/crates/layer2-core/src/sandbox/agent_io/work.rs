@@ -1,3 +1,7 @@
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_held, turn_readback, turn_refusal, turn_retained_work, HeldCommand, ReadbackPair,
+    RefusalFacts, RefusalStep, RetainedClaim, RetainedDispatch, RetainedWork, TurnLease,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::AgentCommandId;
@@ -147,6 +151,14 @@ impl CommandClaimRequest {
 }
 
 impl CommandLease {
+    // formal: no decision — Borrow every retained lease coordinate and the original deadline.
+    pub(in crate::sandbox) fn turn_lease(&self) -> TurnLease<'_> {
+        TurnLease {
+            claim: super::worker::turn_claim(&self.claim),
+            expires_at: &self.expires_at,
+        }
+    }
+
     pub fn live_at(&self, now: &str) -> bool {
         seconds_from_rfc3339(now)
             .zip(seconds_from_rfc3339(&self.expires_at))
@@ -155,6 +167,42 @@ impl CommandLease {
 }
 
 impl AdmittedAgentCommand {
+    // formal: open — Pass the original and observed receipt unchanged to the unique-answer relation. Structural equality of the Serde envelope remains the original typed callback. | cma_operation_runner::fenced_timeout::turn_rules::turn_readback
+    pub(super) fn same_receipt_as(&self, original: &Self) -> bool {
+        let observed = &self.receipt;
+        let expected = &original.receipt;
+        turn_readback(
+            ReadbackPair::Receipt {
+                original: expected,
+                observed,
+                admitted: &expected.admitted_at,
+                actual_admission: &observed.admitted_at,
+                order: expected.agent_order,
+                actual_order: observed.agent_order,
+                cursor: expected.event_cursor,
+                actual_cursor: observed.event_cursor,
+            },
+            |left, right| left == right,
+        )
+    }
+
+    // formal: open — Pass the entire retained command including custody, edits and observations. The deterministic Serde aggregate comparison is the remaining callback. | cma_operation_runner::fenced_timeout::turn_rules::turn_readback
+    pub(super) fn same_command_as(&self, original: &Self) -> bool {
+        turn_readback(
+            ReadbackPair::Command {
+                original,
+                observed: self,
+                key: &original.key_sha256,
+                actual_key: &self.key_sha256,
+                revision: original.revision,
+                actual_revision: self.revision,
+                target: original.target_turn,
+                actual_target: self.target_turn,
+            },
+            |left, right| left == right,
+        )
+    }
+
     pub fn queue_expired(&self, now: &str) -> bool {
         seconds_from_rfc3339(now)
             .zip(seconds_from_rfc3339(&self.queue_deadline))
@@ -163,15 +211,18 @@ impl AdmittedAgentCommand {
 
     pub fn require_claim(&self, claim: &CommandClaim, now: &str) -> Result<(), CommandLedgerError> {
         self.validate()?;
-        if claim.agent_id != self.receipt.envelope.agent_id
-            || claim.command_id != self.receipt.envelope.command_id
-            || self.status.is_terminal()
-            || !self
-                .work
-                .lease
-                .as_ref()
-                .is_some_and(|lease| &lease.claim == claim && lease.live_at(now))
-        {
+        let record = HeldCommand {
+            agent: self.receipt.envelope.agent_id.as_str(),
+            command: self.receipt.envelope.command_id.as_str(),
+            terminal: self.status.is_terminal(),
+            lease: self.work.lease.as_ref().map(|lease| {
+                (
+                    super::worker::turn_claim(&lease.claim),
+                    seconds_from_rfc3339(&lease.expires_at),
+                )
+            }),
+        };
+        if !turn_held(record, super::worker::turn_claim(claim), seconds_from_rfc3339(now)) {
             return Err(CommandLedgerError::StaleClaim);
         }
         Ok(())
@@ -222,7 +273,11 @@ impl AdmittedAgentCommand {
         now: String,
     ) -> Result<(), CommandLedgerError> {
         self.require_claim(claim, &now)?;
-        if self.work.dispatch.is_some() || self.status != AgentResponseStatus::Queued {
+        let facts = RefusalFacts::Claimed {
+            queued: self.status == AgentResponseStatus::Queued,
+            dispatched: self.work.dispatch.is_some(),
+        };
+        if turn_refusal(facts) != RefusalStep::Record {
             return Err(CommandLedgerError::Conflict);
         }
         self.record_refusal(code, now)
@@ -238,11 +293,18 @@ impl AdmittedAgentCommand {
         now: String,
     ) -> Result<(), CommandLedgerError> {
         self.validate()?;
-        if seconds_from_rfc3339(&now).is_none() {
-            return Err(CommandLedgerError::Invalid);
-        }
-        if self.revision != expected_revision || !self.awaiting_claim(&now) {
-            return Err(CommandLedgerError::StaleClaim);
+        let facts = RefusalFacts::Unclaimed {
+            valid_clock: seconds_from_rfc3339(&now).is_some(),
+            expected: expected_revision,
+            revision: self.revision,
+            queued: self.status == AgentResponseStatus::Queued,
+            dispatched: self.work.dispatch.is_some(),
+            live: self.work.lease.as_ref().is_some_and(|lease| lease.live_at(&now)),
+        };
+        match turn_refusal(facts) {
+            RefusalStep::Invalid => return Err(CommandLedgerError::Invalid),
+            RefusalStep::Record => {}
+            _ => return Err(CommandLedgerError::StaleClaim),
         }
         self.record_refusal(code, now)
     }
@@ -262,16 +324,24 @@ impl AdmittedAgentCommand {
         code: CommandFailureCode,
         now: String,
     ) -> Result<(), CommandLedgerError> {
-        if code == CommandFailureCode::QueueTimeout && !self.queue_expired(&now) {
-            return Err(CommandLedgerError::Invalid);
-        }
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .ok_or(CommandLedgerError::Corrupt)?;
+        let legacy = code.legacy_code();
+        let facts = RefusalFacts::Record {
+            timeout: code == CommandFailureCode::QueueTimeout,
+            expired: self.queue_expired(&now),
+            revision: self.revision,
+            precise: code.budget_error().is_some()
+                || code == CommandFailureCode::SessionCapacityUnavailable,
+            legacy_differs: code != legacy,
+        };
+        let (revision, precise, warn) = match turn_refusal(facts) {
+            RefusalStep::Write { revision, precise, warn } => (revision, precise, warn),
+            RefusalStep::Invalid => return Err(CommandLedgerError::Invalid),
+            _ => return Err(CommandLedgerError::Corrupt),
+        };
+        self.revision = revision;
         self.status = AgentResponseStatus::Failed;
         self.work.lease = None;
-        if code != code.legacy_code() {
+        if warn {
             tracing::warn!(
                 event = "command_refusal",
                 command_id = %self.receipt.envelope.command_id.as_str().chars().take(128).collect::<String>(),
@@ -282,57 +352,45 @@ impl AdmittedAgentCommand {
         }
         self.work.failure = Some(CommandFailure {
             // Durable stores keep refusal precision in additive sidecars.
-            code: if code.budget_error().is_some()
-                || code == CommandFailureCode::SessionCapacityUnavailable
-            {
-                code
-            } else {
-                code.legacy_code()
-            },
+            code: if precise { code } else { legacy },
             at: now,
         });
         Ok(())
     }
 }
 
+// formal: open — Validate original deferred attempts before the live work snapshot. | cma_operation_runner::fenced_timeout::turn_rules::turn_retained_work
 pub(super) fn validate_work(record: &AdmittedAgentCommand) -> Result<(), CommandLedgerError> {
     super::continuation_retry::validate_attempts(record)?;
     let work = &record.work;
-    if work.observation.as_ref().is_some_and(|observation| {
-        work.dispatch
-            .as_ref()
-            .is_none_or(|dispatch| observation.event_cursor < dispatch.operation_sequence)
-    }) {
-        return Err(CommandLedgerError::Corrupt);
+    let retained = RetainedWork {
+        agent: record.receipt.envelope.agent_id.as_str(),
+        command: record.receipt.envelope.command_id.as_str(),
+        status: super::evidence::finish_status(record.status),
+        observation: work.observation.as_ref().map(|observation| observation.event_cursor),
+        lease: work.lease.as_ref().map(|lease| {
+            (retained_claim(&lease.claim), seconds_from_rfc3339(&lease.expires_at))
+        }),
+        dispatch: work.dispatch.as_ref().map(|dispatch| RetainedDispatch {
+            claim: retained_claim(&dispatch.claim),
+            sequence: dispatch.operation_sequence,
+            turn: dispatch.turn_sequence,
+            generation: dispatch.runtime_generation,
+            timestamp: seconds_from_rfc3339(&dispatch.fenced_at),
+        }),
+        failure: work.failure.as_ref().map(|failure| seconds_from_rfc3339(&failure.at)),
+    };
+    if turn_retained_work(retained) {
+        Ok(())
+    } else {
+        Err(CommandLedgerError::Corrupt)
     }
-    if let Some(lease) = &work.lease {
-        if lease.claim.fence == 0
-            || lease.claim.holder.trim().is_empty()
-            || lease.claim.agent_id != record.receipt.envelope.agent_id
-            || lease.claim.command_id != record.receipt.envelope.command_id
-            || seconds_from_rfc3339(&lease.expires_at).is_none()
-            || record.status.is_terminal()
-        {
-            return Err(CommandLedgerError::Corrupt);
-        }
+}
+
+// formal: no decision — Borrow the four retained claim fields and trimmed holder presence.
+fn retained_claim(claim: &CommandClaim) -> RetainedClaim<'_> {
+    RetainedClaim {
+        identity: super::worker::turn_claim(claim),
+        holder_has_text: !claim.holder.trim().is_empty(),
     }
-    if work.dispatch.as_ref().is_some_and(|dispatch| {
-        dispatch.claim.agent_id != record.receipt.envelope.agent_id
-            || dispatch.claim.command_id != record.receipt.envelope.command_id
-            || dispatch.claim.fence == 0
-            || dispatch.claim.holder.trim().is_empty()
-            || dispatch.operation_sequence == 0
-            || dispatch.turn_sequence == 0
-            || dispatch.runtime_generation == 0
-            || seconds_from_rfc3339(&dispatch.fenced_at).is_none()
-    }) || (record.status == AgentResponseStatus::Queued
-        && (work.dispatch.is_some() || work.failure.is_some()))
-        || work
-            .failure
-            .as_ref()
-            .is_some_and(|failure| seconds_from_rfc3339(&failure.at).is_none())
-    {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    Ok(())
 }

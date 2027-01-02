@@ -338,6 +338,104 @@ async fn substituted_input_or_metadata_rolls_back_both_agent_and_ledger() {
 }
 
 #[tokio::test]
+async fn changed_task_alone_refuses_the_guarded_dispatch_without_any_write() {
+    use crate::ids::AgentCommandId;
+    use crate::sandbox::answer_deliverables::DeliverableResource;
+    use crate::sandbox::store::{
+        AgentConversationMutation, AgentConversationStore, SandboxMutationGuard, SandboxStoreError,
+    };
+    use crate::sandbox::task_acceptance::{
+        TaskAcceptance, TaskAcceptanceAction, TaskAcceptanceIntent, TaskRequirement,
+        TaskRequirementEvidence,
+    };
+
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    let intent = TaskAcceptanceIntent {
+        version: 1,
+        action: TaskAcceptanceAction::Declare {
+            requirements: vec![TaskRequirement {
+                id: "report".into(),
+                required: true,
+                evidence: TaskRequirementEvidence::Deliverable {
+                    resource: DeliverableResource::LiveFile { path: "out/report.csv".into() },
+                },
+            }],
+        },
+    };
+    let mut command = AgentCommand::message("Prepare the report");
+    let AgentCommand::Message { input, .. } = &mut command else {
+        unreachable!();
+    };
+    input.task_acceptance = Some(intent.clone());
+    admit(&store, &agent, &parent, "task", command).await;
+    let at = crate::now_rfc3339();
+    let claimed = store
+        .claim_next_command(request(&agent, "worker", &at))
+        .await
+        .unwrap()
+        .unwrap();
+    let claim = &claimed.work.lease.as_ref().unwrap().claim;
+    let generation = agent.conversation.runtime_generation.unwrap();
+    let sequence = agent.conversation.last_seq + 1;
+    let turn = sequence + 1;
+    let mut next = agent.clone();
+    next.conversation.operation = Some(AgentOperationRecord::new(
+        sequence,
+        generation,
+        turn,
+        AgentOperationIntent::send_message("Prepare the report"),
+        at.clone(),
+    ).unwrap());
+    next.conversation.active_turn = Some(turn);
+    next.conversation.observations.task_acceptance =
+        Some(TaskAcceptance::bind(None, &intent, &claim.command_id, turn).unwrap());
+    next.transition(AgentStatus::Working, at.clone(), None).unwrap();
+    let logs = vec![
+        AgentLogKind::OperationDeliveryChanged {
+            operation_sequence: sequence,
+            operation: AgentOperationKind::SendMessage,
+            state: AgentOperationDelivery::DispatchFenced,
+        },
+        AgentLogKind::TurnStarted {
+            model: Some(agent.settings().model),
+            turn_sequence: turn,
+            origin_key: Some(format!("command:{}", claim.command_id.as_str())),
+        },
+        AgentLogKind::OwnerMessage { content: "Prepare the report".into() },
+        AgentLogKind::StatusChanged { from: AgentStatus::Ready, to: AgentStatus::Working },
+    ];
+    next.conversation.last_seq += logs.len() as u64;
+    let exact = AgentConversationMutation {
+        settings_fence: None,
+        command_claim: Some(claim.clone()),
+        execution_fence: None,
+        trigger_execution_fence: None,
+        admission_guard: Some(SandboxMutationGuard::capture(&parent)),
+        expected_agent_revision: agent.revision,
+        expected_last_seq: agent.conversation.last_seq,
+        runtime_generation: generation,
+        agent: next,
+        appended_at: at,
+        agent_logs: logs,
+    };
+    let mut changed = exact.clone();
+    changed.agent.conversation.observations.task_acceptance.as_mut().unwrap().task_id =
+        AgentCommandId::generate();
+    changed.agent.validate_conversation().unwrap();
+    assert_eq!(store.commit_agent_conversation(changed).await, Err(SandboxStoreError::Conflict));
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().as_ref(), Some(&agent));
+    assert_eq!(store.get_command(&claim.command_id).await.unwrap().as_ref(), Some(&claimed));
+    assert!(store.agent_log(&agent.id, 0, 20).await.unwrap().is_empty());
+
+    let appended = store.commit_agent_conversation(exact.clone()).await.unwrap();
+    assert_eq!(appended.len(), exact.agent_logs.len());
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(exact.agent));
+    let stored = store.get_command(&claim.command_id).await.unwrap().unwrap();
+    assert_eq!(stored.receipt, claimed.receipt);
+    assert!(stored.work.dispatch.is_some());
+}
+
+#[tokio::test]
 async fn changed_turn_rejects_a_claimed_control_without_touching_the_new_turn() {
     let (store, agent, parent) = fixture(AgentStatus::Working).await;
     admit(&store, &agent, &parent, "one", AgentCommand::Interrupt).await;
@@ -413,6 +511,162 @@ async fn expired_or_replaced_claim_never_reaches_runtime() {
             .execute_claimed_command(&owner(), &live)
             .await
             .unwrap_err(),
+        AgentOperationError::Conflict
+    );
+    assert!(inputs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn memory_personal_dispatch_checks_the_policy_incarnation_before_writing() {
+    use crate::resource_access::{
+        OrganizationOwnershipEvidence, ResourceActor, ResourceOwner, ResourcePolicyRecord,
+    };
+    use crate::sandbox::store::PageRequest;
+
+    for case in ["valid", "corrupt", "wrong_birth", "wrong_owner", "organization"] {
+        let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+        admit(&store, &agent, &parent, "policy", AgentCommand::message("one")).await;
+        let claimed = store
+            .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut policy = ResourcePolicyRecord {
+            sandbox_id: parent.id.clone(),
+            sandbox_created_at: parent.created_at.clone(),
+            owner: ResourceOwner::Person { subject: parent.owner.clone() },
+            revision: 1,
+            organization_evidence: None,
+        };
+        match case {
+            "corrupt" => policy.revision = 0,
+            "wrong_birth" => policy.sandbox_created_at = "2025-01-01T00:00:00Z".into(),
+            "wrong_owner" => policy.owner = ResourceOwner::Person { subject: crate::SubjectId::new("other") },
+            "organization" => {
+                policy.owner = ResourceOwner::Organization { subject: parent.owner.clone() };
+                policy.organization_evidence = Some(OrganizationOwnershipEvidence {
+                    issuer: "https://identity.test".into(),
+                    organization: parent.owner.clone(),
+                    admitted_by: ResourceActor::Human { subject: crate::SubjectId::new("admin") },
+                    verified_at: NOW.into(),
+                });
+            }
+            _ => {}
+        }
+        let expected = policy.personal_owner_of(&parent);
+        store.set_resource_policy_for_test(policy);
+        let id = &claimed.receipt.envelope.command_id;
+        let page = PageRequest::new(20, None).unwrap();
+        let audits = store.command_authorization_audits(id, &page).await.unwrap().items;
+        let (sender, inputs) = recording_sender(Ok(()));
+        let service = AgentOperationService::new(
+            store.clone(),
+            TestRuntimeRegistry::new(full_capabilities(), sender),
+        );
+        let result = service.execute_claimed_command(&owner(), &claimed).await;
+        if case == "valid" {
+            assert_eq!(expected, Ok(true));
+            result.unwrap();
+            assert_eq!(inputs.lock().unwrap().len(), 1);
+        } else {
+            if case == "organization" {
+                assert_eq!(expected, Ok(false));
+                assert_eq!(result, Err(AgentOperationError::Conflict));
+            } else {
+                assert!(expected.is_err());
+                assert!(matches!(result, Err(AgentOperationError::Corrupt(_))));
+            }
+            assert!(inputs.lock().unwrap().is_empty());
+            assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+            assert_eq!(store.get_command(id).await.unwrap().as_ref(), Some(&claimed));
+            assert!(store.agent_log(&claimed.receipt.envelope.agent_id, 0, 20).await.unwrap().is_empty());
+        }
+        assert_eq!(store.command_authorization_audits(id, &page).await.unwrap().items, audits);
+    }
+}
+
+#[tokio::test]
+async fn retained_work_validates_the_original_cursor_lease_and_dispatch() {
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    admit(&store, &agent, &parent, "retained", AgentCommand::message("one")).await;
+    let at = crate::now_rfc3339();
+    let mut command = store
+        .claim_next_command(request(&agent, "worker", &at))
+        .await
+        .unwrap()
+        .unwrap();
+    command.status = AgentResponseStatus::InProgress;
+    command.work.dispatch = Some(CommandDispatch {
+        claim: command.work.lease.as_ref().unwrap().claim.clone(),
+        operation_sequence: 3,
+        turn_sequence: 4,
+        runtime_generation: 1,
+        fenced_at: at,
+        delivery: AgentOperationDelivery::DispatchFenced,
+    });
+    command.work.observation = Some(CommandObservation {
+        event_cursor: 3,
+        delivery: AgentOperationDelivery::DispatchFenced,
+    });
+    command.validate().unwrap();
+    let mutations: [fn(&mut AdmittedAgentCommand); 13] = [
+        |row| row.work.observation.as_mut().unwrap().event_cursor = 2,
+        |row| row.work.dispatch = None,
+        |row| row.status = AgentResponseStatus::Queued,
+        |row| row.status = AgentResponseStatus::Completed,
+        |row| row.work.lease.as_mut().unwrap().claim.holder = " ".into(),
+        |row| row.work.lease.as_mut().unwrap().expires_at = "invalid".into(),
+        |row| row.work.lease.as_mut().unwrap().claim.agent_id = crate::AgentId::generate(),
+        |row| row.work.lease.as_mut().unwrap().claim.command_id = crate::ids::AgentCommandId::generate(),
+        |row| row.work.dispatch.as_mut().unwrap().claim.agent_id = crate::AgentId::generate(),
+        |row| row.work.dispatch.as_mut().unwrap().claim.command_id = crate::ids::AgentCommandId::generate(),
+        |row| row.work.dispatch.as_mut().unwrap().runtime_generation = 0,
+        |row| row.work.failure = Some(CommandFailure {
+            code: CommandFailureCode::RuntimeLost,
+            at: "invalid".into(),
+        }),
+        |row| row.work.dispatch.as_mut().unwrap().fenced_at = "invalid".into(),
+    ];
+    for change in mutations {
+        let mut other = command.clone();
+        change(&mut other);
+        assert_eq!(other.validate(), Err(CommandLedgerError::Corrupt));
+    }
+}
+
+#[tokio::test]
+async fn personal_claim_checks_ledger_then_actor_before_the_lease() {
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    let command = admit(&store, &agent, &parent, "actor", AgentCommand::message("one")).await;
+    let (sender, inputs) = recording_sender(Ok(()));
+    let service = AgentOperationService::new(
+        store,
+        TestRuntimeRegistry::new(full_capabilities(), sender),
+    );
+    let caller = owner();
+    let mut foreign = command.clone();
+    foreign.receipt.envelope.actor = AgentActor::Human { subject: crate::SubjectId::new("foreign") };
+    let mut delegated = command.clone();
+    delegated.receipt.envelope.actor = AgentActor::Api {
+        subject: caller.subject.clone(),
+        delegation_id: Some("external".into()),
+    };
+    for invalid_actor in [foreign, delegated] {
+        invalid_actor.validate().unwrap();
+        assert!(invalid_actor.work.lease.is_none());
+        let mut malformed = invalid_actor.clone();
+        malformed.revision = 0;
+        assert_eq!(
+            service.execute_claimed_command(&caller, &malformed).await.unwrap_err(),
+            AgentOperationError::Corrupt("command ledger is invalid".into())
+        );
+        assert_eq!(
+            service.execute_claimed_command(&caller, &invalid_actor).await.unwrap_err(),
+            AgentOperationError::Forbidden
+        );
+    }
+    assert_eq!(
+        service.execute_claimed_command(&caller, &command).await.unwrap_err(),
         AgentOperationError::Conflict
     );
     assert!(inputs.lock().unwrap().is_empty());

@@ -43,6 +43,12 @@ fn pending() -> (TurnTimeout, TurnTimeout, PendingApprovalReceipt) {
 #[test]
 fn public_wait_is_opaque_stable_and_bound_to_its_original_turn() {
     let (registered, waiting, receipt) = pending();
+    assert!(registered.is_open());
+    assert!(!registered.is_armed());
+    assert!(waiting.is_open());
+    assert!(waiting.is_armed());
+    assert!(!registered.is_waiting_for_external_approval());
+    assert!(waiting.is_waiting_for_external_approval());
     let events = waiting.approval_events_since(&registered).unwrap();
     let [AgentLogKind::ExternalApprovalRequested {
         approval_id,
@@ -124,6 +130,7 @@ fn timeout_or_native_winner_resolves_each_wait_without_a_native_action() {
             matches!(&events[..], [AgentLogKind::ExternalApprovalResolved { revision, resolution, .. }]
             if *revision > waiting.revision() && *resolution == expected)
         );
+        assert!(!terminal.is_open());
         assert!(!terminal.is_waiting_for_external_approval());
         // Closing the user-visible wait proves neither remote disposition nor
         // native quiescence, including when Stop or a result won locally.

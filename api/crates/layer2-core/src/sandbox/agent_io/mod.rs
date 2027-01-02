@@ -100,6 +100,7 @@ pub use continuation::{
 pub use event::{
     AgentEphemeralEvent, AgentEvent, AgentEventKind, AgentMessageRole, AGENT_IO_SCHEMA_VERSION,
 };
+pub(in crate::sandbox) use evidence::ledger_delivery;
 pub use evidence::{CertifiedCommandSource, CommandEvidence};
 pub use execution_authority::{
     CommandExecutionAuthorization, CommandExecutionFence, CreditInterruptReservation,
