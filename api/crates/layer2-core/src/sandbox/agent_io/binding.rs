@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind, turn_bind_gate, turn_bind_write, BindDecision, BindEvidence, BindGate, BindGateStep,
+    turn_bind, turn_bind_gate, turn_bind_input, turn_bind_write, BindDecision, BindEvidence, BindGate,
+    BindGateStep, BindInput, BindInputStep,
     BindWrite, ObservedOperation, ProposedBind,
 };
 
@@ -175,52 +176,78 @@ pub fn bind_command_dispatch(
     if turn_bind_write(evidence) != BindWrite::CheckTarget {
         return Err(CommandLedgerError::Conflict);
     }
+    let convert = |input| {
+        let result = super::input::into_text(input);
+        let step = turn_bind_input(BindInput::Text {
+            converted: result.is_ok(),
+        });
+        match step {
+            BindInputStep::Text => result.map_err(|_| CommandLedgerError::NotAdmissible),
+            _ => Err(CommandLedgerError::NotAdmissible),
+        }
+    };
     let (intent, text) = match &effective {
         AgentCommand::Message {
             input,
             order,
             metadata,
         } => {
-            if current.status != AgentStatus::Ready
-                || current.conversation.active_turn.is_some()
-                || current
+            let mut evidence = BindInput::Message {
+                ready: current.status == AgentStatus::Ready,
+                has_turn: current.conversation.active_turn.is_some(),
+                undelivered: current
                     .conversation
                     .queued_messages
                     .iter()
-                    .any(|message| message.state != crate::sandbox::QueuedMessageState::Delivered)
-                || current
-                    .conversation
-                    .first_message
-                    .as_ref()
-                    .is_some_and(|first| {
-                        !(first.is_terminal()
-                            || mutation.trigger_execution_fence.is_some()
-                                && super::is_bound_trigger_first(command, current))
-                    })
-                || command.target_turn.is_some()
-                || operation.turn_sequence
-                    != operation
-                        .sequence
-                        .checked_add(1)
-                        .ok_or(CommandLedgerError::Corrupt)?
-                || matches!(order, AgentInputOrder::AfterTurn { turn_sequence } if *turn_sequence != latest_turn)
-                || mutation.agent_logs.get(1)
-                    != Some(&AgentLogKind::TurnStarted {
+                    .any(|message| message.state != crate::sandbox::QueuedMessageState::Delivered),
+                first_permits: None,
+                targeted: command.target_turn.is_some(),
+                sequence: operation.sequence,
+                turn: operation.turn_sequence,
+                after: match order {
+                    AgentInputOrder::AfterTurn { turn_sequence } => Some(*turn_sequence),
+                    _ => None,
+                },
+                latest: latest_turn,
+                second_log: None,
+                metadata: !metadata.is_empty(),
+            };
+            let mut step = turn_bind_input(evidence);
+            if step == BindInputStep::CheckFirst {
+                let permits = current.conversation.first_message.as_ref().is_none_or(|first| {
+                    first.is_terminal()
+                        || mutation.trigger_execution_fence.is_some()
+                            && super::is_bound_trigger_first(command, current)
+                });
+                if let BindInput::Message { first_permits, .. } = &mut evidence {
+                    *first_permits = Some(permits);
+                }
+                step = turn_bind_input(evidence);
+            }
+            if step == BindInputStep::CheckSecond {
+                let exact = mutation.agent_logs.get(1)
+                    == Some(&AgentLogKind::TurnStarted {
                         model: Some(current.settings().model),
                         turn_sequence: operation.turn_sequence,
                         origin_key: Some(format!("command:{}", claim.command_id.as_str())),
-                    })
-            {
-                return Err(CommandLedgerError::Conflict);
+                    });
+                if let BindInput::Message { second_log, .. } = &mut evidence {
+                    *second_log = Some(exact);
+                }
+                step = turn_bind_input(evidence);
             }
-            if !metadata.is_empty() {
+            match step {
+                BindInputStep::Message | BindInputStep::MessageWithMetadata => {}
+                BindInputStep::Corrupt => return Err(CommandLedgerError::Corrupt),
+                _ => return Err(CommandLedgerError::Conflict),
+            }
+            if step == BindInputStep::MessageWithMetadata {
                 expected_metadata.push(AgentLogKind::TurnMetadataSet {
                     turn_sequence: operation.turn_sequence,
                     metadata: metadata.clone(),
                 });
             }
-            let text = super::input::into_text(input.clone())
-                .map_err(|_| CommandLedgerError::NotAdmissible)?;
+            let text = convert(input.clone())?;
             (AgentOperationIntent::send_message(&text), Some(text))
         }
         control => {
@@ -253,8 +280,7 @@ pub fn bind_command_dispatch(
             }
             match control {
                 AgentCommand::Steer { input } => {
-                    let text = super::input::into_text(input.clone())
-                        .map_err(|_| CommandLedgerError::NotAdmissible)?;
+                    let text = convert(input.clone())?;
                     (AgentOperationIntent::steer(&text), Some(text))
                 }
                 AgentCommand::Interrupt => (AgentOperationIntent::Interrupt, None),
@@ -262,13 +288,13 @@ pub fn bind_command_dispatch(
                     approval_id,
                     decision,
                 } => {
-                    if !mutation
-                        .agent_logs
-                        .contains(&AgentLogKind::ApprovalResolved {
+                    let evidence = BindInput::Answer {
+                        resolved: mutation.agent_logs.contains(&AgentLogKind::ApprovalResolved {
                             approval_id: approval_id.clone(),
                             decision: decision.as_str().into(),
-                        })
-                    {
+                        }),
+                    };
+                    if turn_bind_input(evidence) != BindInputStep::Answer {
                         return Err(CommandLedgerError::Conflict);
                     }
                     (
