@@ -1,14 +1,7 @@
 --- a/src/review_rules_spec.rs
 +++ b/src/review_rules_spec.rs
-@@ -231,6 +231,6 @@
+@@ -231,3 +231,3 @@
          Some(Ok(home)) => *result == Ok(Some(*home)),
 -        Some(Err(error)) => *result == Err(*error),
--    }
--}
--
--}
 +        Some(Err(_)) => *result is Err,
-+    }
-+}
-+
-+}
+     }
