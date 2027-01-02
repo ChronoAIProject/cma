@@ -4,11 +4,18 @@ use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_operation_runner::fenced_timeout::{
+    create_workspace_prepared::{prepared_transfer_read, PreparedRead},
+    create_workspace_prepared_admission::{
+        prepared_completion_opening, prepared_receipt_admission, prepared_snapshot_matches,
+        PreparedAdmittedParent, PreparedAdmittedWorkspace, PreparedExecutionFields,
+        PreparedReceiptAdmission,
+    },
+};
 use cma_operation_runner::fenced_timeout::prepared_create_store_rules::prepared_owned_runtime_matches;
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::{
     prepared_startup_receipt, PreparedStartupSource,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentAdmission, AgentCreation};
 use layer2_core::sandbox::{
     AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError, Workspace,
@@ -252,6 +259,7 @@ pub(super) fn same_runtime(record: &Record, sandbox: &Sandbox) -> bool {
     prepared_owned_runtime_matches(record.payload.runtime.as_ref(), sandbox.runtime.as_ref())
 }
 
+// formal: blocked — Read the qualified parent, Workspace and claimed proof through one Mongo snapshot. | Mongo snapshot, BSON and legacy aggregate comparisons | A failed or unequal earlier observation cannot advance to a later snapshot read. | store::native_prepared::tests::workspace_proof_tests::workspace_completion_survives_health_and_claim_with_old_record_fallback
 pub(in crate::store) async fn completed_workspace(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
@@ -265,54 +273,57 @@ pub(in crate::store) async fn completed_workspace(
         .snapshot(true)
         .await
         .map_err(unavailable)?;
-    let Some(parent) = store
+    let parent = store
         .sandboxes
         .find_one(doc! {"_id":sandbox.id.as_str()})
         .session(&mut session)
         .await
-        .map_err(unavailable)?
-    else {
-        return Ok(None);
-    };
-    if !crate::store::work_lease_update::sandbox_matches(
-        Some(&super::super::sandboxes::read_sandbox(&parent)?),
-        sandbox,
-    ) {
+        .map_err(unavailable)
+        .and_then(|row| row.as_ref().map(super::super::sandboxes::read_sandbox).transpose());
+    let parent = parent.as_ref().map(|row| row.as_ref()).map_err(Clone::clone);
+    if !prepared_snapshot_matches(parent, sandbox, |actual, expected| {
+        crate::store::work_lease_update::sandbox_matches(Some(actual), expected)
+    })? {
         return Ok(None);
     }
-    let Some(child) = store
+    let child = store
         .workspaces
         .find_one(doc! {"_id":workspace.id.as_str()})
         .session(&mut session)
         .await
-        .map_err(unavailable)?
-    else {
-        return Ok(None);
-    };
-    if !crate::store::work_lease_update::workspace_matches(
-        Some(&super::super::workspaces::read_workspace(&child)?),
-        workspace,
-    ) {
+        .map_err(unavailable)
+        .and_then(|row| row.as_ref().map(super::super::workspaces::read_workspace).transpose());
+    let child = child.as_ref().map(|row| row.as_ref()).map_err(Clone::clone);
+    if !prepared_snapshot_matches(child, workspace, |actual, expected| {
+        crate::store::work_lease_update::workspace_matches(Some(actual), expected)
+    })? {
         return Ok(None);
     }
-    let Some(record) = claimed(store, sandbox, &mut session).await? else {
-        return Ok(None);
+    let record = match prepared_transfer_read(claimed(store, sandbox, &mut session).await) {
+        PreparedRead::Continue(record) => record,
+        PreparedRead::Ordinary => return Ok(None),
+        PreparedRead::Error(error) => return Err(error),
     };
-    let Some(value) = store
+    let value = store
         .native_prepared
         .find_one(doc! {"_id":sandbox.id.as_str(),"state":"claimed"})
         .session(&mut session)
         .await
-        .map_err(unavailable)?
-    else {
-        return Ok(None);
+        .map_err(unavailable);
+    let value = match prepared_transfer_read(value) {
+        PreparedRead::Continue(value) => value,
+        PreparedRead::Ordinary => return Ok(None),
+        PreparedRead::Error(error) => return Err(error),
     };
-    let Some(proof) = super::workspace_proof::read(&value, &record.payload)? else {
-        return Ok(None);
+    let proof = match prepared_transfer_read(super::workspace_proof::read(&value, &record.payload)) {
+        PreparedRead::Continue(proof) => proof,
+        PreparedRead::Ordinary => return Ok(None),
+        PreparedRead::Error(error) => return Err(error),
     };
     workspace_completion(&record, &proof, sandbox, workspace)
 }
 
+// formal: blocked — Transfer exact receipts only after the claimed proof and retained parent/Workspace agree. | Workspace proof, profile and Home aggregate validation | A matching first-slot Workspace keeps the same owner, Runtime and retained Home, admission, execution and proof bytes. | store::native_prepared::tests::workspace_proof_tests::workspace_completion_requires_exact_owned_admission_and_parent
 pub(super) fn workspace_completion(
     record: &Record,
     proof: &super::NativePreparedWorkspaceProof,
@@ -320,49 +331,69 @@ pub(super) fn workspace_completion(
     workspace: &Workspace,
 ) -> Result<Option<layer2_core::sandbox::store::WorkspacePreparationCompletion>, SandboxStoreError>
 {
-    proof.validate(&record.payload)?;
-    let owned = record
-        .ownership
-        .as_ref()
-        .ok_or_else(|| super::model::corrupt("workspace proof ownership missing"))?;
-    let Some(setup) = proof.setup.as_ref() else {
+    let opening = prepared_completion_opening(
+        proof.validate(&record.payload),
+        record.ownership.as_ref().ok_or_else(|| super::model::corrupt("workspace proof ownership missing")),
+        proof.setup.as_ref(),
+    )?;
+    let Some((owned, setup)) = opening else {
         return Ok(None);
     };
-    if sandbox.origin
-        != (SandboxOrigin::Lifecycle {
-            operation_id: owned.operation_id.clone(),
-        })
-        || sandbox.owner != owned.owner
-        || sandbox.profile != owned.sandbox
-        || !same_runtime(record, sandbox)
-        || sandbox.lifecycle.home.as_ref() != record.payload.home.as_ref()
-        || workspace.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
-        || workspace.owner != owned.owner
-        || workspace.sandbox_id != sandbox.id
-        || workspace.profile != owned.workspace
-        || workspace.id != record.payload.workspaces[0].id
-        || workspace.name != proof.prepare.name
-        || workspace.path != proof.prepare.path
-        || workspace.source != layer2_core::sandbox::WorkspaceSource::Empty
-        || workspace.work.execution != Some(record.payload.plan.execution)
-        || workspace.status != WorkspaceStatus::Preparing
-        || workspace.work.lease.is_none()
-        || workspace
-            .resolved_commit
-            .as_ref()
-            .is_some_and(|commit| commit != &proof.prepare.resolved_commit)
-        || !sandbox.credential.delivered
-        || !matches!(
-            sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Active
-        )
-        || sandbox.operation_lease().is_none_or(|lease| {
-            lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-                || lease.phase != OpExecPhase::Executing
-                || lease.op_id != format!("create:{}", sandbox.id)
-        })
-        || sandbox.lifecycle.checkpoint_capture.is_some()
-    {
+    let execution_fields = |execution: layer2_core::sandbox::ProvisioningExecution| {
+        PreparedExecutionFields {
+            depth: execution.clone_depth,
+            command_seconds: execution.command_timeout_seconds,
+            total_seconds: execution.total_timeout_seconds,
+        }
+    };
+    if !prepared_receipt_admission(
+        PreparedAdmittedParent {
+            sandbox: sandbox.id.as_str(),
+            owner: sandbox.owner.as_str(),
+            lifecycle_operation: match &sandbox.origin {
+                SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+                _ => None,
+            },
+            runtime: sandbox.runtime.as_ref(),
+            delivered: sandbox.credential.delivered,
+            capturing: sandbox.lifecycle.checkpoint_capture.is_some(),
+            status: sandbox.status,
+            operation_lease: sandbox.operation_lease(),
+        },
+        PreparedAdmittedWorkspace {
+            profile_slot: workspace.bootstrap_profile_slot(),
+            owner: workspace.owner.as_str(),
+            parent: workspace.sandbox_id.as_str(),
+            workspace: workspace.id.as_str(),
+            name: &workspace.name,
+            path: &workspace.path,
+            empty: matches!(&workspace.source, layer2_core::sandbox::WorkspaceSource::Empty),
+            execution: workspace.work.execution.map(execution_fields),
+            status: workspace.status,
+            has_work_lease: workspace.work.lease.is_some(),
+            resolved_commit: workspace.resolved_commit.as_deref(),
+        },
+        PreparedReceiptAdmission {
+            owner: owned.owner.as_str(),
+            lifecycle_operation: &owned.operation_id,
+            runtime: record.payload.runtime.as_ref(),
+            workspace: record.payload.workspaces[0].id.as_str(),
+            name: &proof.prepare.name,
+            path: &proof.prepare.path,
+            execution: execution_fields(record.payload.plan.execution),
+            commit: &proof.prepare.resolved_commit,
+        },
+    ) {
+        return Ok(None);
+    }
+    let exact_profiles_and_home = prepared_snapshot_matches(
+        Ok::<_, SandboxStoreError>(Some((
+            &sandbox.profile, &workspace.profile, sandbox.lifecycle.home.as_ref(),
+        ))),
+        (&owned.sandbox, &owned.workspace, record.payload.home.as_ref()),
+        |actual, expected| actual == expected,
+    )?;
+    if !exact_profiles_and_home {
         return Ok(None);
     }
     Ok(Some(

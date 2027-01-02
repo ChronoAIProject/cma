@@ -1,13 +1,20 @@
 use super::super::workspace_worker::{WorkspaceDueKey, WorkspaceDuePage};
 use super::super::{WorkspaceEffectState, WorkspaceEffectTarget};
 use super::*;
+use cma_operation_runner::fenced_timeout::{
+    create_workspace_memory_terminal::{
+        memory_create_workspace_publication, memory_workspace_expiry_fence,
+        MemoryCreateWorkspaceEffect, MemoryCreateWorkspacePublication,
+    },
+    create_workspace_publication::WorkspacePublicationFields,
+};
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION};
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{
     AgentStatus, SandboxReviveCause, TypedFailure, WorkspaceOrigin, WorkspaceStatus, WorktreeStatus,
 };
 use cma_operation_runner::fenced_timeout::remove_workspace_rules::{
-    removal_fence_expired, removal_pin_children, removal_pin_target, removal_publication_allowed,
+    removal_pin_children, removal_pin_target, removal_publication_allowed,
 };
 use cma_operation_runner::memory_write::{
     memory_workspace_renewal, memory_workspace_renewal_expiry, MemoryWorkspaceRenewal,
@@ -68,7 +75,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         }
     }
 
-    // formal: blocked — Hold the store lock while checking exact work and operation custody, sampling the clock and applying removal_fence_expired. | workspace_removal_first_memory_pin_requires_a_live_deadline
+    // formal: blocked — Apply the selected rollback phase under the memory lock. | Locked aggregate lookup and clock sample | Only current executing custody at or after the deadline advances the selected phase. | sandbox::store::memory::workspace_lifecycle::renewal_tests::workspace_removal_first_memory_pin_requires_a_live_deadline
     async fn fence_expired_workspace_effect(
         &self,
         claimed: &Workspace,
@@ -77,15 +84,14 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
         check_memory_operation(&state, claimed, lease, now)?;
-        if !removal_fence_expired(lease.phase, now, lease.deadline_at_ms) {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let phase = memory_workspace_expiry_fence(lease, now)
+            .ok_or(SandboxStoreError::Conflict)?;
         state
             .workspace_effects
             .get_mut(&claimed.id)
             .ok_or(SandboxStoreError::Conflict)?
             .lease
-            .phase = OpExecPhase::FencingRollback;
+            .phase = phase;
         Ok(())
     }
 
@@ -133,6 +139,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         Ok(())
     }
 
+    // formal: blocked — Apply the admitted Ready source and commit through the locked memory aggregate and event port. | Legacy aggregate and state lock | Preserve exact admitted identity, source and normalized commit, then publish one Ready event. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_publication_refuses_candidate_drift
     async fn publish_workspace_initialization(
         &self,
         claimed: &Workspace,
@@ -144,23 +151,22 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
         authorize_memory_publication(&state, claimed, parent, lease, now)?;
-        if lease.op_kind != MajorOpKind::CreateWorkspace
-            || lease.phase != OpExecPhase::Executing
-            || now >= lease.deadline_at_ms
-            || initialized.id != claimed.id
-            || initialized.owner != claimed.owner
-            || initialized.sandbox_id != claimed.sandbox_id
-            || initialized.name != claimed.name
-            || initialized.path != claimed.path
-            || initialized.revision != claimed.revision
-        {
+        let publication = memory_create_workspace_publication::<_, _, TypedFailure>(
+            memory_publication_fields(claimed),
+            lease,
+            now,
+            MemoryCreateWorkspaceEffect::Ready {
+                candidate: memory_publication_fields(&initialized),
+                source: &initialized.source,
+                resolved: initialized.resolved_commit.as_ref(),
+            },
+        );
+        let MemoryCreateWorkspacePublication::Ready { source, resolved } = publication else {
             return Err(SandboxStoreError::Conflict);
-        }
+        };
         let mut next = claimed.clone();
-        next.source = initialized.source;
-        let resolved_commit = initialized
-            .resolved_commit
-            .ok_or(SandboxStoreError::Conflict)?;
+        next.source = source.clone();
+        let resolved_commit = resolved.clone();
         next.record_resolved_commit(resolved_commit)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let resolved_commit = next
@@ -181,6 +187,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         )
     }
 
+    // formal: blocked — Apply the admitted discard and original numbered witness through memory settlement. | Legacy aggregate and state lock | The exact current creation lease binds the discarded witness and one failure event. | sandbox::store::memory::workspace_lifecycle::renewal_tests::prepare_recovery_refuses_an_older_discard_at_the_same_timestamp
     async fn publish_workspace_initialization_discard(
         &self,
         claimed: &Workspace,
@@ -189,18 +196,22 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
         let mut state = self.lock();
+        let now = workspace_clock_ms()?;
         let mut settled_effect =
-            authorize_memory_publication(&state, claimed, parent, lease, workspace_clock_ms()?)?
-                .clone();
-        if lease.op_kind != MajorOpKind::CreateWorkspace {
-            return Err(SandboxStoreError::Conflict);
-        }
+            authorize_memory_publication(&state, claimed, parent, lease, now)?.clone();
         let failure = TypedFailure {
             class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
             detail: "runtime confirmed Workspace initialization was discarded".into(),
         };
+        let publication = memory_create_workspace_publication::<(), (), _>(
+            memory_publication_fields(claimed), lease, now,
+            MemoryCreateWorkspaceEffect::Discard { failure },
+        );
+        let MemoryCreateWorkspacePublication::Discard { failure, operation, fence } = publication else {
+            return Err(SandboxStoreError::Conflict);
+        };
         let mut next = claimed.clone();
-        next.settle_prepare_recovery(&lease.op_id, Some(&failure));
+        next.settle_prepare_recovery(operation, Some(&failure));
         let workspace = finish_memory_effect(
             &mut state,
             next,
@@ -212,7 +223,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
                 failure,
             },
         )?;
-        settled_effect.discarded_initialization = Some((lease.op_id.clone(), lease.op_fence));
+        settled_effect.discarded_initialization = Some((operation.to_owned(), fence));
         state
             .workspace_effects
             .insert(claimed.id.clone(), settled_effect);
@@ -468,6 +479,18 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         lease_expires_at: String,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
         self.claim_workspace(id, None, holder, &now, lease_expires_at)
+    }
+}
+
+// formal: no decision — Borrow the immutable claimed Workspace coordinates used by memory publication.
+fn memory_publication_fields(workspace: &Workspace) -> WorkspacePublicationFields<'_> {
+    WorkspacePublicationFields {
+        id: workspace.id.as_str(),
+        sandbox: workspace.sandbox_id.as_str(),
+        owner: workspace.owner.as_str(),
+        name: &workspace.name,
+        path: &workspace.path,
+        revision: workspace.revision,
     }
 }
 

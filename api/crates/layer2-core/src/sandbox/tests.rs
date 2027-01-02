@@ -684,3 +684,16 @@ mod filesystem;
 
 #[path = "desktop_tests.rs"]
 mod desktop;
+
+#[test]
+fn resolved_workspace_commit_keeps_exact_normalization_and_refusal() {
+    let mut value = workspace();
+    let original = value.clone();
+    assert!(value.record_resolved_commit("g".repeat(40)).is_err());
+    assert_eq!(value, original);
+    value.record_resolved_commit("ABCDEF0123".repeat(4)).unwrap();
+    assert_eq!(value.resolved_commit.as_deref(), Some("abcdef0123abcdef0123abcdef0123abcdef0123"));
+    let resolved = value.clone();
+    assert!(value.record_resolved_commit("1".repeat(41)).is_err());
+    assert_eq!(value, resolved);
+}

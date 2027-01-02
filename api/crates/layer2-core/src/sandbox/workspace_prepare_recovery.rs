@@ -143,22 +143,33 @@ impl Workspace {
     }
 
     /// Settle the attempt with the result verified by its numbered operation.
+    // formal: blocked — Apply the verified settlement to the actual last recovery attempt and source fields. | Legacy Workspace recovery aggregate | Only the matching last attempt receives the exact failure and successful snapshot source commit. | sandbox::store::memory::workspace_lifecycle::renewal_tests::prepare_recovery_refuses_an_older_discard_at_the_same_timestamp
     pub fn settle_prepare_recovery(&mut self, operation_id: &str, failure: Option<&TypedFailure>) {
-        let Some(attempt) = self
+        use cma_operation_runner::fenced_timeout::create_workspace_terminal_frame::{
+            workspace_recovery_settlement, WorkspaceRecoverySource, WorkspaceRecoverySourceWrite,
+        };
+        let attempt = self
             .work
             .prepare_recovery
             .as_mut()
-            .and_then(|recovery| recovery.attempts.last_mut())
-            .filter(|attempt| attempt.operation_id == operation_id)
-        else {
-            return;
+            .and_then(|recovery| recovery.attempts.last_mut());
+        let source = match &self.source {
+            WorkspaceSource::RepositorySnapshot { source_commit, .. }
+            | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } => {
+                WorkspaceRecoverySource::Snapshot(source_commit.as_ref())
+            }
+            _ => WorkspaceRecoverySource::Other,
         };
-        attempt.failed = failure.cloned();
-        if failure.is_none() {
-            if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
-            | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } = &self.source
-            {
-                attempt.initialized_source_commit = source_commit.clone();
+        let plan = workspace_recovery_settlement(
+            attempt.as_ref().map(|attempt| attempt.operation_id.as_str()),
+            operation_id,
+            failure,
+            source,
+        );
+        if let (Some(attempt), Some(plan)) = (attempt, plan) {
+            attempt.failed = plan.failure.cloned();
+            if let WorkspaceRecoverySourceWrite::Replace(commit) = plan.source_commit {
+                attempt.initialized_source_commit = commit.cloned();
             }
         }
     }

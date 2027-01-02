@@ -21,7 +21,7 @@ impl PreparedTransferPort for WorkspacePreparedTransfer<'_> {
     type Completion = layer2_core::sandbox::store::WorkspacePreparationCompletion;
     type Error = SandboxStoreError;
 
-    // formal: blocked — Read the exact claimed Workspace's parent from the store. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
+    // formal: blocked — Read the exact claimed Workspace's parent from the store. | Async Workspace store | Use the original claimed Workspace parent ID. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     async fn read_parent(&self) -> Result<Option<Sandbox>, SandboxStoreError> {
         self.worker
             .dependencies
@@ -30,7 +30,7 @@ impl PreparedTransferPort for WorkspacePreparedTransfer<'_> {
             .await
     }
 
-    // formal: blocked — Read prepared completion for the observed parent and original claimed Workspace. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
+    // formal: blocked — Read prepared completion for the observed parent and original claimed Workspace. | Async Workspace store | Use the exact observed parent and original claimed Workspace. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     async fn read_completion(
         &self,
         parent: &Sandbox,
@@ -42,7 +42,7 @@ impl PreparedTransferPort for WorkspacePreparedTransfer<'_> {
             .await
     }
 
-    // formal: blocked — Complete the observed prepared receipt for the same parent under the store claim. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
+    // formal: blocked — Complete the observed prepared receipt for the same parent under the store claim. | Async runtime and guarded store | The exact prepared receipt and retained parent are carried to the same claim settlement. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     async fn complete(
         &self,
         parent: &Sandbox,
@@ -55,7 +55,7 @@ impl PreparedTransferPort for WorkspacePreparedTransfer<'_> {
 }
 
 impl WorkspaceWorker {
-    // formal: blocked — Drive the Runner's admitted prepared discovery and settlement effects through exact store and runtime ports. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
+    // formal: blocked — Drive the Runner's admitted prepared discovery and settlement effects through exact store and runtime ports. | Async prepared-discovery and settlement ports | Missing parent or prepared completion falls through; a selected completion settles even when it schedules a retry. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     pub(super) async fn transfer_prepared(
         &self,
         workspace: &Workspace,
@@ -73,7 +73,7 @@ impl WorkspaceWorker {
         .await
     }
 
-    // formal: blocked — Execute the prepared completion decisions and guarded publication through the legacy aggregate and async store. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
+    // formal: blocked — Execute the prepared completion decisions and guarded publication through the legacy aggregate and async store. | Runtime inspection, clock, legacy Workspace aggregate and guarded store | Budget before inspection; actual retry before missing execution; exact two receipts and pin before fresh publication. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     pub(in crate::sandbox) async fn complete_prepared(
         &self,
         workspace: &Workspace,
@@ -163,7 +163,7 @@ impl WorkspaceWorker {
         Ok(())
     }
 
-    // formal: blocked — Read the retained request and observe the Runtime through the selected prepared binding and read decisions. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
+    // formal: blocked — Read the retained request and observe the Runtime through the selected prepared binding and read decisions. | Retained runtime request and adapter | Inspect only the exact selected binding and preserve the adapter result. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     async fn inspect_prepared(&self, sandbox: &Sandbox) -> layer3_adapter::Result<()> {
         let binding = prepared_inspection_binding(sandbox.runtime.as_ref())
             .map_err(|_| AdapterError::Rejected("prepared runtime missing".into()))?;
@@ -185,7 +185,7 @@ impl WorkspaceWorker {
     }
 }
 
-// formal: blocked — Invoke the retained process validation only under the proved fresh Runtime inspection gate, then interpret its exact outcome. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_refuses_replaced_runtime_and_stale_workspace_lease
+// formal: blocked — Invoke the retained process validation only under the proved fresh Runtime inspection gate, then interpret its exact outcome. | Legacy Sandbox model/process validator | A matched running Runtime inspection reaches exact process validation before readiness can authorize transfer. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_refuses_replaced_runtime_and_stale_workspace_lease
 fn validate_inspection(
     sandbox: &Sandbox,
     inspected: &RuntimeInspection,

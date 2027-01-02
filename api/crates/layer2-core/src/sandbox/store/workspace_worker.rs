@@ -64,45 +64,43 @@ pub(super) fn admit_workspace_effect(
 }
 
 impl WorkspaceEffectTarget {
+    // formal: blocked — Project the actual receiver and Home attachment, then install the exact proved target. | Retained Home attachment and identity encoding | Bind the target to the admitted parent, current generation, exact boot and attached Home. | sandbox::store::memory::workspace_lifecycle::renewal_tests::workspace_renewal_expires_with_the_operation_and_fences_successors
     pub(super) fn from_parent(
         workspace: &Workspace,
         parent: &Sandbox,
     ) -> Result<Self, SandboxStoreError> {
-        if workspace.sandbox_id != parent.id
-            || workspace.owner != parent.owner
-            || !parent.credential.delivered
-            || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.retirement_archive_pending()
-            || (parent.status != SandboxStatus::Active
-                && !workspace.profile_bootstrap_is_ready(parent))
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let runtime = parent.runtime.as_ref().ok_or(SandboxStoreError::Conflict)?;
-        let generation = runtime
-            .provision_generation
-            .filter(|generation| {
-                *generation > 0 && *generation == parent.lifecycle.runtime_generation_high_water
-            })
-            .ok_or(SandboxStoreError::Conflict)?;
-        let boot = runtime
-            .boot_id
-            .as_ref()
-            .filter(|id| !id.is_empty())
-            .ok_or(SandboxStoreError::Conflict)?;
-        let home = parent
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or(SandboxStoreError::Conflict)?
-            .identity()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        use cma_operation_runner::fenced_timeout::{
+            create_workspace_memory_custody::MemoryWorkspaceCustodyError,
+            create_workspace_memory_target::{
+                memory_workspace_receiver, memory_workspace_receiver_identity,
+                MemoryReceiver, MemoryRuntimeBinding,
+            },
+        };
+        let receiver = memory_workspace_receiver(
+            workspace.workspace_parent_policy(parent),
+            parent.runtime.as_ref().map(|runtime| MemoryRuntimeBinding {
+                runtime: &runtime.runtime_id,
+                generation: runtime.provision_generation,
+                boot: runtime.boot_id.as_deref(),
+            }),
+            parent.lifecycle.home.as_ref(),
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        let target = memory_workspace_receiver_identity(MemoryReceiver {
+            runtime: receiver.runtime,
+            generation: receiver.generation,
+            boot: receiver.boot,
+            home: receiver.home.attachment().map(|attachment| attachment.identity()),
+        })
+        .map_err(|error| match error {
+            MemoryWorkspaceCustodyError::Conflict => SandboxStoreError::Conflict,
+            MemoryWorkspaceCustodyError::Observation(error) => SandboxStoreError::Corrupt(error.to_string()),
+        })?;
         Ok(Self {
-            runtime: runtime.runtime_id.clone(),
-            generation,
-            boot: boot.clone(),
-            home,
+            runtime: target.runtime.to_owned(),
+            generation: target.generation,
+            boot: target.boot.to_owned(),
+            home: target.home,
         })
     }
 }
