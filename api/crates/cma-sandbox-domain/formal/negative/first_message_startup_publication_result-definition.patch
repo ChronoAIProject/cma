@@ -1,0 +1,6 @@
+--- a/src/first_message_failure_spec.rs
++++ b/src/first_message_failure_spec.rs
+@@ -45,3 +45,2 @@
+             &&& failure.detail@ == "Conversation startup failed before dispatch. Inspect the Agent failure; after repair, create a replacement Agent."@
+-            &&& !failure.retryable
+             &&& failure.occurred_at == at

@@ -27,4 +27,27 @@ pub open spec fn unattempted_startup_failure_result(record: &FirstMessageShape, 
     allowed <==> first_message_never_attempted(record) && refusal
 }
 
+
+pub open spec fn first_message_startup_publication_result(
+    record: &FirstMessageShape<'_>, at: &str, action: FirstMessageStartupPublication<'_>,
+) -> bool {
+    match action {
+        FirstMessageStartupPublication::Retain => {
+            crate::first_message_shape::first_message_startup_rule(record, FirstMessageStartupStep::Retain)
+        }
+        FirstMessageStartupPublication::Refuse => {
+            crate::first_message_shape::first_message_startup_rule(record, FirstMessageStartupStep::Refuse)
+        }
+        FirstMessageStartupPublication::Publish(state, failure) => {
+            &&& crate::first_message_shape::first_message_startup_rule(record, FirstMessageStartupStep::Fail)
+            &&& state is Failed
+            &&& failure.code@ == "agent_startup_failed"@
+            &&& failure.detail@ == "Conversation startup failed before dispatch. Inspect the Agent failure; after repair, create a replacement Agent."@
+            &&& !failure.retryable
+            &&& failure.occurred_at == at
+        }
+    }
+}
+
+
 }

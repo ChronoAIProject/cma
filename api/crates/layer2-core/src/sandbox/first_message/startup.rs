@@ -1,14 +1,8 @@
 use super::{FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord, SandboxModelError};
-use cma_sandbox_domain::first_message_shape::{
-    first_message_startup_step, first_message_unattempted, FirstMessageShape,
-    FirstMessageStartupStep,
+use cma_sandbox_domain::{
+    first_message_failure::{first_message_startup_publication, FirstMessageStartupPublication},
+    first_message_shape::{first_message_unattempted, FirstMessageShape},
 };
-
-/// Both answers of the startup rules for one stored record.
-struct StartupDecision {
-    unattempted: bool,
-    step: FirstMessageStartupStep,
-}
 
 impl FirstMessageRecord {
     pub fn refuse_budget(
@@ -43,43 +37,34 @@ impl FirstMessageRecord {
     }
     /// Close a never-dispatched creation input when conversation startup ends.
     /// This does not authorize retry on the failed Agent or invent a turn.
-    // formal: blocked — Validate the record, then retain, fail or refuse it by its state and attempt fields. | cross-crate call | Sandbox Domain proves the step of every state. This function validates the record first and leaves a refused record unchanged. | sandbox::agent_capacity_recovery::tests::first_message_outcome_survives_repeated_dry_runs_and_restart
+    // formal: core — Validate the record first, apply the exact startup publication, then validate the result. | first_message_failure::first_message_startup_publication
     pub fn fail_startup(&mut self, at: String) -> Result<(), SandboxModelError> {
         self.validate()?;
         // A bound creation command can finish before startup does. Keep its
         // terminal evidence while allowing the Agent's failure to publish.
-        match self.startup_decision().step {
-            FirstMessageStartupStep::Retain => return Ok(()),
-            FirstMessageStartupStep::Fail => {}
-            FirstMessageStartupStep::Refuse => {
+        let (state, failure) = match first_message_startup_publication(&self.startup_shape(), &at) {
+            FirstMessageStartupPublication::Retain => return Ok(()),
+            FirstMessageStartupPublication::Refuse => {
                 return Err(SandboxModelError::invalid_value(
                     "first_message.startup_failure",
                 ));
             }
-        }
-        self.state = FirstMessageDelivery::Failed;
-        self.failed_at = Some(at.clone());
+            FirstMessageStartupPublication::Publish(state, failure) => (state, failure),
+        };
+        self.state = state;
+        self.failed_at = Some(failure.occurred_at.to_owned());
         self.failure = Some(FirstMessageFailure::new(
-            "agent_startup_failed",
-            "Conversation startup failed before dispatch. Inspect the Agent failure; after repair, create a replacement Agent.",
-            false,
-            at,
+            failure.code,
+            failure.detail,
+            failure.retryable,
+            failure.occurred_at,
         )?);
         self.validate()
     }
 
-    // formal: blocked — Return the attempt answer for every attempt field of this record. | cross-crate call | Sandbox Domain proves that all eight attempt fields are empty. This function returns that answer. | sandbox::agent_operation_tests::budget_recovery_tests::unattempted_first_message_budget_refusal_is_terminal_and_not_replayable
+    // formal: core — Return the attempt answer for all eight stored attempt fields. | first_message_shape::first_message_unattempted
     fn unattempted(&self) -> bool {
-        self.startup_decision().unattempted
-    }
-
-    // formal: blocked — Return both startup answers for this record. | cross-crate call | Sandbox Domain proves both answers. This function asks both rules about the same record. | sandbox::first_message::startup::tests::every_stored_state_reaches_the_startup_rules_under_its_own_name
-    fn startup_decision(&self) -> StartupDecision {
-        let record = self.startup_shape();
-        StartupDecision {
-            unattempted: first_message_unattempted(&record),
-            step: first_message_startup_step(&record),
-        }
+        first_message_unattempted(&self.startup_shape())
     }
 
     // formal: blocked — Borrow the exact stored delivery state, attempt fields and terminal evidence. | cross-crate call | Sandbox Domain proves both answers for this record. This function passes the stored state and every field. | sandbox::first_message::startup::tests::every_stored_state_reaches_the_startup_rules_under_its_own_name
@@ -104,6 +89,9 @@ impl FirstMessageRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cma_sandbox_domain::first_message_shape::{
+        self as shape, first_message_startup_step, FirstMessageStartupStep,
+    };
 
     const NOW: &str = "2026-09-05T00:30:00Z";
 
@@ -116,9 +104,8 @@ mod tests {
         failed.fail_startup(NOW.into()).unwrap();
         for (record, step) in [(&queued, Fail), (&failed, Retain)] {
             record.validate().unwrap();
-            let decision = record.startup_decision();
-            assert!(decision.unattempted);
-            assert_eq!(decision.step, step);
+            assert!(record.unattempted());
+            assert_eq!(first_message_startup_step(&record.startup_shape()), step);
         }
         for (stored, named, step) in [
             (Stored::Queued, shape::FirstMessageDelivery::Queued, Fail),
@@ -153,13 +140,65 @@ mod tests {
             record.state = stored;
             // Five states share one answer, so the name itself is checked too.
             assert_eq!(record.startup_shape().state, named);
-            let decision = record.startup_decision();
-            assert!(decision.unattempted);
-            assert_eq!(decision.step, step);
+            assert!(record.unattempted());
+            assert_eq!(first_message_startup_step(&record.startup_shape()), step);
             record.attempt = 1;
-            let decision = record.startup_decision();
-            assert!(!decision.unattempted);
-            assert_eq!(decision.step, Refuse);
+            assert!(!record.unattempted());
+            assert_eq!(first_message_startup_step(&record.startup_shape()), Refuse);
         }
+    }
+
+    #[test]
+    fn fail_startup_keeps_validation_and_publication_in_the_original_order() {
+        let original = FirstMessageRecord::new("launch-1", "Check startup", NOW).unwrap();
+
+        let mut malformed = original.clone();
+        malformed.origin_key.clear();
+        let prior = malformed.clone();
+        assert_eq!(
+            malformed.fail_startup("invalid time".into()),
+            Err(SandboxModelError::invalid_value(
+                "agent.conversation.first_message"
+            )),
+        );
+        assert_eq!(malformed, prior);
+
+        let mut fenced = original.clone();
+        fenced.fence_dispatch(1, 2, NOW.into()).unwrap();
+        let prior = fenced.clone();
+        assert_eq!(
+            fenced.fail_startup("invalid time".into()),
+            Err(SandboxModelError::invalid_value(
+                "first_message.startup_failure"
+            )),
+        );
+        assert_eq!(fenced, prior);
+
+        let mut bad_time = original.clone();
+        assert_eq!(
+            bad_time.fail_startup("invalid time".into()),
+            Err(SandboxModelError::invalid_value(
+                "agent.conversation.first_message.failure"
+            )),
+        );
+        let mut partial = original.clone();
+        partial.state = FirstMessageDelivery::Failed;
+        partial.failed_at = Some("invalid time".into());
+        assert_eq!(bad_time, partial);
+
+        let mut failed = original.clone();
+        failed.fail_startup(NOW.into()).unwrap();
+        let mut expected = original;
+        expected.state = FirstMessageDelivery::Failed;
+        expected.failed_at = Some(NOW.into());
+        expected.failure = Some(FirstMessageFailure {
+            code: "agent_startup_failed".into(),
+            detail: "Conversation startup failed before dispatch. Inspect the Agent failure; after repair, create a replacement Agent.".into(),
+            retryable: false,
+            occurred_at: NOW.into(),
+        });
+        assert_eq!(failed, expected);
+        failed.fail_startup("invalid time".into()).unwrap();
+        assert_eq!(failed, expected);
     }
 }

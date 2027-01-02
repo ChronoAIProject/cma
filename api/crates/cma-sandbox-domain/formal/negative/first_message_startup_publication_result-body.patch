@@ -1,0 +1,7 @@
+--- a/src/first_message_failure.rs
++++ b/src/first_message_failure.rs
+@@ -83,3 +83,3 @@
+                 detail: STARTUP_FAILURE_DETAIL,
+-                retryable: false,
++                retryable: true,
+                 occurred_at: at,

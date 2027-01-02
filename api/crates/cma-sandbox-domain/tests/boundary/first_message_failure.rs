@@ -103,3 +103,37 @@ fn startup_refusal_needs_an_expected_code_and_identical_times() {
     }
     assert!(!unattempted_startup_failure(&failure("runtime_lost")));
 }
+
+#[test]
+fn startup_publication_keeps_the_original_disposition_and_failure_fields() {
+    let retained = failure("owner_budget_exhausted");
+    assert!(matches!(
+        first_message_startup_publication(&retained, LATER),
+        FirstMessageStartupPublication::Retain,
+    ));
+    let queued = FirstMessageShape {
+        state: FirstMessageDelivery::Queued,
+        failed_at: None,
+        failure: None,
+        ..retained
+    };
+    let FirstMessageStartupPublication::Publish(state, failure) =
+        first_message_startup_publication(&queued, LATER)
+    else {
+        panic!("a never-attempted queued record may fail startup");
+    };
+    assert_eq!(state, FirstMessageDelivery::Failed);
+    assert_eq!(failure.code, "agent_startup_failed");
+    assert_eq!(failure.detail, "Conversation startup failed before dispatch. Inspect the Agent failure; after repair, create a replacement Agent.");
+    assert_eq!(failure.occurred_at, LATER);
+    assert!(!failure.retryable);
+
+    let attempted = FirstMessageShape {
+        attempt: 1,
+        ..queued
+    };
+    assert!(matches!(
+        first_message_startup_publication(&attempted, LATER),
+        FirstMessageStartupPublication::Refuse,
+    ));
+}

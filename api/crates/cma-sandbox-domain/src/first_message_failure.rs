@@ -48,3 +48,42 @@ pub fn unattempted_startup_failure(record: &FirstMessageShape<'_>) -> bool {
             && matches!(record.failed_at, Some(at) if at == failure.occurred_at)
     )
 }
+
+use crate::first_message_shape::{
+    first_message_startup_step, FirstMessageDelivery, FirstMessageFailureShape,
+    FirstMessageStartupStep,
+};
+
+const STARTUP_FAILURE_CODE: &str = "agent_startup_failed";
+const STARTUP_FAILURE_DETAIL: &str =
+    "Conversation startup failed before dispatch. Inspect the Agent failure; after repair, create a replacement Agent.";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FirstMessageStartupPublication<'a> {
+    Retain,
+    Refuse,
+    Publish(FirstMessageDelivery, FirstMessageFailureShape<'a>),
+}
+
+// Rule — Retain or refuse the original startup evidence, or publish Failed with the exact nonretryable reason and the supplied time.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures
+    first_message_startup_publication_result(record, at, action),
+))]
+pub fn first_message_startup_publication<'a>(
+    record: &FirstMessageShape<'_>,
+    at: &'a str,
+) -> FirstMessageStartupPublication<'a> {
+    match first_message_startup_step(record) {
+        FirstMessageStartupStep::Retain => FirstMessageStartupPublication::Retain,
+        FirstMessageStartupStep::Refuse => FirstMessageStartupPublication::Refuse,
+        FirstMessageStartupStep::Fail => FirstMessageStartupPublication::Publish(
+            FirstMessageDelivery::Failed,
+            FirstMessageFailureShape {
+                code: STARTUP_FAILURE_CODE,
+                detail: STARTUP_FAILURE_DETAIL,
+                retryable: false,
+                occurred_at: at,
+            },
+        ),
+    }
+}

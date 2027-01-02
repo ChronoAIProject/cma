@@ -68,4 +68,29 @@ pub fn check_startup_refusal_binds_the_exact_time() {
     assert(exact && !refused); // checks unattempted_startup_failure_result with check_startup_refusal_binds_the_exact_time in first_message_failure::startup_refusal_needs_an_expected_code_and_identical_times
 }
 
+
+pub fn check_startup_publication_preserves_existing_failure(at: &str) {
+    let original = retained_failure("owner_budget_exhausted", "one", "one", false, 0);
+    let retained = first_message_startup_publication(&original, at);
+    assert(retained is Retain);
+    let queued = FirstMessageShape {
+        state: FirstMessageDelivery::Queued,
+        failure: None,
+        failed_at: None,
+        ..original
+    };
+    let attempted = FirstMessageShape { attempt: 1, ..queued };
+    let refused = first_message_startup_publication(&attempted, at);
+    assert(refused is Refuse);
+
+    let publication = first_message_startup_publication(&queued, at);
+    assert(publication is Publish);
+    assert(publication->0 is Failed);
+    assert(publication->1.code@ == "agent_startup_failed"@);
+    assert(publication->1.detail@ == "Conversation startup failed before dispatch. Inspect the Agent failure; after repair, create a replacement Agent."@);
+    assert(publication->1.occurred_at == at);
+    assert(!publication->1.retryable); // checks first_message_startup_publication_result with check_startup_publication_preserves_existing_failure in first_message_failure::startup_publication_keeps_the_original_disposition_and_failure_fields
+}
+
+
 }
