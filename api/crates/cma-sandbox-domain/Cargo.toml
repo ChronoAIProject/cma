@@ -1439,3 +1439,39 @@ items = [
     "lease::startup_claim_scope::ClaimScope::protocol",
     "lease::startup_claim_scope::claim_scope_admits",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose exact Agent state changes and the durable work settlement frame."
+items = [
+    "agent_transition::settlement",
+    "agent_transition::settlement::AgentTransitionEvidence",
+    "agent_transition::settlement::AgentTransitionEvidence::at",
+    "agent_transition::settlement::AgentTransitionEvidence::has_conversation",
+    "agent_transition::settlement::AgentTransitionEvidence::has_generation",
+    "agent_transition::settlement::AgentTransitionEvidence::has_ready_at",
+    "agent_transition::settlement::AgentTransitionEvidence::next",
+    "agent_transition::settlement::AgentTransitionEvidence::reason",
+    "agent_transition::settlement::AgentTransitionEvidence::requested_stop",
+    "agent_transition::settlement::AgentTransitionEvidence::revision",
+    "agent_transition::settlement::AgentTransitionEvidence::status",
+    "agent_transition::settlement::AgentTransitionFields",
+    "agent_transition::settlement::AgentTransitionFields::Deleted",
+    "agent_transition::settlement::AgentTransitionFields::Keep",
+    "agent_transition::settlement::AgentTransitionFields::Ready",
+    "agent_transition::settlement::AgentTransitionFields::Stopped",
+    "agent_transition::settlement::AgentTransitionFields::Stopped::reason",
+    "agent_transition::settlement::AgentTransitionFrame",
+    "agent_transition::settlement::AgentTransitionFrame::fields",
+    "agent_transition::settlement::AgentTransitionFrame::revision",
+    "agent_transition::settlement::AgentTransitionFrame::status",
+    "agent_transition::settlement::AgentTransitionFrame::updated_at",
+    "agent_transition::settlement::AgentWorkSettlement",
+    "agent_transition::settlement::AgentWorkSettlement::attempts",
+    "agent_transition::settlement::AgentWorkSettlement::cleanup_not_before",
+    "agent_transition::settlement::AgentWorkSettlement::lease",
+    "agent_transition::settlement::AgentWorkSettlement::op_lease",
+    "agent_transition::settlement::AgentWorkSettlement::ready_at",
+    "agent_transition::settlement::agent_transition_frame",
+    "agent_transition::settlement::agent_work_settlement",
+]

@@ -1,0 +1,7 @@
+--- a/src/agent_transition/settlement_spec.rs
++++ b/src/agent_transition/settlement_spec.rs
+@@ -56,3 +56,3 @@
+     &&& settlement.ready_at == ready_at
+-    &&& settlement.attempts == 0
++    &&& settlement.attempts <= 1
+     &&& settlement.lease is None

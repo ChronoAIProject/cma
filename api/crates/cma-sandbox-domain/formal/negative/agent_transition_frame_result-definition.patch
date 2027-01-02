@@ -1,0 +1,7 @@
+--- a/src/agent_transition/settlement_spec.rs
++++ b/src/agent_transition/settlement_spec.rs
+@@ -34,3 +34,3 @@
+             &&& frame.status == evidence.next
+-            &&& frame.revision as int == evidence.revision as int + 1
++            &&& frame.revision as int >= evidence.revision as int + 1
+             &&& frame.updated_at@ == evidence.at@

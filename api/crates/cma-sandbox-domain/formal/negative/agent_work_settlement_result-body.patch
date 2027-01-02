@@ -1,0 +1,7 @@
+--- a/src/agent_transition/settlement.rs
++++ b/src/agent_transition/settlement.rs
+@@ -96,3 +96,3 @@
+         ready_at,
+-        attempts: 0,
++        attempts: 1,
+         lease: None,

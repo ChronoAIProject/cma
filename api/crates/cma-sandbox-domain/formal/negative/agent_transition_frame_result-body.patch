@@ -1,0 +1,7 @@
+--- a/src/agent_transition/settlement.rs
++++ b/src/agent_transition/settlement.rs
+@@ -58,3 +58,3 @@
+     if matches!(status, AgentStatus::Ready)
+-        && (!evidence.has_conversation || !evidence.has_generation)
++        && !evidence.has_conversation
+     {

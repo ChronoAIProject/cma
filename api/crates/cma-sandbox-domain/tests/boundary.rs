@@ -941,3 +941,6 @@ fn retirement_credential_evidence_boundaries() {
         );
     }
 }
+
+#[path = "boundary/agent_settlement.rs"]
+mod agent_settlement;

@@ -253,3 +253,6 @@ include!("pause_client.rs");
 mod answer_context_client;
 
 mod startup_parents_client;
+
+#[path = "agent_settlement_client.rs"]
+mod agent_settlement_client;
