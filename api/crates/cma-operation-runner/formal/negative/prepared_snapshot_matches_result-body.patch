@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_admission.rs
++++ b/src/fenced_timeout/create_workspace_prepared_admission.rs
+@@ -25,3 +25,3 @@
+         Err(error) => Err(error),
+-        Ok(None) => Ok(false),
++        Ok(None) => Ok(true),
+         Ok(Some(actual)) => Ok(same(actual, expected)),

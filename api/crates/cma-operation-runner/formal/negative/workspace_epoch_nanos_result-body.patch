@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime.rs
++++ b/src/fenced_timeout/create_workspace_runtime.rs
+@@ -151,3 +151,3 @@
+         Ok(magnitude) if magnitude <= i128::MAX as u128 => Some(magnitude as i128),
+-        Err(magnitude) if magnitude <= i128::MAX as u128 => Some(-(magnitude as i128)),
++        Err(magnitude) if magnitude <= i128::MAX as u128 => Some(magnitude as i128),
+         Err(magnitude) if magnitude == i128::MAX as u128 + 1 => Some(i128::MIN),

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup_spec.rs
++++ b/src/fenced_timeout/create_workspace_setup_spec.rs
+@@ -80,3 +80,3 @@
+ pub open spec fn initialization_owner_reply_result<T,E>(observed: Option<Result<T,E>>, expired: E, reply: Result<T,E>) -> bool {
+-    reply == match observed { Some(reply) => reply, None => Err(expired) }
++    observed matches Some(received) ==> reply == received
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_process.rs
++++ b/src/fenced_timeout/create_workspace_process.rs
+@@ -80,3 +80,3 @@
+         Some(stored) => stored == observed,
+-        None => true,
++        None => false,
+     })

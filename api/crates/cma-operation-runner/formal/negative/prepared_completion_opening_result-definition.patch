@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_admission_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_admission_spec.rs
+@@ -27,3 +27,3 @@
+     &&& (result == Ok(None) <==> validation is Ok && ownership is Ok && setup is None)
+-    &&& (result matches Ok(Some((owner,receipt))) ==> ownership == Ok(owner) && setup == Some(receipt))
++    &&& (result matches Ok(Some((owner,receipt))) ==> ownership == Ok(owner))
+ }

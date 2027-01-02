@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_publication.rs
++++ b/src/fenced_timeout/create_workspace_publication.rs
+@@ -145,3 +145,3 @@
+         WorkspaceTerminalSelection::Ready => match commit {
+-            Some(commit) => WorkspaceTerminalEvent::Ready(commit),
++            Some(_) => WorkspaceTerminalEvent::Removed,
+             None => WorkspaceTerminalEvent::MissingCommit,

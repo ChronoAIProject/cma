@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_process_spec.rs
++++ b/src/fenced_timeout/create_workspace_process_spec.rs
+@@ -7,3 +7,2 @@
+     &&& (result matches Err(WorkspaceProcessError::Model(_)) <==> model is Err)
+-    &&& (result matches Err(WorkspaceProcessError::Model(error)) ==> model == Err(error))
+     &&& (result == Err(WorkspaceProcessError::Invalid) <==> model is Ok && (inconsistent || binding is None))

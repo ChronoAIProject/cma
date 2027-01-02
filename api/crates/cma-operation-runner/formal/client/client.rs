@@ -814,3 +814,66 @@ mod receiver_renewal;
 
 #[path = "start_agent_rules_client.rs"]
 mod start_agent_rules_client;
+
+#[path = "create_workspace_client.rs"]
+mod create_workspace_client;
+
+#[path = "create_workspace_prepared_client.rs"]
+mod create_workspace_prepared_client;
+
+#[path = "create_workspace_runtime_client.rs"]
+mod create_workspace_runtime_client;
+
+#[path = "create_workspace_publication_client.rs"]
+mod create_workspace_publication_client;
+
+#[path = "create_workspace_guarded_publication_client.rs"]
+mod create_workspace_guarded_publication_client;
+
+#[path = "create_workspace_setup_client.rs"]
+mod create_workspace_setup_client;
+
+#[path = "create_workspace_readiness_client.rs"]
+mod create_workspace_readiness_client;
+
+#[path = "create_workspace_claim_transaction_client.rs"]
+mod create_workspace_claim_transaction_client;
+
+#[path = "create_workspace_provenance_client.rs"]
+mod create_workspace_provenance_client;
+
+#[path = "create_workspace_parent_read_client.rs"]
+mod create_workspace_parent_read_client;
+
+#[path = "create_workspace_memory_custody_client.rs"]
+mod create_workspace_memory_custody_client;
+
+#[path = "create_workspace_terminal_frame_client.rs"]
+mod create_workspace_terminal_frame_client;
+
+#[path = "create_workspace_write_frame_client.rs"]
+mod create_workspace_write_frame_client;
+
+#[path = "create_workspace_memory_target_client.rs"]
+mod create_workspace_memory_target_client;
+
+#[path = "create_workspace_process_client.rs"]
+mod create_workspace_process_client;
+
+#[path = "create_workspace_prepared_admission_client.rs"]
+mod create_workspace_prepared_admission_client;
+
+#[path = "create_workspace_target_continuation_client.rs"]
+mod create_workspace_target_continuation_client;
+
+#[path = "create_workspace_claim_creation_client.rs"]
+mod create_workspace_claim_creation_client;
+
+#[path = "create_workspace_claim_entry_client.rs"]
+mod create_workspace_claim_entry_client;
+
+#[path = "create_workspace_memory_terminal_client.rs"]
+mod create_workspace_memory_terminal_client;
+
+#[path = "create_workspace_memory_creation_client.rs"]
+mod create_workspace_memory_creation_client;

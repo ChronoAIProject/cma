@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_parent_read.rs
++++ b/src/fenced_timeout/create_workspace_parent_read.rs
+@@ -62,3 +62,3 @@
+     match observed {
+-        Ok(lease) => Ok(WorkspaceClaimStage::ParentMissing(lease)),
++        Ok(_) => Ok(WorkspaceClaimStage::ParentMissing(None)),
+         Err(error) => Err(error),

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_readiness.rs
++++ b/src/fenced_timeout/create_workspace_readiness.rs
+@@ -44,3 +44,3 @@
+         Err(_) => WorkspaceRuntimeAuthorityRead::Expired,
+-        Ok(roster) => WorkspaceRuntimeAuthorityRead::Current(roster),
++        Ok(_) => WorkspaceRuntimeAuthorityRead::Expired,
+     }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication.rs
+@@ -129,3 +129,3 @@
+     match observed {
+-        WorkspaceFenceObservation::Stale => WorkspaceFenceMiss::Stale,
++        WorkspaceFenceObservation::Stale => WorkspaceFenceMiss::Superseded,
+         WorkspaceFenceObservation::Current | WorkspaceFenceObservation::Superseded => {

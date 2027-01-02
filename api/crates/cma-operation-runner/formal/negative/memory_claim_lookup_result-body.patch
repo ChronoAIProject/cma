@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody.rs
+@@ -33,3 +33,3 @@
+         MemoryClaimLookup::Workspace(Some(workspace)) => MemoryClaimNext::ReadParent(workspace),
+-        MemoryClaimLookup::Parent { parent: None, .. } => MemoryClaimNext::ParentMissing,
++        MemoryClaimLookup::Parent { parent: None, .. } => MemoryClaimNext::Absent,
+         MemoryClaimLookup::Parent {

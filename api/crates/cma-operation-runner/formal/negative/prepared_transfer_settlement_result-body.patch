@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -35,3 +35,3 @@
+     match observed {
+-        Ok(()) => Ok(true),
++        Ok(()) => Ok(false),
+         Err(error) => Err(error),
