@@ -9,8 +9,8 @@ use cma_core_store::operation_rules::startup_readback_rules::{
     startup_ready_reconcile_step, ReadyReadFence, ReadyReconcileStep,
 };
 use cma_core_store::operation_rules::startup_ready_record_rules::{
-    startup_ready_open_record, startup_ready_timestamp_source, ReadyOpenCheck, ReadyOpenIdentity,
-    ReadyTimestamp,
+    startup_ready_decoded_record, startup_ready_open_record, startup_ready_timestamp_source,
+    ReadyOpenCheck, ReadyOpenIdentity, ReadyTimestamp,
 };
 use cma_core_store::operation_rules::startup_ready_rules::{
     startup_ready_finish_step, startup_ready_log_positions, startup_ready_publication_step,
@@ -218,7 +218,7 @@ struct StartupReadyState<'a> {
     at: &'a str,
 }
 
-// formal: blocked — Use the exact pinned Open and selected timestamp to build the Ready postimages and receipt. | BSON, payload digest and legacy aggregate transitions | Decode the existing pinned payload, compare its identity before the digest, and encode the exact postimages in their prior order. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
+// formal: open — Use the proved Open record, timestamp, and original receipt before recording Ready. The shared Worktree and Agent transitions and Agent conversation validator still own aggregate decisions.
 fn build_startup_ready<'a>(
     source: &'a StartupSnapshot,
     claim: &AgentStartupClaim,
@@ -234,12 +234,11 @@ fn build_startup_ready<'a>(
         return Ok(None);
     };
     let provenance_bson = record_bson(&provenance).map_err(invalid)?;
-    let Some(payload) = row.get("startup_open_payload").cloned().and_then(|value| {
-        mongodb::bson::deserialize_from_bson::<layer3_adapter::wire::v4::OpenAgentCompletePayload>(
-            value,
-        )
-        .ok()
-    }) else {
+    let payload = row
+        .get("startup_open_payload")
+        .cloned()
+        .map(mongodb::bson::deserialize_from_bson::<layer3_adapter::wire::v4::OpenAgentCompletePayload>);
+    let Some(payload) = startup_ready_decoded_record(payload) else {
         return Ok(None);
     };
     let expected = ReadyOpenIdentity {

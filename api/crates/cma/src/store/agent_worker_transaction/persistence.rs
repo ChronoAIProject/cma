@@ -5,13 +5,14 @@ use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_core_store::operation_rules::startup_readback_rules::{
     startup_ready_event_read, startup_ready_log_head, startup_ready_publication_read,
     startup_ready_readback_step, startup_ready_receipt_identity_step, startup_ready_worktree_read,
-    ReadyAgentIdentity, ReadyEvent, ReadyEventKind, ReadyEventRead, ReadyLogHead, ReadyLogRead,
+    ReadyAgentIdentity, ReadyEvent, ReadyEventKind, ReadyEventRead, ReadyLogRead,
     ReadyPublicationFields, ReadyPublicationRead, ReadyReadback, ReadyReadbackStep,
     ReadyReceiptFields, ReadyReceiptIdentity, ReadyReceiptIdentityStep, ReadyReceiptRead,
     ReadyWorktreePath, ReadyWorktreeRead,
 };
 use cma_core_store::operation_rules::startup_ready_record_rules::{
-    ready_record_equal, startup_ready_log_pair,
+    ready_record_equal, startup_ready_bson_log_head, startup_ready_decoded_record,
+    startup_ready_log_pair,
 };
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
@@ -331,23 +332,21 @@ fn read_worktree_evidence(
     }
 }
 
-// formal: blocked — Admit the exact pair of recorded Ready entries only while the aggregate covers that log head. | BSON and encoded Agent log entries | Decode the witness, resolve the legacy or explicit source head and compare the expected entries before passing the stored log range onward. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
+// formal: no decision — Feed the original decoded log range and exact BSON head widths to cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_decoded_record and startup_ready_bson_log_head. Resolve the source with cma_core_store::operation_rules::startup_readback_rules::startup_ready_log_head, then return the range accepted by cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_log_pair.
 fn ready_witness_logs(
     claim: &AgentStartupClaim,
     proof: &AgentStartupReady,
     current: &Agent,
     witness: &Document,
 ) -> Result<Option<[AgentLogEntry; 2]>, GuardedWriteError> {
-    let Some(logs) = witness.get("logs").and_then(|value| {
-        mongodb::bson::deserialize_from_bson::<[AgentLogEntry; 2]>(value.clone()).ok()
-    }) else {
+    let logs = witness
+        .get("logs")
+        .cloned()
+        .map(mongodb::bson::deserialize_from_bson::<[AgentLogEntry; 2]>);
+    let Some(logs) = startup_ready_decoded_record(logs) else {
         return Ok(None);
     };
-    let recorded_head = |field| match witness.get(field) {
-        None => ReadyLogHead::Missing,
-        Some(Bson::Int64(value)) => ReadyLogHead::Recorded(*value),
-        Some(_) => ReadyLogHead::Invalid,
-    };
+    let recorded_head = |field| startup_ready_bson_log_head(witness.get(field).map(Bson::as_i64));
     let Some(source_head) = startup_ready_log_head(
         claim.agent.conversation.last_seq,
         recorded_head("claim_log_head"),

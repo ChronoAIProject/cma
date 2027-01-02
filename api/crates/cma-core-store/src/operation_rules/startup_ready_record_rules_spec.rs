@@ -109,4 +109,24 @@ pub open spec fn startup_parents_match_result<R, H, RuntimeEq, HomeEq>(
     }
 }
 
+
+pub open spec fn startup_ready_decoded_record_result<T, E>(
+    observed: Option<Result<T, E>>, result: Option<T>,
+) -> bool {
+    match observed {
+        Some(Ok(value)) => result == Some(value),
+        None | Some(Err(_)) => result is None,
+    }
+}
+
+pub open spec fn startup_ready_bson_log_head_result(
+    raw: Option<Option<i64>>, result: super::startup_readback_rules::ReadyLogHead,
+) -> bool {
+    match raw {
+        None => result is Missing,
+        Some(None) => result is Invalid,
+        Some(Some(value)) => result matches super::startup_readback_rules::ReadyLogHead::Recorded(recorded) && recorded == value,
+    }
+}
+
 }

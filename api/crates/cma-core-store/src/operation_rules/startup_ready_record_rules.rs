@@ -193,3 +193,30 @@ where
                 _ => false,
             })
 }
+
+/// Rule — Only a successfully decoded retained record supplies a value to Ready.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    startup_ready_decoded_record_result(observed, result),
+))]
+pub fn startup_ready_decoded_record<T, E>(observed: Option<Result<T, E>>) -> Option<T> {
+    match observed {
+        Some(Ok(value)) => Some(value),
+        None | Some(Err(_)) => None,
+    }
+}
+
+/// Rule — Preserve a missing source head, reject a present non-Int64 value,
+/// and transmit the exact signed value of an Int64.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    startup_ready_bson_log_head_result(raw, result),
+))]
+pub fn startup_ready_bson_log_head(
+    raw: Option<Option<i64>>,
+) -> super::startup_readback_rules::ReadyLogHead {
+    use super::startup_readback_rules::ReadyLogHead;
+    match raw {
+        None => ReadyLogHead::Missing,
+        Some(None) => ReadyLogHead::Invalid,
+        Some(Some(value)) => ReadyLogHead::Recorded(value),
+    }
+}

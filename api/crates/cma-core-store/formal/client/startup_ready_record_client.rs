@@ -112,4 +112,19 @@ pub fn check_startup_parents_match(sandbox: &str, workspace: &str, name: &str, c
     assert(!wrong_sandbox && !wrong_sandbox_created && !wrong_workspace && !wrong_workspace_name && !wrong_workspace_created);
 }
 
+
+pub fn check_startup_ready_decoded_record(exact: u64, error: u32) {
+    let accepted = cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_decoded_record(Some(Ok::<u64, u32>(exact)));
+    let malformed = cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_decoded_record(Some(Err::<u64, u32>(error)));
+    let missing = cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_decoded_record::<u64, u32>(None);
+    assert(accepted == Some(exact) && malformed is None && missing is None); // checks startup_ready_decoded_record_result with startup_ready_record_client::check_startup_ready_decoded_record in startup_ready_record::retained_ready_decode_distinguishes_a_record_from_absence_and_malformed_data
+}
+
+pub fn check_startup_ready_bson_log_head() {
+    let missing = cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_bson_log_head(None);
+    let invalid = cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_bson_log_head(Some(None));
+    let valid = cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_bson_log_head(Some(Some(-7)));
+    assert(missing is Missing && invalid is Invalid && (valid matches cma_core_store::operation_rules::startup_readback_rules::ReadyLogHead::Recorded(value) && value == -7)); // checks startup_ready_bson_log_head_result with startup_ready_record_client::check_startup_ready_bson_log_head in startup_ready_record::ready_bson_log_head_preserves_presence_width_and_sign
+}
+
 }

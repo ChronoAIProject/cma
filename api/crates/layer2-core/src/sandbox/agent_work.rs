@@ -171,16 +171,48 @@ impl OriginalOpenReceipt {
     }
 
     /// Bind the original publication to its admitted operation and retained conversation.
+    // formal: no decision — Supply the original receipt to cma_sandbox_domain::lease::startup_open_receipt::startup_open_receipt_step and carry its accepted identity into the stored record.
     pub fn from_startup(
         operation_id: String,
         originating_fence: u64,
         proof: &crate::sandbox::store::AgentStartupReady,
         completed_at: String,
     ) -> Option<Self> {
-        if proof.authority_fence < originating_fence || proof.runtime_generation == 0 {
-            return None;
+        use cma_sandbox_domain::lease::startup_open_receipt::{
+            StartupOpenReceipt, StartupOpenReceiptStep, startup_open_receipt_step,
+        };
+
+        let receipt = StartupOpenReceipt {
+            authority_fence: proof.authority_fence,
+            originating_fence,
+            runtime_generation: proof.runtime_generation,
+            operation: &operation_id,
+            conversation: &proof.conversation_id,
+            digest: &proof.open_request_sha256,
+            effect_key: &proof.effect_key,
+        };
+        let mut time = None;
+        let mut key: Option<crate::operation_keys::DerivedOpKey> = None;
+        loop {
+            match startup_open_receipt_step(receipt, time, key.as_ref().map(|key| key.as_str())) {
+                StartupOpenReceiptStep::Refused => return None,
+                StartupOpenReceiptStep::ReadTime => {
+                    time = Some(crate::seconds_from_rfc3339(&completed_at));
+                }
+                StartupOpenReceiptStep::ReadKey => {
+                    key = Some(
+                        crate::operation_keys::DeterministicKeyTree::new(
+                            proof.agent_id.as_str(),
+                            &operation_id,
+                            originating_fence,
+                        )
+                        .supervisor_operation_key("open_agent_complete"),
+                    );
+                }
+                StartupOpenReceiptStep::Accepted => break,
+            }
         }
-        let receipt = Self {
+        Some(Self {
             step: OriginalOpenKind::Open,
             operation_id: proof.effect_key.clone(),
             request_sha256: proof.open_request_sha256.clone(),
@@ -190,10 +222,7 @@ impl OriginalOpenReceipt {
                 originating_fence,
                 conversation_id: proof.conversation_id.clone(),
             }),
-        };
-        receipt
-            .matches(&proof.agent_id, &proof.conversation_id)
-            .then_some(receipt)
+        })
     }
 
     pub(in crate::sandbox) fn matches(&self, agent_id: &AgentId, conversation_id: &str) -> bool {

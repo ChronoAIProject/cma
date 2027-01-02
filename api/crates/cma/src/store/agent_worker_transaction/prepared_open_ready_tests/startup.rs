@@ -470,6 +470,24 @@ pub(super) async fn assert_startup_ready_refusals(
             .unwrap(),
         Superseded
     );
+    let row_key = doc! {"_id": claim.agent.id.as_str()};
+    let row = store.agents.find_one(row_key.clone()).await.unwrap().unwrap();
+    assert!(row.contains_key("startup_open_payload"));
+    store
+        .agents
+        .update_one(
+            row_key.clone(),
+            doc! {"$set": {"startup_open_payload": mongodb::bson::Bson::Null}},
+        )
+        .await
+        .unwrap();
+    let malformed = startup_pause_rows(store, claim).await;
+    assert_eq!(
+        store.publish_startup_ready(claim, proof, at).await.unwrap(),
+        Superseded,
+    );
+    assert_eq!(startup_pause_rows(store, claim).await, malformed);
+    store.agents.replace_one(row_key, row).await.unwrap();
     let mut wrong_sandbox = claim.clone();
     wrong_sandbox.sandbox.id = layer2_core::SandboxId("sbx_wrong".into());
     let mut wrong_workspace = claim.clone();
@@ -722,6 +740,11 @@ pub(super) async fn assert_exact_startup_ready_readback(
             Unresolved,
         ),
         (doc! {"startup_ready_receipt.worktree": {}}, Unresolved),
+        (doc! {"startup_ready_receipt.logs": Bson::Null}, Unresolved),
+        (
+            doc! {"startup_ready_receipt.source_log_head": Bson::Int32(1)},
+            Unresolved,
+        ),
         (
             doc! {"startup_ready_receipt.sandbox_event.appended_at": different_time},
             Unresolved,

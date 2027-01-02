@@ -1,0 +1,6 @@
+--- a/src/lease/startup_open_receipt.rs
++++ b/src/lease/startup_open_receipt.rs
+@@ -63,2 +63,1 @@
+-        Some(expected) if receipt.effect_key == expected => Accepted,
+-        Some(_) => Refused,
++        Some(_) => Accepted,
