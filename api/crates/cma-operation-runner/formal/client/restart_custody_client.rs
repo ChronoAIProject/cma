@@ -4,6 +4,10 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_restart_source() {
+    proof {
+        reveal_strlit("restart");
+        reveal_strlit("stop");
+    }
     let current = RestartSource {
         agent: "agent", workspace: "workspace", worktree: "tree", sandbox: "sandbox",
         conversation: Some("conversation"), revision: 5, generation: Some(7),

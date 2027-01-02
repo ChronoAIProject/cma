@@ -3,5 +3,5 @@
 @@ -52,3 +52,3 @@
      match reason {
 -        Some(StopReason::Owner) if conversation.is_some() => {
-+        Some(StopReason::Owner | StopReason::BindingRetired) if conversation.is_some() => {
++        Some(StopReason::Owner) if conversation.is_none() => {
              StopReceiptPlan::KeepOwnerAcknowledgement
