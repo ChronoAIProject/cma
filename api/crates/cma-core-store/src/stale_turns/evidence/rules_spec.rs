@@ -60,7 +60,7 @@ pub open spec fn response_hold_rule(
         Some(HoldReason::CanonicalResult)
     } else if response.dispatch is None {
         Some(HoldReason::DeliveryUncertain)
-    } else if !(response.is_message && response.command@ == candidate.command@ && response.agent@ == candidate.agent@
+    } else if !(response.kind@ == "send_message"@ && response.command@ == candidate.command@ && response.agent@ == candidate.agent@
         && same_identity(response.dispatch->0, candidate)) {
         Some(HoldReason::IdentityChanged)
     } else if response.status is WaitingAction {

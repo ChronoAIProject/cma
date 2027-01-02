@@ -4,4 +4,4 @@
          VisitStep::BeforeRow { ready, made, limit } =>
 -            (action is ReadClock && ready && made != limit) || (action is Stop && (!ready || made == limit)),
 +            (action is ReadClock && ready) || (action is Stop && (!ready || made == limit)),
-         VisitStep::AtDeadline(expired) => if expired { action is Stop } else { action is Choose },
+         VisitStep::AtDeadline(ordering) => if ordering == Ordering::Less { action is Choose } else { action is Stop },

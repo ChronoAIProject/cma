@@ -1,4 +1,5 @@
 use cma_core_store::stale_turns::rules::*;
+use std::cmp::Ordering;
 use vstd::prelude::*;
 
 verus! {
@@ -630,14 +631,16 @@ fn progress_starts(turn: u64) {
 
 
 fn page_actions() {
-    let retained = page_visit(VisitStep::RetainRest(true));
-    let ended = page_visit(VisitStep::RetainRest(false));
-    assert(retained is KeepRest && ended is ExpireRest); // checks page_visit_rule as page_visit_expired_rest with stale_turn_client::page_actions in stale_turn_visits::a_resting_turn_keeps_its_reading_and_its_place definition of stale_turns::rules::page_visit
+    let retained = page_visit(VisitStep::RetainRest(Ordering::Greater));
+    let ended = page_visit(VisitStep::RetainRest(Ordering::Equal));
+    let elapsed = page_visit(VisitStep::RetainRest(Ordering::Less));
+    assert(retained is KeepRest && ended is ExpireRest && elapsed is ExpireRest); // checks page_visit_rule as page_visit_expired_rest with stale_turn_client::page_actions in stale_turn_visits::clock_equality_ends_rest_and_closes_the_page definition of stale_turns::rules::page_visit
     let ready = page_visit(VisitStep::BeforeRow { ready: true, made: 0, limit: 1 });
     let unready = page_visit(VisitStep::BeforeRow { ready: false, made: 0, limit: 1 });
     let full = page_visit(VisitStep::BeforeRow { ready: true, made: 1, limit: 1 });
-    let expired = page_visit(VisitStep::AtDeadline(true));
-    let in_time = page_visit(VisitStep::AtDeadline(false));
+    let expired = page_visit(VisitStep::AtDeadline(Ordering::Equal));
+    let passed_deadline = page_visit(VisitStep::AtDeadline(Ordering::Greater));
+    let in_time = page_visit(VisitStep::AtDeadline(Ordering::Less));
     let missing = page_visit(VisitStep::Choice(false));
     let found = page_visit(VisitStep::Choice(true));
     let held = page_visit(VisitStep::Plan { available: false, resting: false });
@@ -652,7 +655,7 @@ fn page_actions() {
     let advance = page_visit(VisitStep::EndPage(partial));
     assert(ready is ReadClock && in_time is Choose && found is ReadPlan && available is Check && unready is Stop); // checks page_visit_rule with stale_turn_client::page_actions in stale_turn_visits::a_page_ends_after_four_checks_or_without_authority
     assert(full is Stop); // checks page_visit_rule as page_visit_limit with stale_turn_client::page_actions in stale_turn_visits::a_page_ends_after_four_checks_or_without_authority definition of stale_turns::rules::page_visit
-    assert(expired is Stop); // checks page_visit_rule as page_visit_deadline with stale_turn_client::page_actions in stale_turn_visits::a_page_ends_after_four_checks_or_without_authority definition of stale_turns::rules::page_visit
+    assert(expired is Stop && passed_deadline is Stop); // checks page_visit_rule as page_visit_deadline with stale_turn_client::page_actions in stale_turn_visits::clock_equality_ends_rest_and_closes_the_page definition of stale_turns::rules::page_visit
     assert(missing is Pass); // checks page_visit_rule as page_visit_missing_choice with stale_turn_client::page_actions in stale_turn_visits::a_page_ends_after_four_checks_or_without_authority definition of stale_turns::rules::page_visit
     assert(held is MarkSeenAndPass); // checks page_visit_rule as page_visit_missing_plan with stale_turn_client::page_actions in stale_turn_visits::a_turn_that_its_row_holds_back_keeps_its_reading definition of stale_turns::rules::page_visit
     assert(resting is MarkSeenAndPass); // checks page_visit_rule as page_visit_resting_plan with stale_turn_client::page_actions in stale_turn_visits::a_resting_turn_keeps_its_reading_and_its_place definition of stale_turns::rules::page_visit

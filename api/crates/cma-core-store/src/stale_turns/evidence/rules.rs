@@ -82,7 +82,7 @@ pub struct ResponseEvidence<'a> {
     pub status: AgentResponseStatus,
     pub command: &'a str,
     pub agent: &'a str,
-    pub is_message: bool,
+    pub kind: &'a str,
     pub dispatch: Option<TurnIdentity<'a>>,
 }
 
@@ -223,7 +223,7 @@ pub fn response_hold(
     };
     if response.agent != candidate.agent
         || response.command != candidate.command
-        || !response.is_message
+        || response.kind != "send_message"
         || dispatch.command != candidate.command
         || dispatch.agent != candidate.agent
         || dispatch.turn != candidate.turn

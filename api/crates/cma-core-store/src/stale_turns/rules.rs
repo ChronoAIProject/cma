@@ -1,5 +1,7 @@
 //! What counts as progress of a turn, how far its log was read, and where the discovery scan continues.
 
+use std::cmp::Ordering;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -187,13 +189,13 @@ pub enum CheckEnd {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub enum VisitStep<'a> {
-    RetainRest(bool),
+    RetainRest(Ordering),
     BeforeRow {
         ready: bool,
         made: usize,
         limit: usize,
     },
-    AtDeadline(bool),
+    AtDeadline(Ordering),
     Choice(bool),
     Plan {
         available: bool,
@@ -527,8 +529,8 @@ pub fn left_behind(visits: &[Visit]) -> usize {
 #[cfg_attr(verus_keep_ghost, verus_spec(action => ensures page_visit_rule(step, action)))]
 pub fn page_visit(step: VisitStep<'_>) -> VisitAction {
     match step {
-        VisitStep::RetainRest(in_future) => {
-            if in_future {
+        VisitStep::RetainRest(ordering) => {
+            if matches!(ordering, Ordering::Greater) {
                 VisitAction::KeepRest
             } else {
                 VisitAction::ExpireRest
@@ -541,11 +543,11 @@ pub fn page_visit(step: VisitStep<'_>) -> VisitAction {
                 VisitAction::ReadClock
             }
         }
-        VisitStep::AtDeadline(expired) => {
-            if expired {
-                VisitAction::Stop
-            } else {
+        VisitStep::AtDeadline(ordering) => {
+            if matches!(ordering, Ordering::Less) {
                 VisitAction::Choose
+            } else {
+                VisitAction::Stop
             }
         }
         VisitStep::Choice(found) => {

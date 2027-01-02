@@ -9,7 +9,7 @@ use layer2_core::{
             open_send_rules::SendState, AgentMessageSnapshot, SandboxStoreError,
             StaleTurnSettlement,
         },
-        Agent, AgentOperationDelivery, AgentOperationKind, Sandbox,
+        Agent, AgentOperationDelivery, Sandbox,
     },
     seconds_from_rfc3339, AgentId,
 };
@@ -266,7 +266,7 @@ impl<Target> EvidenceStore<'_, Target> {
             status: command.status,
             command: envelope.command_id.as_str(),
             agent: envelope.agent_id.as_str(),
-            is_message: envelope.command.kind() == AgentOperationKind::SendMessage,
+            kind: envelope.command.kind().wire_tag(),
             dispatch: command.work.dispatch.as_ref().map(dispatch_identity),
         };
         next!(ObserveStep::Response {

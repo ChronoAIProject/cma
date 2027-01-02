@@ -157,7 +157,7 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
             status,
             command: "source",
             agent: "agent",
-            is_message: true,
+            kind: "send_message",
             dispatch: Some(candidate),
         };
         assert_eq!(response_hold(candidate, response), open);
@@ -189,7 +189,11 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
                 ..response
             },
             ResponseEvidence {
-                is_message: false,
+                kind: "interrupt",
+                ..response
+            },
+            ResponseEvidence {
+                kind: "steer",
                 ..response
             },
             ResponseEvidence {

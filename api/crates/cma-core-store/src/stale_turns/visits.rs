@@ -69,7 +69,8 @@ impl TurnVisits {
     ) -> Result<usize, C::Error> {
         let stop = Instant::now() + limits.window;
         self.resting.retain(|_, until| {
-            page_visit(VisitStep::RetainRest(*until > Instant::now())) == VisitAction::KeepRest
+            page_visit(VisitStep::RetainRest((*until).cmp(&Instant::now())))
+                == VisitAction::KeepRest
         });
         let (mut visits, mut made) = (Vec::with_capacity(rows.len()), 0);
         for row in rows {
@@ -81,7 +82,7 @@ impl TurnVisits {
             {
                 break;
             }
-            if page_visit(VisitStep::AtDeadline(Instant::now() >= stop)) != VisitAction::Choose {
+            if page_visit(VisitStep::AtDeadline(Instant::now().cmp(&stop))) != VisitAction::Choose {
                 break;
             }
             let choice = checks.choose(row)?;

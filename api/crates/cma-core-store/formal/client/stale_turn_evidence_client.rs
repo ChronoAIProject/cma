@@ -48,11 +48,18 @@ verus! {
         assert(approval == Some(HoldReason::ApprovalPending) && confirmed is None && (fenced is None <==> terminal) && (unclear is None <==> terminal) && closed == Some(HoldReason::DeliveryUncertain)); // checks early_hold_rule as stale-evidence-early with stale_turn_evidence_client::an_unacknowledged_write_needs_the_terminal_reconciliation in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
     }
 
+    pub fn steer_cannot_stand_in_for_the_original_message() {
+        let candidate = TurnIdentity { command: "message", agent: "agent", turn: 8, generation: 2 };
+        let reply = ResponseEvidence { status: AgentResponseStatus::InProgress, command: candidate.command, agent: candidate.agent, kind: "steer", dispatch: Some(candidate) };
+        let action = response_hold(candidate, reply);
+        assert(action == Some(HoldReason::IdentityChanged)); // checks response_hold_rule as stale-evidence-steer-tag with stale_turn_evidence_client::steer_cannot_stand_in_for_the_original_message in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait definition of stale_turns::evidence::rules::response_hold
+    }
+
     pub fn only_the_open_message_of_the_dispatch_goes_on(candidate: TurnIdentity<'_>, agent: &str) {
-        let open = ResponseEvidence { status: AgentResponseStatus::InProgress, command: candidate.command, agent: candidate.agent, is_message: true, dispatch: Some(candidate) };
+        let open = ResponseEvidence { status: AgentResponseStatus::InProgress, command: candidate.command, agent: candidate.agent, kind: "send_message", dispatch: Some(candidate) };
         let same = response_hold(candidate, open);
         let moved = response_hold(candidate, ResponseEvidence { dispatch: Some(TurnIdentity { agent, ..candidate }), ..open });
-        let control = response_hold(candidate, ResponseEvidence { is_message: false, ..open });
+        let control = response_hold(candidate, ResponseEvidence { kind: "interrupt", ..open });
         let unsent = response_hold(candidate, ResponseEvidence { dispatch: None, ..open });
         let waiting = response_hold(candidate, ResponseEvidence { status: AgentResponseStatus::WaitingAction, ..open });
         let done = response_hold(candidate, ResponseEvidence { status: AgentResponseStatus::Failed, dispatch: None, ..open });
@@ -156,7 +163,7 @@ verus! {
         let candidate = TurnIdentity { command: "command", agent: "agent", turn: 3, generation: 2 };
         let response = ResponseEvidence {
             status: AgentResponseStatus::InProgress, command: "command", agent: "agent",
-            is_message: true, dispatch: Some(candidate),
+            kind: "send_message", dispatch: Some(candidate),
         };
         let open_response = observe_turn(ObserveStep::Response { candidate, evidence: response });
         let completed_response = observe_turn(ObserveStep::Response {

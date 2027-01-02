@@ -1,11 +1,11 @@
 //! How the sweeps share their time among the open turns, on a clock that the test moves.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{cmp::Ordering, collections::BTreeMap, time::Duration};
 
 use cma_core_store::stale_turns::{
     evidence::Candidate,
     progress::TurnReading,
-    rules::{left_behind, visit_counts, Lane, Visit},
+    rules::{left_behind, page_visit, visit_counts, Lane, Visit, VisitAction, VisitStep},
     scan::{OwnedPosition, Page},
     visits::{CheckEnd, Choice, TurnChecks, TurnVisits, VisitLimits},
 };
@@ -309,6 +309,21 @@ async fn a_resting_turn_keeps_its_reading_and_its_place() {
     assert_eq!(agents(manager.round(&mut after).await), [small.clone()]);
     let rested = agents(manager.round(&mut after).await);
     assert_eq!(rested, [("agt_000".to_owned(), 4), small]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn clock_equality_ends_rest_and_closes_the_page() {
+    let deadline = Instant::now();
+    let ordering = Instant::now().cmp(&deadline);
+    assert_eq!(ordering, Ordering::Equal);
+    assert_eq!(
+        page_visit(VisitStep::RetainRest(ordering)),
+        VisitAction::ExpireRest
+    );
+    assert_eq!(
+        page_visit(VisitStep::AtDeadline(ordering)),
+        VisitAction::Stop
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -351,10 +351,10 @@ pub open spec fn left_behind_rule(visits: Seq<Visit>, behind: usize) -> bool {
 
 pub open spec fn page_visit_rule(step: VisitStep<'_>, action: VisitAction) -> bool {
     match step {
-        VisitStep::RetainRest(in_future) => if in_future { action is KeepRest } else { action is ExpireRest },
+        VisitStep::RetainRest(ordering) => if ordering == Ordering::Greater { action is KeepRest } else { action is ExpireRest },
         VisitStep::BeforeRow { ready, made, limit } =>
             (action is ReadClock && ready && made != limit) || (action is Stop && (!ready || made == limit)),
-        VisitStep::AtDeadline(expired) => if expired { action is Stop } else { action is Choose },
+        VisitStep::AtDeadline(ordering) => if ordering == Ordering::Less { action is Choose } else { action is Stop },
         VisitStep::Choice(found) => if found { action is ReadPlan } else { action is Pass },
         VisitStep::Plan { available, resting } =>
             if available && !resting { action is Check } else { action is MarkSeenAndPass },

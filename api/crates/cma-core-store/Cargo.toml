@@ -5591,7 +5591,7 @@ items = [
     "stale_turns::evidence::rules::ResponseEvidence::status",
     "stale_turns::evidence::rules::ResponseEvidence::command",
     "stale_turns::evidence::rules::ResponseEvidence::agent",
-    "stale_turns::evidence::rules::ResponseEvidence::is_message",
+    "stale_turns::evidence::rules::ResponseEvidence::kind",
     "stale_turns::evidence::rules::ResponseEvidence::dispatch",
     "stale_turns::evidence::rules::AgentEvidence",
     "stale_turns::evidence::rules::AgentEvidence::response",
