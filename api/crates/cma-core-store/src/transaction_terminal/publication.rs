@@ -14,8 +14,9 @@ use mongodb::{error::Error, ClientSession};
 use super::command_timing::CommandTiming;
 use super::guarded::{GuardedTerminal as _, TerminalSession};
 use super::publication_rules::{
-    abort_confirmed, barrier_cleanup, commit_admission, commit_notifies_observer, fence_cleanup,
-    first_read, precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
+    abort_confirmed, abort_route, barrier_cleanup, commit_admission, commit_notifies_observer,
+    fence_cleanup, first_read, precommit_refusal, AbortRoute, BarrierCleanup, CommitAdmission,
+    FenceCleanup, FirstRead,
 };
 
 pub type CommitOutcome = CommitResolution<Error>;
@@ -37,11 +38,12 @@ pub async fn publication_scope<T>(
 }
 
 // formal: blocked — Forward the caller's session to the current fence once if scoped and retain its error. | tokio::task_local and MongoDB driver | The scope and session are runtime values. | transaction_publication::a_scoped_start_runs_the_original_fence_once
-async fn fence_current(session: &mut ClientSession) -> Result<(), Error> {
+async fn fence_current(session: &mut ClientSession) -> Result<bool, Error> {
     if let Ok(fence) = FENCE.try_with(Arc::clone) {
         fence.fence(session).await?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 // formal: no decision — Trace one transaction phase around its operation.
@@ -116,6 +118,17 @@ pub async fn start_transaction_with_phase(
     session: &mut ClientSession,
     work_fence_abort: WorkFenceAbort,
 ) -> Result<(), TransactionStartError> {
+    start_transaction_with_activity(session, work_fence_abort)
+        .await
+        .map(|_| ())
+}
+
+/// Report whether the snapshot barrier or a scoped fence used the transaction.
+// formal: core — Run the original snapshot and fence workflow, retaining whether the transaction may have sent a command. | transaction_terminal::publication_rules::barrier_cleanup
+pub async fn start_transaction_with_activity(
+    session: &mut ClientSession,
+    work_fence_abort: WorkFenceAbort,
+) -> Result<bool, TransactionStartError> {
     cma_kit_mongo::session::start_snapshot_transaction(session)
         .await
         .map_err(|error| TransactionStartError {
@@ -128,60 +141,66 @@ pub async fn start_transaction_with_phase(
     let barrier = transaction_phase(
         "transaction_barrier",
         "read",
-        cma_kit_mongo::session::open(session),
+        cma_kit_mongo::session::open_observed(session),
     )
     .await;
     if let Some(timing) = &mut timing {
         timing.finish(&barrier, None);
     }
-    if let Err(error) = barrier {
-        // This was the first command. Server selection failed before it could
-        // reach MongoDB, so there is no mutation to abort synchronously.
-        let aborted = match barrier_cleanup(server_selection_failed(&error)) {
-            BarrierCleanup::NothingSent => Ok(()),
-            BarrierCleanup::Abort => {
-                transaction_phase("transaction_barrier", "abort", session.abort_guarded()).await
-            }
-        };
-        if let Err(abort) = aborted {
-            tracing::warn!(
-                phase = "snapshot_barrier",
-                driver_code = driver_code(&abort),
-                "ordinary work transaction abort was not acknowledged"
-            );
-        }
-        return Err(TransactionStartError {
-            phase: "snapshot_barrier",
-            error,
-            confirmed_fence_abort: false,
-        });
-    }
-    if let Err(error) = fence_current(session).await {
-        let confirmed_fence_abort = match fence_cleanup(
-            matches!(work_fence_abort, WorkFenceAbort::ConfirmWriteConflict),
-            is_transaction_write_conflict(&error),
-        ) {
-            // The fence ran before the caller could send any commit. Observe
-            // the explicit abort reply while the transaction is still attached.
-            FenceCleanup::ConfirmAbort => confirm_precommit_abort(session).await,
-            FenceCleanup::Abort => {
-                if let Err(abort) = session.abort_guarded().await {
-                    tracing::warn!(
-                        phase = "work_fence",
-                        driver_code = driver_code(&abort),
-                        "ordinary work transaction abort was not acknowledged"
-                    );
+    let barrier_sent = match barrier {
+        Ok(sent) => sent,
+        Err(error) => {
+            // This was the first command. Server selection failed before it could
+            // reach MongoDB, so there is no mutation to abort synchronously.
+            let aborted = match barrier_cleanup(server_selection_failed(&error)) {
+                BarrierCleanup::NothingSent => Ok(()),
+                BarrierCleanup::Abort => {
+                    transaction_phase("transaction_barrier", "abort", session.abort_guarded()).await
                 }
-                false
+            };
+            if let Err(abort) = aborted {
+                tracing::warn!(
+                    phase = "snapshot_barrier",
+                    driver_code = driver_code(&abort),
+                    "ordinary work transaction abort was not acknowledged"
+                );
             }
-        };
-        return Err(TransactionStartError {
-            phase: "work_fence",
-            error,
-            confirmed_fence_abort,
-        });
-    }
-    Ok(())
+            return Err(TransactionStartError {
+                phase: "snapshot_barrier",
+                error,
+                confirmed_fence_abort: false,
+            });
+        }
+    };
+    let fence_used = match fence_current(session).await {
+        Ok(used) => used,
+        Err(error) => {
+            let confirmed_fence_abort = match fence_cleanup(
+                matches!(work_fence_abort, WorkFenceAbort::ConfirmWriteConflict),
+                is_transaction_write_conflict(&error),
+            ) {
+                // The fence ran before the caller could send any commit. Observe
+                // the explicit abort reply while the transaction is still attached.
+                FenceCleanup::ConfirmAbort => confirm_precommit_abort(session).await,
+                FenceCleanup::Abort => {
+                    if let Err(abort) = session.abort_guarded().await {
+                        tracing::warn!(
+                            phase = "work_fence",
+                            driver_code = driver_code(&abort),
+                            "ordinary work transaction abort was not acknowledged"
+                        );
+                    }
+                    false
+                }
+            };
+            return Err(TransactionStartError {
+                phase: "work_fence",
+                error,
+                confirmed_fence_abort,
+            });
+        }
+    };
+    Ok(barrier_sent || fence_used)
 }
 
 // formal: no decision — Commit without an observer.
@@ -233,6 +252,19 @@ pub async fn commit_transaction_with_refusal(
 
 // formal: blocked — Accept only an unqualified success reply on the same session. | MongoDB driver | Decided by cma_kit_mongo::transactions::rules::abort_acknowledged. | transaction_publication::an_unanswered_abort_is_not_confirmed
 pub async fn abort_with_acknowledgment(session: &mut ClientSession) -> Result<(), Error> {
+    abort_with_activity(session, true).await
+}
+
+/// Close an unused transaction locally. Require acknowledgement if any command
+/// could have opened it on MongoDB.
+// formal: blocked — End the transaction at the selected local or server boundary. | MongoDB driver | transaction_terminal::publication_rules::abort_route | transaction_publication::only_a_used_transaction_sends_an_abort
+pub async fn abort_with_activity(
+    session: &mut ClientSession,
+    may_have_sent: bool,
+) -> Result<(), Error> {
+    if matches!(abort_route(may_have_sent), AbortRoute::Local) {
+        return session.abort_guarded().await;
+    }
     // The driver's convenience abort suppresses command failures. Observe the
     // reply on the same session and pinned route, then close local driver state.
     let guard = TerminalSession::borrow(session).await?;

@@ -7,7 +7,8 @@ use crate::store::startup_open::{
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_operation_runner::fenced_timeout::start_agent_rules::{
     startup_owner_write_confirmation, startup_store_context_matches, startup_store_owner_matches,
-    startup_write, startup_write_settlement, StartupOwnerWrite, StartupWrite, StartupWriteSettlement,
+    startup_write, startup_write_settlement, StartupOwnerWrite, StartupWrite,
+    StartupWriteSettlement,
 };
 use cma_operation_runner::ownership::OwnerIdentity;
 use layer2_core::agent_ownership::execution_authority;
@@ -35,6 +36,10 @@ impl ScopedTimeout<'_> {
             "startup_open_pin",
             deadline,
             &(self, context, payload, provenance, supplied),
+            |&(persistence, context, ..)| {
+                (!persistence.startup_context_is_current(context))
+                    .then_some((Confirmed::Superseded, None))
+            },
             |&(persistence, context, payload, provenance, supplied), transaction| {
                 Box::pin(persistence.stage_open(
                     context,
@@ -46,26 +51,23 @@ impl ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_write_settlement(attempt) {
+        match startup_write_settlement(attempt.outcome) {
             StartupWriteSettlement::Settled(confirmed) => Ok(confirmed),
             StartupWriteSettlement::Deadline => Err(startup_transaction::deadline_error()),
             StartupWriteSettlement::DriverError(error) => {
                 Err(startup_transaction::driver_error(error))
             }
             StartupWriteSettlement::Readback(witness) => {
-                self.reconcile_update(context, witness).await
+                self.reconcile_update(context, witness, attempt.operation_time)
+                    .await
             }
         }
     }
 
-    // formal: blocked — Qualify the live startup context before the stored fence, then the actual receiver and its guarded ownership write. | MongoDB transaction and receiver authority | Runner checks startup_store_context_matches, startup_store_owner_matches and startup_owner_write_confirmation in their original read order. | sandbox::agent_worker_tests::lifecycle_mongo::startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof
-    pub(super) async fn check_typed(
-        &self,
-        ctx: &OperationContext,
-        session: &mut ClientSession,
-    ) -> Result<Confirmed<()>, WriteError> {
+    // formal: core — Sample local scope for the proved startup context rule before the first caller command.
+    pub(super) fn startup_context_is_current(&self, ctx: &OperationContext) -> bool {
         let claim = self.claim;
-        if !startup_store_context_matches(
+        startup_store_context_matches(
             (self.scope_is_current)(),
             ctx.resource_id(),
             &ctx.lease.observe(),
@@ -73,9 +75,16 @@ impl ScopedTimeout<'_> {
             claim.agent.id.as_str(),
             &claim.lease.observe(),
             claim.receiver_epoch,
-        ) {
-            return Ok(Confirmed::Superseded);
-        }
+        )
+    }
+
+    // formal: blocked — After local admission, check the stored fence and qualify the actual receiver and guarded ownership write. | MongoDB transaction and receiver authority | Runner checks startup_store_owner_matches and startup_owner_write_confirmation in their original read order. | sandbox::agent_worker_tests::lifecycle_mongo::startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof
+    pub(super) async fn check_typed(
+        &self,
+        ctx: &OperationContext,
+        session: &mut ClientSession,
+    ) -> Result<Confirmed<()>, WriteError> {
+        let claim = self.claim;
         match check_fence(
             &self.writes.agents,
             session,

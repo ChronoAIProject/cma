@@ -205,10 +205,14 @@ async fn publish_startup_with_lost_acknowledgement(
     let app = format!("{database}_lost_ack");
     let trace = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&trace);
+    let commit_times = Arc::new(Mutex::new(Vec::new()));
+    let captured_times = Arc::clone(&commit_times);
+    let snapshot_reads = Arc::new(Mutex::new(Vec::new()));
+    let captured_reads = Arc::clone(&snapshot_reads);
     let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app.clone());
-    options.command_event_handler = Some(EventHandler::callback(move |event| {
-        if let CommandEvent::Started(event) = event {
+    options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+        CommandEvent::Started(event) => {
             if event.command_name == "commitTransaction"
                 || event.command.get_bool("startTransaction").ok() == Some(true)
             {
@@ -217,8 +221,21 @@ async fn publish_startup_with_lost_acknowledgement(
                     event.command.get_document("lsid").unwrap().clone(),
                     event.command.get_i64("txnNumber").unwrap(),
                 ));
+            } else if let Ok(concern) = event.command.get_document("readConcern") {
+                if concern.get_str("level").ok() == Some("snapshot") {
+                    captured_reads.lock().unwrap().push((
+                        event.command.get_document("lsid").unwrap().clone(),
+                        concern.get_timestamp("atClusterTime").ok(),
+                    ));
+                }
             }
         }
+        CommandEvent::Succeeded(event) if event.command_name == "commitTransaction" => {
+            if let Ok(at) = event.reply.get_timestamp("operationTime") {
+                captured_times.lock().unwrap().push(at);
+            }
+        }
+        _ => {}
     }));
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::audit_handles(&client, database);
@@ -250,13 +267,19 @@ async fn publish_startup_with_lost_acknowledgement(
     assert!(commits
         .iter()
         .all(|(_, session, transaction)| *session == started.1 && *transaction == started.2));
-    assert_eq!(
-        trace
-            .iter()
-            .filter(|(_, session, transaction)| *session == started.1 && *transaction == started.2)
-            .count(),
-        commits.len() + 1
-    );
+    assert_eq!(trace.len(), commits.len() + 1);
+    let commit_time = commit_times
+        .lock()
+        .unwrap()
+        .iter()
+        .copied()
+        .max_by_key(|at| (at.time, at.increment))
+        .expect("operation time from the original commit replies");
+    let reads = snapshot_reads.lock().unwrap();
+    assert!(reads.len() > 1, "Ready readback must use the snapshot for its evidence");
+    assert!(reads
+        .iter()
+        .all(|(session, at)| *session == reads[0].0 && *at == Some(commit_time)));
 }
 
 async fn fixture() -> (

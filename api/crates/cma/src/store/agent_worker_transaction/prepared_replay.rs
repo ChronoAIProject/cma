@@ -1,6 +1,5 @@
 //! Numbered startup Ready publication.
 use super::*;
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
@@ -59,14 +58,14 @@ pub(in crate::store) async fn publish_startup_ready(
         },
     )
     .await?;
-    match result {
+    match result.outcome {
         Outcome::Settled(outcome) => Ok(outcome),
         Outcome::Deadline => Err(startup_transaction::deadline_error()),
         Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
         Outcome::Unknown(_, error) => {
             tracing::warn!(agent_id = %claim.agent.id, fence = claim.lease.op_fence,
                 error = %error, "Reconciling Agent startup publication");
-            Ok(reconcile_startup(store, claim, proof).await)
+            Ok(reconcile_startup(store, claim, proof, result.operation_time).await)
         }
     }
 }
@@ -451,66 +450,66 @@ pub(super) async fn fenced_out(
     )
 }
 
+// formal: blocked — Read the exact startup commit snapshot and its Ready evidence. | MongoDB snapshot and BSON | cma_kit_mongo::guarded::start_unknown_commit_snapshot requires the original time. startup_ready_reconcile_step orders the fence, Agent row and witness reads. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
 async fn reconcile_startup(
     store: &MongoSandboxStore,
     claim: &AgentStartupClaim,
     proof: &AgentStartupReady,
+    operation_time: Option<mongodb::bson::Timestamp>,
 ) -> StartupOutcome {
     let result = async {
-        let mut session = store.client.start_session().await?;
-        session
-            .start_transaction()
-            .read_concern(mongodb::options::ReadConcern::snapshot())
-            .await?;
-        let proof = async {
-            let mut fence = None;
-            let mut row: Option<Option<Document>> = None;
-            loop {
-                match startup_ready_reconcile_step(fence, row.as_ref().map(Option::as_ref)) {
-                    ReadyReconcileStep::CheckFence => {
-                        let observed = check_fence(
-                            &store.agents,
-                            &mut session,
-                            claim.agent.id.as_str(),
-                            claim.lease.op_fence,
-                        )
-                        .await?;
-                        fence = Some(match observed {
-                            FenceCheck::Current => ReadyReadFence::Current,
-                            FenceCheck::StaleFence => ReadyReadFence::Stale,
-                            FenceCheck::Superseded => ReadyReadFence::Superseded,
-                        });
-                    }
-                    ReadyReconcileStep::ReadRow => {
-                        row = Some(
-                            store
-                                .agents
-                                .find_one(doc! {"_id": claim.agent.id.as_str()})
-                                .session(&mut session)
-                                .await?,
-                        );
-                    }
-                    ReadyReconcileStep::ReadReceipt(row) => {
-                        let current = read_agent(row).map_err(invalid)?;
-                        return read_startup_witness(
-                            store,
-                            claim,
-                            proof,
-                            &current,
-                            row,
-                            &mut session,
-                        )
-                        .await;
-                    }
-                    ReadyReconcileStep::StaleFence => return Ok(StartupOutcome::StaleFence),
-                    ReadyReconcileStep::Superseded => return Ok(StartupOutcome::Superseded),
-                    ReadyReconcileStep::Unresolved => return Ok(StartupOutcome::Unresolved),
+        let session = cma_kit_mongo::guarded::start_unknown_commit_snapshot(
+            &store.client,
+            operation_time,
+        )
+        .await?;
+        let Some(mut session) = session else {
+            return Ok(StartupOutcome::Unresolved);
+        };
+        let mut fence = None;
+        let mut row: Option<Option<Document>> = None;
+        loop {
+            match startup_ready_reconcile_step(fence, row.as_ref().map(Option::as_ref)) {
+                ReadyReconcileStep::CheckFence => {
+                    let observed = check_fence(
+                        &store.agents,
+                        &mut session,
+                        claim.agent.id.as_str(),
+                        claim.lease.op_fence,
+                    )
+                    .await?;
+                    fence = Some(match observed {
+                        FenceCheck::Current => ReadyReadFence::Current,
+                        FenceCheck::StaleFence => ReadyReadFence::Stale,
+                        FenceCheck::Superseded => ReadyReadFence::Superseded,
+                    });
                 }
+                ReadyReconcileStep::ReadRow => {
+                    row = Some(
+                        store
+                            .agents
+                            .find_one(doc! {"_id": claim.agent.id.as_str()})
+                            .session(&mut session)
+                            .await?,
+                    );
+                }
+                ReadyReconcileStep::ReadReceipt(row) => {
+                    let current = read_agent(row).map_err(invalid)?;
+                    return read_startup_witness(
+                        store,
+                        claim,
+                        proof,
+                        &current,
+                        row,
+                        &mut session,
+                    )
+                    .await;
+                }
+                ReadyReconcileStep::StaleFence => return Ok(StartupOutcome::StaleFence),
+                ReadyReconcileStep::Superseded => return Ok(StartupOutcome::Superseded),
+                ReadyReconcileStep::Unresolved => return Ok(StartupOutcome::Unresolved),
             }
         }
-        .await;
-        session.abort_guarded().await?;
-        proof
     }
     .await;
     match result {
