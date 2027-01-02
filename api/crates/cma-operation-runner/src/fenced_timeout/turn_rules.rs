@@ -468,3 +468,51 @@ pub fn turn_claim_receipt(
         ClaimReceipt::Stale
     }
 }
+
+/// The worker asks only for observations that the preceding step authorized.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InlineObservation {
+    NoLaneRead,
+    NoLane,
+    Lane,
+    PlanRefused,
+    Planned,
+    Busy,
+    Claimed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InlineStep {
+    ClaimStored,
+    ReadLane,
+    Plan,
+    Predict,
+    Wait,
+    Execute,
+}
+
+// Rule — Only an authorized Interrupt with its original deadline can predict an inline claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_inline_result(interrupt, authority, expires_at, deadline, observed, step),
+))]
+pub fn turn_inline(
+    interrupt: bool,
+    authority: bool,
+    expires_at: &str,
+    deadline: &str,
+    observed: InlineObservation,
+) -> InlineStep {
+    if !interrupt || !authority || expires_at != deadline {
+        return InlineStep::ClaimStored;
+    }
+    match observed {
+        InlineObservation::NoLaneRead => InlineStep::ReadLane,
+        InlineObservation::NoLane | InlineObservation::PlanRefused => InlineStep::ClaimStored,
+        InlineObservation::Lane => InlineStep::Plan,
+        InlineObservation::Planned => InlineStep::Predict,
+        InlineObservation::Busy => InlineStep::Wait,
+        InlineObservation::Claimed => InlineStep::Execute,
+    }
+}
