@@ -1,0 +1,6 @@
+--- a/src/open_agent_plan_spec.rs
++++ b/src/open_agent_plan_spec.rs
+@@ -33,3 +33,2 @@
+     &&& (step is ValidateOptions <==> bound && exact_digest)
+-    &&& (step matches StartupEnrollmentRequest::ReadDigest(read) ==> read == attachment->Some_0.1)
+     &&& (step matches StartupEnrollmentRequest::ValidateOptions(read) ==> read == attachment->Some_0.1)

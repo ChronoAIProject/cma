@@ -2003,3 +2003,27 @@ instead = ["layer3-adapter", "layer4-runtime"]
 check = "person"
 text = "Use cma-resource-execution-protocol directly when implementing its service-neutral receipt contract and your crate is allowed to call it."
 instead = ["cma-resource-execution-protocol"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select rendering and enrollment for the exact numbered Agent Open plan."
+items = [
+    "open_agent_plan",
+    "open_agent_plan::NumberedOpenIdentity",
+    "open_agent_plan::NumberedOpenIdentity::operation",
+    "open_agent_plan::NumberedOpenIdentity::previous_conversation",
+    "open_agent_plan::NumberedOpenIdentity::slot",
+    "open_agent_plan::OpenAgentPlanAdmission",
+    "open_agent_plan::OpenAgentPlanAdmission::ReadDigest",
+    "open_agent_plan::OpenAgentPlanAdmission::Refuse",
+    "open_agent_plan::OpenAgentPlanAdmission::Render",
+    "open_agent_plan::StartupEnrollmentRequest",
+    "open_agent_plan::StartupEnrollmentRequest::Bypass",
+    "open_agent_plan::StartupEnrollmentRequest::ReadDigest",
+    "open_agent_plan::StartupEnrollmentRequest::ReadDigest::0",
+    "open_agent_plan::StartupEnrollmentRequest::Refuse",
+    "open_agent_plan::StartupEnrollmentRequest::ValidateOptions",
+    "open_agent_plan::StartupEnrollmentRequest::ValidateOptions::0",
+    "open_agent_plan::open_agent_plan_admission",
+    "open_agent_plan::startup_enrollment_request",
+]
