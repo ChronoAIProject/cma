@@ -1,0 +1,5 @@
+--- a/src/pool_model_admission_spec.rs
++++ b/src/pool_model_admission_spec.rs
+@@ -48,1 +48,1 @@
+-    result <==> exists |i: int| 0 <= i < uri.len() && (#[trigger] uri[i]).is_whitespace()
++    result ==> exists |i: int| 0 <= i < uri.len() && (#[trigger] uri[i]).is_whitespace()

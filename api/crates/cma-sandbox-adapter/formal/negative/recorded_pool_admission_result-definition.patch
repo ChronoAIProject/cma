@@ -1,0 +1,7 @@
+--- a/src/pool_model_admission_spec.rs
++++ b/src/pool_model_admission_spec.rs
+@@ -20,2 +20,2 @@
+-    &&& (result is Accept <==> historical && assigned)
+-    &&& (result is Refuse <==> historical && !assigned)
++    &&& (result is Accept ==> historical)
++    &&& (result is Refuse ==> historical)

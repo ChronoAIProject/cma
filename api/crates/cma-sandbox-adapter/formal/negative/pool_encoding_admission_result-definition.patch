@@ -1,0 +1,7 @@
+--- a/src/pool_model_admission_spec.rs
++++ b/src/pool_model_admission_spec.rs
+@@ -36,2 +36,2 @@
+-    &&& (result is Oversized <==> encoded matches Ok(bytes) && bytes > 65536)
+-    &&& (result is Accepted <==> encoded matches Ok(bytes) && bytes <= 65536)
++    &&& (result is Oversized ==> encoded matches Ok(_))
++    &&& (result is Accepted ==> encoded matches Ok(_))

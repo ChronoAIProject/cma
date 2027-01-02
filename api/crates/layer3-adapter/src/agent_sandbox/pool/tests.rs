@@ -52,6 +52,58 @@ pub(super) fn request(binding: NativePoolBinding) -> NativePoolClaimRequest {
 }
 
 #[test]
+fn pool_spec_validation_retains_first_refusal() {
+    use crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL;
+    use crate::{AdapterError, HomeVolumeMode, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION};
+
+    let mut pool = spec();
+    pool.image.uri = "unpinned".into();
+    pool.home.capacity_gib = 0;
+    pool.cold_canary = true;
+    pool.image.labels.remove(RUNTIME_CONTRACT_LABEL);
+    assert!(matches!(pool.validate(), Err(AdapterError::RuntimeContractMismatch(_))));
+    pool.image.labels.insert(RUNTIME_CONTRACT_LABEL.into(), RUNTIME_CONTRACT_VERSION.into());
+    let rejects = |pool: &NativePoolSpec, expected: &str| {
+        assert!(matches!(pool.validate(), Err(AdapterError::Rejected(detail)) if detail == expected));
+    };
+    rejects(&pool, "home storage policy is invalid");
+    pool.home.capacity_gib = 4;
+    rejects(&pool, "runtime canary pools require native full-home allocation");
+    pool.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
+    pool.home.template_name.clear();
+    pool.home.template_generation.clear();
+    rejects(&pool, "image does not support full /home initialization");
+    pool.image.labels.insert(
+        RUNTIME_HOME_LAYOUT_LABEL.into(),
+        crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
+    );
+    rejects(&pool, "pool image must be pinned by digest");
+    pool.image.uri = spec().image.uri;
+    pool.validate().unwrap();
+}
+
+#[test]
+fn native_claim_validation_checks_every_original_secret() {
+    let config = crate::agent_sandbox::tests::config();
+    let mut request = request(NativePoolBinding {
+        spec: spec(),
+        pod_policy: NativePoolPodPolicy::from(&config),
+        name: "pool".into(),
+        uid: "pool-uid".into(),
+        template_name: "template".into(),
+        template_uid: "template-uid".into(),
+        config_sha256: "a".repeat(64),
+    });
+    request.pool.pod_policy.image_pull_secrets = vec!["first".into(), "second".into()];
+    request.validate().unwrap();
+    request.pool.pod_policy.image_pull_secrets[1] = "invalid-secret-".into();
+    assert!(matches!(
+        request.validate(),
+        Err(crate::AdapterError::Rejected(detail)) if detail == "invalid native pool claim authority"
+    ));
+}
+
+#[test]
 fn sandbox_spec_comparison_accepts_kubernetes_canonicalization_only_for_defaults_and_quantities() {
     let desired = json!({
         "hostNetwork": false,
