@@ -242,12 +242,15 @@ async fn check_lost_pin_reply(replace_with_array: bool) {
     let seen = exact_reads.clone();
     let commits = uncertain.clone();
     let watch = armed.clone();
+    let commit_time = std::sync::Mutex::new(None);
     options.command_event_handler = Some(EventHandler::async_callback(move |event| {
         let witness = match event {
             CommandEvent::Succeeded(event)
                 if event.command_name == "commitTransaction"
                     && event.reply.get_document("writeConcernError").is_ok() =>
             {
+                let mut anchor = commit_time.lock().unwrap();
+                *anchor = (*anchor).max(event.reply.get_timestamp("operationTime").ok());
                 commits.fetch_add(1, Ordering::SeqCst);
                 None
             }
@@ -260,7 +263,7 @@ async fn check_lost_pin_reply(replace_with_array: bool) {
                         .ok()
                         == Some("majority") =>
             {
-                event
+                let witness = event
                     .command
                     .get_document("filter")
                     .ok()
@@ -269,7 +272,14 @@ async fn check_lost_pin_reply(replace_with_array: bool) {
                             filter.get_str("_id").ok()?.to_owned(),
                             filter.get(PINNED_RESTART_DISPATCH)?.clone(),
                         ))
-                    })
+                    });
+                if witness.is_some() && watch.load(Ordering::SeqCst) {
+                    let at = commit_time.lock().unwrap().expect("commit reply operationTime");
+                    let after = event.command.get_document("readConcern").unwrap()
+                        .get_timestamp("afterClusterTime").expect("pin readback causal bound");
+                    assert!(after >= at);
+                }
+                witness
             }
             _ => None,
         };

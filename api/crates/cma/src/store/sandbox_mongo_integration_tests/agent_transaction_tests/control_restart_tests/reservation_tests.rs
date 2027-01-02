@@ -38,15 +38,18 @@ async fn check_lost_reservation_reply(replace_with_array: bool) {
     options.app_name = Some(name.clone());
     let ambiguous = Arc::new(AtomicU64::new(0));
     let reads = Arc::new(std::sync::Mutex::new(Vec::<Document>::new()));
-    let events = (ambiguous.clone(), reads.clone(), agents.clone());
+    let commit_time = Arc::new(std::sync::Mutex::new(None));
+    let events = (ambiguous.clone(), reads.clone(), agents.clone(), commit_time);
     options.command_event_handler = Some(EventHandler::async_callback(move |event| {
-        let (ambiguous, reads, agents) = events.clone();
+        let (ambiguous, reads, agents, commit_time) = events.clone();
         Box::pin(async move {
             match event {
                 CommandEvent::Succeeded(event)
                     if event.command_name == "commitTransaction"
                         && event.reply.contains_key("writeConcernError") =>
                 {
+                    let mut anchor = commit_time.lock().unwrap();
+                    *anchor = (*anchor).max(event.reply.get_timestamp("operationTime").ok());
                     ambiguous.fetch_add(1, Ordering::SeqCst);
                 }
                 CommandEvent::Started(event)
@@ -64,6 +67,10 @@ async fn check_lost_reservation_reply(replace_with_array: bool) {
                     let Some(witness) = filter.get(RESTART_ROLLBACK_RESERVATION) else {
                         return;
                     };
+                    let at = commit_time.lock().unwrap().expect("commit reply operationTime");
+                    let after = event.command.get_document("readConcern").unwrap()
+                        .get_timestamp("afterClusterTime").expect("reservation readback causal bound");
+                    assert!(after >= at);
                     reads.lock().unwrap().push(filter.clone());
                     if replace_with_array {
                         let update = agents
