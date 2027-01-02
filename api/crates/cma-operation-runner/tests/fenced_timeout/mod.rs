@@ -435,4 +435,5 @@ fn operation_context_preserves_identity_custody_and_target_encoding() {
 }
 
 mod retained_pause;
+mod prepared_create;
 mod retained_revive;

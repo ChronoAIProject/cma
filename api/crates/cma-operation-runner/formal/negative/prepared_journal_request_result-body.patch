@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -361,3 +361,3 @@
+                         (None, None) => true,
+-                        (Some(expected), Some(observed)) => same_claim_fields(expected, observed),
++                        (Some(expected), Some(_)) => same_claim_fields(expected, expected),
+                         _ => false,

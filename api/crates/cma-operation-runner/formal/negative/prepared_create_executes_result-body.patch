@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -13,3 +13,3 @@
+ pub fn prepared_create_executes(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+-    matches!(kind, MajorOpKind::ClaimPreparedSandbox) && matches!(phase, OpExecPhase::Executing)
++    matches!(kind, MajorOpKind::ClaimPreparedSandbox)
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -92,3 +92,3 @@
+ ) -> Result<Option<L>, PreparedRereadError<E>> {
+-    if !prepared_parent_runtime_matches(expected, observed) {
++    if !prepared_parent_runtime_matches(expected, observed) && held.is_ok() {
+         return Err(PreparedRereadError::ChangedParent);

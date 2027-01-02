@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -90,3 +90,3 @@
+             == (observed.handle@, observed.image@, observed.generation)
+-        && journal_optional_text(expected.boot) == journal_optional_text(observed.boot))
++        && (journal_optional_text(expected.boot) == journal_optional_text(observed.boot) || result))
+ }

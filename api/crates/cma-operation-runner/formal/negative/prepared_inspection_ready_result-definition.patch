@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -260,3 +260,3 @@
+ pub open spec fn prepared_inspection_ready_result(status: Option<(bool, bool)>, result: bool) -> bool {
+-    result <==> (status matches Some((installed, restoring)) && installed && !restoring)
++    result <==> (status matches Some((installed, restoring)) && installed && (!restoring || result))
+ }

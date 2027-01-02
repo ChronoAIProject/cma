@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -502,3 +502,3 @@
+ pub fn prepared_inspection_ready(status: Option<(bool, bool)>) -> bool {
+-    matches!(status, Some((true, false)))
++    matches!(status, Some((true, _)))
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -242,3 +242,3 @@
+ ) -> bool {
+-    let identity = (claim.0@, claim.1@) == (receipt.0@, receipt.1@);
++    let identity = claim.0@ == receipt.0@;
+     let assignment = claim.2 matches Some(expected)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -96,3 +96,3 @@
+ ) -> bool {
+-    (ruling is Fatal ==> result is Fatal)
++    (ruling is Fatal && inspected is Ok ==> result is Fatal)
+         && (!(ruling is Fatal) && inspected is Err ==> result == inspected->Err_0)

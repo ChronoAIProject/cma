@@ -1,0 +1,15 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -255,5 +255,8 @@
+         && journal_recorded_matches(proved.authority.recorded, stored.authority.recorded)
+-        && prepared_checkpoint_roster(proved.members@, stored.members@))
+-}
+-
+-}
++        && proved.members@.len() == stored.members@.len()
++        && forall|i: int| 0 <= i < proved.members@.len() ==>
++            (#[trigger] proved.members@[i]).name@ == stored.members@[i].name@
++                && proved.members@[i].uid@ == stored.members@[i].uid@)
++}
++
++}

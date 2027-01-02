@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -54,3 +54,3 @@
+         && target_identity == observed_identity
+-        && target.claim_version@ == observed.claim_version@
++        && (target.claim_version@ == observed.claim_version@ || result)
+         && (Some(target.generation), target.generation) == (observed.runtime_generation, observed.claim_generation)

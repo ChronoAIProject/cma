@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -136,3 +136,3 @@
+     };
+-    pinned == expected
++    pinned is Some <==> expected is Some
+ }
