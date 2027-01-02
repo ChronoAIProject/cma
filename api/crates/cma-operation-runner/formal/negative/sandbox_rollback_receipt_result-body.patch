@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_terminal_rules.rs
++++ b/src/fenced_timeout/sandbox_terminal_rules.rs
+@@ -60,1 +60,1 @@
+-            Some(Create(receipt))
++            None

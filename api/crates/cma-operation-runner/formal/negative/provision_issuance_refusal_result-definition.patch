@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -629,1 +629,1 @@
+-            (observed matches Observation::Ruling(_, ruling) && provision_issuance_ruling_is_terminal(ruling))
++            (observed matches Observation::Ruling(_, ruling) && (ruling matches Ok(Confirmed::StaleFence) || provision_issuance_ruling_is_terminal(ruling)))

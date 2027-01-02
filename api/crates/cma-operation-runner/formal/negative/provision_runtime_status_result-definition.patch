@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_runtime_binding_rules_spec.rs
++++ b/src/fenced_timeout/provision_runtime_binding_rules_spec.rs
+@@ -9,1 +9,1 @@
+-        ProvisionRuntimeStatusAction::Missing => observed == Ok(None),
++        ProvisionRuntimeStatusAction::Missing => observed is Ok,

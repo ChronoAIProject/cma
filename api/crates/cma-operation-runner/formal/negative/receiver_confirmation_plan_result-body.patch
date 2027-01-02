@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/receiver_composition_rules.rs
++++ b/src/fenced_timeout/receiver_composition_rules.rs
+@@ -53,1 +53,1 @@
+-                Plan::ReadFresh(committed)
++                Plan::ReadInitial(committed)

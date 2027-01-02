@@ -439,4 +439,211 @@ pub open spec fn provision_credential_result(
     &&& action is Refuse <==> !(original || source || managed || provided || parsed || grant)
 }
 
+pub open spec fn provision_home_capture_result<Storage, Inventory, Receipt, Error>(
+    observed: ProvisionHomeCaptureObservation<Storage, Inventory, Receipt, Error>,
+    action: ProvisionHomeCaptureAction<Storage, Inventory, Receipt, Error>,
+) -> bool {
+    use ProvisionHomeCaptureObservation as Observation;
+    match action {
+        ProvisionHomeCaptureAction::CheckScope(storage) =>
+            observed matches Observation::Storage(Some(original)) && storage == original,
+        ProvisionHomeCaptureAction::ReadInventory(storage) =>
+            observed matches Observation::Scope(original, in_scope) && in_scope && storage == original,
+        ProvisionHomeCaptureAction::Validate(index, rows) =>
+            observed matches Observation::Inventory(Ok((ProvisionHomeReadback::Validate(original), inventory)))
+                && (index, rows) == (original, inventory),
+        ProvisionHomeCaptureAction::ConfirmExpiry =>
+            observed matches Observation::Inventory(Ok((ProvisionHomeReadback::Missing, _))),
+        ProvisionHomeCaptureAction::Pending =>
+            observed matches Observation::Expired(Ok(expired)) && !expired,
+        ProvisionHomeCaptureAction::Outstanding =>
+            observed matches Observation::Expired(Ok(expired)) && expired,
+        ProvisionHomeCaptureAction::Observed(receipt) =>
+            observed matches Observation::Receipt(Ok(original)) && receipt == original,
+        ProvisionHomeCaptureAction::MissingStorage => observed matches Observation::Storage(None),
+        ProvisionHomeCaptureAction::Conflict =>
+            (observed matches Observation::Scope(_, in_scope) && !in_scope)
+                || observed matches Observation::Inventory(Ok((ProvisionHomeReadback::Conflict, _))),
+        ProvisionHomeCaptureAction::Refuse(error) => match observed {
+            Observation::Inventory(Err(original))
+            | Observation::Receipt(Err(original))
+            | Observation::Expired(Err(original)) => error == original,
+            _ => !(action is Refuse),
+        },
+    }
+}
+
+pub open spec fn provision_warm_pool_entry_result<Pool>(
+    entry: ProvisionWarmPoolEntry<Pool>, action: ProvisionWarmPoolAction<Pool>,
+) -> bool {
+    let recover = entry.attempt > 1 || entry.write_fence > entry.origin_fence;
+    match action {
+        ProvisionWarmPoolAction::OrdinaryHome => entry.canary || entry.pool is None,
+        ProvisionWarmPoolAction::ReadOriginal(pool) => !entry.canary && entry.pool == Some(pool) && recover,
+        ProvisionWarmPoolAction::Fresh(pool) => !entry.canary && entry.pool == Some(pool) && !recover,
+    }
+}
+
+pub open spec fn provision_execution_entry_result<Execution>(
+    admitted: Option<Execution>, configured: Execution, has_home: bool,
+    action: ProvisionExecutionAction<Execution>,
+) -> bool {
+    match action {
+        ProvisionExecutionAction::Keep(original) => admitted == Some(original),
+        ProvisionExecutionAction::Pin(new, save) => admitted is None && new == configured && save == has_home,
+    }
+}
+
+pub open spec fn provision_home_prepare_result<Home, Storage, Plan, Error>(
+    observed: ProvisionHomePrepareObservation<Home, Storage, Plan, Error>,
+    action: ProvisionHomePrepareAction<Home, Storage, Plan, Error>,
+) -> bool {
+    use ProvisionHomePrepareObservation as Observation;
+    match action {
+        ProvisionHomePrepareAction::CheckPlacement(home) => observed == Observation::Home(Some(home)),
+        ProvisionHomePrepareAction::ReadStorage(home) => observed == Observation::BeforePlan(home, Ok(())),
+        ProvisionHomePrepareAction::Plan(home, storage) => observed == Observation::Storage(home, Some(storage)),
+        ProvisionHomePrepareAction::RecheckPlacement(home, storage, plan) => observed == Observation::Plan(home, storage, Ok(plan)),
+        ProvisionHomePrepareAction::RequestGrant(home, storage, plan) => observed == Observation::BeforeGrant(home, storage, plan, Ok(())),
+        ProvisionHomePrepareAction::MissingHomeOrStorage => observed matches Observation::Home(None)
+            || observed matches Observation::Storage(_, None),
+        ProvisionHomePrepareAction::Refuse(error) =>
+            (observed matches Observation::BeforePlan(_, Err(original)) && error == original)
+            || (observed matches Observation::Plan(_, _, Err(original)) && error == original)
+            || (observed matches Observation::BeforeGrant(_, _, _, Err(original)) && error == original),
+    }
+}
+
+pub open spec fn provision_warm_pool_selection_result<Release, Home, Error>(
+    observed: ProvisionWarmPoolObservation<'_, Release, Home, Error>,
+    action: ProvisionWarmPoolSelection<'_, Release, Home, Error>,
+) -> bool {
+    use ProvisionWarmPoolObservation as Observation;
+    match action {
+        ProvisionWarmPoolSelection::Guarded(pool) =>
+            observed matches Observation::Select(Some(original), _, _) && original@ == pool@,
+        ProvisionWarmPoolSelection::CheckRelease(release) =>
+            observed matches Observation::Select(None, required, Some(original)) && required && release == original,
+        ProvisionWarmPoolSelection::Fresh =>
+            (observed matches Observation::Select(None, required, release) && (!required || release is None))
+                || (observed matches Observation::ReleaseCurrent(current) && current),
+        ProvisionWarmPoolSelection::RefreshRelease =>
+            observed matches Observation::ReleaseCurrent(current) && !current,
+        ProvisionWarmPoolSelection::Save(home) => observed == Observation::Adopt(Ok(Some(home))),
+        ProvisionWarmPoolSelection::ReadOpenClaim => observed == Observation::Adopt(Ok(None)),
+        ProvisionWarmPoolSelection::OrdinaryHome =>
+            observed matches Observation::OpenClaim(Ok(open)) && !open,
+        ProvisionWarmPoolSelection::Retry =>
+            observed matches Observation::OpenClaim(Ok(open)) && open,
+        ProvisionWarmPoolSelection::Refuse(error) =>
+            observed == Observation::Adopt(Err(error)) || observed == Observation::OpenClaim(Err(error)),
+    }
+}
+
+pub open spec fn provision_bootstrap_parent_result<Parent, Error>(
+    observed: ProvisionBootstrapParentObservation<Parent, Error>,
+    action: ProvisionBootstrapParentAction<Parent, Error>,
+) -> bool {
+    use ProvisionBootstrapParentObservation as Observation;
+    match action {
+        ProvisionBootstrapParentAction::ReadParent =>
+            observed matches Observation::Entry(kind, phase, None)
+                && kind is ProvisionSandbox && phase is Executing,
+        ProvisionBootstrapParentAction::ReadRuntime(parent, fresh) =>
+            (fresh && (observed matches Observation::Entry(kind, phase, Some(original))
+                && kind is ProvisionSandbox && phase is Executing && original == parent))
+            || (!fresh && observed == Observation::Read(Ok(Some(parent)))),
+        ProvisionBootstrapParentAction::Run(parent, fresh) =>
+            observed matches Observation::Runtime(original, came_from_bind, present)
+                && present && (original, came_from_bind) == (parent, fresh),
+        ProvisionBootstrapParentAction::RuntimeMissing =>
+            observed matches Observation::Runtime(_, _, present) && !present,
+        ProvisionBootstrapParentAction::LoseCustody =>
+            (observed matches Observation::Entry(kind, phase, _)
+                && !(kind is ProvisionSandbox && phase is Executing))
+            || observed matches Observation::Read(Ok(None)),
+        ProvisionBootstrapParentAction::Refuse(error) => observed == Observation::Read(Err(error)),
+    }
+}
+
+pub open spec fn provision_bootstrap_send_result<Handle, Response, StoreError, ProviderError>(
+    observed: ProvisionBootstrapSendObservation<'_, Handle, Response, StoreError, ProviderError>,
+    action: ProvisionBootstrapSendAction<'_, Handle, Response, StoreError, ProviderError>,
+) -> bool {
+    use ProvisionBootstrapSendObservation as Observation;
+    match action {
+        ProvisionBootstrapSendAction::Fresh(handle) =>
+            observed matches Observation::Binding(fresh, Some(binding))
+                && fresh && handle@ == binding.runtime_id@,
+        ProvisionBootstrapSendAction::Adopt =>
+            observed matches Observation::Binding(fresh, _) && !fresh,
+        ProvisionBootstrapSendAction::BindingMissing =>
+            observed matches Observation::Binding(fresh, None) && fresh,
+        ProvisionBootstrapSendAction::ConfirmReceiver(handle) => observed == Observation::Handle(Ok(handle)),
+        ProvisionBootstrapSendAction::ReceiverMissing => observed matches Observation::Reply(Ok(None)),
+        ProvisionBootstrapSendAction::ReceiverError(error) => observed == Observation::Reply(Err(error)),
+        ProvisionBootstrapSendAction::ValidateReceipt(response) => observed == Observation::Reply(Ok(Some(Ok(response)))),
+        ProvisionBootstrapSendAction::Complete(response) => observed == Observation::Receipt(response, Ok(())),
+        ProvisionBootstrapSendAction::Refuse(error) =>
+            observed == Observation::Handle(Err(error))
+                || (observed matches Observation::Receipt(_, Err(original)) && error == original),
+        ProvisionBootstrapSendAction::SendRefused(error) =>
+            observed == Observation::Reply(Ok(Some(Err(error)))),
+    }
+}
+
+pub open spec fn provision_issuance_result<Issuer, Material, Error, CustodyError>(
+    observed: ProvisionIssuanceObservation<Issuer, Material, Error, CustodyError>,
+    action: ProvisionIssuanceAction<Issuer, Material, Error>,
+) -> bool {
+    use ProvisionIssuanceObservation as Observation;
+    match action {
+        ProvisionIssuanceAction::Issue(issuer) => observed == Observation::Issuer(Some(issuer)),
+        ProvisionIssuanceAction::MissingIssuer => observed == Observation::Issuer(None),
+        ProvisionIssuanceAction::Ready(material) =>
+            observed == Observation::Managed(Ok(material)) || observed == Observation::Supplied(Ok(Some(material))),
+        ProvisionIssuanceAction::Settle(error) => observed == Observation::Managed(Err(error)),
+        ProvisionIssuanceAction::Retry =>
+            observed == Observation::Supplied(Ok(None)) || observed matches Observation::Supplied(Err(_)),
+    }
+}
+
+pub open spec fn provision_issuance_ruling_is_terminal<Cause, StoreError>(
+    ruling: Result<Confirmed<Cause>, StoreError>,
+) -> bool {
+    ruling matches Ok(Confirmed::Applied(_) | Confirmed::Replayed(_))
+}
+
+pub open spec fn provision_issuance_refusal_result<Error, Cause, StoreError>(
+    observed: ProvisionIssuanceFailure<Error, Cause, StoreError>,
+    action: ProvisionIssuanceRefusal<Error>,
+) -> bool {
+    use ProvisionIssuanceFailure as Observation;
+    match action {
+        ProvisionIssuanceRefusal::ReadRuling(error) =>
+            observed matches Observation::Issuer(original, uncertain) && original == error && uncertain,
+        ProvisionIssuanceRefusal::Classify(error) =>
+            (observed matches Observation::Issuer(original, uncertain) && original == error && !uncertain)
+                || (observed matches Observation::Ruling(original, ruling) && original == error && !provision_issuance_ruling_is_terminal(ruling)),
+        ProvisionIssuanceRefusal::Fatal =>
+            (observed matches Observation::Ruling(_, ruling) && provision_issuance_ruling_is_terminal(ruling))
+                || (observed matches Observation::Classified(retryable) && !retryable),
+        ProvisionIssuanceRefusal::Retry => observed matches Observation::Classified(retryable) && retryable,
+    }
+}
+
+pub open spec fn provision_retained_warm_home_result<Detached, Guard, Error>(
+    observed: Result<Option<ProvisionRetainedWarmHome<Detached, Guard>>, Error>,
+    action: Result<ProvisionWarmHomeRecovery<Detached, Guard>, Error>,
+) -> bool {
+    use ProvisionRetainedWarmHome as Retained;
+    use ProvisionWarmHomeRecovery as Action;
+    match action {
+        Err(error) => observed == Err(error),
+        Ok(Action::SelectFresh) => observed == Ok(None),
+        Ok(Action::SaveDetached(authority)) => observed == Ok(Some(Retained::Detached(authority))),
+        Ok(Action::ReuseGuard(pool)) => observed == Ok(Some(Retained::Guarded(pool))),
+    }
+}
+
 }

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -607,1 +607,1 @@
+-            observed == Observation::Supplied(Ok(None)) || observed matches Observation::Supplied(Err(_)),
++            observed == Observation::Supplied(Ok(None)) || (observed matches Observation::Supplied(Err(_))) || (observed matches Observation::Managed(Err(_))),

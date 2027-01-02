@@ -850,3 +850,9 @@ mod create_workspace_provenance_client;
 mod create_workspace_parent_read_client;
 #[path = "create_workspace_memory_custody_client.rs"]
 mod create_workspace_memory_custody_client;
+#[path = "receiver_authority_client.rs"]
+mod receiver_authority_client;
+mod receiver_composition_client;
+mod sandbox_terminal_client;
+#[path = "provision_runtime_binding_client.rs"]
+mod provision_runtime_binding_client;

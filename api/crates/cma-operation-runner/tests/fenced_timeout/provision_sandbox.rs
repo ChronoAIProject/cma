@@ -3,8 +3,8 @@ use std::{collections::VecDeque, sync::Mutex};
 use cma_operation_runner::fenced_timeout::{
     effect_deadline, phase_b_action, phase_b_budget_ms,
     provision_sandbox::{
-        execute_provision_sandbox, fence_provision_allocation, ProvisionRollbackFinality, ProvisionRollbackPort,
-        ProvisionSandboxPort,
+        execute_provision_sandbox, fence_provision_allocation, ProvisionRollbackFinality,
+        ProvisionRollbackPort, ProvisionSandboxPort,
     },
     provision_sandbox_rules::{
         provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member,
@@ -487,8 +487,12 @@ impl ProvisionRollbackPort for RollbackRecording {
         self.state(RollbackCall::Unsent)
     }
 
-    async fn fence_detached(&self, detached: Self::Detached) -> Result<Option<Self::Checkpoint>, RollbackCall> {
-        self.authority(RollbackCall::FenceDetached(detached)).map(|checkpoint| checkpoint.map(Some))
+    async fn fence_detached(
+        &self,
+        detached: Self::Detached,
+    ) -> Result<Option<Self::Checkpoint>, RollbackCall> {
+        self.authority(RollbackCall::FenceDetached(detached))
+            .map(|checkpoint| checkpoint.map(Some))
     }
 
     async fn fence_guard(&self, guard: Self::Guard) -> Result<bool, RollbackCall> {
@@ -568,7 +572,10 @@ async fn provision_rollback_keeps_read_order_and_exclusive_fence() {
                 (Placement, State(true)),
                 (Unsent, State(false)),
                 (Detached, Authority(Some("current-detached"))),
-                (FenceDetached("current-detached"), Authority(confirmed.then_some("detached-checkpoint"))),
+                (
+                    FenceDetached("current-detached"),
+                    Authority(confirmed.then_some("detached-checkpoint")),
+                ),
             ],
             Ok(confirmed.then_some(Provider(Some("detached-checkpoint")))),
         )
@@ -678,12 +685,17 @@ async fn provision_rollback_requires_a_fresh_positive_provider_result() {
     for placed in [false, true] {
         let steps = [
             prefix.as_slice(),
-            &[(FenceProvider, Authority(Some("exact-claim-checkpoint"))), (Placement, State(placed))],
+            &[
+                (FenceProvider, Authority(Some("exact-claim-checkpoint"))),
+                (Placement, State(placed)),
+            ],
         ]
         .concat();
         expect_rollback(
             &steps,
-            Ok(placed.then_some(ProvisionRollbackFinality::Provider(Some("exact-claim-checkpoint")))),
+            Ok(placed.then_some(ProvisionRollbackFinality::Provider(Some(
+                "exact-claim-checkpoint",
+            )))),
         )
         .await;
     }
@@ -933,7 +945,8 @@ fn provision_boot_keeps_the_original_generation_and_identity() {
 #[test]
 fn provision_roster_reads_only_pins_and_preserves_returned_grants() {
     use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-        provision_roster, ProvisionRosterAction as Action, ProvisionRosterObservation as Observation,
+        provision_roster, ProvisionRosterAction as Action,
+        ProvisionRosterObservation as Observation,
     };
 
     assert!(matches!(
@@ -988,8 +1001,16 @@ fn provision_home_ack_verifies_absence_and_any_changed_coordinate() {
         storage_generation: "original-generation",
     };
     assert!(requires_verify(None, acknowledgement, true));
-    assert!(!requires_verify(Some(acknowledgement), acknowledgement, true));
-    assert!(requires_verify(Some(acknowledgement), acknowledgement, false));
+    assert!(!requires_verify(
+        Some(acknowledgement),
+        acknowledgement,
+        true
+    ));
+    assert!(requires_verify(
+        Some(acknowledgement),
+        acknowledgement,
+        false
+    ));
     for changed in [
         ProvisionHomeReceipt {
             volume: "another-volume",
@@ -1108,7 +1129,10 @@ fn provision_bootstrap_request_keeps_home_refusal_and_admitted_execution() {
         Action::InvalidAuthority
     ));
     assert!(matches!(
-        next::<&str, &str>(Observation::Home("original-boot", Err("original-home-error"))),
+        next::<&str, &str>(Observation::Home(
+            "original-boot",
+            Err("original-home-error")
+        )),
         Action::Refuse("original-home-error")
     ));
     for execution in [None, Some((25, 50, 6))] {
@@ -1153,9 +1177,18 @@ fn provision_rollback_reads_only_the_original_unresolved_home() {
     assert_eq!(provision_rollback_home(false, false, Some(home())), None);
     assert_eq!(provision_rollback_home::<()>(false, true, None), None);
     for settled in [
-        ProvisionRollbackHome { released: true, ..home() },
-        ProvisionRollbackHome { native_claim: true, ..home() },
-        ProvisionRollbackHome { receipt: true, ..home() },
+        ProvisionRollbackHome {
+            released: true,
+            ..home()
+        },
+        ProvisionRollbackHome {
+            native_claim: true,
+            ..home()
+        },
+        ProvisionRollbackHome {
+            receipt: true,
+            ..home()
+        },
     ] {
         assert_eq!(provision_rollback_home(false, true, Some(settled)), None);
     }
@@ -1210,11 +1243,17 @@ fn provision_credential_keeps_grant_and_inclusive_expiry_refusals() {
     assert_eq!(next(Observation::Source(false)), Action::Refuse);
     assert_eq!(next(Observation::Connection(false, true)), Action::Refuse);
     assert_eq!(next(Observation::Connection(true, false)), Action::Ready);
-    assert_eq!(next(Observation::Connection(true, true)), Action::ReadExpiry);
+    assert_eq!(
+        next(Observation::Connection(true, true)),
+        Action::ReadExpiry
+    );
     assert_eq!(next(Observation::Expiry(None, 5)), Action::Refuse);
     assert_eq!(
         next(Observation::Expiry(Some(35), 5)),
-        Action::ReadGrant { expires: 35, now: 5 }
+        Action::ReadGrant {
+            expires: 35,
+            now: 5
+        }
     );
     let grant = |expires, now, expected| {
         next(Observation::Grant {
@@ -1232,5 +1271,460 @@ fn provision_credential_keeps_grant_and_inclusive_expiry_refusals() {
     assert_eq!(
         grant(u64::MAX, u64::MAX - 1, Some("original-grant")),
         Action::Expiring
+    );
+}
+
+#[test]
+fn provision_home_capture_reads_expiry_only_after_absence() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_home_capture, ProvisionHomeCaptureAction as Action,
+        ProvisionHomeCaptureObservation as Observation,
+    };
+
+    let next = provision_home_capture::<&str, &str, &str, &str>;
+    assert!(matches!(
+        next(Observation::Storage(None)),
+        Action::MissingStorage
+    ));
+    assert!(matches!(
+        next(Observation::Storage(Some("storage"))),
+        Action::CheckScope("storage")
+    ));
+    assert!(matches!(
+        next(Observation::Scope("storage", false)),
+        Action::Conflict
+    ));
+    assert!(matches!(
+        next(Observation::Scope("storage", true)),
+        Action::ReadInventory("storage")
+    ));
+    assert!(matches!(
+        next(Observation::Inventory(Ok((
+            ProvisionHomeReadback::Conflict,
+            "rows"
+        )))),
+        Action::Conflict
+    ));
+    assert!(matches!(
+        next(Observation::Inventory(Ok((
+            ProvisionHomeReadback::Missing,
+            "rows"
+        )))),
+        Action::ConfirmExpiry
+    ));
+    assert!(matches!(
+        next(Observation::Inventory(Ok((
+            ProvisionHomeReadback::Validate(6),
+            "rows"
+        )))),
+        Action::Validate(6, "rows")
+    ));
+    assert!(matches!(
+        next(Observation::Receipt(Err("bad-receipt"))),
+        Action::Refuse("bad-receipt")
+    ));
+    assert!(matches!(
+        next(Observation::Receipt(Ok("receipt"))),
+        Action::Observed("receipt")
+    ));
+    assert!(matches!(
+        next(Observation::Expired(Ok(true))),
+        Action::Outstanding
+    ));
+    assert!(matches!(
+        next(Observation::Expired(Ok(false))),
+        Action::Pending
+    ));
+    assert!(matches!(
+        next(Observation::Expired(Err("mongodb"))),
+        Action::Refuse("mongodb")
+    ));
+}
+
+#[test]
+fn provision_pool_replays_after_retry_or_takeover_and_skips_canary() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_warm_pool_entry, ProvisionWarmPoolAction as Action, ProvisionWarmPoolEntry,
+    };
+
+    let entry = |pool, canary, attempt, write_fence| ProvisionWarmPoolEntry {
+        pool,
+        canary,
+        attempt,
+        write_fence,
+        origin_fence: 7,
+    };
+    assert!(matches!(
+        provision_warm_pool_entry(entry(Some("original-pool"), false, 1, 7)),
+        Action::Fresh("original-pool")
+    ));
+    for (attempt, write_fence) in [(2, 7), (1, 8)] {
+        assert!(matches!(
+            provision_warm_pool_entry(entry(Some("original-pool"), false, attempt, write_fence)),
+            Action::ReadOriginal("original-pool")
+        ));
+    }
+    assert!(matches!(
+        provision_warm_pool_entry(entry(Some("original-pool"), true, 2, 8)),
+        Action::OrdinaryHome
+    ));
+    assert!(matches!(
+        provision_warm_pool_entry(entry(None, false, 2, 8)),
+        Action::OrdinaryHome
+    ));
+}
+
+#[test]
+fn provision_pins_execution_without_overwriting_the_original() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_execution_entry, ProvisionExecutionAction as Action,
+    };
+
+    for has_home in [true, false] {
+        assert!(matches!(
+            provision_execution_entry(Some((42, 900)), (43, 800), has_home),
+            Action::Keep((42, 900))
+        ));
+    }
+    assert!(matches!(
+        provision_execution_entry(None, (43, 800), false),
+        Action::Pin((43, 800), false)
+    ));
+    assert!(matches!(
+        provision_execution_entry(None, (43, 800), true),
+        Action::Pin((43, 800), true)
+    ));
+}
+
+#[test]
+fn provision_home_preflight_checks_placement_again_before_requesting_grant() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_home_prepare, ProvisionHomePrepareAction as Action,
+        ProvisionHomePrepareObservation as Observation,
+    };
+
+    let next = provision_home_prepare::<&str, &str, &str, &str>;
+    assert!(matches!(
+        next(Observation::Home(None)),
+        Action::MissingHomeOrStorage
+    ));
+    assert!(matches!(
+        next(Observation::Home(Some("original"))),
+        Action::CheckPlacement("original")
+    ));
+    assert!(matches!(
+        next(Observation::BeforePlan("original", Ok(()))),
+        Action::ReadStorage("original")
+    ));
+    assert!(matches!(
+        next(Observation::BeforePlan("original", Err("old-fence"))),
+        Action::Refuse("old-fence")
+    ));
+    assert!(matches!(
+        next(Observation::Storage("original", Some("storage"))),
+        Action::Plan("original", "storage")
+    ));
+    assert!(matches!(
+        next(Observation::Plan(
+            "original",
+            "storage",
+            Err("foreign-home")
+        )),
+        Action::Refuse("foreign-home")
+    ));
+    assert!(matches!(
+        next(Observation::Plan("original", "storage", Ok("plan"))),
+        Action::RecheckPlacement("original", "storage", "plan")
+    ));
+    assert!(matches!(
+        next(Observation::BeforeGrant(
+            "original",
+            "storage",
+            "plan",
+            Err("new-fence")
+        )),
+        Action::Refuse("new-fence")
+    ));
+    assert!(matches!(
+        next(Observation::BeforeGrant(
+            "original",
+            "storage",
+            "plan",
+            Ok(())
+        )),
+        Action::RequestGrant("original", "storage", "plan")
+    ));
+}
+
+#[test]
+fn provision_open_claim_prevents_fallback_to_ordinary_home() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_warm_pool_selection, ProvisionWarmPoolObservation as Observation,
+        ProvisionWarmPoolSelection as Selection,
+    };
+
+    let next = provision_warm_pool_selection::<&str, &str, &str>;
+    assert!(matches!(
+        next(Observation::Select(
+            Some("retained pool"),
+            true,
+            Some("release")
+        )),
+        Selection::Guarded("retained pool")
+    ));
+    assert!(matches!(
+        next(Observation::Select(None, true, Some("release"))),
+        Selection::CheckRelease("release")
+    ));
+    assert!(matches!(
+        next(Observation::Select(None, true, None)),
+        Selection::Fresh
+    ));
+    assert!(matches!(
+        next(Observation::ReleaseCurrent(true)),
+        Selection::Fresh
+    ));
+    assert!(matches!(
+        next(Observation::ReleaseCurrent(false)),
+        Selection::RefreshRelease
+    ));
+    assert!(matches!(
+        next(Observation::Adopt(Ok(Some("home")))),
+        Selection::Save("home")
+    ));
+    assert!(matches!(
+        next(Observation::Adopt(Ok(None))),
+        Selection::ReadOpenClaim
+    ));
+    assert!(matches!(
+        next(Observation::OpenClaim(Ok(true))),
+        Selection::Retry
+    ));
+    assert!(matches!(
+        next(Observation::OpenClaim(Ok(false))),
+        Selection::OrdinaryHome
+    ));
+    assert!(matches!(
+        next(Observation::OpenClaim(Err("read"))),
+        Selection::Refuse("read")
+    ));
+}
+
+#[test]
+fn provision_bootstrap_reads_parent_only_without_a_fresh_binding() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_bootstrap_parent, ProvisionBootstrapParentAction as Action,
+        ProvisionBootstrapParentObservation as Observation,
+    };
+    use MajorOpKind::*;
+    use OpExecPhase::*;
+
+    let next = provision_bootstrap_parent::<&str, &str>;
+    assert!(matches!(
+        next(Observation::Entry(
+            ClaimPreparedSandbox,
+            Executing,
+            Some("foreign")
+        )),
+        Action::LoseCustody
+    ));
+    assert!(matches!(
+        next(Observation::Entry(ProvisionSandbox, FencingRollback, None)),
+        Action::LoseCustody
+    ));
+    assert!(matches!(
+        next(Observation::Entry(
+            ProvisionSandbox,
+            Executing,
+            Some("fresh")
+        )),
+        Action::ReadRuntime("fresh", true)
+    ));
+    assert!(matches!(
+        next(Observation::Entry(ProvisionSandbox, Executing, None)),
+        Action::ReadParent
+    ));
+    assert!(matches!(
+        next(Observation::Read(Ok(Some("reread")))),
+        Action::ReadRuntime("reread", false)
+    ));
+    assert!(matches!(
+        next(Observation::Read(Ok(None))),
+        Action::LoseCustody
+    ));
+    assert!(matches!(
+        next(Observation::Read(Err("store unavailable"))),
+        Action::Refuse("store unavailable")
+    ));
+    assert!(matches!(
+        next(Observation::Runtime("reread", false, false)),
+        Action::RuntimeMissing
+    ));
+    assert!(matches!(
+        next(Observation::Runtime("fresh", true, true)),
+        Action::Run("fresh", true)
+    ));
+}
+
+#[test]
+fn provision_bootstrap_send_carries_typed_receiver_fault_and_validated_reply() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_bootstrap_send, ProvisionBootstrapSendAction as Action,
+        ProvisionBootstrapSendObservation as Observation,
+    };
+    let next = provision_bootstrap_send::<&str, u64, &str, u32>;
+    let binding = RuntimeBinding {
+        runtime_id: "original-runtime".into(),
+        boot_id: None,
+        provision_generation: Some(7),
+        runtime_version: "original-image".into(),
+        bound_at: "observation".into(),
+    };
+    assert!(matches!(
+        next(Observation::Binding(false, Some(&binding))),
+        Action::Adopt
+    ));
+    assert!(matches!(
+        next(Observation::Binding(true, None)),
+        Action::BindingMissing
+    ));
+    assert!(matches!(
+        next(Observation::Binding(true, Some(&binding))),
+        Action::Fresh("original-runtime")
+    ));
+    assert!(matches!(
+        next(Observation::Handle(Ok("retained-runtime"))),
+        Action::ConfirmReceiver("retained-runtime")
+    ));
+    assert!(matches!(
+        next(Observation::Reply(Err("store"))),
+        Action::ReceiverError("store")
+    ));
+    assert!(matches!(
+        next(Observation::Reply(Ok(None))),
+        Action::ReceiverMissing
+    ));
+    assert!(matches!(
+        next(Observation::Reply(Ok(Some(Err(41))))),
+        Action::SendRefused(41)
+    ));
+    assert!(matches!(
+        next(Observation::Reply(Ok(Some(Ok(98))))),
+        Action::ValidateReceipt(98)
+    ));
+    assert!(matches!(
+        next(Observation::Receipt(98, Err(42))),
+        Action::Refuse(42)
+    ));
+    assert!(matches!(
+        next(Observation::Receipt(98, Ok(()))),
+        Action::Complete(98)
+    ));
+}
+
+#[test]
+fn provision_keeps_issued_material_or_settles_its_original_error() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_issuance, ProvisionIssuanceAction as Action,
+        ProvisionIssuanceObservation as Observation,
+    };
+
+    let next = provision_issuance::<&str, u64, &str, u32>;
+    assert!(matches!(
+        next(Observation::Issuer(None)),
+        Action::MissingIssuer
+    ));
+    assert!(matches!(
+        next(Observation::Issuer(Some("original-issuer"))),
+        Action::Issue("original-issuer")
+    ));
+    assert!(matches!(
+        next(Observation::Managed(Ok(12))),
+        Action::Ready(12)
+    ));
+    assert!(matches!(
+        next(Observation::Managed(Err("uncertain"))),
+        Action::Settle("uncertain")
+    ));
+    assert!(matches!(
+        next(Observation::Supplied(Ok(Some(23)))),
+        Action::Ready(23)
+    ));
+    assert!(matches!(
+        next(Observation::Supplied(Ok(None))),
+        Action::Retry
+    ));
+    assert!(matches!(
+        next(Observation::Supplied(Err(77))),
+        Action::Retry
+    ));
+}
+
+#[test]
+fn provision_issuer_refusal_only_honors_confirmed_rollback() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_issuance_refusal, ProvisionIssuanceFailure as Observation,
+        ProvisionIssuanceRefusal as Action,
+    };
+    use cma_operation_runner::fenced_timeout::Confirmed;
+
+    let next = provision_issuance_refusal::<&str, u64, &str>;
+    assert!(matches!(
+        next(Observation::Issuer("original", true)),
+        Action::ReadRuling("original")
+    ));
+    assert!(matches!(
+        next(Observation::Issuer("original", false)),
+        Action::Classify("original")
+    ));
+    for outcome in [Confirmed::Applied(42), Confirmed::Replayed(42)] {
+        assert!(matches!(
+            next(Observation::Ruling("original", Ok(outcome))),
+            Action::Fatal
+        ));
+    }
+    for outcome in [
+        Ok(Confirmed::Superseded),
+        Ok(Confirmed::StaleFence),
+        Err("database"),
+    ] {
+        assert!(matches!(
+            next(Observation::Ruling("original", outcome)),
+            Action::Classify("original")
+        ));
+    }
+    assert!(matches!(next(Observation::Classified(true)), Action::Retry));
+    assert!(matches!(
+        next(Observation::Classified(false)),
+        Action::Fatal
+    ));
+}
+#[test]
+fn provision_warm_home_recovery_keeps_detached_and_guarded_authority() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_retained_warm_home, ProvisionRetainedWarmHome as Retained,
+        ProvisionWarmHomeRecovery as Action,
+    };
+
+    let detached = ("original-home-request", "original-home-receipt");
+    let pool = String::from("original-guard-pool");
+    let unavailable = String::from("original read unavailable");
+    assert_eq!(
+        provision_retained_warm_home::<_, String, String>(Ok(Some(Retained::Detached(detached)))),
+        Ok(Action::SaveDetached(detached))
+    );
+    assert_eq!(
+        provision_retained_warm_home::<(&str, &str), _, String>(Ok(Some(Retained::Guarded(
+            pool.clone()
+        )))),
+        Ok(Action::ReuseGuard(pool))
+    );
+    assert_eq!(
+        provision_retained_warm_home::<(&str, &str), String, String>(Ok(None)),
+        Ok(Action::SelectFresh)
+    );
+    assert_eq!(
+        provision_retained_warm_home::<(&str, &str), String, _>(Err(unavailable.clone())),
+        Err(unavailable)
     );
 }

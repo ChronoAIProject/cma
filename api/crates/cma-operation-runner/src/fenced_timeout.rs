@@ -375,3 +375,8 @@ pub mod create_workspace_claim_transaction;
 pub mod create_workspace_provenance;
 pub mod create_workspace_parent_read;
 pub mod create_workspace_memory_custody;
+pub mod receiver_authority_rules;
+pub mod receiver_composition_rules;
+pub mod sandbox_terminal_rules;
+pub mod provision_runtime_binding;
+pub mod provision_runtime_binding_rules;

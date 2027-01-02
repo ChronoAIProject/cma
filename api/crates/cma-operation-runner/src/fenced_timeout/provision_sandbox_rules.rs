@@ -11,6 +11,8 @@ use cma_sandbox_domain::status::SandboxStatus;
 use crate::workspace::{same_ascii_case, valid_hex};
 use crate::writer::numbered_expiry_first;
 
+use super::driver::Confirmed;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -748,10 +750,7 @@ pub fn provision_bootstrap_request_action<Target, Error>(
             boot,
             admitted: Some((command, total, depth)),
             planned_depth,
-        } if depth == planned_depth =>
-        {
-            Action::Build(target, boot, command, total)
-        }
+        } if depth == planned_depth => Action::Build(target, boot, command, total),
         _ => Action::InvalidAuthority,
     }
 }
@@ -858,23 +857,32 @@ pub enum ProvisionCredentialAction {
 
 /// Rule — Qualify the original generation-one credential and connection. Managed delivery checks the original grant before the inclusive expiry margin.
 #[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_credential_result(observed, action)))]
-pub fn provision_credential(observed: ProvisionCredentialObservation<'_>) -> ProvisionCredentialAction {
+pub fn provision_credential(
+    observed: ProvisionCredentialObservation<'_>,
+) -> ProvisionCredentialAction {
     use ProvisionCredentialAction as Action;
     use ProvisionCredentialObservation as Observation;
 
     match observed {
-        Observation::Material { sandbox, owner, same_source, generation }
-            if sandbox.0 == sandbox.1 && owner.0 == owner.1 && same_source && generation == 1 =>
-        {
+        Observation::Material {
+            sandbox,
+            owner,
+            same_source,
+            generation,
+        } if sandbox.0 == sandbox.1 && owner.0 == owner.1 && same_source && generation == 1 => {
             Action::ValidateSource
         }
         Observation::Source(true) => Action::ValidateConnection,
         Observation::Connection(true, true) => Action::ReadExpiry,
         Observation::Connection(true, false) => Action::Ready,
         Observation::Expiry(Some(expires), now) => Action::ReadGrant { expires, now },
-        Observation::Grant { expires, now, margin, actual, expected: Some(expected) }
-            if actual == expected =>
-        {
+        Observation::Grant {
+            expires,
+            now,
+            margin,
+            actual,
+            expected: Some(expected),
+        } if actual == expected => {
             if expires <= now.saturating_add(margin) {
                 Action::Expiring
             } else {
@@ -882,5 +890,393 @@ pub fn provision_credential(observed: ProvisionCredentialObservation<'_>) -> Pro
             }
         }
         _ => Action::Refuse,
+    }
+}
+
+/// A Home rollback observation after selecting the original dispatched request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionHomeCaptureObservation<Storage, Inventory, Receipt, Error> {
+    Storage(Option<Storage>),
+    Scope(Storage, bool),
+    Inventory(Result<(ProvisionHomeReadback, Inventory), Error>),
+    Receipt(Result<Receipt, Error>),
+    Expired(Result<bool, Error>),
+}
+
+/// The next scoped effect or the exact disposition of the original rollback Home.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionHomeCaptureAction<Storage, Inventory, Receipt, Error> {
+    CheckScope(Storage),
+    ReadInventory(Storage),
+    Validate(usize, Inventory),
+    ConfirmExpiry,
+    Pending,
+    Outstanding,
+    Observed(Receipt),
+    MissingStorage,
+    Conflict,
+    Refuse(Error),
+}
+
+/// Rule — Read only the original scope, qualify a unique row, and retain Home debt only after a successful expiry read for absent inventory.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_home_capture_result(observed, action)))]
+pub fn provision_home_capture<Storage, Inventory, Receipt, Error>(
+    observed: ProvisionHomeCaptureObservation<Storage, Inventory, Receipt, Error>,
+) -> ProvisionHomeCaptureAction<Storage, Inventory, Receipt, Error> {
+    use ProvisionHomeCaptureAction as Action;
+    use ProvisionHomeCaptureObservation as Observation;
+
+    match observed {
+        Observation::Storage(Some(storage)) => Action::CheckScope(storage),
+        Observation::Storage(None) => Action::MissingStorage,
+        Observation::Scope(storage, true) => Action::ReadInventory(storage),
+        Observation::Scope(_, false)
+        | Observation::Inventory(Ok((ProvisionHomeReadback::Conflict, _))) => Action::Conflict,
+        Observation::Inventory(Ok((ProvisionHomeReadback::Missing, _))) => Action::ConfirmExpiry,
+        Observation::Inventory(Ok((ProvisionHomeReadback::Validate(index), rows))) => {
+            Action::Validate(index, rows)
+        }
+        Observation::Receipt(Ok(receipt)) => Action::Observed(receipt),
+        Observation::Expired(Ok(true)) => Action::Outstanding,
+        Observation::Expired(Ok(false)) => Action::Pending,
+        Observation::Inventory(Err(error))
+        | Observation::Receipt(Err(error))
+        | Observation::Expired(Err(error)) => Action::Refuse(error),
+    }
+}
+
+/// The worker's first observation of the optional Warm Pool v2 route.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProvisionWarmPoolEntry<Pool> {
+    pub pool: Option<Pool>,
+    pub canary: bool,
+    pub attempt: u32,
+    pub write_fence: u64,
+    pub origin_fence: u64,
+}
+
+/// Choose whether to read existing v2 authority and retain the configured pool.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionWarmPoolAction<Pool> {
+    OrdinaryHome,
+    ReadOriginal(Pool),
+    Fresh(Pool),
+}
+
+/// Rule — A canary never enters the v2 pool route. Retry after the first attempt or takeover reads original authority before selecting a pool.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_warm_pool_entry_result(entry, action)))]
+pub fn provision_warm_pool_entry<Pool>(
+    entry: ProvisionWarmPoolEntry<Pool>,
+) -> ProvisionWarmPoolAction<Pool> {
+    match entry.pool {
+        Some(pool) if !entry.canary => {
+            if entry.attempt > 1 || entry.write_fence > entry.origin_fence {
+                ProvisionWarmPoolAction::ReadOriginal(pool)
+            } else {
+                ProvisionWarmPoolAction::Fresh(pool)
+            }
+        }
+        _ => ProvisionWarmPoolAction::OrdinaryHome,
+    }
+}
+
+/// The original execution settings and whether Home has already been reserved.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionExecutionAction<Execution> {
+    Keep(Execution),
+    Pin(Execution, bool),
+}
+
+/// Rule — Preserve admitted execution settings. A newly pinned setting is saved before progress only if Home has already been reserved.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_execution_entry_result(admitted, configured, has_home, action)))]
+pub fn provision_execution_entry<Execution>(
+    admitted: Option<Execution>,
+    configured: Execution,
+    has_home: bool,
+) -> ProvisionExecutionAction<Execution> {
+    match admitted {
+        Some(original) => ProvisionExecutionAction::Keep(original),
+        None => ProvisionExecutionAction::Pin(configured, has_home),
+    }
+}
+
+/// Progress through preflight for the original Home request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionHomePrepareObservation<Home, Storage, Plan, Error> {
+    Home(Option<Home>),
+    BeforePlan(Home, Result<(), Error>),
+    Storage(Home, Option<Storage>),
+    Plan(Home, Storage, Result<Plan, Error>),
+    BeforeGrant(Home, Storage, Plan, Result<(), Error>),
+}
+
+/// The next permitted read or the original preflight refusal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionHomePrepareAction<Home, Storage, Plan, Error> {
+    CheckPlacement(Home),
+    ReadStorage(Home),
+    Plan(Home, Storage),
+    RecheckPlacement(Home, Storage, Plan),
+    RequestGrant(Home, Storage, Plan),
+    MissingHomeOrStorage,
+    Refuse(Error),
+}
+
+/// Rule — Resolve placement and storage before planning the original Home. Recheck placement before requesting a grant. Keep the first error and exact plan.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_home_prepare_result(observed, action)))]
+pub fn provision_home_prepare<Home, Storage, Plan, Error>(
+    observed: ProvisionHomePrepareObservation<Home, Storage, Plan, Error>,
+) -> ProvisionHomePrepareAction<Home, Storage, Plan, Error> {
+    use ProvisionHomePrepareAction as Action;
+    use ProvisionHomePrepareObservation as Observation;
+
+    match observed {
+        Observation::Home(Some(home)) => Action::CheckPlacement(home),
+        Observation::Home(None) | Observation::Storage(_, None) => Action::MissingHomeOrStorage,
+        Observation::BeforePlan(home, Ok(())) => Action::ReadStorage(home),
+        Observation::Storage(home, Some(storage)) => Action::Plan(home, storage),
+        Observation::Plan(home, storage, Ok(plan)) => Action::RecheckPlacement(home, storage, plan),
+        Observation::BeforeGrant(home, storage, plan, Ok(())) => {
+            Action::RequestGrant(home, storage, plan)
+        }
+        Observation::BeforePlan(_, Err(error))
+        | Observation::Plan(_, _, Err(error))
+        | Observation::BeforeGrant(_, _, _, Err(error)) => Action::Refuse(error),
+    }
+}
+
+/// What is known about v2 adoption before reserving ordinary Home.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionWarmPoolObservation<'a, Release, Home, Error> {
+    Select(Option<&'a str>, bool, Option<Release>),
+    ReleaseCurrent(bool),
+    Adopt(Result<Option<Home>, Error>),
+    OpenClaim(Result<bool, Error>),
+}
+
+/// The next effect allowed by the original pool, release or Claim observation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionWarmPoolSelection<'a, Release, Home, Error> {
+    Guarded(&'a str),
+    CheckRelease(Release),
+    RefreshRelease,
+    Fresh,
+    Save(Home),
+    ReadOpenClaim,
+    OrdinaryHome,
+    Retry,
+    Refuse(Error),
+}
+
+/// Rule — A retained guard keeps its pool. Fresh selection checks any required release. An unadopted Home can fall back only after ruling out an open Claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_warm_pool_selection_result(observed, action)))]
+pub fn provision_warm_pool_selection<Release, Home, Error>(
+    observed: ProvisionWarmPoolObservation<'_, Release, Home, Error>,
+) -> ProvisionWarmPoolSelection<'_, Release, Home, Error> {
+    use ProvisionWarmPoolObservation as Observation;
+    use ProvisionWarmPoolSelection as Action;
+    match observed {
+        Observation::Select(Some(pool), _, _) => Action::Guarded(pool),
+        Observation::Select(None, true, Some(release)) => Action::CheckRelease(release),
+        Observation::Select(None, _, _) | Observation::ReleaseCurrent(true) => Action::Fresh,
+        Observation::ReleaseCurrent(false) => Action::RefreshRelease,
+        Observation::Adopt(Ok(Some(home))) => Action::Save(home),
+        Observation::Adopt(Ok(None)) => Action::ReadOpenClaim,
+        Observation::OpenClaim(Ok(false)) => Action::OrdinaryHome,
+        Observation::OpenClaim(Ok(true)) => Action::Retry,
+        Observation::Adopt(Err(error)) | Observation::OpenClaim(Err(error)) => {
+            Action::Refuse(error)
+        }
+    }
+}
+
+/// Original parent observations before selecting the Bootstrap runtime.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionBootstrapParentObservation<Parent, Error> {
+    Entry(MajorOpKind, OpExecPhase, Option<Parent>),
+    Read(Result<Option<Parent>, Error>),
+    Runtime(Parent, bool, bool),
+}
+
+/// Carry the exact fresh or reread parent until runtime qualification finishes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionBootstrapParentAction<Parent, Error> {
+    ReadParent,
+    ReadRuntime(Parent, bool),
+    Run(Parent, bool),
+    RuntimeMissing,
+    LoseCustody,
+    Refuse(Error),
+}
+
+/// Rule — An executing cold claim reuses its freshly bound parent or reads the parent once. A missing read loses custody and a missing runtime waits.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_bootstrap_parent_result(observed, action)))]
+pub fn provision_bootstrap_parent<Parent, Error>(
+    observed: ProvisionBootstrapParentObservation<Parent, Error>,
+) -> ProvisionBootstrapParentAction<Parent, Error> {
+    use ProvisionBootstrapParentAction as Action;
+    use ProvisionBootstrapParentObservation as Observation;
+    match observed {
+        Observation::Entry(kind, phase, _) if !provision_sandbox_executes(kind, phase) => {
+            Action::LoseCustody
+        }
+        Observation::Entry(_, _, Some(parent)) => Action::ReadRuntime(parent, true),
+        Observation::Entry(_, _, None) => Action::ReadParent,
+        Observation::Read(Ok(Some(parent))) => Action::ReadRuntime(parent, false),
+        Observation::Read(Ok(None)) => Action::LoseCustody,
+        Observation::Read(Err(error)) => Action::Refuse(error),
+        Observation::Runtime(parent, fresh, true) => Action::Run(parent, fresh),
+        Observation::Runtime(_, _, false) => Action::RuntimeMissing,
+    }
+}
+
+/// Original observations during one receiver-qualified Bootstrap send.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionBootstrapSendObservation<'a, Handle, Response, StoreError, ProviderError> {
+    Binding(bool, Option<&'a RuntimeBinding>),
+    Handle(Result<Handle, ProviderError>),
+    Reply(Result<Option<Result<Response, ProviderError>>, StoreError>),
+    Receipt(Response, Result<(), ProviderError>),
+}
+
+/// The permitted next effect, exact refusal, or proved response.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionBootstrapSendAction<'a, Handle, Response, StoreError, ProviderError> {
+    Fresh(&'a str),
+    Adopt,
+    ConfirmReceiver(Handle),
+    ReceiverMissing,
+    ReceiverError(StoreError),
+    ValidateReceipt(Response),
+    Complete(Response),
+    BindingMissing,
+    Refuse(ProviderError),
+    SendRefused(ProviderError),
+}
+
+/// Rule — Use the just-bound runtime or adopt the retained one. Separate missing receiver and Store error, then accept only a validated Bootstrap response.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_bootstrap_send_result(observed, action)))]
+pub fn provision_bootstrap_send<Handle, Response, StoreError, ProviderError>(
+    observed: ProvisionBootstrapSendObservation<'_, Handle, Response, StoreError, ProviderError>,
+) -> ProvisionBootstrapSendAction<'_, Handle, Response, StoreError, ProviderError> {
+    use ProvisionBootstrapSendAction as Action;
+    use ProvisionBootstrapSendObservation as Observation;
+    match observed {
+        Observation::Binding(true, Some(binding)) => Action::Fresh(binding.runtime_id.as_str()),
+        Observation::Binding(true, None) => Action::BindingMissing,
+        Observation::Binding(false, _) => Action::Adopt,
+        Observation::Handle(Ok(handle)) => Action::ConfirmReceiver(handle),
+        Observation::Reply(Err(error)) => Action::ReceiverError(error),
+        Observation::Reply(Ok(None)) => Action::ReceiverMissing,
+        Observation::Reply(Ok(Some(Ok(response)))) => Action::ValidateReceipt(response),
+        Observation::Receipt(response, Ok(())) => Action::Complete(response),
+        Observation::Handle(Err(error)) | Observation::Receipt(_, Err(error)) => {
+            Action::Refuse(error)
+        }
+        Observation::Reply(Ok(Some(Err(error)))) => Action::SendRefused(error),
+    }
+}
+
+/// Original generation-one material or the exact issuance refusal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionIssuanceObservation<Issuer, Material, Error, CustodyError> {
+    Issuer(Option<Issuer>),
+    Managed(Result<Material, Error>),
+    Supplied(Result<Option<Material>, CustodyError>),
+}
+
+/// The permitted issuer effect or the material and refusal returned to the driver.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionIssuanceAction<Issuer, Material, Error> {
+    Issue(Issuer),
+    Ready(Material),
+    Settle(Error),
+    Retry,
+    MissingIssuer,
+}
+
+/// Rule — A missing issuer refuses managed delivery. Carry the original material or settle the exact managed refusal. Missing or unavailable supplied custody retries.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_issuance_result(observed, action)))]
+pub fn provision_issuance<Issuer, Material, Error, CustodyError>(
+    observed: ProvisionIssuanceObservation<Issuer, Material, Error, CustodyError>,
+) -> ProvisionIssuanceAction<Issuer, Material, Error> {
+    use ProvisionIssuanceAction as Action;
+    use ProvisionIssuanceObservation as Observation;
+    match observed {
+        Observation::Issuer(None) => Action::MissingIssuer,
+        Observation::Issuer(Some(issuer)) => Action::Issue(issuer),
+        Observation::Managed(Ok(material)) | Observation::Supplied(Ok(Some(material))) => {
+            Action::Ready(material)
+        }
+        Observation::Managed(Err(error)) => Action::Settle(error),
+        Observation::Supplied(Ok(None) | Err(_)) => Action::Retry,
+    }
+}
+
+/// Observations for settling a returned credential issuance failure.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionIssuanceFailure<Error, Cause, StoreError> {
+    Issuer(Error, bool),
+    Ruling(Error, Result<Confirmed<Cause>, StoreError>),
+    Classified(bool),
+}
+
+/// The only follow-up to an original issuance refusal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionIssuanceRefusal<Error> {
+    ReadRuling(Error),
+    Classify(Error),
+    Fatal,
+    Retry,
+}
+
+/// Rule — Only uncertain issuance reads the durable ruling. Applied or replayed rollback is fatal, otherwise keep the original refusal classification.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_issuance_refusal_result(observed, action)))]
+pub fn provision_issuance_refusal<Error, Cause, StoreError>(
+    observed: ProvisionIssuanceFailure<Error, Cause, StoreError>,
+) -> ProvisionIssuanceRefusal<Error> {
+    use ProvisionIssuanceFailure as Observation;
+    use ProvisionIssuanceRefusal as Action;
+    match observed {
+        Observation::Issuer(error, true) => Action::ReadRuling(error),
+        Observation::Ruling(_, Ok(Confirmed::Applied(_) | Confirmed::Replayed(_)))
+        | Observation::Classified(false) => Action::Fatal,
+        Observation::Issuer(error, false) | Observation::Ruling(error, _) => {
+            Action::Classify(error)
+        }
+        Observation::Classified(true) => Action::Retry,
+    }
+}
+
+/// Exact authority retained by the executing Create.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionRetainedWarmHome<Detached, Guard> {
+    Detached(Detached),
+    Guarded(Guard),
+}
+
+/// The next Home effect after reading the original warm pool route.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProvisionWarmHomeRecovery<Detached, Guard> {
+    SaveDetached(Detached),
+    ReuseGuard(Guard),
+    SelectFresh,
+}
+
+/// Rule — Persist the retained detached Home, otherwise reuse the exact guard or select fresh only after an absent read.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_retained_warm_home_result(observed, action)))]
+pub fn provision_retained_warm_home<Detached, Guard, Error>(
+    observed: Result<Option<ProvisionRetainedWarmHome<Detached, Guard>>, Error>,
+) -> Result<ProvisionWarmHomeRecovery<Detached, Guard>, Error> {
+    match observed {
+        Err(error) => Err(error),
+        Ok(None) => Ok(ProvisionWarmHomeRecovery::SelectFresh),
+        Ok(Some(ProvisionRetainedWarmHome::Detached(authority))) => {
+            Ok(ProvisionWarmHomeRecovery::SaveDetached(authority))
+        }
+        Ok(Some(ProvisionRetainedWarmHome::Guarded(pool))) => {
+            Ok(ProvisionWarmHomeRecovery::ReuseGuard(pool))
+        }
     }
 }

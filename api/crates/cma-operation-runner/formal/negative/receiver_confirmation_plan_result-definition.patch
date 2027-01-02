@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/receiver_composition_rules_spec.rs
++++ b/src/fenced_timeout/receiver_composition_rules_spec.rs
+@@ -6,1 +6,1 @@
+-            (result is ReadPrepared <==> prepared) && (result is ReadOrdinary <==> !prepared),
++            (prepared ==> !(result is ReadOrdinary)) && (!prepared ==> result is ReadOrdinary),
