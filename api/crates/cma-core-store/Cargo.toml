@@ -8478,3 +8478,17 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact retained Agent checkout, retry and publication observations."
+items = [
+    "delete_publication::retained_checkout_read",
+    "delete_publication::retained_checkout_read::RemovedCheckoutNoOpen",
+    "delete_publication::retained_checkout_read::RemovedCheckoutNoOpen::Accept",
+    "delete_publication::retained_checkout_read::RemovedCheckoutNoOpen::ReadJournal",
+    "delete_publication::retained_checkout_read::RemovedCheckoutNoOpen::Refuse",
+    "delete_publication::retained_checkout_read::removed_checkout_kept_open",
+    "delete_publication::retained_checkout_read::removed_checkout_no_open",
+    "delete_publication::retained_checkout_read::removed_checkout_pending_digest",
+]

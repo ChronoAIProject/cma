@@ -1628,3 +1628,6 @@ mod delete_settlement_rules;
 mod operation_step_rules;
 #[path = "boundary/sandbox_claim_rules.rs"]
 mod sandbox_claim_rules;
+
+#[path = "boundary/retained_checkout_read.rs"]
+mod retained_checkout_read;
