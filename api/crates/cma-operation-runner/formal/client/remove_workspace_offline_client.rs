@@ -1,4 +1,5 @@
 use cma_operation_runner::fenced_timeout::remove_workspace_offline::*;
+use cma_sandbox_domain::{lease::{LeaseObservation, MajorOpKind, OpExecPhase}, status::AgentStatus};
 use vstd::prelude::*;
 
 verus! {
@@ -46,6 +47,66 @@ pub fn home_identity_distinguishes_all_observations() {
     let missing = removal_home_identity::<u64, u64>(None);
     let corrupt = removal_home_identity::<u64, u64>(Some(Err(54)));
     assert(ready == Ok(73) && missing == Err(RemovalHomeError::NotReady) && corrupt == Err(RemovalHomeError::Corrupt(54))); // checks removal_home_identity_result with remove_workspace_offline_client::home_identity_distinguishes_all_observations in remove_workspace_offline::home_identity_preserves_missing_corrupt_and_exact
+}
+
+pub fn child_entry_distinguishes_selected_delete() {
+    let existing = offline_removal_child_entry(AgentStatus::Deleting, None);
+    let eligible = offline_removal_child_entry(AgentStatus::Stopped, Some(MajorOpKind::DeleteAgent));
+    let closed = offline_removal_child_entry(AgentStatus::Stopped, Some(MajorOpKind::StopAgent));
+    assert(existing && eligible && !closed); // checks offline_removal_child_entry_result with remove_workspace_offline_client::child_entry_distinguishes_selected_delete in remove_workspace_offline::child_entry_requires_the_existing_or_selected_delete
+}
+
+pub fn held_stop_reason_keeps_its_exact_payload() {
+    let stop = LeaseObservation { id: "stop", kind: MajorOpKind::StopAgent, fence: 2, owner: "holder", until_ms: 10, deadline_ms: 45, phase: OpExecPhase::Executing, origin: 1 };
+    let rollback = LeaseObservation { phase: OpExecPhase::FencingRollback, ..stop };
+    let expected = offline_removal_stop_reason(AgentStatus::Stopping, Some(stop), Some(7u64));
+    let worn = offline_removal_stop_reason(AgentStatus::Stopping, Some(rollback), Some(7u64));
+    let other = offline_removal_stop_reason(AgentStatus::Stopped, None, Some(8u64));
+    assert(expected == Ok(Some(7)) && worn is Err && other == Ok(None)); // checks offline_removal_stop_reason_result with remove_workspace_offline_client::held_stop_reason_keeps_its_exact_payload in remove_workspace_offline::stop_and_delete_require_executing_custody
+}
+
+pub fn pause_projection_contains_the_three_live_states() {
+    let ready = offline_removal_child_pause(AgentStatus::Ready);
+    let working = offline_removal_child_pause(AgentStatus::Working);
+    let waiting = offline_removal_child_pause(AgentStatus::WaitingApproval);
+    let stopping = offline_removal_child_pause(AgentStatus::Stopping);
+    assert(ready && working && waiting && !stopping); // checks offline_removal_child_pause_result with remove_workspace_offline_client::pause_projection_contains_the_three_live_states in remove_workspace_offline::projection_pauses_only_the_live_states
+}
+
+pub fn delete_refuses_zero_fence_or_wrong_status() {
+    let delete = LeaseObservation { id: "delete", kind: MajorOpKind::DeleteAgent, fence: 2, owner: "holder", until_ms: 10, deadline_ms: 45, phase: OpExecPhase::Executing, origin: 1 };
+    let zero = LeaseObservation { fence: 0, ..delete };
+    let accepted = offline_removal_delete_lease(AgentStatus::Deleting, Some(LeaseObservation { ..delete }));
+    let absent = offline_removal_delete_lease(AgentStatus::Deleting, None);
+    let invalid = offline_removal_delete_lease(AgentStatus::Deleting, Some(zero));
+    let moved = offline_removal_delete_lease(AgentStatus::Deleted, Some(delete));
+    assert(accepted && !absent && !invalid && !moved); // checks offline_removal_delete_lease_result with remove_workspace_offline_client::delete_refuses_zero_fence_or_wrong_status in remove_workspace_offline::stop_and_delete_require_executing_custody
+}
+
+pub fn history_tail_agrees_with_the_actual_sequence() {
+    let absent_is_zero = offline_removal_history_tail(None, 0);
+    let absent_is_not_positive = offline_removal_history_tail(None, 1);
+    let exact = offline_removal_history_tail(Some(3), 3);
+    let drift = offline_removal_history_tail(Some(3), 2);
+    assert(absent_is_zero && !absent_is_not_positive && exact && !drift); // checks offline_removal_history_tail_result with remove_workspace_offline_client::history_tail_agrees_with_the_actual_sequence in remove_workspace_offline::history_tail_and_first_message_keep_their_exact_inputs
+}
+
+pub fn first_message_keeps_its_original_payload_and_failure_route() {
+    let terminal = offline_removal_first_message(Some((9u64, true, false)));
+    let queued = offline_removal_first_message(Some((10u64, false, true)));
+    let attempted = offline_removal_first_message(Some((11u64, false, false)));
+    let ghost expected = terminal is Preserve
+        && (queued matches OfflineRemovalFirstMessage::FailBeforeDispatch(value) && value == 10)
+        && (attempted matches OfflineRemovalFirstMessage::FailAttempted(value) && value == 11);
+    assert(expected); // checks offline_removal_first_message_result with remove_workspace_offline_client::first_message_keeps_its_original_payload_and_failure_route in remove_workspace_offline::history_tail_and_first_message_keep_their_exact_inputs
+}
+
+pub fn backlink_binds_both_distinct_coordinates(workspace: &str, agent: &str, observed: &str, named: &str) {
+    let accepted = offline_removal_worktree_backlink(workspace, agent, workspace, Some(agent));
+    let absent = offline_removal_worktree_backlink(workspace, agent, workspace, None);
+    let actual = offline_removal_worktree_backlink(workspace, agent, observed, Some(named));
+    let ghost expected = accepted && !absent && (actual <==> workspace@ == observed@ && agent@ == named@);
+    assert(expected); // checks offline_removal_worktree_backlink_result with remove_workspace_offline_client::backlink_binds_both_distinct_coordinates in remove_workspace_offline::worktree_backlink_names_the_exact_workspace_and_agent
 }
 
 }

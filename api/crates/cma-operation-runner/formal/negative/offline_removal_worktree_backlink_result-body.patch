@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline.rs
++++ b/src/fenced_timeout/remove_workspace_offline.rs
+@@ -168,1 +168,1 @@
+-    tree_workspace == workspace && matches!(backlink, Some(actual) if actual == agent)
++    tree_workspace == workspace || matches!(backlink, Some(actual) if actual == agent)

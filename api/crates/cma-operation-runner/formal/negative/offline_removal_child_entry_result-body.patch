@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline.rs
++++ b/src/fenced_timeout/remove_workspace_offline.rs
+@@ -97,1 +97,1 @@
+-    matches!(status, AgentStatus::Deleting) || matches!(selected, Some(MajorOpKind::DeleteAgent))
++    matches!(status, AgentStatus::Deleting) || selected.is_some()

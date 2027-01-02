@@ -1,5 +1,10 @@
 //! Plan retained Workspace removal from the actual home and directory observations.
 
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind, OpExecPhase},
+    status::AgentStatus,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -84,4 +89,81 @@ pub fn removal_home_identity<I, E>(
         Some(Ok(identity)) => Ok(identity),
         Some(Err(error)) => Err(RemovalHomeError::Corrupt(error)),
     }
+}
+
+/// Rule — An already Deleting child or one selected for offline Delete may be settled.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures offline_removal_child_entry_result(status, selected, accepted)))]
+pub fn offline_removal_child_entry(status: AgentStatus, selected: Option<MajorOpKind>) -> bool {
+    matches!(status, AgentStatus::Deleting) || matches!(selected, Some(MajorOpKind::DeleteAgent))
+}
+
+/// Rule — Copy a Stop's reason only from a Stopping Agent with executing custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures offline_removal_stop_reason_result(status, lease, reason, result)))]
+pub fn offline_removal_stop_reason<R>(
+    status: AgentStatus,
+    lease: Option<LeaseObservation<'_>>,
+    reason: Option<R>,
+) -> Result<Option<R>, ()> {
+    if !matches!(status, AgentStatus::Stopping) {
+        return Ok(None);
+    }
+    match (lease, reason) {
+        (Some(lease), Some(reason)) if matches!(lease.kind, MajorOpKind::StopAgent)
+            && matches!(lease.phase, OpExecPhase::Executing)
+            && lease.fence > 0 => Ok(Some(reason)),
+        _ => Err(()),
+    }
+}
+
+/// Rule — Project to Paused only for children whose live execution has already stopped.
+#[cfg_attr(verus_keep_ghost, verus_spec(pause => ensures offline_removal_child_pause_result(status, pause)))]
+pub fn offline_removal_child_pause(status: AgentStatus) -> bool {
+    matches!(status, AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval)
+}
+
+/// Rule — Finish the existing numbered Delete only from a Deleting Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures offline_removal_delete_lease_result(status, lease, accepted)))]
+pub fn offline_removal_delete_lease(status: AgentStatus, lease: Option<LeaseObservation<'_>>) -> bool {
+    matches!(status, AgentStatus::Deleting) && matches!(lease, Some(lease)
+        if matches!(lease.kind, MajorOpKind::DeleteAgent)
+            && matches!(lease.phase, OpExecPhase::Executing)
+            && lease.fence > 0)
+}
+
+/// Rule — A recorded history tail must be the Agent's exact sequence. No history
+/// corresponds to sequence zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures offline_removal_history_tail_result(tail, sequence, matches)))]
+pub fn offline_removal_history_tail(tail: Option<u64>, sequence: u64) -> bool {
+    tail.unwrap_or(0) == sequence
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OfflineRemovalFirstMessage<T> {
+    Preserve,
+    FailBeforeDispatch(T),
+    FailAttempted(T),
+}
+
+/// Rule — Preserve absent and terminal first messages. Fail a queued startup
+/// differently from a previously attempted delivery.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures offline_removal_first_message_result(message, route)))]
+pub fn offline_removal_first_message<T>(
+    message: Option<(T, bool, bool)>,
+) -> OfflineRemovalFirstMessage<T> {
+    match message {
+        None | Some((_, true, _)) => OfflineRemovalFirstMessage::Preserve,
+        Some((message, false, true)) => OfflineRemovalFirstMessage::FailBeforeDispatch(message),
+        Some((message, false, false)) => OfflineRemovalFirstMessage::FailAttempted(message),
+    }
+}
+
+/// Rule — The Worktree being removed must still name the exact Workspace and Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures offline_removal_worktree_backlink_result(workspace, agent, tree_workspace, backlink, exact)))]
+pub fn offline_removal_worktree_backlink(
+    workspace: &str,
+    agent: &str,
+    tree_workspace: &str,
+    backlink: Option<&str>,
+) -> bool {
+    tree_workspace == workspace && matches!(backlink, Some(actual) if actual == agent)
 }
