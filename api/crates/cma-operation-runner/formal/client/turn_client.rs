@@ -341,4 +341,30 @@ pub fn check_turn_input(observed: InputObservation) {
     assert(exact); // checks turn_input_result with turn_client::check_turn_input in fenced_timeout::turn::guard_rechecks_authority_after_the_exact_snapshot
 }
 
+
+pub fn check_turn_bind_gate(gate: BindGate<'_>) {
+    let step = turn_bind_gate(gate);
+    let missing = turn_bind_gate(BindGate::Claim { needs_execution: true, execution: false, claimed: false });
+    let corrupt = turn_bind_gate(BindGate::Lane {
+        same_lease: true, order: 3, last_order: 2, execution: true, trigger: true,
+    });
+    let selected = turn_bind_gate(BindGate::Lane {
+        same_lease: true, order: 2, last_order: 2, execution: true, trigger: true,
+    });
+    let foreign = turn_bind_gate(BindGate::Personal {
+        first: false, channel_actor: false, channel_source: false, owner_matches: false,
+    });
+    let expired = turn_bind_gate(BindGate::Queue {
+        guarded: true, before_restart: false, restarting: false, queued: true, dispatched: false,
+        expired: true, agent: "a", proposed: "a", command: "a", stopping: true, blocked: true,
+    });
+    let ghost exact = (step is InspectOperation ==> gate matches BindGate::Queue {
+        guarded, before_restart, restarting, queued, dispatched, expired,
+        agent, proposed, command, stopping, blocked,
+    } && guarded && !before_restart && !restarting && queued && !dispatched && !expired
+        && agent@ == proposed@ && agent@ == command@ && !stopping && !blocked)
+        && missing is Authorization && corrupt is Corrupt && selected is Execution
+        && foreign is Conflict && expired is Expired;
+    assert(exact); // checks turn_bind_gate_result with turn_client::check_turn_bind_gate in fenced_timeout::turn::bind_preserves_authority_custody_and_expiry_order
+}
 }

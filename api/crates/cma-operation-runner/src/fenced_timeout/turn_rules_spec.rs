@@ -295,4 +295,42 @@ pub open spec fn turn_input_result(
         InputStep::Send => granted,
     }
 }
+
+pub open spec fn turn_bind_gate_result(gate: BindGate<'_>, step: BindGateStep) -> bool {
+    match gate {
+        BindGate::Claim { needs_execution, execution, claimed } => {
+            let permitted = execution || !needs_execution;
+            match step {
+                BindGateStep::Authorization => !permitted,
+                BindGateStep::Invalid => permitted && !claimed,
+                _ => step is ValidateClaim && permitted && claimed,
+            }
+        }
+        BindGate::Lane { same_lease, order, last_order, execution, trigger } => {
+            let held = same_lease && order <= last_order;
+            match step {
+                BindGateStep::Corrupt => !held,
+                BindGateStep::Execution => held && execution,
+                BindGateStep::Trigger => held && !execution && trigger,
+                _ => step is Personal && held && !execution && !trigger,
+            }
+        }
+        BindGate::Personal { first, channel_actor, channel_source, owner_matches } => {
+            let ordinary = owner_matches && !first && !channel_actor && !channel_source;
+            (step is Personal && ordinary) || (step is Conflict && !ordinary)
+        }
+        BindGate::Queue {
+            guarded, before_restart, restarting, queued, dispatched, expired,
+            agent, proposed, command, stopping, blocked,
+        } => {
+            let waiting = guarded && queued && !dispatched && !before_restart && !restarting;
+            let target = agent@ == proposed@ && agent@ == command@ && !stopping && !blocked;
+            match step {
+                BindGateStep::Expired => waiting && expired,
+                BindGateStep::InspectOperation => waiting && !expired && target,
+                _ => step is Conflict && (!waiting || (!expired && !target)),
+            }
+        }
+    }
+}
 }

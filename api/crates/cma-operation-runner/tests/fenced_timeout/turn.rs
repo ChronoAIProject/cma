@@ -993,3 +993,51 @@ fn guard_rechecks_authority_after_the_exact_snapshot() {
         assert_eq!(turn_input_guard(failure), expected);
     }
 }
+
+#[test]
+fn bind_preserves_authority_custody_and_expiry_order() {
+    use BindGateStep::*;
+    let claim = BindGate::Claim {
+        needs_execution: true,
+        execution: false,
+        claimed: false,
+    };
+    assert_eq!(turn_bind_gate(claim), Authorization);
+    let lane = |same_lease, order, execution, trigger| BindGate::Lane {
+        same_lease,
+        order,
+        last_order: 2,
+        execution,
+        trigger,
+    };
+    assert_eq!(turn_bind_gate(lane(false, 2, true, true)), Corrupt);
+    assert_eq!(turn_bind_gate(lane(true, 3, true, true)), Corrupt);
+    assert_eq!(turn_bind_gate(lane(true, 2, true, true)), Execution);
+    assert_eq!(turn_bind_gate(lane(true, 2, false, true)), Trigger);
+    assert_eq!(turn_bind_gate(lane(true, 2, false, false)), Personal);
+    let personal = BindGate::Personal {
+        first: false,
+        channel_actor: false,
+        channel_source: false,
+        owner_matches: false,
+    };
+    assert_eq!(turn_bind_gate(personal), Conflict);
+    let queue = |dispatched, expired, proposed, command, stopping| BindGate::Queue {
+        guarded: true,
+        before_restart: false,
+        restarting: false,
+        queued: true,
+        dispatched,
+        expired,
+        agent: "a",
+        proposed,
+        command,
+        stopping,
+        blocked: false,
+    };
+    assert_eq!(turn_bind_gate(queue(true, true, "a", "a", false)), Conflict);
+    assert_eq!(turn_bind_gate(queue(false, true, "b", "a", true)), Expired);
+    assert_eq!(turn_bind_gate(queue(false, false, "b", "a", false)), Conflict);
+    assert_eq!(turn_bind_gate(queue(false, false, "a", "b", false)), Conflict);
+    assert_eq!(turn_bind_gate(queue(false, false, "a", "a", false)), InspectOperation);
+}

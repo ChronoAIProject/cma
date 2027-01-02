@@ -874,3 +874,105 @@ pub fn turn_input_guard(observed: InputObservation) -> InputStep {
     }
     InputStep::Refuse
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindGate<'a> {
+    Claim {
+        needs_execution: bool,
+        execution: bool,
+        claimed: bool,
+    },
+    Lane {
+        same_lease: bool,
+        order: u64,
+        last_order: u64,
+        execution: bool,
+        trigger: bool,
+    },
+    Personal {
+        first: bool,
+        channel_actor: bool,
+        channel_source: bool,
+        owner_matches: bool,
+    },
+    Queue {
+        guarded: bool,
+        before_restart: bool,
+        restarting: bool,
+        queued: bool,
+        dispatched: bool,
+        expired: bool,
+        agent: &'a str,
+        proposed: &'a str,
+        command: &'a str,
+        stopping: bool,
+        blocked: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindGateStep {
+    Authorization,
+    Invalid,
+    ValidateClaim,
+    Corrupt,
+    Execution,
+    Trigger,
+    Personal,
+    Conflict,
+    Expired,
+    InspectOperation,
+}
+
+// Rule — Check custody before routing the fence and preserve the first binding refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_gate_result(gate, step),
+))]
+pub fn turn_bind_gate(gate: BindGate<'_>) -> BindGateStep {
+    match gate {
+        BindGate::Claim { needs_execution, execution, claimed } => {
+            if needs_execution && !execution {
+                return BindGateStep::Authorization;
+            }
+            if !claimed {
+                return BindGateStep::Invalid;
+            }
+            BindGateStep::ValidateClaim
+        }
+        BindGate::Lane { same_lease, order, last_order, execution, trigger } => {
+            if !same_lease || order > last_order {
+                return BindGateStep::Corrupt;
+            }
+            if execution {
+                return BindGateStep::Execution;
+            }
+            if trigger {
+                return BindGateStep::Trigger;
+            }
+            BindGateStep::Personal
+        }
+        BindGate::Personal { first, channel_actor, channel_source, owner_matches } => {
+            if first || channel_actor || channel_source || !owner_matches {
+                return BindGateStep::Conflict;
+            }
+            BindGateStep::Personal
+        }
+        BindGate::Queue {
+            guarded, before_restart, restarting, queued, dispatched, expired,
+            agent, proposed, command, stopping, blocked,
+        } => {
+            if !guarded || before_restart || restarting || !queued || dispatched {
+                return BindGateStep::Conflict;
+            }
+            if expired {
+                return BindGateStep::Expired;
+            }
+            if proposed != agent || command != agent || stopping || blocked {
+                return BindGateStep::Conflict;
+            }
+            BindGateStep::InspectOperation
+        }
+    }
+}
