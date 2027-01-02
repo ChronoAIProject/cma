@@ -655,3 +655,42 @@ fn claim_receipt_refuses_wrong_identity_before_deadline_equality() {
         );
     }
 }
+
+#[test]
+fn inline_prediction_requires_authority_and_exact_deadline() {
+    use InlineObservation::*;
+    use InlineStep::*;
+    let deadline = "2026-09-05T00:00:05Z";
+    for (observation, expected) in [
+        (NoLaneRead, ReadLane),
+        (NoLane, ClaimStored),
+        (Lane, Plan),
+        (PlanRefused, ClaimStored),
+        (Planned, Predict),
+        (Busy, Wait),
+        (Claimed, Execute),
+    ] {
+        assert_eq!(
+            turn_inline(true, true, deadline, deadline, observation),
+            expected
+        );
+        assert_eq!(
+            turn_inline(false, true, deadline, deadline, observation),
+            ClaimStored
+        );
+        assert_eq!(
+            turn_inline(true, false, deadline, deadline, observation),
+            ClaimStored
+        );
+        assert_eq!(
+            turn_inline(
+                true,
+                true,
+                "2026-09-05T00:00:05+00:00",
+                deadline,
+                observation
+            ),
+            ClaimStored
+        );
+    }
+}

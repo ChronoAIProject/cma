@@ -169,4 +169,17 @@ pub fn check_turn_claim_receipt(expected: ExpectedClaim<'_>, observed: ClaimedTu
     assert(exact); // checks turn_claim_receipt_result with turn_client::check_turn_claim_receipt in fenced_timeout::turn::claim_receipt_refuses_wrong_identity_before_deadline_equality
 }
 
+pub fn check_turn_inline(interrupt: bool, authority: bool, expiry: &str, deadline: &str, observed: InlineObservation) {
+    let selected = turn_inline(interrupt, authority, expiry, deadline, observed);
+    let first = turn_inline(true, true, deadline, deadline, InlineObservation::NoLaneRead);
+    let claimed = turn_inline(true, true, deadline, deadline, InlineObservation::Claimed);
+    let busy = turn_inline(true, true, deadline, deadline, InlineObservation::Busy);
+    let absent = turn_inline(true, false, deadline, deadline, InlineObservation::Claimed);
+    let ghost exact = (selected is Execute <==> observed is Claimed && interrupt && authority && expiry@ == deadline@)
+        && (selected is Wait <==> observed is Busy && interrupt && authority && expiry@ == deadline@)
+        && (selected is ReadLane ==> observed is NoLaneRead)
+        && first is ReadLane && claimed is Execute && busy is Wait && absent is ClaimStored;
+    assert(exact); // checks turn_inline_result with turn_client::check_turn_inline in fenced_timeout::turn::inline_prediction_requires_authority_and_exact_deadline
+}
+
 }

@@ -135,4 +135,19 @@ pub open spec fn turn_claim_receipt_result(
     }
 }
 
+pub open spec fn turn_inline_result(
+    interrupt: bool, authority: bool, expires_at: &str, deadline: &str,
+    observed: InlineObservation, step: InlineStep,
+) -> bool {
+    let eligible = interrupt && authority && expires_at@ == deadline@;
+    match step {
+        InlineStep::ClaimStored => !eligible || observed is NoLane || observed is PlanRefused,
+        InlineStep::ReadLane => eligible && observed is NoLaneRead,
+        InlineStep::Plan => eligible && observed is Lane,
+        InlineStep::Predict => eligible && observed is Planned,
+        InlineStep::Wait => eligible && observed is Busy,
+        InlineStep::Execute => eligible && observed is Claimed,
+    }
+}
+
 }

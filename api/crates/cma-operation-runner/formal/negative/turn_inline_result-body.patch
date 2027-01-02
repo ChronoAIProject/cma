@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -506,3 +506,3 @@
+ ) -> InlineStep {
+-    if !interrupt || !authority || expires_at != deadline {
++    if !interrupt || expires_at != deadline {
+         return InlineStep::ClaimStored;
