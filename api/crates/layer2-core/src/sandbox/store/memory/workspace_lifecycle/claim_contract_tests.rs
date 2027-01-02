@@ -149,7 +149,7 @@ async fn workspace_recovery_without_physical_stop_does_not_dispatch_to_a_success
     };
     assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::Continue);
     f.store
-        .pin_workspace_effect_target(&claimed, &lease, &f.parent, &[])
+        .pin_workspace_initialization_target(&claimed, &lease, &f.parent, None)
         .await
         .unwrap();
     assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::Continue);

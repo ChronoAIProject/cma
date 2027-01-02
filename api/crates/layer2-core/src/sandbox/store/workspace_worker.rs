@@ -369,7 +369,7 @@ pub trait WorkspaceWorkerStore: Send + Sync {
     }
 
     /// Capture a qualified native Pod beside the initialization pin when available.
-    // formal: blocked — Stores without native receiver evidence use the ordinary effect pin. | sandbox::agent_worker_tests::workspace_removal_tests
+    // formal: blocked — Forward the original claim, lease and parent to the ordinary effect pin. | Async Store port | The default forwards the exact values with no removal victims. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::workspace_recovery_without_physical_stop_does_not_dispatch_to_a_successor
     async fn pin_workspace_initialization_target(
         &self,
         claimed: &Workspace,
