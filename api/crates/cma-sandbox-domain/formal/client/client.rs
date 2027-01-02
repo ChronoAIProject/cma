@@ -254,3 +254,5 @@ include!("pause_client.rs");
 mod answer_context_client;
 
 mod startup_parents_client;
+
+mod current_lease_expiry_client;
