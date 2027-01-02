@@ -8,8 +8,10 @@ use vstd::prelude::*;
 verus! {
 
 spec fn same_checkpoint(left: Option<&u64>, right: Option<&u64>) -> bool {
-    &&& (left is Some) == (right is Some)
-    &&& ((left matches Some(l) && right matches Some(r)) ==> *l == *r)
+    match (left, right) {
+        (Some(l), Some(r)) => *l == *r,
+        _ => left is None && right is None,
+    }
 }
 
 fn compare_checkpoint(input: CleanupComparison<'_, u64>) -> (equal: bool)
@@ -78,7 +80,20 @@ pub fn check_provider_handover(original: u64, foreign: u64, startup: u32, error:
         Observation::JournalOpened(Err(error)),
         compare_checkpoint,
     );
-    assert(detached == Action::CompareJournal(Some(original)) && cold is CheckNativeHome && missing is Conflict && mismatch is Pending && retained == Action::CompareJournal(Some(original)) && legacy == Action::CompareJournal(Some(original)) && blocked is Pending && absent == Action::Captured(None, None) && complete == Action::Captured(Some(original), Some(startup)) && fault == Action::Refuse(error) && journal == Action::ReadClaim(startup) && journal_fault == Action::Refuse(error)); // checks provision_provider_handover_result with provision_provider_handover_client::check_provider_handover in provider_handover::retains_the_original_cleanup_and_read_order
+    let ghost expected =
+        detached == Action::CompareJournal(Some(original))
+        && cold is CheckNativeHome
+        && missing is Conflict
+        && mismatch is Pending
+        && retained == Action::CompareJournal(Some(original))
+        && legacy == Action::CompareJournal(Some(original))
+        && blocked is Pending
+        && absent == Action::Captured(None, None)
+        && complete == Action::Captured(Some(original), Some(startup))
+        && fault == Action::Refuse(error)
+        && journal == Action::ReadClaim(startup)
+        && journal_fault == Action::Refuse(error);
+    assert(expected); // checks provision_provider_handover_result with provision_provider_handover_client::check_provider_handover in provider_handover::retains_the_original_cleanup_and_read_order
 }
 
 }
