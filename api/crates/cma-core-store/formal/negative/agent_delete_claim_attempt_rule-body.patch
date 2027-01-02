@@ -1,0 +1,7 @@
+--- a/src/operation_rules/delete_settlement_rules.rs
++++ b/src/operation_rules/delete_settlement_rules.rs
+@@ -193,3 +193,3 @@
+         }
+-        DeleteClaimAttempt::Stage(Ok(None)) => DeleteClaimRetry::AbortEmpty,
++        DeleteClaimAttempt::Stage(Ok(None)) => DeleteClaimRetry::AbortRetry,
+         DeleteClaimAttempt::Stage(Err(DeleteClaimError::Transient)) => DeleteClaimRetry::AbortRetry,

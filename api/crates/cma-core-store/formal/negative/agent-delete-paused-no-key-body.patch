@@ -1,0 +1,7 @@
+--- a/src/operation_rules/delete_settlement_rules.rs
++++ b/src/operation_rules/delete_settlement_rules.rs
+@@ -410,3 +410,3 @@
+ ) -> DeletePausedAction<'a> {
+-    if no_runtime_effects && effect_journal_is_empty(markers, arrays) {
++    if no_runtime_effects || effect_journal_is_empty(markers, arrays) {
+         DeletePausedAction::WithoutKey

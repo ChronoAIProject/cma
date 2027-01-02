@@ -1,0 +1,7 @@
+--- a/src/operation_rules/delete_settlement_rules_spec.rs
++++ b/src/operation_rules/delete_settlement_rules_spec.rs
+@@ -48,3 +48,3 @@
+     let empty_journal = agent_delete_empty_journal(snapshot.markers@, snapshot.arrays@);
+-    eligible == (
++    eligible ==> (
+         (snapshot.agent_origin matches Some(agent)
