@@ -4,10 +4,10 @@ use std::{error::Error, future::Future, time::Duration};
 
 use super::context::{derive_supervisor_key, projected_provider_object};
 use super::driver_rules::{
-    fenced_rollback_plan, retry_metric_class, retry_publication, retry_wake_plan,
-    rollback_key_request, rollback_observation_matches, rollback_publication_plan,
-    timeout_delay_ms, timeout_entry, timeout_timer, RetryPublication, RollbackObservation,
-    TimeoutEntry,
+    fenced_rollback_plan, optional_timeout_refresh, retry_metric_class, retry_publication,
+    retry_wake_plan, rollback_key_request, rollback_observation_matches, rollback_publication_plan,
+    timeout_delay_ms, timeout_entry, timeout_timer, typed_timeout_refresh, RetryPublication,
+    RollbackObservation, TimeoutCustodyRefresh, TimeoutEntry,
 };
 use super::{
     phase_b_action, retry_timestamp, rollback_authority_matches, rollback_cause_applies,
@@ -392,6 +392,18 @@ pub trait TimeoutPersistence: Send + Sync {
         ctx: &OperationContext,
     ) -> Result<Option<OperationContext>, Self::Error>;
 
+    /// Read the next custody observation. The default adapts the original optional
+    /// port. A store that distinguishes a higher write fence can return it directly.
+    // formal: blocked — Await the original optional custody port and apply optional_timeout_refresh to preserve its exact result and error. | fenced_timeout::driver::rollback_driver_stops_before_publication_without_current_proof
+    async fn refresh_timeout_custody(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<TimeoutCustodyRefresh, Self::Error> {
+        self.refresh_incarnation(ctx)
+            .await
+            .map(optional_timeout_refresh)
+    }
+
     /// Install R1 and keep its original cause. None requests a confirmed R1
     /// read for recovery after restart.
     async fn mark_fencing_rollback(
@@ -433,7 +445,7 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
 
     /// C checks Executing in its guarded transaction. R checks FencingRollback
     /// and the proof under current custody in its guarded transaction.
-    // formal: blocked — Apply the selected deadline, fence, finality and publication steps in their proved order. | Tokio timer and async ports | The proved rules select each step. This function awaits the attempt, the store and the provider between them. | rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
+    // formal: blocked — Apply the selected deadline, fence, finality and publication steps in their proved order. | Tokio timer and async ports | The proved rules select each step, including distinct higher-fence and missing custody outcomes before guarded work. This function awaits the attempt, the store and the provider between them. | rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
     pub async fn run<T, R: RollbackConfirmation>(
         &self,
         ctx: &OperationContext,
@@ -499,8 +511,8 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
                         (at, class)
                     }
                 };
-            let observed = self.persistence.refresh_incarnation(ctx).await?;
-            let current = match refreshed_timeout_custody(observed) {
+            let observed = self.persistence.refresh_timeout_custody(ctx).await?;
+            let current = match typed_timeout_refresh(observed) {
                 Ok(current) => current,
                 Err(outcome) => return Ok(outcome),
             };
@@ -519,8 +531,8 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
                 }
             }
         };
-        let observed = self.persistence.refresh_incarnation(ctx).await?;
-        let current = match refreshed_timeout_custody(observed) {
+        let observed = self.persistence.refresh_timeout_custody(ctx).await?;
+        let current = match typed_timeout_refresh(observed) {
             Ok(current) => current,
             Err(outcome) => return Ok(outcome),
         };
@@ -550,8 +562,8 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
                 return Ok(outcome);
             }
         };
-        let observed = self.persistence.refresh_incarnation(&rollback).await?;
-        let current = match refreshed_timeout_custody(observed) {
+        let observed = self.persistence.refresh_timeout_custody(&rollback).await?;
+        let current = match typed_timeout_refresh(observed) {
             Ok(current) => current,
             Err(outcome) => return Ok(outcome),
         };

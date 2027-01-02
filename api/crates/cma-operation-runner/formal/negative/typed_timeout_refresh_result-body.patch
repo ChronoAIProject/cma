@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -281,1 +281,1 @@
+-        TimeoutCustodyRefresh::StaleFence => Err(Outcome::StaleFence),
++        TimeoutCustodyRefresh::StaleFence => Err(Outcome::Superseded),

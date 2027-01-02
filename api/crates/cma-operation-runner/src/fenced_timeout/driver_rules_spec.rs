@@ -103,4 +103,15 @@ pub open spec fn rollback_publication_plan_result(ctx: &OperationContext, key: O
     &&& (result is Err ==> result == Err(RollbackProofMismatch))
 }
 
+pub open spec fn optional_timeout_refresh_result<C>(observed: Option<C>, result: TimeoutCustodyRefresh<C>) -> bool {
+    &&& (result is Missing <==> observed is None)
+    &&& (observed matches Some(context) ==> result == TimeoutCustodyRefresh::Current(context))
+}
+
+pub open spec fn typed_timeout_refresh_result<C>(observed: TimeoutCustodyRefresh<C>, result: Result<C, Outcome>) -> bool {
+    &&& (result == Err(Outcome::Superseded) <==> observed is Missing)
+    &&& (result == Err(Outcome::StaleFence) <==> observed is StaleFence)
+    &&& (observed matches TimeoutCustodyRefresh::Current(context) ==> result == Ok(context))
+}
+
 }
