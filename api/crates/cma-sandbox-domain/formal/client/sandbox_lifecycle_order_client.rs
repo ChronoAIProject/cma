@@ -37,12 +37,14 @@ pub fn check_sandbox_lifecycle_order(refusal: u8) {
     let result = sandbox_lifecycle_order(check);
     proof {
         assert(check.ensures((stages[0],), Err::<(), u8>(refusal)));
+        assert(!stage_succeeded(check, stages[0]));
+        assert(result is Ok ==> stage_succeeded(check, stages[0]));
         assert forall |error: u8, stop: int| #[trigger] stage_refused(stages, check, stop, error)
             implies error == refusal by {
             if stop == 0 {
                 assert(check.ensures((stages[0],), Err::<(), u8>(error)));
             } else {
-                assert(!stage_succeeded(check, stages[0]));
+                assert(stage_succeeded(check, stages[0]));
             }
         }
     }

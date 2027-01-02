@@ -34,12 +34,14 @@ pub fn check_sandbox_validation_order(refusal: u8) {
     proof {
         assert(sandbox_validation_stages()[0] is Header);
         assert(check.ensures((SandboxValidationStage::Header,), Err::<(), u8>(refusal)));
+        assert(!stage_succeeded(check, SandboxValidationStage::Header));
+        assert(result is Ok ==> stage_succeeded(check, SandboxValidationStage::Header));
         assert forall |error: u8, stop: int| #[trigger] sandbox_stage_refused(check, stop, error)
             implies error == refusal by {
             if stop == 0 {
                 assert(check.ensures((SandboxValidationStage::Header,), Err::<(), u8>(error)));
             } else {
-                assert(!stage_succeeded(check, SandboxValidationStage::Header));
+                assert(stage_succeeded(check, sandbox_validation_stages()[0]));
             }
         }
     }

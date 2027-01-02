@@ -22,8 +22,7 @@ pub fn check_validation_stage_order(stages: &[u8]) {
             assert(!stage_succeeded(check, stages@[0]));
         }
     }
-    assert(stages@.len() == 0 ==> result is Ok); // checks validation_result with check_validation_stage_order in sandbox_lifecycle_order::generic_validation_order_preserves_empty_and_first_refusal
-    assert(stages@.len() > 0 ==> result is Err);
+    assert((stages@.len() == 0 ==> result is Ok) && (stages@.len() > 0 ==> result is Err)); // checks validation_result with check_validation_stage_order in sandbox_lifecycle_order::generic_validation_order_preserves_empty_and_first_refusal
 }
 
 proof fn a_refusal_cannot_also_succeed<S, E, F: Fn(S) -> Result<(), E>>(
