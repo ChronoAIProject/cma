@@ -7,7 +7,7 @@ struct Fixture {
     store: Arc<MongoSandboxStore>,
     agent: Agent,
     parent: Sandbox,
-    worker: AgentCommandWorker,
+    worker: Arc<AgentCommandWorker>,
     sends: Arc<AtomicUsize>,
 }
 
