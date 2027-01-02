@@ -1,0 +1,9 @@
+--- a/src/delete_publication/removed_checkout_spec.rs
++++ b/src/delete_publication/removed_checkout_spec.rs
+@@ -98,4 +98,4 @@
+     &&& (result is Refuse <==> !original)
+-    &&& (result is ReadyReceipt <==> original && ready_field)
+-    &&& (result is PendingOpen <==> original && !ready_field)
++    &&& (result is ReadyReceipt ==> original)
++    &&& (result is PendingOpen ==> original)
+ }

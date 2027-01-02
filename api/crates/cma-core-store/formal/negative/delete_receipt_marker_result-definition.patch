@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_receipt_spec.rs
++++ b/src/delete_publication/terminal_receipt_spec.rs
+@@ -33,3 +33,3 @@
+     &&& (current_marker && same_settled_revision ==> result)
+-    &&& (result ==> current_marker && same_settled_revision)
++    &&& (result ==> current_marker && marker.settled_revision is Some)
+ }

@@ -49,7 +49,7 @@ pub struct ControlLineage<'a> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ControlLineageProgress {
-    pub stop_permitted: Option<bool>,
+    pub undispatched: Option<bool>,
     pub worktree_matches: Option<u64>,
     pub workspace_matches: Option<u64>,
     pub sandbox_matches: Option<u64>,
@@ -81,9 +81,7 @@ pub enum LineageParentFilter<'a> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlLineageStep<'a> {
-    CheckStopWorkspace {
-        local_claim: bool,
-    },
+    CheckUndispatched,
     Mark {
         filter: LineageParentFilter<'a>,
         owner: &'a str,
@@ -107,14 +105,14 @@ pub fn control_lineage_step<'a>(
     let stopping =
         matches!(input.incumbent, Some((MajorOpKind::StopAgent, id)) if id == input.operation);
     if stopping {
-        match observed.stop_permitted {
-            None => {
-                return CheckStopWorkspace {
-                    local_claim: input.local_claim,
-                }
-            }
-            Some(false) => return Conflict,
-            Some(true) => {}
+        match control_stop_workspace(
+            input.workspace_status,
+            input.local_claim,
+            observed.undispatched,
+        ) {
+            StopWorkspacePermit::CheckUndispatched => return CheckUndispatched,
+            StopWorkspacePermit::Refused => return Conflict,
+            StopWorkspacePermit::Allowed => {}
         }
     }
 
@@ -185,5 +183,39 @@ pub fn control_lineage_step<'a>(
         },
         Some(1) => Fenced,
         Some(_) => Conflict,
+    }
+}
+
+/// The exact workspace condition needed to fence a Stop claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopWorkspacePermit {
+    CheckUndispatched,
+    Allowed,
+    Refused,
+}
+
+// Rule — Ready and Removing Workspaces permit Stop. A Preparing Workspace permits it
+// only under a local claim with exact evidence that the Agent was never dispatched.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    control_stop_workspace_result(status, local_claim, undispatched, result),
+))]
+pub fn control_stop_workspace(
+    status: WorkspaceStatus,
+    local_claim: bool,
+    undispatched: Option<bool>,
+) -> StopWorkspacePermit {
+    use StopWorkspacePermit::*;
+
+    if matches!(status, WorkspaceStatus::Ready | WorkspaceStatus::Removing) {
+        Allowed
+    } else if local_claim && matches!(status, WorkspaceStatus::Preparing) {
+        match undispatched {
+            None => CheckUndispatched,
+            Some(true) => Allowed,
+            Some(false) => Refused,
+        }
+    } else {
+        Refused
     }
 }

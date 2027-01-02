@@ -1,0 +1,7 @@
+--- a/src/delete_publication/removed_checkout.rs
++++ b/src/delete_publication/removed_checkout.rs
+@@ -175,3 +175,3 @@
+         None if observation.branch == observation.original_branch
+-            && !observation.runtime_attachment =>
++             =>
+         {
