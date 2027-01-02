@@ -81,6 +81,12 @@ pub fn memory_delete_refuses_sequence_before_custody_and_lease_equality(lease: &
 }
 
 pub fn memory_purge_receipt_requires_the_exact_slot_key_and_fence() {
+    proof {
+        reveal_strlit("agt");
+        reveal_strlit("other");
+        reveal_strlit("original");
+        reveal_strlit("successor");
+    }
     let receipt = DeleteMemoryReceipt { authority_fence: 6, slot: "agt", operation: "original", active_turn: None };
     let allowed = delete_memory_receipt(receipt, 6, "agt", "original");
     let wrong_fence = delete_memory_receipt(DeleteMemoryReceipt { authority_fence: 5, slot: "agt", operation: "original", active_turn: None }, 6, "agt", "original");
