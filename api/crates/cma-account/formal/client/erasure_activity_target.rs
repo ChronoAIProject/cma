@@ -1,4 +1,4 @@
-use cma::store::account_erasure::activity_target_rules::{
+use cma_account::activity_target_rules::{
     activity_id_byte, activity_window_matches, sandbox_activity_end, sandbox_activity_prefix,
     sandbox_activity_range, sandbox_activity_suffix,
 };
@@ -46,7 +46,7 @@ fn a_resource_target_yields_exactly_the_concrete_sandbox_id() {
     let invalid_prefix = sandbox_activity_range(Some("resource"), invalid_bytes);
     let repeated_suffix = sandbox_activity_range(Some("resource"), repeated_bytes);
     let empty = sandbox_activity_range(Some("resource"), empty_bytes);
-    assert(plain == Some((8, 13)) && events == Some((8, 13)) && wrong_kind.is_none() && invalid_prefix.is_none() && repeated_suffix.is_none() && empty.is_none()); // checks erasure_activity_target_rule with a_resource_target_yields_exactly_the_concrete_sandbox_id in store::account_erasure::round2_activity_tests::malformed_or_template_target_never_establishes_sandbox_identity
+    assert(plain == Some((8, 13)) && events == Some((8, 13)) && wrong_kind.is_none() && invalid_prefix.is_none() && repeated_suffix.is_none() && empty.is_none()); // checks erasure_activity_target_rule with a_resource_target_yields_exactly_the_concrete_sandbox_id in activity_target_requires_a_scalar_concrete_sandbox
 }
 
 }

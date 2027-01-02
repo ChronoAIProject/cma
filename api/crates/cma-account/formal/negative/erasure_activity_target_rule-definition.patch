@@ -1,5 +1,5 @@
---- a/src/store/account_erasure/activity_target_rules_spec.rs
-+++ b/src/store/account_erasure/activity_target_rules_spec.rs
+--- a/src/activity_target_rules_spec.rs
++++ b/src/activity_target_rules_spec.rs
 @@ -41,3 +41,3 @@
      {
 -        range == Some((prefix.len() as usize, end as usize))

@@ -21,8 +21,12 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Own bounded account cohort reads and continuation on the frozen log indexes."
+text = "Own bounded account cohort reads, continuation on the frozen log indexes, and Sandbox identity for account activity."
 items = [
+    "activity_target_rules",
+    "activity_target_rules::sandbox_activity_range",
+    "identity_activity",
+    "identity_activity::sandbox_target",
     "cohort_scan",
     "cohort_scan::page",
     "cohort_scan_policy",

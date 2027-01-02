@@ -1,0 +1,7 @@
+--- a/src/activity_target_rules.rs
++++ b/src/activity_target_rules.rs
+@@ -105,3 +105,3 @@
+     }
+-    Some((start, end))
++    Some((start, end - 1))
+ }

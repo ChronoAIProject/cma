@@ -1,7 +1,0 @@
---- a/src/store/account_erasure/activity_target_rules.rs
-+++ b/src/store/account_erasure/activity_target_rules.rs
-@@ -105,3 +105,3 @@
-     }
--    Some((start, end))
-+    Some((start, end - 1))
- }

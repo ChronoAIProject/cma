@@ -164,3 +164,24 @@ fn frozen_log_keysets_keep_exclusive_prefixes() {
     );
     assert_eq!(next.ranges[2].greater, ("_id", &id));
 }
+
+#[test]
+fn activity_target_requires_a_scalar_concrete_sandbox() {
+    use cma_account::identity_activity::sandbox_target;
+    use mongodb::bson::doc;
+
+    let resource = "sandbox:concrete-A_9:events";
+    let exact = doc! {"record": {"target": {"kind": "resource", "id": resource}}};
+    assert_eq!(sandbox_target(&exact), Some("concrete-A_9"));
+
+    for row in [
+        doc! {"record": {"target": {"kind": ["resource"], "id": resource}}},
+        doc! {"record": {"target": {"kind": "resource", "id": [resource]}}},
+        doc! {"record": {"target": {"kind": "resource", "id": "sandbox::events"}}},
+        doc! {"record": {"target": {"kind": "resource", "id": "sandbox:concrete-A_9:events:events"}}},
+        doc! {"record": {"target": {"kind": "resource", "id": "sandbox:沙箱"}}},
+        doc! {"record": {"target": {"kind": "subject", "id": resource}}},
+    ] {
+        assert_eq!(sandbox_target(&row), None, "{row:?}");
+    }
+}

@@ -6,3 +6,4 @@ log_keyset_policy::installed_log_order	deciding	statement	Use the carrier order 
 log_keyset_policy::missing_log_namespace	deciding	statement	Recognize only MongoDB NamespaceNotFound as missing log index authority.	A denial or unrelated read failure must remain an error.	proof	log-keyset-namespace
 log_keyset_policy::log_key_values	deciding	statement	Preserve every original cursor value and its certified field.	Missing fields or a shortened observation cannot become a cursor.	proof	log-keyset-values
 log_keyset_policy::log_continuation	deciding	statement	Emit each exclusive lexicographic range in field order.	Each range compares its field strictly and holds the preceding fields at their supplied values.	proof	log-keyset-continuation
+activity_target_rules::sandbox_activity_range	deciding	statement	Accept only resource targets with the Sandbox prefix, a complete nonempty ASCII identity and at most one events suffix.		proof	erasure_activity_target_rule

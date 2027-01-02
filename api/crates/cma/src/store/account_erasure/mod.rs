@@ -8,7 +8,6 @@
     )
 )]
 mod activity_scan_rules;
-mod activity_target_rules;
 mod barrier;
 mod barrier_rules;
 mod batch_rules;
@@ -30,7 +29,6 @@ pub(in crate::store) use executor::recheck_records_checkpoint;
 mod executor_checkpoint_rules;
 mod guards;
 mod home_inventory_rules;
-mod identity_activity;
 mod identity_refs;
 mod indexed;
 mod indexes;
@@ -65,7 +63,7 @@ mod resource_execution;
 pub(in crate::store) mod retirement_deferral;
 mod retirement_executor_rules;
 pub(super) mod sandbox_claims;
-use cma_account::cohort_scan as scan;
+use cma_account::{cohort_scan as scan, identity_activity};
 mod selector_rules;
 mod selectors;
 pub(crate) use barrier_rules::DrainReceipt;
