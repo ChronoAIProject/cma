@@ -21,4 +21,10 @@ pub fn check_memory_terminal_write() {
     assert(append == MemoryTerminalAction::Append { workspace: 7, event: 11 } && refused == MemoryTerminalAction::Refuse(19) && install == MemoryTerminalAction::Install(23) && failed_event == MemoryTerminalAction::Refuse(37)); // checks memory_terminal_write_result with create_workspace_memory_finish_client::check_memory_terminal_write in create_workspace_memory_finish::memory_terminal_write_requires_both_effects
 }
 
+pub fn check_memory_event_sequence_error() {
+    let missing = memory_event_sequence_error(MemoryEventSequenceError::MissingParent, 13u64, 17u64);
+    let exhausted = memory_event_sequence_error(MemoryEventSequenceError::Exhausted, 13u64, 17u64);
+    assert(missing == 13 && exhausted == 17); // checks memory_event_sequence_error_result with create_workspace_memory_finish_client::check_memory_event_sequence_error in create_workspace_memory_finish::memory_event_sequence_errors_map_to_distinct_store_errors
+}
+
 }

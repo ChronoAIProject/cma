@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_finish.rs
++++ b/src/fenced_timeout/create_workspace_memory_finish.rs
+@@ -87,3 +87,3 @@
+     match error {
+-        MemoryEventSequenceError::MissingParent => not_found,
++        MemoryEventSequenceError::MissingParent => sequence_conflict,
+         MemoryEventSequenceError::Exhausted => sequence_conflict,

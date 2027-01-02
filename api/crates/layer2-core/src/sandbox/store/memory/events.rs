@@ -1,4 +1,7 @@
 use super::*;
+use cma_operation_runner::fenced_timeout::create_workspace_memory_finish::{
+    MemoryEventSequenceError, memory_event_sequence, memory_event_sequence_error,
+};
 
 pub(super) fn bounded_events<T: Clone>(
     events: Option<&Vec<T>>,
@@ -18,9 +21,8 @@ pub(super) fn bounded_events<T: Clone>(
         .collect())
 }
 
-// formal: open — Read the parent presence and existing event count for
-// cma_operation_runner::fenced_timeout::create_workspace_memory_finish::memory_event_sequence.
-// The caller maps the distinct sequence failures before appending under the same lock.
+// formal: no decision — Apply cma_operation_runner::fenced_timeout::create_workspace_memory_finish::memory_event_sequence to the locked parent and count,
+// use cma_operation_runner::fenced_timeout::create_workspace_memory_finish::memory_event_sequence_error on refusal, and append the returned sequence.
 // Witness: sandbox::store::memory::workspace_lifecycle::renewal_tests::memory_terminal_frame_appends_before_installing_the_row.
 pub(super) fn append_sandbox_event(
     state: &mut State,
@@ -28,9 +30,6 @@ pub(super) fn append_sandbox_event(
     appended_at: String,
     kind: SandboxEventKind,
 ) -> Result<SandboxEvent, SandboxStoreError> {
-    use cma_operation_runner::fenced_timeout::create_workspace_memory_finish::{
-        memory_event_sequence, MemoryEventSequenceError,
-    };
     let seq = memory_event_sequence(
         state.sandboxes.contains_key(sandbox_id),
         state
@@ -38,10 +37,7 @@ pub(super) fn append_sandbox_event(
             .get(sandbox_id)
             .map(|events| u64::try_from(events.len())),
     )
-    .map_err(|error| match error {
-        MemoryEventSequenceError::MissingParent => SandboxStoreError::NotFound,
-        MemoryEventSequenceError::Exhausted => SandboxStoreError::SequenceConflict,
-    })?;
+    .map_err(sandbox_event_sequence_error)?;
     let events = state.sandbox_events.entry(sandbox_id.clone()).or_default();
     let event = SandboxEvent {
         sandbox_id: sandbox_id.clone(),
@@ -51,4 +47,30 @@ pub(super) fn append_sandbox_event(
     };
     events.push(event.clone());
     Ok(event)
+}
+
+// formal: no decision — Pass both store error values to cma_operation_runner::fenced_timeout::create_workspace_memory_finish::memory_event_sequence_error.
+fn sandbox_event_sequence_error(error: MemoryEventSequenceError) -> SandboxStoreError {
+    memory_event_sequence_error(
+        error,
+        SandboxStoreError::NotFound,
+        SandboxStoreError::SequenceConflict,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_event_sequence_errors_keep_the_exact_store_variants() {
+        assert_eq!(
+            sandbox_event_sequence_error(MemoryEventSequenceError::MissingParent),
+            SandboxStoreError::NotFound,
+        );
+        assert_eq!(
+            sandbox_event_sequence_error(MemoryEventSequenceError::Exhausted),
+            SandboxStoreError::SequenceConflict,
+        );
+    }
 }

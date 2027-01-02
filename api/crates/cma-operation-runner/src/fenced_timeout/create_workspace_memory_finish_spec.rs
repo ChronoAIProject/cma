@@ -21,4 +21,13 @@ pub open spec fn memory_terminal_write_result<W,V,E>(observed: MemoryTerminalObs
     }
 }
 
+pub open spec fn memory_event_sequence_error_result<E>(
+    error: MemoryEventSequenceError, not_found: E, sequence_conflict: E, result: E,
+) -> bool {
+    match error {
+        MemoryEventSequenceError::MissingParent => result == not_found,
+        MemoryEventSequenceError::Exhausted => result == sequence_conflict,
+    }
+}
+
 }

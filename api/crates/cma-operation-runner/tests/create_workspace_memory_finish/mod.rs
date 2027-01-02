@@ -61,3 +61,11 @@ fn memory_terminal_write_requires_both_effects() {
         Refuse(37)
     );
 }
+
+#[test]
+fn memory_event_sequence_errors_map_to_distinct_store_errors() {
+    use MemoryEventSequenceError::{Exhausted, MissingParent};
+
+    assert_eq!(memory_event_sequence_error(MissingParent, 13, 17), 13);
+    assert_eq!(memory_event_sequence_error(Exhausted, 13, 17), 17);
+}

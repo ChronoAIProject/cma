@@ -76,3 +76,16 @@ pub fn memory_terminal_write<W, V, E>(
         } => MemoryTerminalAction::Refuse(error),
     }
 }
+
+// Rule — Preserve the distinct store error for a missing event parent or exhausted sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_event_sequence_error_result(error, not_found, sequence_conflict, result)))]
+pub fn memory_event_sequence_error<E>(
+    error: MemoryEventSequenceError,
+    not_found: E,
+    sequence_conflict: E,
+) -> E {
+    match error {
+        MemoryEventSequenceError::MissingParent => not_found,
+        MemoryEventSequenceError::Exhausted => sequence_conflict,
+    }
+}

@@ -250,6 +250,7 @@ items = [
     "fenced_timeout::create_workspace_memory_finish::MemoryTerminalAction::Refuse",
     "fenced_timeout::create_workspace_memory_finish::MemoryTerminalAction::Refuse::0",
     "fenced_timeout::create_workspace_memory_finish::memory_event_sequence",
+    "fenced_timeout::create_workspace_memory_finish::memory_event_sequence_error",
     "fenced_timeout::create_workspace_memory_finish::memory_terminal_write",
     "fenced_timeout::revive_rules::ReopenVerification",
     "fenced_timeout::revive_rules::ReopenVerificationStep",
