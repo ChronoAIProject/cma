@@ -24,4 +24,18 @@ pub open spec fn delete_terminal_frame_result<F>(
         &&& frame.finality == finality)
 }
 
+pub open spec fn delete_terminal_guard_result<L>(
+    source: DeleteFinalitySource,
+    target: DeleteTerminalTarget,
+    lease: &L,
+    write_fence: u64,
+    result: DeleteTerminalGuard<L>,
+) -> bool {
+    &&& result.target == target
+    &&& result.lease == lease
+    &&& result.write_fence == write_fence
+    &&& result.status is Deleting
+    &&& (result.require_live_custody <==> !(source is Offline))
+}
+
 }

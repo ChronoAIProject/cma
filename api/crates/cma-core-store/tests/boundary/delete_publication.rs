@@ -1,5 +1,6 @@
 use cma_core_store::delete_publication::terminal::{
-    delete_terminal_frame, DeleteTerminalFrame, DeleteTerminalWrite,
+    delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalFrame,
+    DeleteTerminalTarget, DeleteTerminalWrite,
 };
 use cma_core_store::delete_publication::{
     delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
@@ -42,6 +43,32 @@ fn terminal_frame_binds_the_exact_successor_and_receipt() {
         delete_terminal_frame(7, u64::MAX, at, 8, 11, key, finality),
         DeleteTerminalWrite::SequenceExhausted,
     );
+}
+
+#[test]
+fn terminal_guard_binds_the_row_and_requires_live_custody_only_for_numbered_delete() {
+    let target = DeleteTerminalTarget {
+        agent: "agent-a",
+        owner: "owner-a",
+        sandbox: "sandbox-a",
+        workspace: "workspace-a",
+        worktree: "worktree-a",
+        revision: 9,
+        sequence: 7,
+    };
+    let lease = ("delete-a", 46000, 12);
+    for (source, requires_live) in [
+        (DeleteFinalitySource::Purged, true),
+        (DeleteFinalitySource::Undispatched, true),
+        (DeleteFinalitySource::Offline, false),
+    ] {
+        let guard = delete_terminal_guard(source, target, &lease, 12);
+        assert_eq!(guard.target, target);
+        assert!(std::ptr::eq(guard.lease, &lease));
+        assert_eq!(guard.write_fence, 12);
+        assert_eq!(guard.status, AgentStatus::Deleting);
+        assert_eq!(guard.require_live_custody, requires_live);
+    }
 }
 
 #[test]

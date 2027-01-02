@@ -65,3 +65,59 @@ pub fn delete_terminal_frame<'a, F>(
         finality,
     })
 }
+
+/// The three finality sources accepted by the Agent Delete transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeleteFinalitySource {
+    Purged,
+    Undispatched,
+    Offline,
+}
+
+/// The predecessor's scope, revision and log tail used by the guarded write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeleteTerminalTarget<'a> {
+    pub agent: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub revision: u64,
+    pub sequence: u64,
+}
+
+/// The selector to use for both the preflight read and the terminal write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DeleteTerminalGuard<'a, L> {
+    pub target: DeleteTerminalTarget<'a>,
+    pub lease: &'a L,
+    pub write_fence: u64,
+    pub status: AgentStatus,
+    pub require_live_custody: bool,
+}
+
+/// Rule — Bind the exact Deleting row and lease. Receiver and undispatched
+/// finality require expiry strictly after the store clock, while an offline
+/// cascade uses its already-held parent authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    delete_terminal_guard_result(source, target, lease, write_fence, result),
+))]
+pub fn delete_terminal_guard<'a, L>(
+    source: DeleteFinalitySource,
+    target: DeleteTerminalTarget<'a>,
+    lease: &'a L,
+    write_fence: u64,
+) -> DeleteTerminalGuard<'a, L> {
+    DeleteTerminalGuard {
+        target,
+        lease,
+        write_fence,
+        status: AgentStatus::Deleting,
+        require_live_custody: matches!(
+            source,
+            DeleteFinalitySource::Purged | DeleteFinalitySource::Undispatched
+        ),
+    }
+}
