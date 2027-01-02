@@ -87,14 +87,13 @@ pub open spec fn reference_settlement_rule<T, E>(
     }
 }
 
-pub open spec fn outbox_mint_guard_rule(
-    resource: SettlementResource<'_>, fields: usize, observed: Option<&str>,
+pub open spec fn outbox_mint_guard_rule<E>(
+    resource: SettlementResource<'_>, fields: usize, observed: Result<&str, E>,
     expected: &str, key: Option<&str>,
 ) -> bool {
-    if resource is Sandbox && fields == 1 && (observed matches Some(value) && value@ == expected@) {
-        key == observed
-    } else {
-        key.is_none()
+    match observed {
+        Ok(value) if resource is Sandbox && fields == 1 && value@ == expected@ => key == Some(value),
+        _ => key.is_none(),
     }
 }
 

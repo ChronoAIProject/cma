@@ -141,12 +141,13 @@ pub fn successor_authority(
 }
 
 pub fn mint_key(resource_id: &str, issued: &str, stored: &str) {
-    let exact = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 1, Some(issued), issued);
-    let wrong = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 1, Some(stored), issued);
-    let agent = outbox_mint_guard_key(SettlementResource::Agent(resource_id), 1, Some(issued), issued);
-    let extra = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 2, Some(issued), issued);
-    let missing = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 1, None, issued);
-    let ghost qualified = exact == Some(issued) && agent is None && extra is None && missing is None
+    let exact = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 1, Ok::<&str, u8>(issued), issued);
+    let wrong = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 1, Ok::<&str, u8>(stored), issued);
+    let agent = outbox_mint_guard_key(SettlementResource::Agent(resource_id), 1, Ok::<&str, u8>(issued), issued);
+    let extra = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 2, Ok::<&str, u8>(issued), issued);
+    let missing = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 1, Err(1u8), issued);
+    let wrong_type = outbox_mint_guard_key(SettlementResource::Sandbox(resource_id), 1, Err(2u8), issued);
+    let ghost qualified = exact == Some(issued) && agent is None && extra is None && missing is None && wrong_type is None
         && (if issued@ == stored@ { wrong == Some(stored) } else { wrong is None });
     assert(qualified); // checks outbox_mint_guard_rule with outbox_settlement_client::mint_key in outbox_settlement::mint_key_retains_the_exact_original_sandbox_issuance
 }
