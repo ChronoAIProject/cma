@@ -495,6 +495,17 @@ pub open spec fn revive_reopened_slot_rule<S>(
     ||| selected is None && (forall|i: int| 0 <= i < receipts.len() ==> (#[trigger] receipts[i]).0@ != requested@)
 }
 
+pub open spec fn retained_reopen_position_rule(
+    parents: (&str, &str), status: AgentStatus, position: ReviveParticipant,
+    planned: (&str, &str), previous: Option<&str>, allowed: bool,
+) -> bool {
+    let new_slot = previous matches Some(id) ==> id@ != position.id@;
+    let exact_conversation = position.conversation matches Some(id) && id@ == planned.1@
+        && id@.len() > 0;
+    allowed <==> parents.0@ == parents.1@ && status is Paused && position.id@ == planned.0@
+        && exact_conversation && new_slot
+}
+
 pub open spec fn revive_participant_relation(
     sandbox: &str, planned: ReviveParticipant,
     current: Option<(&str, ReviveParticipant)>,

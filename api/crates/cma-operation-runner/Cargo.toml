@@ -1615,6 +1615,7 @@ items = [
     "fenced_timeout::revive_rules::revive_inspection_route",
     "fenced_timeout::revive_rules::revive_payload_receiver_matches",
     "fenced_timeout::revive_rules::retained_reopen_custody",
+    "fenced_timeout::revive_rules::retained_reopen_position_matches",
     "fenced_timeout::revive_rules::RetainedReopenAttempt",
     "fenced_timeout::revive_rules::RetainedReopenAttempt::Revive",
     "fenced_timeout::revive_rules::RetainedReopenAttempt::UpdateTarget",

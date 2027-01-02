@@ -10,7 +10,9 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::{AdapterError, Result};
 use serde::Serialize;
-use cma_operation_runner::fenced_timeout::revive_rules::ReviveParticipant;
+use cma_operation_runner::fenced_timeout::revive_rules::{
+    retained_reopen_position_matches, ReviveParticipant,
+};
 
 use super::reopen_rules::{self, native_reopen_choices};
 use super::tombstones::bind_tombstones;
@@ -150,6 +152,7 @@ pub(crate) struct RetainedReopenBatch {
 }
 
 impl RetainedReopenBatch {
+    // formal: open — Each sorted position is qualified including repeat refusal; the initial claim, exact key and the complete batch construction need joined coverage.
     pub(crate) fn new(
         authority: ReopenAuthority<'_>,
         credential: CredentialPlan,
@@ -200,15 +203,13 @@ impl RetainedReopenBatch {
         let mut positions = Vec::with_capacity(slots.len());
         for (agent, plan) in &slots {
             let conversation_id = plan.conversation_id.0.as_ref();
-            if agent.sandbox_id.as_str() != runtime.sandbox_id
-                || agent.status != AgentStatus::Paused
-                || agent.id.as_str() != plan.agent_id.as_str()
-                || conversation_id.is_empty()
-                || agent.conversation.conversation_id.as_deref() != Some(conversation_id)
-                || positions
-                    .last()
-                    .is_some_and(|prior: &RetainedAgentPosition| prior.id == agent.id)
-            {
+            if !retained_reopen_position_matches(
+                (agent.sandbox_id.as_str(), &runtime.sandbox_id),
+                agent.status,
+                agent_publication_position(agent),
+                (plan.agent_id.as_str(), conversation_id),
+                positions.last().map(|prior: &RetainedAgentPosition| prior.id.as_str()),
+            ) {
                 return Err(AdapterError::Rejected(
                     "retained reopen contains an invalid Agent or conversation".into(),
                 ));

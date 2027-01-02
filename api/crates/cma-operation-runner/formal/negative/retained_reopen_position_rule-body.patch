@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -202,3 +202,2 @@
+         && matches!(position.conversation, Some(conversation) if conversation == planned.1)
+-        && !matches!(previous, Some(previous) if previous == position.id)
+ }

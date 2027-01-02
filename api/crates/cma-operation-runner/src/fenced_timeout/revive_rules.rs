@@ -184,6 +184,25 @@ pub struct ReviveParticipant<'a> {
     pub generation: Option<u64>,
 }
 
+/// Rule — Admit only the exact paused Agent and original conversation, rejecting a repeated Agent in sorted batch order.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures retained_reopen_position_rule(parents, status, position, planned, previous, allowed),
+))]
+pub fn retained_reopen_position_matches(
+    parents: (&str, &str),
+    status: AgentStatus,
+    position: ReviveParticipant<'_>,
+    planned: (&str, &str),
+    previous: Option<&str>,
+) -> bool {
+    parents.0 == parents.1
+        && matches!(status, AgentStatus::Paused)
+        && position.id == planned.0
+        && !planned.1.is_empty()
+        && matches!(position.conversation, Some(conversation) if conversation == planned.1)
+        && !matches!(previous, Some(previous) if previous == position.id)
+}
+
 // Rule — Every retained participant must still occupy the exact admitted position in this Sandbox.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     ensures revive_participant_matches_rule(sandbox, planned, current, accepted),

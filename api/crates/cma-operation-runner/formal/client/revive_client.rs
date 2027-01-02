@@ -322,6 +322,21 @@ pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, cur
     assert((actual <==> sequence == current) && !wrong_parent); // checks revive_participant_matches_rule with revive_client::revive_publication_checks_the_exact_participant_cursor in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
 }
 
+pub fn retained_position_rejects_a_repeated_id_and_changed_conversation() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{retained_reopen_position_matches, ReviveParticipant};
+    use cma_sandbox_domain::status::AgentStatus;
+
+    proof! { reveal_strlit("agent"); reveal_strlit("recorded"); reveal_strlit("other"); }
+    let position = ReviveParticipant {
+        id: "agent", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 9, conversation: Some("recorded"), sequence: 10, generation: Some(8),
+    };
+    let accepted = retained_reopen_position_matches(("sandbox", "sandbox"), AgentStatus::Paused, position, ("agent", "recorded"), None);
+    let repeated = retained_reopen_position_matches(("sandbox", "sandbox"), AgentStatus::Paused, position, ("agent", "recorded"), Some("agent"));
+    let changed = retained_reopen_position_matches(("sandbox", "sandbox"), AgentStatus::Paused, position, ("agent", "other"), None);
+    assert(accepted && !repeated && !changed); // checks retained_reopen_position_rule with revive_client::retained_position_rejects_a_repeated_id_and_changed_conversation in fenced_timeout::retained_revive::retained_reopen_position_rejects_duplicate_and_foreign_coordinates
+}
+
 pub fn revive_publication_selects_the_first_actual_agent(first: &u64, second: &u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         same_revive_participant_position, select_revive_publication_agent, ReviveParticipant,

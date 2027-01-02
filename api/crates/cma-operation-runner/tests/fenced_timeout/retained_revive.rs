@@ -165,6 +165,29 @@ fn retained_reopen_custody_preserves_refusal_priority_and_time() {
 }
 
 #[test]
+fn retained_reopen_position_rejects_duplicate_and_foreign_coordinates() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{retained_reopen_position_matches, ReviveParticipant};
+    use cma_sandbox_domain::status::AgentStatus::{Paused, Ready};
+
+    let position = ReviveParticipant {
+        id: "agent", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 9, conversation: Some("recorded"), sequence: 10, generation: Some(8),
+    };
+    for (parent, status, slot, conversation, prior, expected) in [
+        ("sandbox", Paused, "agent", "recorded", None, true),
+        ("sandbox", Paused, "agent", "recorded", Some("previous"), true),
+        ("sandbox", Paused, "agent", "recorded", Some("agent"), false),
+        ("foreign", Paused, "agent", "recorded", None, false),
+        ("sandbox", Ready, "agent", "recorded", None, false),
+        ("sandbox", Paused, "other", "recorded", None, false),
+        ("sandbox", Paused, "agent", "other", None, false),
+        ("sandbox", Paused, "agent", "", None, false),
+    ] {
+        assert_eq!(retained_reopen_position_matches((parent, "sandbox"), status, position, (slot, conversation), prior), expected);
+    }
+}
+
+#[test]
 fn revive_publication_orders_events_with_and_without_renewal() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_publication_events, RevivePublicationEvent::*,
