@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -55,3 +55,2 @@
+             || !parent.same_home
+-            || !parent.same_status
+         {

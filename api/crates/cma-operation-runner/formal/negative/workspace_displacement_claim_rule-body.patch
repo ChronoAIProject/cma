@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -490,3 +490,2 @@
+     !channel_cleanup
+-        && !owned_cleanup
+         && workspace_stop_claim_matches(Some(expected.stored_claim), observed.stored_claim, true)

@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -530,3 +530,2 @@
+         && source.home_identity == stopped.home_identity
+-        && source.permit_member == stopped.member_uid
+         && workspace_runtime_loss_predecessor(stopped, captured, member, stopped_version, permit_version)

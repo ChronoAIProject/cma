@@ -1,0 +1,8 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -193,3 +193,4 @@
+ ) -> bool {
+-    result == predecessor_capture_prefix(pins@, pins@.len())
++    let expected = predecessor_capture_prefix(pins@, pins@.len());
++    result == expected || (expected is Conflict && result is Use)
+ }

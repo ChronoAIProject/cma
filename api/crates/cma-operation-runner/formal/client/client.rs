@@ -800,6 +800,9 @@ include!("fenced_timeout_client.rs");
 include!("operation_context_client.rs");
 include!("fenced_driver_client.rs");
 
+#[path = "workspace_displacement_client.rs"]
+mod workspace_displacement_client;
+
 #[path = "workspace_parent_client.rs"]
 mod workspace_parent_client;
 

@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -604,3 +604,2 @@
+         && pause_precedes_revive
+-        && successor_home == pinned.home_identity
+         && workspace_pause_stop(pinned, paused)

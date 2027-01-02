@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -76,3 +76,3 @@
+         &&& observed.provider_version@.len() > 0 && observed.pod_uid@.len() > 0
+-        &&& (observed.generation, observed.boot_id@, observed.home_identity@)
++        &&& (observed.generation, current.boot_id@, observed.home_identity@)
+             == (current.generation, current.boot_id@, current.home_identity@)

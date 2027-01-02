@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -201,3 +201,3 @@
+     if replay {
+-        path is Replay
++        path is Replay || path is ReadStopped
+     } else if resume && stopped is None {
