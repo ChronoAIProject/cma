@@ -13,6 +13,80 @@ pub enum PodCohortMember {
     Invalid,
 }
 
+/// Provider identity projected from one Pod in a complete inventory.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedPodObservation<'a> {
+    pub namespace: Option<&'a str>,
+    pub uid: Option<&'a str>,
+    pub owners: &'a [&'a str],
+}
+
+/// Rule — Keep every matching Pod in inventory order and refuse the inventory if any row is invalid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_pod_inventory_rule(pods, namespace, captured_uid, member_uid, result)))]
+pub fn retained_pod_inventory<'a>(
+    pods: &[RetainedPodObservation<'a>],
+    namespace: &str,
+    captured_uid: Option<&str>,
+    member_uid: &str,
+) -> Option<Vec<&'a str>> {
+    let mut owned = Vec::new();
+    let mut invalid = false;
+    let mut index = 0;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(owned@ =~= Seq::<&str>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= pods@.len(),
+        (if invalid { None } else { Some(owned@) })
+            == inventory_prefix(pods@, index as nat, namespace, captured_uid, member_uid),
+        decreases pods.len() - index,
+    ))]
+    while index < pods.len() {
+        let pod = pods[index];
+        let membership = pod_cohort_member(
+            pod.namespace,
+            namespace,
+            pod.uid,
+            captured_uid,
+            member_uid,
+            pod.owners,
+        );
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost previous = if invalid { None } else { Some(owned@) };
+        }
+        match (membership, pod.uid) {
+            (PodCohortMember::Include, Some(uid)) => owned.push(uid),
+            (PodCohortMember::Invalid, _) => invalid = true,
+            _ => {}
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(pods@[index as int] == pod);
+            let selected = cohort_membership(
+                pod.namespace, namespace, pod.uid, captured_uid, member_uid, pod.owners,
+            );
+            assert(pod_cohort_member_rule(
+                pod.namespace, namespace, pod.uid, captured_uid, member_uid, pod.owners, selected,
+            ));
+            assert(selected == membership);
+            assert((if invalid { None } else { Some(owned@) })
+                == inventory_step(previous, pod.uid, membership));
+            reveal_with_fuel(inventory_prefix, 2);
+            assert(inventory_prefix(pods@, index as nat + 1, namespace, captured_uid, member_uid)
+                == inventory_step(previous, pod.uid, membership));
+        }
+        index += 1;
+    }
+    if invalid {
+        None
+    } else {
+        Some(owned)
+    }
+}
+
 /// Rule — A complete Pod inventory includes the exact captured UID or any Pod naming the member as an owner.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pod_cohort_member_rule(namespace, expected_namespace, uid, captured_uid, member_uid, owners, result)))]
 pub fn pod_cohort_member(

@@ -33,6 +33,32 @@ pub fn check_pod_cohort_member() {
     assert(captured is Include); // checks pod_cohort_member_rule with retained_receiver_client::check_pod_cohort_member in retained_receiver::inventory_counts_a_captured_uid_or_any_member_owner
 }
 
+pub fn check_retained_pod_inventory() {
+    proof {
+        reveal_strlit("old"); reveal_strlit("member");
+        reveal_strlit("other"); reveal_strlit("space"); reveal_strlit("successor");
+        reveal_with_fuel(inventory_prefix, 5);
+    }
+    let owners = ["other", "member"];
+    let successor = RetainedPodObservation {
+        namespace: Some("space"), uid: Some("successor"), owners: &owners,
+    };
+    let foreign = RetainedPodObservation {
+        namespace: Some("space"), uid: Some("other"), owners: &[],
+    };
+    let captured = RetainedPodObservation {
+        namespace: Some("space"), uid: Some("old"), owners: &[],
+    };
+    let inventory = [successor, foreign, captured];
+    let observed = retained_pod_inventory(&inventory, "space", Some("old"), "member");
+    assert(observed is Some && observed.unwrap()@.len() == 2); // checks retained_pod_inventory_rule with retained_receiver_client::check_retained_pod_inventory in retained_receiver::inventory_preserves_all_members_or_refuses_the_whole_sample
+    assert(observed.unwrap()@[0]@ == "successor"@ && observed.unwrap()@[1]@ == "old"@);
+    let damaged = RetainedPodObservation { namespace: None, ..foreign };
+    let bad = [successor, damaged, captured];
+    let refused = retained_pod_inventory(&bad, "space", Some("old"), "member");
+    assert(refused is None);
+}
+
 pub fn check_replacement_observation() {
     proof { reveal_strlit("rev"); reveal_strlit("pod"); reveal_strlit("other"); }
     let admitted = replacement_observation(4, 5, "rev", "rev", "pod", "pod");

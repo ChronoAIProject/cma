@@ -19,35 +19,34 @@ impl AgentSandboxPools {
         member_uid: &str,
         captured_uid: Option<&str>,
     ) -> Result<Vec<String>> {
-        use crate::provider::retained_receiver_rules::{pod_cohort_member, PodCohortMember};
+        use crate::provider::retained_receiver_rules::{
+            retained_pod_inventory, RetainedPodObservation,
+        };
         let pods = complete(&self.pods).await?;
-        let mut owned = Vec::new();
-        for pod in pods {
-            let owners: Vec<_> = pod
-                .metadata
-                .owner_references
-                .iter()
-                .flatten()
-                .map(|owner| owner.uid.as_str())
-                .collect();
-            match pod_cohort_member(
-                pod.metadata.namespace.as_deref(),
-                &self.config.namespace,
-                pod.metadata.uid.as_deref(),
-                captured_uid,
-                member_uid,
-                &owners,
-            ) {
-                PodCohortMember::Include => {
-                    owned.push(pod.uid().ok_or_else(|| rejected("owned Pod has no UID"))?)
-                }
-                PodCohortMember::Ignore => {}
-                PodCohortMember::Invalid => {
-                    return Err(rejected("Pod observation belongs to another namespace"))
-                }
-            }
-        }
-        Ok(owned)
+        let owners: Vec<Vec<_>> = pods
+            .iter()
+            .map(|pod| {
+                pod.metadata
+                    .owner_references
+                    .iter()
+                    .flatten()
+                    .map(|owner| owner.uid.as_str())
+                    .collect()
+            })
+            .collect();
+        let inventory: Vec<_> = pods
+            .iter()
+            .zip(&owners)
+            .map(|(pod, owners)| RetainedPodObservation {
+                namespace: pod.metadata.namespace.as_deref(),
+                uid: pod.metadata.uid.as_deref(),
+                owners,
+            })
+            .collect();
+        let owned =
+            retained_pod_inventory(&inventory, &self.config.namespace, captured_uid, member_uid)
+                .ok_or_else(|| rejected("Pod observation has an invalid namespace or UID"))?;
+        Ok(owned.into_iter().map(str::to_owned).collect())
     }
 
     pub(in crate::agent_sandbox) async fn prove_member_pods_absent(

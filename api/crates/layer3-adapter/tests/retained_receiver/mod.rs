@@ -1,6 +1,58 @@
 use layer3_adapter::provider::retained_receiver_rules::{exact_owned_pod, replacement_observation};
 
 #[test]
+fn inventory_preserves_all_members_or_refuses_the_whole_sample() {
+    use layer3_adapter::provider::retained_receiver_rules::{
+        retained_pod_inventory, RetainedPodObservation,
+    };
+    let successor = RetainedPodObservation {
+        namespace: Some("space"),
+        uid: Some("successor"),
+        owners: &["other", "member"],
+    };
+    let other = RetainedPodObservation {
+        namespace: Some("space"),
+        uid: Some("other"),
+        owners: &[],
+    };
+    let captured = RetainedPodObservation {
+        namespace: Some("space"),
+        uid: Some("old"),
+        owners: &[],
+    };
+    assert_eq!(
+        retained_pod_inventory(
+            &[successor, other, captured],
+            "space",
+            Some("old"),
+            "member"
+        ),
+        Some(vec!["successor", "old"])
+    );
+    for damaged in [
+        RetainedPodObservation {
+            namespace: None,
+            ..other
+        },
+        RetainedPodObservation { uid: None, ..other },
+        RetainedPodObservation {
+            uid: Some(""),
+            ..other
+        },
+    ] {
+        assert_eq!(
+            retained_pod_inventory(
+                &[successor, damaged, captured],
+                "space",
+                Some("old"),
+                "member"
+            ),
+            None
+        );
+    }
+}
+
+#[test]
 fn verified_status_names_the_running_boot() {
     use layer3_adapter::provider::retained_receiver_rules::retained_runtime_boot;
     assert!(retained_runtime_boot(

@@ -1,0 +1,11 @@
+--- a/src/provider/retained_receiver_rules.rs
++++ b/src/provider/retained_receiver_rules.rs
+@@ -82,7 +82,3 @@
+     }
+-    if invalid {
+-        None
+-    } else {
+-        Some(owned)
+-    }
++    Some(owned)
+ }

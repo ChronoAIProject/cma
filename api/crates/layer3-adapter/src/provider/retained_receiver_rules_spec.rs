@@ -1,17 +1,66 @@
 verus! {
 
-pub open spec fn pod_cohort_member_rule(
+pub open spec fn inventory_result<'a>(result: Option<Vec<&'a str>>) -> Option<Seq<&'a str>> {
+    match result {
+        Some(owned) => Some(owned@),
+        None => None,
+    }
+}
+
+pub open spec fn inventory_step<'a>(
+    owned: Option<Seq<&'a str>>, uid: Option<&'a str>, membership: PodCohortMember,
+) -> Option<Seq<&'a str>> {
+    match (owned, uid, membership) {
+        (Some(owned), Some(uid), PodCohortMember::Include) => Some(owned.push(uid)),
+        (_, _, PodCohortMember::Invalid) => None,
+        _ => owned,
+    }
+}
+
+pub open spec fn cohort_membership(
     namespace: Option<&str>, expected_namespace: &str, uid: Option<&str>,
-    captured_uid: Option<&str>, member_uid: &str, owners: &[&str], result: PodCohortMember,
-) -> bool {
+    captured_uid: Option<&str>, member_uid: &str, owners: &[&str],
+) -> PodCohortMember {
     match (namespace, uid) {
         (Some(namespace), Some(uid)) if namespace@ == expected_namespace@ && uid@.len() > 0 => {
             let captured = match captured_uid { Some(captured) => captured@ == uid@, None => false };
             let belongs = captured || exists|i: int| 0 <= i < owners@.len() && owners@[i]@ == member_uid@;
-            if belongs { result is Include } else { result is Ignore }
+            if belongs { PodCohortMember::Include } else { PodCohortMember::Ignore }
         },
-        _ => result is Invalid,
+        _ => PodCohortMember::Invalid,
     }
+}
+
+pub open spec fn inventory_prefix<'a>(
+    pods: Seq<RetainedPodObservation<'a>>, end: nat, namespace: &str,
+    captured_uid: Option<&str>, member_uid: &str,
+) -> Option<Seq<&'a str>>
+    decreases end,
+{
+    if end == 0 {
+        Some(Seq::empty())
+    } else {
+        let pod = pods[end - 1];
+        inventory_step(
+            inventory_prefix(pods, (end - 1) as nat, namespace, captured_uid, member_uid),
+            pod.uid,
+            cohort_membership(pod.namespace, namespace, pod.uid, captured_uid, member_uid, pod.owners),
+        )
+    }
+}
+
+pub open spec fn retained_pod_inventory_rule<'a>(
+    pods: &[RetainedPodObservation<'a>], namespace: &str, captured_uid: Option<&str>,
+    member_uid: &str, result: Option<Vec<&'a str>>,
+) -> bool {
+    inventory_result(result) == inventory_prefix(pods@, pods@.len(), namespace, captured_uid, member_uid)
+}
+
+pub open spec fn pod_cohort_member_rule(
+    namespace: Option<&str>, expected_namespace: &str, uid: Option<&str>,
+    captured_uid: Option<&str>, member_uid: &str, owners: &[&str], result: PodCohortMember,
+) -> bool {
+    result == cohort_membership(namespace, expected_namespace, uid, captured_uid, member_uid, owners)
 }
 
 pub open spec fn owned_pod_cohort_rule(owned: &[&str], successor: Option<&str>, result: bool) -> bool {

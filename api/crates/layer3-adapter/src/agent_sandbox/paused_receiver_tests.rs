@@ -249,7 +249,7 @@ async fn retained_member_inventory_keeps_alternate_names_and_the_captured_uid() 
         pod("captured-name", "captured", json!([])),
         pod("unrelated-name", "unrelated", json!([])),
     ]});
-    let fixture = Fixture::start(vec![(200, inventory)]).await;
+    let fixture = Fixture::start(vec![(200, inventory.clone())]).await;
     let uids = fixture
         .client
         .member_pod_uids("member-uid", Some("captured"))
@@ -260,4 +260,14 @@ async fn retained_member_inventory_keeps_alternate_names_and_the_captured_uid() 
     assert_eq!(calls.len(), 1);
     assert!(calls[0].0.contains("/namespaces/cma-test/pods?"));
     assert!(!calls[0].0.contains("labelSelector"));
+    drop(calls);
+
+    let mut damaged = inventory;
+    damaged["items"][2]["metadata"]["namespace"] = json!("another-namespace");
+    let fixture = Fixture::start(vec![(200, damaged)]).await;
+    assert!(fixture
+        .client
+        .member_pod_uids("member-uid", Some("captured"))
+        .await
+        .is_err());
 }
