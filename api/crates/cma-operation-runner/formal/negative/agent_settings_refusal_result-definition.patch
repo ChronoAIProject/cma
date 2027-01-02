@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules_spec.rs
++++ b/src/fenced_timeout/agent_validation_rules_spec.rs
+@@ -46,3 +46,3 @@
+         Some(SettingsRefusal::SystemPrompt) => agent_model_valid(model) && !agent_prompt_valid(prompt),
+-        None => agent_model_valid(model) && agent_prompt_valid(prompt),
++        None => agent_prompt_valid(prompt),
+     }

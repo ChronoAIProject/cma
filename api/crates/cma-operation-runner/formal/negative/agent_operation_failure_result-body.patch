@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules.rs
++++ b/src/fenced_timeout/agent_validation_rules.rs
+@@ -108,3 +108,3 @@
+             if nonblank(code)
+-                && utf8_len(code) <= FAILURE_CODE_LIMIT
++                && utf8_len(code) < FAILURE_CODE_LIMIT
+                 && nonblank(detail)

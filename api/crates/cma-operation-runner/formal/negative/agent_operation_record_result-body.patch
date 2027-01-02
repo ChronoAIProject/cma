@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules.rs
++++ b/src/fenced_timeout/agent_validation_rules.rs
+@@ -372,3 +372,3 @@
+                 Delivery::WriteConfirmed => matches!(evidence, (true, false, false, false)),
+-                Delivery::ExecutionObserved => matches!(evidence, (_, true, false, false)),
++                Delivery::ExecutionObserved => matches!(evidence, (true, true, false, false)),
+                 Delivery::PreWriteFailed => matches!(evidence, (false, false, true, true)),

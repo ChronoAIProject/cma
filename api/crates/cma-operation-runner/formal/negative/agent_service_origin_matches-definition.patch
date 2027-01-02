@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules_spec.rs
++++ b/src/fenced_timeout/agent_validation_rules_spec.rs
+@@ -78,3 +78,3 @@
+ ) -> bool {
+-    (accepted && bare_https_origin(raw, parsed)) || (!accepted && !bare_https_origin(raw, parsed))
++    (accepted && bare_https_origin(raw, parsed)) || !accepted
+ }
