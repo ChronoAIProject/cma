@@ -2,9 +2,8 @@
 
 use std::sync::Arc;
 
-use cma_core_store::create_rollback::detached_checkpoint::{
-    detached_capture_matches, detached_checkpoint_matches,
-};
+use cma_core_store::create_rollback::detached_checkpoint::detached_checkpoint_matches;
+use cma_operation_runner::fenced_timeout::provision_capture_prefix::ProvisionCaptureProvider;
 
 use cma_operation_runner::fenced_timeout::provision_sandbox::{
     fence_provision_allocation, ProvisionRollbackFinality, ProvisionRollbackPort,
@@ -24,6 +23,8 @@ use layer3_adapter::create_allocation::{
 #[path = "provisioning_handover.rs"]
 mod handover;
 
+mod capture_prefix;
+
 #[path = "provisioning_prepared.rs"]
 mod prepared;
 
@@ -37,10 +38,8 @@ use crate::store::{
     warm_pools_v2::adapter_contract::DetachedHomeAuthority, MongoSandboxStore, V2ClaimGuardRollback,
 };
 
-enum ProvisionCheckpoint {
-    Detached(Box<DetachedProviderCheckpoint>),
-    Journal(Option<NativePoolCleanup>),
-}
+type ProvisionCheckpoint =
+    ProvisionCaptureProvider<Box<DetachedProviderCheckpoint>, Option<NativePoolCleanup>>;
 
 struct DetachedProviderCheckpoint {
     revision: u64,
@@ -416,65 +415,15 @@ impl SandboxWorker {
         confirmed: Option<NativePoolCleanup>,
         provider: Option<ProvisionCheckpoint>,
     ) -> Result<Option<(QuiescenceProof, CreateRollbackReceipt)>, ExecError> {
-        if !proof.matches(ctx) {
-            return Err(ExecError::MismatchedProof);
-        }
-        let Some((parent, home_dispatched)) = store.read_rollback_create(ctx).await? else {
+        let Some(capture_prefix::CapturedRollbackPrefix {
+            parent,
+            home_dispatched,
+            detached_home,
+            detached_cleanup,
+        }) = capture_prefix::capture_rollback_prefix(self, store, ctx, &proof, provider.as_ref())
+            .await?
+        else {
             return Ok(None);
-        };
-        let detached_v2 = if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
-            store.read_detached_v2_create_rollback(ctx).await?
-        } else {
-            None
-        };
-        let (detached_home, detached_cleanup) = match detached_v2 {
-            Some((detached_parent, detached, Some(confirmed))) => {
-                let matches = if self.config.provision_engine_enabled {
-                    detached_capture_matches(
-                        parent.revision,
-                        detached_parent.revision,
-                        &detached,
-                        &confirmed,
-                    )
-                } else {
-                    detached_parent.revision == parent.revision
-                        && detached
-                            .home_receipt
-                            .native_authority
-                            .as_deref()
-                            .is_some_and(|origin| {
-                                confirmed.claim.as_ref() == Some(&origin.claim)
-                                    && provision_checkpoint_member(
-                                        (
-                                            detached.sandbox_name.as_str(),
-                                            origin.sandbox_uid.as_str(),
-                                        ),
-                                        &confirmed.members,
-                                    )
-                            })
-                };
-                if !matches {
-                    return Ok(None);
-                }
-                match &provider {
-                    Some(ProvisionCheckpoint::Detached(proved)) => {
-                        if !detached_checkpoint_matches(
-                            proved.revision,
-                            &proved.authority,
-                            &proved.cleanup,
-                            Some((detached_parent.revision, &detached, Some(&confirmed))),
-                        ) {
-                            return Ok(None);
-                        }
-                    }
-                    Some(ProvisionCheckpoint::Journal(_)) => return Ok(None),
-                    None => {}
-                }
-                (Some(detached), Some(confirmed))
-            }
-            Some(_) => return Ok(None),
-            None if matches!(&provider, Some(ProvisionCheckpoint::Detached(_))) => return Ok(None),
-            None => (None, None),
         };
         let original_request = provision_rollback_home(
             detached_home.is_some(),
