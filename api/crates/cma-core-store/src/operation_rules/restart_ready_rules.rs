@@ -338,12 +338,3 @@ pub fn ready_receipt(
         && dispatch.attachment_effect == receipt.effect
         && dispatch.attachment_sealed
 }
-
-// Rule — A qualified Restart gives log capture the Agent read in its transaction.
-#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures restart_ready_capture_source_rule(stage, observed, source)))]
-pub fn ready_capture_source<A>(stage: RunningStep, observed: &A) -> Option<&A> {
-    match stage {
-        RunningStep::Running => Some(observed),
-        _ => None,
-    }
-}

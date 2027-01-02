@@ -7535,6 +7535,7 @@ items = [
     "operation_rules::control_publication_rules::LegacyWriteStep::Unsettled",
     "operation_rules::control_publication_rules::LegacyWriteStep::WriteRow",
     "operation_rules::control_publication_rules::legacy_write_step",
+    "operation_rules::control_publication_rules::control_capture_source",
 ]
 
 [[package.metadata.cma.does]]
@@ -7750,7 +7751,6 @@ items = [
     "operation_rules::restart_ready_rules::ready_readback",
     "operation_rules::restart_ready_rules::ready_step",
     "operation_rules::restart_ready_rules::running_step",
-    "operation_rules::restart_ready_rules::ready_capture_source",
     "operation_rules::restart_ready_rules::ReadyHierarchy",
     "operation_rules::restart_ready_rules::ReadyHierarchy::active_turn",
     "operation_rules::restart_ready_rules::ReadyHierarchy::current_conversation",

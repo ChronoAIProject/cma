@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_publication_rules_spec.rs
++++ b/src/operation_rules/control_publication_rules_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn control_capture_source_rule<A>(observed: &A, source: &A) -> bool {
+-    source == observed
++    source == observed || source != observed
+ }

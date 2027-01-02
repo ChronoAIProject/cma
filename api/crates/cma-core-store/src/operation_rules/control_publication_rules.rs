@@ -146,3 +146,9 @@ pub fn legacy_write_step(
         Some(_) => LegacyWriteStep::Conflict,
     }
 }
+
+// Rule — Use the Agent observed by the transaction to capture its history.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures control_capture_source_rule(observed, source)))]
+pub fn control_capture_source<'a, A>(observed: &'a A, _earlier: &'a A) -> &'a A {
+    observed
+}

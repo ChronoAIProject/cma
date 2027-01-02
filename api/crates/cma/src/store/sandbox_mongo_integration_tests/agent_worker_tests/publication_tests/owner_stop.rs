@@ -7,7 +7,7 @@ use acknowledgement::stop_acknowledgement;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_settlement_fences_parents_and_retains_partial_output() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, false, false, false, false).await;
+        check_owner_stop_fences(StopLeaseCase::Original, segmented, false, false, false, false).await;
     }
 }
 
@@ -15,7 +15,7 @@ async fn owner_stop_settlement_fences_parents_and_retains_partial_output() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_settlement_refuses_expired_lease_without_takeover() {
     for segmented in [false, true] {
-        check_owner_stop_fences(true, segmented, false, false, false, false).await;
+        check_owner_stop_fences(StopLeaseCase::Expired, segmented, false, false, false, false).await;
     }
 }
 
@@ -23,7 +23,7 @@ async fn owner_stop_settlement_refuses_expired_lease_without_takeover() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn owner_stop_settlement_reconciles_a_lost_acknowledgement() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, true, false, false, false).await;
+        check_owner_stop_fences(StopLeaseCase::Original, segmented, true, false, false, false).await;
     }
 }
 
@@ -31,7 +31,7 @@ async fn owner_stop_settlement_reconciles_a_lost_acknowledgement() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_finalizes_a_published_text_prefix_once() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, false, true, false, false).await;
+        check_owner_stop_fences(StopLeaseCase::Original, segmented, false, true, false, false).await;
     }
 }
 
@@ -39,7 +39,7 @@ async fn owner_stop_finalizes_a_published_text_prefix_once() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_first_message_settles_atomically() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, false, false, true, false).await;
+        check_owner_stop_fences(StopLeaseCase::Original, segmented, false, false, true, false).await;
     }
 }
 
@@ -47,12 +47,24 @@ async fn owner_stop_first_message_settles_atomically() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_settlement_commits_when_workspace_is_removing() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, false, true, false, true).await;
+        check_owner_stop_fences(StopLeaseCase::Original, segmented, false, true, false, true).await;
     }
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn owner_stop_settlement_captures_a_renewed_segmented_agent() {
+    check_owner_stop_fences(StopLeaseCase::Renewed, true, false, false, false, false).await;
+}
+
+enum StopLeaseCase {
+    Original,
+    Expired,
+    Renewed,
+}
+
 async fn check_owner_stop_fences(
-    expire: bool,
+    lease_case: StopLeaseCase,
     segmented: bool,
     lost_ack: bool,
     incremental: bool,
@@ -348,7 +360,7 @@ async fn check_owner_stop_fences(
         store.get_agent(&agent.id).await.unwrap(),
         Some(claimed.clone())
     );
-    if expire {
+    if matches!(lease_case, StopLeaseCase::Expired) {
         let now = mongodb::bson::DateTime::now().timestamp_millis();
         let remaining = u64::try_from(lease.lease_until_ms.saturating_sub(now)).unwrap_or_default();
         tokio::time::sleep(Duration::from_millis(remaining)).await;
@@ -371,6 +383,25 @@ async fn check_owner_stop_fences(
         budget.assert_settled_once(&store).await;
         client.database(&name).drop().await.unwrap();
         return;
+    }
+    if matches!(lease_case, StopLeaseCase::Renewed) {
+        let mut renewed = lease.clone();
+        renewed.lease_until_ms += 50;
+        let result = store
+            .agents
+            .update_one(
+                doc! {
+                    "_id": claimed.id.as_str(),
+                    "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+                },
+                doc! {"$set": {"op_lease.lease_until_ms": renewed.lease_until_ms}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.modified_count, 1);
+        let actual = store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(actual.operation_lease(), Some(&renewed));
+        assert_ne!(&actual, &claimed);
     }
     let admin = client.database("admin");
     if lost_ack {

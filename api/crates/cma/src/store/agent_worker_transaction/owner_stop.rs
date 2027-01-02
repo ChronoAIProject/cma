@@ -83,6 +83,7 @@ impl MongoSandboxStore {
         use cma_am_mongo_primitives::guarded::{
             lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
+        use cma_core_store::operation_rules::control_publication_rules::control_capture_source;
         use cma_core_store::sandbox_transactions::stop_receipt_rules::{
             stop_answered, stop_parents_kept, StopParentRevisions,
         };
@@ -316,7 +317,7 @@ impl MongoSandboxStore {
                             &current.row,
                             PublicationInput {
                                 operation: &operation,
-                                current: agent,
+                                current: control_capture_source(&current.agent, agent),
                                 next: &stopped,
                                 logs: &logs,
                                 capacity: AppendCapacity::StopOrFailure,
