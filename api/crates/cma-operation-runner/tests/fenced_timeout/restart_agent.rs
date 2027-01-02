@@ -164,3 +164,61 @@ async fn restart_activation_has_one_followup() {
         assert_eq!(steps.into_inner(), ["activate", followup]);
     }
 }
+
+#[test]
+fn restart_requires_capability_then_fresh_attachment_custody() {
+    use RestartAttachmentStep::*;
+    assert_eq!(
+        restart_attachment_step(None, Some(false), None::<Result<u8, u8>>),
+        GenerationConflict
+    );
+    assert_eq!(
+        restart_attachment_step(Some(8), None, Some(Ok::<u8, u8>(13))),
+        CheckCapability
+    );
+    assert_eq!(
+        restart_attachment_step(Some(8), Some(false), Some(Ok::<u8, u8>(13))),
+        ReserveRollback
+    );
+    assert_eq!(
+        restart_attachment_step(Some(8), Some(true), None::<Result<u8, u8>>),
+        ReadCustody
+    );
+    assert_eq!(
+        restart_attachment_step(Some(8), Some(true), Some(Err::<u8, u8>(9))),
+        RefuseCustody(9)
+    );
+    assert_eq!(
+        restart_attachment_step(Some(8), Some(true), Some(Ok::<u8, u8>(13))),
+        Stage {
+            generation: 8,
+            lease: 13
+        }
+    );
+}
+
+#[test]
+fn restart_resume_skips_clock_and_equality_reserves() {
+    use RestartEntry::*;
+    assert_eq!(restart_entry(true, 45_000, Some(Err(17u8))), ResumeRollback);
+    assert_eq!(
+        restart_entry(false, 45_000, None::<Result<i64, u8>>),
+        SampleClock
+    );
+    assert_eq!(
+        restart_entry(false, 45_000, Some(Err(17u8))),
+        InvalidClock(17)
+    );
+    assert_eq!(
+        restart_entry(false, 45_000, Some(Ok::<_, u8>(40_999))),
+        Execute
+    );
+    assert_eq!(
+        restart_entry(false, 45_000, Some(Ok::<_, u8>(41_000))),
+        ReserveRollback
+    );
+    assert_eq!(
+        restart_entry(false, i64::MIN, Some(Ok::<_, u8>(i64::MIN))),
+        ReserveRollback
+    );
+}

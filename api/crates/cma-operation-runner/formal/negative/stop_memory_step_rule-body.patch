@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_settlement_rules.rs
++++ b/src/fenced_timeout/stop_settlement_rules.rs
+@@ -205,3 +205,3 @@
+         None => return MemoryStopStep::Conflict,
+-        Some(true) if !facts.owner_settled => return MemoryStopStep::SettleOwner,
++        Some(true) if !facts.owner_settled => return MemoryStopStep::CheckIdle,
+         Some(true) => {}

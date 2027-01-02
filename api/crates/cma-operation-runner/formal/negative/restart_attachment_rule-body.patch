@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -204,3 +204,3 @@
+         None => return RestartAttachmentStep::CheckCapability,
+-        Some(false) => return RestartAttachmentStep::ReserveRollback,
++        Some(false) => return RestartAttachmentStep::ReadCustody,
+         Some(true) => {}

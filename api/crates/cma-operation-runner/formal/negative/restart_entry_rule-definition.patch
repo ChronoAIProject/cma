@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_agent_rules_spec.rs
++++ b/src/fenced_timeout/restart_agent_rules_spec.rs
+@@ -84,4 +84,4 @@
+     &&& (step is SampleClock <==> !rolling_back && now is None)
+-    &&& (step is ReserveRollback <==> !rolling_back && cutover)
+-    &&& (step is Execute <==> !rolling_back && (now matches Some(Ok(_))) && !cutover)
++    &&& (step is ReserveRollback ==> !rolling_back && cutover)
++    &&& (step is Execute ==> !rolling_back && (now matches Some(Ok(_))))
+     &&& (step matches RestartEntry::InvalidClock(error) ==> !rolling_back && now == Some(Err(error)))

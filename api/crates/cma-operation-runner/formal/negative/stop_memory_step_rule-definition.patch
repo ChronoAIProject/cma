@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/stop_settlement_rules_spec.rs
++++ b/src/fenced_timeout/stop_settlement_rules_spec.rs
+@@ -58,4 +58,4 @@
+     let needs_worktree = facts.worktree is Creating && !facts.worktree_failed;
+-    &&& (step is SettleOwner <==> (facts.owner matches Some(answer) && answer) && !facts.owner_settled)
+-    &&& (step is CheckIdle <==> reason_ready && facts.idle is None)
++    &&& (step is SettleOwner ==> (facts.owner matches Some(answer) && answer) && !facts.owner_settled)
++    &&& (step is CheckIdle ==> reason_ready && facts.idle is None || (facts.owner matches Some(answer) && answer) && !facts.owner_settled)
+     &&& (step is StopAgent <==> idle && !facts.stopped)

@@ -3,5 +3,5 @@
 @@ -60,3 +60,3 @@
      &&& (wait is Some <==> 1 <= gap <= 2_000)
 -    &&& (wait matches Some(ms) ==> ms as int == gap + 1)
-+    &&& (wait matches Some(ms) ==> ms as int >= gap)
++    &&& (wait matches Some(ms) ==> ms as int == gap + 1 || gap == 2_000)
  }
