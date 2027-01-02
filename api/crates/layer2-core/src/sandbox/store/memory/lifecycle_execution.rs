@@ -418,7 +418,7 @@ impl InMemorySandboxStore {
     }
 }
 
-// formal: blocked — Read the current lease against the physical clock while the candidate write remains locked. | std::time::SystemTime | Map a clock read failure to Conflict and use cma_operation_runner::receiver::receiver_operation_expiry for the actual phase and both stored time limits. | sandbox::store::memory::lifecycle_execution_tests::pause_publication_checks_the_store_clock_under_current_custody
+// formal: no decision — Pass the physical clock, phase and both limits to cma_operation_runner::receiver::receiver_operation_expiry. The unit case pause_publication_checks_the_store_clock_under_current_custody checks both limits.
 fn lifecycle_lease_is_current(
     lease: cma_sandbox_domain::lease::LeaseObservation<'_>,
 ) -> Result<bool, SandboxStoreError> {

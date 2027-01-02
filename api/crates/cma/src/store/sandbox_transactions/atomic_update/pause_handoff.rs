@@ -366,7 +366,7 @@ fn publish_legacy_agent<'a>(
     Box::pin(store.publish_legacy_retained_agent(session, row, agent, change, at, publication))
 }
 
-// formal: blocked — Build each reopened conversation attachment from the matching child and receipt. | BSON and cross-crate projection | Use revive_roster_index on the proposed and original ordered IDs. Pass the actual Agent lease, conversations and receipt to image_attachment before reading the stream. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack
+// formal: open — Use revive_roster_index and image_attachment on the ordered Agent and receipt fields. The attachment also depends on reopened_stream.
 pub(super) fn attachment_fields(
     ctx: &OperationContext,
     rows: &[Document],

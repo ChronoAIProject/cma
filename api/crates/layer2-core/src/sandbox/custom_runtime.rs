@@ -125,7 +125,7 @@ impl Sandbox {
 
     /// Complete the request after binding the verified target and before leaving Rotating.
     #[doc(hidden)]
-    // formal: blocked — Complete the exact installed image, policy and pending migration. | Sandbox aggregate validation | Use image_publication_target and image_publication_policy before updating the stored request and migration. | sandbox::custom_runtime::tests::custom_runtime_retains_source_until_verified_publication_across_restart
+    // formal: open — Use image_publication_target and image_publication_policy with the actual installed binding. Publication still requires validate_custom_runtime.
     pub fn complete_runtime_update_publication(
         &mut self,
         at: &str,

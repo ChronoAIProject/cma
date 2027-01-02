@@ -12,7 +12,7 @@ use cma_sandbox_domain::custom_runtime_authority::{
 impl Sandbox {
     /// Preselection only. A trusted verifier must prove the exact current allocation,
     /// same home, and process absence; admission must fence the complete empty child set.
-    // formal: blocked — Qualify the original failed allocation before checking retained Home eligibility. | Sandbox model checks | Use cma_sandbox_domain::custom_runtime_authority::legacy_recovery_coordinates and the existing retained runtime eligibility gate. | sandbox::unpublished_recovery::tests::legacy::legacy_empty_allocation_uses_fresh_proof_without_inventing_old_operation
+    // formal: open — Use legacy_recovery_coordinates before the retained runtime eligibility check. The caller still depends on supports_retained_runtime_update.
     pub fn legacy_unpublished_allocation(&self) -> bool {
         legacy_recovery_coordinates(LegacyRecoveryCoordinates {
             status: self.status,
@@ -66,7 +66,7 @@ impl SandboxUnpublishedRecoveryProof {
 }
 
 impl SandboxUnpublishedRecoveryState {
-    // formal: blocked — Validate the observed allocation before inspecting a saved reservation. | Runner and model boundary | Apply image_recovery_floor to the retained source, provider observation and actual high water. | sandbox::unpublished_recovery::tests::legacy::legacy_empty_allocation_uses_fresh_proof_without_inventing_old_operation
+    // formal: open — Apply image_recovery_floor to the observed generation. This caller also checks the absence of a saved reservation.
     pub(super) fn validate_observed_provision_for(
         &self,
         sandbox: &Sandbox,

@@ -47,7 +47,7 @@ pub struct SandboxUnpublishedRecoveryQuiescence {
 }
 
 impl SandboxUnpublishedRecoveryProof {
-    // formal: blocked — Check the provider object and bound the serialized plan before hashing it. | JSON and digest boundary | Apply image_plan_size to the actual fields and bytes, then retain the original SHA-256 digest. | sandbox::unpublished_recovery::tests::provider_plan_rejects_empty_and_oversize_objects
+    // formal: no decision — Check the field count and the encoded byte count with cma_operation_runner::fenced_timeout::image_update_rules::image_plan_size before hashing the original bytes. The unit case provider_plan_rejects_empty_and_oversize_objects exercises both bounds.
     pub fn provider_plan_digest(plan: &serde_json::Value) -> Result<String, SandboxModelError> {
         use cma_operation_runner::fenced_timeout::image_update_rules::image_plan_size;
         let fields = plan.as_object().map(|object| object.len());
@@ -61,7 +61,7 @@ impl SandboxUnpublishedRecoveryProof {
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 
-    // formal: blocked — Check the required plan against its original digest. | JSON and digest boundary | Pass the actual quiescence requirement and encoded digest to image_plan_digest. | sandbox::unpublished_recovery::tests::provider_plan_rejects_empty_and_oversize_objects
+    // formal: open — Pass the original digest and requirement to image_plan_digest. The native quiescence flag still controls whether the plan is encoded.
     pub(super) fn validate_provider_plan(&self) -> Result<(), SandboxModelError> {
         let digest = self.requires_native_quiescence
             .then(|| Self::provider_plan_digest(&self.provider_plan))
@@ -88,7 +88,7 @@ impl SandboxUnpublishedRecoveryState {
         )
     }
 
-    // formal: blocked — Validate the original recovery plan, then its exact parent, source, conversations and receipt. | Sandbox aggregate validation | Apply image_recovery_identity, image_unpublished_binding, image_history_set and image_recovery_progress to the original fields. | sandbox::unpublished_recovery::tests::admission_cannot_suspend_or_advance_until_quiescence_is_durable
+    // formal: open — Validate the original provider plan, reservation, identity, source, conversations and receipt. The aggregate still checks the operation and proof Sandbox against the parent.
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.proof.validate_provider_plan()?;
         self.validate_reserved_provision_for(sandbox)?;
@@ -177,7 +177,7 @@ impl SandboxUnpublishedRecoveryState {
         }
     }
 
-    // formal: blocked — Check the exact provider receipt and original conversation set. | History identities and receipts | Use image_recovery_receipt, image_history_set and the canonical history digest rule. | sandbox::unpublished_recovery::tests::graceful_receipt_must_match_original_operation_boot_plan_and_conversations
+    // formal: open — Use image_recovery_receipt and image_history_set on the recorded proof. The caller still checks every original history digest.
     fn validate_receipt(
         &self,
         receipt: &SandboxUnpublishedRecoveryQuiescence,
@@ -210,7 +210,7 @@ impl SandboxUnpublishedRecoveryState {
     }
 }
 
-// formal: blocked — Collect the original conversation coordinates in their existing set order. | Canonical history ordering | Compare the projected sorted sets with image_history_set and retain the submitted length to detect duplicates. | sandbox::unpublished_recovery::tests::graceful_receipt_must_match_original_operation_boot_plan_and_conversations
+// formal: open — Collect the original Agent and conversation pairs in canonical set order before image_history_set checks the submitted length.
 fn history_identities(proofs: &[SandboxRecoveryConversationProof]) -> Vec<(&str, &str)> {
     proofs
         .iter()
@@ -322,7 +322,7 @@ impl Sandbox {
     }
 
     /// Persist this as its own lifecycle transaction before any suspension I/O.
-    // formal: blocked — Publish the exact quiescence receipt under the current claim. | Sandbox aggregate and receipt validation | Use image_quiescence_write, validate the original receipt and require image_quiescence_replay before incrementing the revision. | sandbox::unpublished_recovery::tests::graceful_receipt_must_match_original_operation_boot_plan_and_conversations
+    // formal: open — Apply image_quiescence_write and image_quiescence_replay. The original receipt comparison and aggregate validation remain part of publication.
     pub fn complete_unpublished_runtime_quiescence(
         &mut self,
         receipt: SandboxUnpublishedRecoveryQuiescence,

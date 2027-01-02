@@ -51,7 +51,7 @@ impl SandboxUnpublishedRecoveryProof {
 }
 
 impl SandboxUnpublishedRecoveryState {
-    // formal: blocked — Preserve the original reservation and exact preceding operation. | Runner and model boundary | Check the observed allocation first, then compare the stored operation and floor through image_recovery_predecessor and image_recovery_floor. | sandbox::unpublished_recovery::tests::reservation::reserved_recovery_preserves_original_binding_and_carries_exact_old_operation
+    // formal: open — Check observed recovery before image_recovery_predecessor and image_recovery_floor. The observed allocation validator remains a dependency.
     pub(super) fn validate_reserved_provision_for(
         &self,
         sandbox: &Sandbox,

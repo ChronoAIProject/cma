@@ -207,7 +207,7 @@ fn published_binding(
     }
 }
 
-// formal: blocked — Rebuild the proposed parent and accept only the exact image publication. | Sandbox aggregate validation | Use memory_image_binding, image_memory_parent with whole Sandbox equality and memory_image_publication on the actual rebuilt parent. | sandbox::store::memory::maintenance_tests::deleted::runtime_update_deleted_history_preserves_output_and_finishes_paused_on_same_home
+// formal: open — Rebuild the proposed parent with memory_image_binding and memory_image_publication. The complete comparison through image_memory_parent depends on successful aggregate publication.
 fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool {
     use cma_operation_runner::fenced_timeout::image_update_rules::{
         image_memory_parent, image_memory_source, memory_image_binding, memory_image_publication,

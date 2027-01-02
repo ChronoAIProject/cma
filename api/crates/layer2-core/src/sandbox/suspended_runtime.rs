@@ -66,7 +66,7 @@ impl Sandbox {
         Ok(())
     }
 
-    // formal: blocked — Check the original suspended handle, image, generation and boot before binding. | Sandbox and Runner | Pass the suspended binding and admitted target to image_resumed_binding. | sandbox::suspended_runtime::tests::resumption_requires_same_crd_and_image_but_new_generation_and_process
+    // formal: open — Check the suspended binding through image_resumed_binding. The target lookup depends on the admitted request and is conditional on the previous binding.
     pub(super) fn validate_resumed_binding(
         &self,
         binding: &RuntimeBinding,

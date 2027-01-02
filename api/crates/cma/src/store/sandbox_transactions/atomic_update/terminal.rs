@@ -23,7 +23,7 @@ pub(super) struct ImageUpdateTerminal<'a> {
     pub(super) rollback: Option<(QuiescenceProof, RollbackCause)>,
 }
 
-// formal: blocked — Complete the outstanding request with the original image and failure. | Cross-crate request projection | Pass the actual target, request timestamps and publication time to image_failure_write, then use image_terminal_failure to retain the original TypedFailure or record the exact rollback cause. | store::sandbox_transactions::atomic_update::late_target_tests::settled_rollback::settled_rollback_commits_once_releases_for_pause_revive_update_and_recognizes_cand13_2_row
+// formal: open — Use image_failure_write and image_terminal_failure to retain the first failure and write the original image. The new failure selection awaits proof.
 fn record_rollback_failure(
     sandbox: &mut Sandbox,
     target_image: &str,
@@ -68,7 +68,7 @@ fn rollback_failure(cause: RollbackCause) -> TypedFailure {
 
 /// Publish the failure while rollback is still in progress. A legacy marker
 /// may already be present without the corresponding owner-visible failure.
-// formal: blocked — Read the clock for a new rollback marker. | BSON and clock | cma_operation_runner::fenced_timeout::image_update_rules::{image_marker_target, image_rollback_marker, image_marker_clock} select the target, failure and timestamp in order. | store::sandbox_transactions::atomic_update::late_target_tests::rollback_marker::runtime_update_rollback_marker_publishes_failure_and_replays
+// formal: open — Use image_marker_target, image_rollback_marker and image_marker_clock before parking the failed update. The publication still depends on park_failed_runtime_update.
 pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
     row: &Document,
     ctx: &OperationContext,
@@ -306,7 +306,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — Emit the selected image event after the unconditional status event. | Cross-crate event projection | Pass both statuses, rollback and the actual image to cma_operation_runner::fenced_timeout::image_update_rules::image_update_event and construct the corresponding Sandbox events. | store::sandbox_transactions::atomic_update::terminal::terminal_event_tests::emits_target_bound_rotated_event_only_on_non_rollback_activation
+// formal: no decision — Construct the events selected by cma_operation_runner::fenced_timeout::image_update_rules::image_update_event. The unit case emits_target_bound_rotated_event_only_on_non_rollback_activation checks order, image and refusal.
 fn image_update_terminal_events(
     from: SandboxStatus,
     to: SandboxStatus,

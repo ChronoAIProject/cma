@@ -47,7 +47,7 @@ impl ImageUpdatePermit {
         }
     }
 
-    // formal: blocked — Compare the scoped replay with the confirmed launch permit. | Cross-crate projection | Borrow the complete transition and optional predecessor on both permits for cma_operation_runner::fenced_timeout::image_update_rules::exact_permit. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_replays_exact_launch_before_or_after_provider_application
+    // formal: no decision — Compare the full transition and optional predecessor on both permits through cma_operation_runner::fenced_timeout::image_update_rules::exact_permit. The replica case image_update_replays_exact_launch_before_or_after_provider_application exercises the replay.
     pub(crate) fn matches_permit(&self, other: &Self) -> bool {
         exact_permit(self.pin(), other.pin())
     }
@@ -331,7 +331,7 @@ pub(super) fn read_permit(
         .transpose()
 }
 
-// formal: blocked — Validate the admitted provider coordinates for a stored or proposed permit. | Home identity decoding and cross-crate projections | Apply cma_operation_runner::fenced_timeout::image_update_rules::permit_generation to the actual effect and both generations, then validate_image_permit to the operation key, controller UID, provider fields and Home identity. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_requires_the_admitted_home_and_generation_even_on_empty_reads
+// formal: open — Apply permit_generation and validate_image_permit to the observed authority. The original provider generation depends on the recovery validator.
 pub(super) fn validate_permit(
     ctx: &OperationContext,
     sandbox: &layer2_core::sandbox::Sandbox,
@@ -432,7 +432,7 @@ pub(super) fn read_rollback(
         .transpose()
 }
 
-// formal: blocked — Match the closed launch against the actual stored StartTarget transition. | BSON decoding and cross-crate projection | Pass the retained and observed transition coordinates to cma_operation_runner::fenced_timeout::image_update_rules::closed_target. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::stopped_target_rollback_requires_a_closed_target_launch
+// formal: no decision — Pass the retained and decoded transition pins to cma_operation_runner::fenced_timeout::image_update_rules::closed_target. The replica case stopped_target_rollback_requires_a_closed_target_launch checks the exact launch.
 pub(super) fn closed_target_launch_matches(
     row: &Document,
     closed_launch: &Option<RuntimeTransitionPermit>,

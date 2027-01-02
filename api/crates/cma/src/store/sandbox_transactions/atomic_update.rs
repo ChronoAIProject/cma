@@ -78,7 +78,7 @@ pub(crate) struct ImageUpdateTarget {
 }
 
 impl ImageUpdateTarget {
-    // formal: blocked — Read the original provider generation from the current Sandbox and admitted target. | Sandbox aggregate and cross-crate projection | Pass the retained binding, validated recovery operation, suspended binding and physical source generation to cma_operation_runner::fenced_timeout::image_update_rules::original_provider_generation. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_requires_the_admitted_home_and_generation_even_on_empty_reads
+    // formal: open — Project the admitted provider generation through original_provider_generation. The recovered state still requires aggregate validation.
     fn original_provider_generation(&self, sandbox: &Sandbox) -> Result<u64, ApplyError> {
         use cma_operation_runner::fenced_timeout::image_update_rules::{
             original_provider_generation, OriginalProvider,
@@ -146,7 +146,7 @@ impl ImageUpdateRollback {
         }
     }
 
-    // formal: blocked — Compare the held reservation with the majority read before parking. | Cross-crate projection | Project both stored legs including the closed transition, generations and deadline into cma_operation_runner::fenced_timeout::image_update_rules::anchor_reservation. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_refuses_park_after_the_held_reservation_changes
+    // formal: no decision — Pass the complete stored and current reservations to cma_operation_runner::fenced_timeout::image_update_rules::anchor_reservation. The replica case image_update_refuses_park_after_the_held_reservation_changes checks the held deadline.
     pub(crate) fn matches_reservation(&self, current: Option<&Self>) -> bool {
         cma_operation_runner::fenced_timeout::image_update_rules::anchor_reservation(
             self.observation(),
@@ -219,7 +219,7 @@ fn retained_target_matches_the_original_immutable_image_grammar() {
     assert!(immutable_target(&format!("repo@sha256:{digest}")));
 }
 
-// formal: blocked — Decode the admitted target and require the exact original operation. | BSON decoding and cross-crate projection | Borrow the actual origin, target generation and rollback image for cma_operation_runner::fenced_timeout::image_update_rules::image_target_read after checking the immutable image reference. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_takeover_replays_the_anchor_without_replacing_the_original_pin
+// formal: open — Decode the admitted target and use image_recorded_rollback, image_immutable_target and image_target_read. The new target checks await proof.
 fn read_target(
     row: &bson::Document,
     ctx: &OperationContext,

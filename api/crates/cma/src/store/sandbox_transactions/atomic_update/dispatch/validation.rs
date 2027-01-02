@@ -10,7 +10,7 @@ use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson;
 
-// formal: blocked — Qualify the dispatch against the rollback fields on the observed row. | BSON field projection | Pass the phase and presence of all seven stored fields to cma_operation_runner::fenced_timeout::image_update_rules::dispatch_phase. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::executing_image_update_refuses_rollback_evidence_in_both_provider_reads
+// formal: no decision — Pass the phase and all seven stored field observations to cma_operation_runner::fenced_timeout::image_update_rules::dispatch_phase. The replica case executing_image_update_refuses_rollback_evidence_in_both_provider_reads exercises both reads.
 pub(super) fn dispatch_phase_matches(phase: OpExecPhase, row: &bson::Document) -> bool {
     dispatch_phase(
         phase,
@@ -57,7 +57,7 @@ pub(super) fn validate_dispatch(
     .ok_or_else(conflict)
 }
 
-// formal: blocked — Match the receiver and payload pinned by this dispatch. | Home identity and cross-crate projections | Core Store lower_hex_64 checks the payload and cma_operation_runner::fenced_timeout::image_update_rules::dispatch_receiver compares the actual Sandbox, Home, boot and generations. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predecessors
+// formal: open — Compare the receiver using dispatch_receiver and the exact payload digest. The caller still selects Conflict for absent Home authority or Corrupt for a failed identity read.
 fn validate_receiver(
     ctx: &OperationContext,
     sandbox: &Sandbox,

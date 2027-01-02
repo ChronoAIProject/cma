@@ -27,7 +27,7 @@ use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
-// formal: blocked — Qualify the claimed execution before building its guarded quiescence write. | BSON and Sandbox projection | Pass the current parent and originating fence to image_recovery_fence, then use image_recovery_guard for the actual fence, phase and deadline with the exact attempt predicate. | store::sandbox_transactions::atomic_update::late_target_tests::recovery_quiescence_rejects_a_delayed_attempt_with_unchanged_lease_and_revision
+// formal: open — Use image_recovery_fence and image_recovery_guard with the exact revision and authority. The filter also depends on sandbox_phase_filter.
 pub(in crate::store) fn recovery_quiescence_filter(
     ctx: &OperationContext,
     current: &Sandbox,
