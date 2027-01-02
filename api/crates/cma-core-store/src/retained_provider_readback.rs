@@ -407,3 +407,5 @@ pub fn read_forward_provider_permit(
     check_provider_permit(&permit, expected)?;
     Ok(permit)
 }
+
+pub mod revive_forward_companions;

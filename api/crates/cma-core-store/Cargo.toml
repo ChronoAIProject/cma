@@ -8478,3 +8478,21 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the forward Revive read, publication and terminal companion decisions in order."
+items = [
+    "retained_provider_readback::revive_forward_companions::ForwardReviveCommand",
+    "retained_provider_readback::revive_forward_companions::ForwardReviveAgentWriter",
+    "retained_provider_readback::revive_forward_companions::ForwardReviveOwnerClosure",
+    "retained_provider_readback::revive_forward_companions::forward_revive_agent_writer",
+    "retained_provider_readback::revive_forward_companions::forward_revive_command",
+    "retained_provider_readback::revive_forward_companions::forward_revive_owner_closure",
+    "retained_provider_readback::revive_forward_companions::ForwardReviveCompanion",
+    "retained_provider_readback::revive_forward_companions::forward_revive_post_write",
+    "retained_provider_readback::revive_forward_companions::ForwardReviveFence",
+    "retained_provider_readback::revive_forward_companions::ForwardReviveRead",
+    "retained_provider_readback::revive_forward_companions::ForwardReviveReadNext",
+    "retained_provider_readback::revive_forward_companions::forward_revive_read",
+]
