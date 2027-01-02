@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -49,3 +49,4 @@
+     let named = |of: u16, name: &str| status == of && code.is_some() && code.unwrap()@ =~= name@;
+-    &&& result is Fetched <==> status == 201 && code.is_none() && complete && limited == Some(false)
++    let result = if status == 201 && limited.is_none() { FetchAnswer::Unclear } else { result };
++    &&& (result is Fetched) <==> status == 201 && code.is_none() && complete && limited == Some(false)
+     &&& result is ConsentNeeded <==> named(409, "consent_required")

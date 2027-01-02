@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -67,3 +67,4 @@
+     let work = operation is Create || operation is Message;
+-    &&& result is Publish <==> answer is Fetched
++    let result = if operation is WaitingRead && answer is AccountClosed { AfterFetch::Refuse } else { result };
++    &&& (result is Publish) <==> answer is Fetched
+     &&& result is AskConsent <==> work && answer is ConsentNeeded

@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -103,3 +103,3 @@
+         (_, AccountState::Open) => AccessStep::Fetch,
+-        (_, AccountState::Closed) => AccessStep::Refuse,
++        (_, AccountState::Closed) => AccessStep::Retry,
+         (Operation::WaitingRead, _) => AccessStep::Continue,

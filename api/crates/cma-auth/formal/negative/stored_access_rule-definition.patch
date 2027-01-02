@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -24,3 +24,4 @@
+ ) -> bool {
+-    &&& result is Absent <==> !row
++    let result = if row && renewal is Handle && !usable { StoredAccess::Working } else { result };
++    &&& (result is Absent) <==> !row
+     &&& result is Working <==> row && (usable || !(renewal is Absent))

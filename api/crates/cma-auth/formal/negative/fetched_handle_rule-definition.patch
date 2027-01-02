@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -100,3 +100,4 @@
+ pub open spec fn fetched_handle_rule(stored: StoredAccess, result: FetchedHandle) -> bool {
+-    &&& result is Insert <==> stored is Absent
++    let result = if stored is Working { FetchedHandle::GiveBack } else { result };
++    &&& (result is Insert) <==> stored is Absent
+     &&& result is Replace <==> stored is UsedUp

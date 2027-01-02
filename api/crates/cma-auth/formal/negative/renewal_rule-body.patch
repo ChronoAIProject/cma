@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -18,3 +18,3 @@
+ pub fn renewal(sign_in: bool, handle: bool) -> Renewal {
+-    if sign_in {
++    if handle && !sign_in {
+         Renewal::SignIn

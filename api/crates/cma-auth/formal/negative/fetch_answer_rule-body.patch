@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -141,3 +141,3 @@
+     match (status, code) {
+-        (201, None) if complete && matches!(limited, Some(false)) => FetchAnswer::Fetched,
++        (201, None) if complete && !matches!(limited, Some(true)) => FetchAnswer::Fetched,
+         (404 | 405, _) => FetchAnswer::NotKnown,

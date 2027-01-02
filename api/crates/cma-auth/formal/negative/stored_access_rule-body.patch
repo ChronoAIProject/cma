@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -40,3 +40,3 @@
+         StoredAccess::Absent
+-    } else if usable || !matches!(renewal, Renewal::Absent) {
++    } else if usable && !matches!(renewal, Renewal::Absent) {
+         StoredAccess::Working

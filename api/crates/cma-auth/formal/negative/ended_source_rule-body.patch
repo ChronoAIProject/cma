@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -296,3 +296,3 @@
+ pub fn ended_source(ended: Renewal, handle: bool) -> EndedSource {
+-    if handle && matches!(ended, Renewal::SignIn) {
++    if handle && matches!(ended, Renewal::Handle) {
+         EndedSource::UseHandle

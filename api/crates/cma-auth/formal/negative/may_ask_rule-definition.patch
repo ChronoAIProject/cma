@@ -1,0 +1,7 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn may_ask_rule(last: Option<(FetchAnswer, u64)>, result: bool) -> bool {
+-    result <==> match last {
++    result ==> match last {
+         Some((FetchAnswer::NotOffered, age)) => age >= 300,

@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -225,3 +225,3 @@
+         StoredAccess::UsedUp => FetchedHandle::Replace,
+-        StoredAccess::Working => FetchedHandle::GiveBack,
++        StoredAccess::Working => FetchedHandle::Replace,
+     }

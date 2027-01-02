@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -206,3 +206,3 @@
+         None if status == 200 && token => HandleAnswer::Token,
+-        Some(code) if status == 400 && !token && code == "invalid_grant" => HandleAnswer::Ended,
++        Some(code) if status == 400 && code == "invalid_grant" => HandleAnswer::Ended,
+         _ => HandleAnswer::Unclear,

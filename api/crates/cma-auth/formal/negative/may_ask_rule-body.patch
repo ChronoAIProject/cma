@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -186,3 +186,3 @@
+         Some((FetchAnswer::NotKnown, age)) => age >= 30,
+-        Some((FetchAnswer::ConsentNeeded, age)) => age >= 5,
++        Some((FetchAnswer::ConsentNeeded, age)) => age > 5,
+         _ => true,
