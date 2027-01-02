@@ -41,7 +41,7 @@ fn check_title_validation(
         && long == Err(TitleRejection::TooLong)
         && control == Err(TitleRejection::ContainsControl)
         && decorated == Err(TitleRejection::NotSanitized)
-        && valid == Ok(());
+        && valid is Ok;
     assert(exact); // checks validate_agent_title_result with agent_title_client::check_title_validation in agent_title_cases::title_validation_preserves_refusal_order_and_fixed_point
 }
 
