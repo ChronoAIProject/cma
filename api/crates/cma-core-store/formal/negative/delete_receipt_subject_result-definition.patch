@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_receipt_spec.rs
++++ b/src/delete_publication/terminal_receipt_spec.rs
+@@ -16,3 +16,3 @@
+     &&& (current_subject && same_workspace ==> result)
+-    &&& (result ==> current_subject && same_workspace)
++    &&& (result ==> current_subject)
+ }

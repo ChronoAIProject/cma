@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_receipt_spec.rs
++++ b/src/delete_publication/terminal_receipt_spec.rs
+@@ -68,3 +68,3 @@
+         && frame.subject == subject && frame.status is Deleted
+-        && frame.lease == lease && frame.finality == finality)
++        && frame.lease == lease && frame.finality == frame.finality)
+ }
