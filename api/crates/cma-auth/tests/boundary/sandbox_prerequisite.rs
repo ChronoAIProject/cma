@@ -1,10 +1,17 @@
 use cma_auth::rules::sandbox_prerequisite_rules::{
-    sandbox_auth_checkpoint,
+    legacy_renewal_available, sandbox_auth_checkpoint,
     SandboxAuthCheckpoint::{
         AccessLifetime, AccessToken, AfterRefresh, BeforeRefresh, Mode, Subject,
     },
     SandboxAuthRefusal::{SetupRequired, Unavailable},
 };
+
+#[test]
+fn sandbox_auth_requires_present_legacy_renewal_text() {
+    assert!(!legacy_renewal_available(None));
+    assert!(!legacy_renewal_available(Some(false)));
+    assert!(legacy_renewal_available(Some(true)));
+}
 
 #[test]
 fn sandbox_auth_preserves_owner_and_refresh_precedence() {

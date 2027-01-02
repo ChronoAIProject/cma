@@ -1,0 +1,7 @@
+--- a/src/sandbox_prerequisite_rules_spec.rs
++++ b/src/sandbox_prerequisite_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn legacy_renewal_available_result(observed: Option<bool>, result: bool) -> bool {
+-    result <==> (observed matches Some(has_text) && has_text)
++    (observed matches Some(has_text) && has_text) ==> result
+ }

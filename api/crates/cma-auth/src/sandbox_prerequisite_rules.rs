@@ -34,6 +34,14 @@ pub enum SandboxAuthRefusal {
     Unavailable,
 }
 
+// Rule — Legacy renewal requires a present token with text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures legacy_renewal_available_result(observed, result),
+))]
+pub fn legacy_renewal_available(observed: Option<bool>) -> bool {
+    observed == Some(true)
+}
+
 /// Admit only the observed provider, owner and renewable credential at each stage.
 // Rule — Refuse missing renewal authority before checking refreshed access, and require strictly live access.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>

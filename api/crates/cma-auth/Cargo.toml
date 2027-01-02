@@ -1454,6 +1454,7 @@ items = [
     "rules::valid_provider_key_id",
     "rules::worker_permissions_allow",
     "rules::sandbox_prerequisite_rules",
+    "rules::sandbox_prerequisite_rules::legacy_renewal_available",
     "rules::sandbox_prerequisite_rules::sandbox_auth_checkpoint",
     "rules::sandbox_prerequisite_rules::SandboxAuthCheckpoint",
     "rules::sandbox_prerequisite_rules::SandboxAuthCheckpoint::AccessLifetime",

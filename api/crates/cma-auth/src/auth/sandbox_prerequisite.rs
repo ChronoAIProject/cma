@@ -4,7 +4,7 @@ use layer2_core::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrere
 use layer2_core::SubjectId;
 
 use crate::rules::sandbox_prerequisite_rules::{
-    sandbox_auth_checkpoint, SandboxAuthCheckpoint, SandboxAuthRefusal,
+    legacy_renewal_available, sandbox_auth_checkpoint, SandboxAuthCheckpoint, SandboxAuthRefusal,
 };
 
 use super::{refresh, AuthState};
@@ -51,13 +51,13 @@ impl SandboxCredentialPrerequisite for AuthState {
     }
 }
 
+// formal: core — Use the retained renewal token's proved text check and exact presence. | rules::sandbox_prerequisite_rules::legacy_renewal_available
 fn has_refresh_authority(state: &super::persistence::SubjectAuthState) -> bool {
-    state.tokens.as_ref().is_some_and(|tokens| {
-        tokens
-            .refresh_token
-            .as_ref()
-            .is_some_and(|token| !token.expose().trim().is_empty())
-    })
+    let refresh = state
+        .tokens
+        .as_ref()
+        .and_then(|tokens| tokens.refresh_token.as_ref());
+    legacy_renewal_available(refresh.map(|token| cma_types::nonblank(token.expose())))
 }
 
 // formal: core — Apply the exact observed checkpoint and render its established refusal. | rules::sandbox_prerequisite_rules::sandbox_auth_checkpoint

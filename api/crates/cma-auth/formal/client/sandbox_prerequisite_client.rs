@@ -1,11 +1,18 @@
 use cma_auth::rules::sandbox_prerequisite_rules::{
-    sandbox_auth_checkpoint,
+    legacy_renewal_available, sandbox_auth_checkpoint,
     SandboxAuthCheckpoint::{AccessLifetime, AccessToken, AfterRefresh, BeforeRefresh, Mode, Subject},
     SandboxAuthRefusal::{SetupRequired, Unavailable},
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_legacy_renewal_availability() {
+    let absent = legacy_renewal_available(None);
+    let blank = legacy_renewal_available(Some(false));
+    let text = legacy_renewal_available(Some(true));
+    assert(!absent && !blank && text); // checks legacy_renewal_available_result with check_legacy_renewal_availability in sandbox_prerequisite::sandbox_auth_requires_present_legacy_renewal_text
+}
 
 pub fn check_sandbox_auth_checkpoints(
     owner: &str, row_owner: &str, renewable: bool,

@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn legacy_renewal_available_result(observed: Option<bool>, result: bool) -> bool {
+    result <==> (observed matches Some(has_text) && has_text)
+}
+
 pub open spec fn sandbox_auth_checkpoint_result(
     observed: SandboxAuthCheckpoint<'_>, result: Result<(), SandboxAuthRefusal>,
 ) -> bool {

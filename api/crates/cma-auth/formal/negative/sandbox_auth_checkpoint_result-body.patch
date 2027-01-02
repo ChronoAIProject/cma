@@ -1,6 +1,6 @@
 --- a/src/sandbox_prerequisite_rules.rs
 +++ b/src/sandbox_prerequisite_rules.rs
-@@ -68,3 +68,3 @@
+@@ -76,3 +76,3 @@
          AccessToken(access) => match access {
 -            None => Err(Unavailable),
 +            None => Ok(()),
