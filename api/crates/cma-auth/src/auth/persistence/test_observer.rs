@@ -69,12 +69,14 @@ impl ObservedAuthStore {
 }
 #[async_trait::async_trait]
 impl AuthStore for ObservedAuthStore {
+    // formal: no decision — Forward the verified grant unchanged to the backing test store.
     async fn insert_proxy_grant(
         &self,
         grant: crate::auth::nyxid_proxy::ProxyGrant,
     ) -> Result<bool, StoreError> {
         self.inner.insert_proxy_grant(grant).await
     }
+    // formal: no decision — Return the backing test store's receipt for this exact digest.
     async fn proxy_grant(
         &self,
         id: &[u8; 32],
