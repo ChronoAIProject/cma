@@ -53,11 +53,11 @@ proof fn network_entries_valid_has_one_answer<'a, T, F: Fn(&'a T) -> bool>(
 }
 
 pub fn check_network_port(protocol: Option<&str>, port: NetworkPort<'_>, end: Option<i32>) {
-    let result = network_port(protocol, port, end);
     let ghost transport = protocol is None || (protocol matches Some(name) && set!["TCP"@, "UDP"@, "SCTP"@].contains(name@));
     let ghost any_port = port is Any && end is None;
     let ghost range = port matches NetworkPort::Number(start) && 1 <= start <= 65535
         && (end is None || (end matches Some(last) && start <= last <= 65535));
+    let result = network_port(protocol, port, end);
     assert(result == (transport && (any_port || range))); // checks network_port_rule with template_network_admission_client::check_network_port in boundary::template_network_admission::network_ports_do_not_admit_names_or_invalid_ranges
 }
 
