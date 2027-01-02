@@ -115,7 +115,7 @@ fn compares_the_actual_bson_string() {
 
 fn admission_checks_the_page_bound_before_emptiness() {
     let exact = admit_bucket_read(200, Range { from: 0, to: 86_400 });
-    assert(exact is Query); // checks bucket_read_admission_rule as bucket_publication_read_admission with allocation_bucket_publication_client::admission_checks_the_page_bound_before_emptiness in allocation_bucket_coverage::retained_summary_checks_bson_width_and_exact_byte_binding
+    assert(exact is Query); // checks bucket_publication_admission_rule as bucket_publication_read_admission with allocation_bucket_publication_client::admission_checks_the_page_bound_before_emptiness in allocation_bucket_coverage::retained_summary_checks_bson_width_and_exact_byte_binding
     let excess_empty = admit_bucket_read(201, Range { from: 0, to: 0 });
     let empty = admit_bucket_read(0, Range { from: 0, to: 1 });
     assert(excess_empty is Busy && empty is Empty);

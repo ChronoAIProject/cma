@@ -181,6 +181,7 @@ impl FrozenBinding {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct FrozenSeries {
+    #[serde(with = "crate::source_metric_wire")]
     metric: SourceMetric,
     name: String,
     labels: BTreeMap<String, String>,

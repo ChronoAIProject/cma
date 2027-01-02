@@ -1,0 +1,5 @@
+--- a/src/source_metric_wire_spec.rs
++++ b/src/source_metric_wire_spec.rs
+@@ -7,1 +7,1 @@
+-        SourceMetric::VolumeUsed => wire is VolumeUsed,
++        SourceMetric::VolumeUsed => wire is VolumeUsed || wire is VolumeCapacity,

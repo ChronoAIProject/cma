@@ -462,3 +462,5 @@ pub mod request_budget_outcome;
 pub mod request_budget_wait;
 #[cfg(feature = "reporting")]
 pub mod request_budget_store;
+
+pub mod source_metric_wire;

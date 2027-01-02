@@ -1,5 +1,5 @@
 --- a/src/budget_baseline_rules_spec.rs
 +++ b/src/budget_baseline_rules_spec.rs
-@@ -18,1 +18,1 @@
--            let total = previous as int + valued_units(policy, input, output);
-+            let total = previous as int + valued_units(policy, output, input);
+@@ -16,1 +16,1 @@
+-            let total = previous as int + cma_platform::budget::valued_units(policy, input, output);
++            let total = previous as int + cma_platform::budget::valued_units(policy, output, input);

@@ -21,6 +21,7 @@ pub struct MeasuredObservation(ObservationV1);
 struct ObservationV1 {
     schema_version: u32,
     source: String,
+    #[serde(with = "crate::source_metric_wire")]
     metric: SourceMetric,
     timestamp_ms: u64,
     /// The original IEEE 754 bytes preserve the source quantity until normalization.

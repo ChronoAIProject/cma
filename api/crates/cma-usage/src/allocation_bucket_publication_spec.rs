@@ -122,7 +122,7 @@ pub open spec fn summary_header_rule(
     result == if exact { Ok(()) } else { Err(MetricsError::Unavailable) }
 }
 
-pub open spec fn bucket_read_admission_rule(
+pub open spec fn bucket_publication_admission_rule(
     sandbox_count: usize, range: Range, result: BucketReadAdmission,
 ) -> bool {
     let over_budget = sandbox_count > 200 || range.to as int - range.from > 30 * 86_400;

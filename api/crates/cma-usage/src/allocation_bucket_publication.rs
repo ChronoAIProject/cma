@@ -298,7 +298,7 @@ pub enum BucketReadAdmission {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures bucket_read_admission_rule(sandbox_count, range, result)
+    ensures bucket_publication_admission_rule(sandbox_count, range, result)
 ))]
 pub fn admit_bucket_read(sandbox_count: usize, range: Range) -> BucketReadAdmission {
     if sandbox_count > 200 || range.seconds() > 30 * UTC_DAY_SECONDS || range.from > range.to {

@@ -1,7 +1,5 @@
 //! Integer rules shared by the usage ledger, reports and spend accounting.
 
-#[cfg(verus_keep_ghost)]
-pub use cma_platform::rules::period;
 #[cfg(any(test, verus_keep_ghost))]
 pub use cma_platform::rules::spend_levels;
 
