@@ -378,12 +378,25 @@ async fn runtime_loss_fixture(
             .to_string(),
         action: RuntimeTransitionAction::Resume,
     };
-    assert!(matches!(
-        store
-            .retained_transition_permit(&ctx, &reviving, Some(&permit))
-            .await,
-        Err(SandboxStoreError::Unavailable(_)),
-    ));
+    let assert_waits = || async {
+        assert!(matches!(
+            store
+                .retained_transition_permit(&ctx, &reviving, Some(&permit))
+                .await,
+            Err(SandboxStoreError::Unavailable(_)),
+        ));
+    };
+    assert_waits().await;
+    let damaged_stop = store
+        .workspaces
+        .update_one(
+            doc! {"_id": workspace.as_str()},
+            doc! {"$set": {"workspace_initialization_stop_v1": Bson::Null}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(damaged_stop.modified_count, 1);
+    assert_waits().await;
     let stopped = RetainedStartupPolicyPredecessor {
         uid: authority.sandbox_uid.clone(),
         resource_version: permit.resource_version.clone(),

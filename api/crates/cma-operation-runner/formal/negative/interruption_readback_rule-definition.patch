@@ -1,6 +1,6 @@
 --- a/src/workspace/displacement_spec.rs
 +++ b/src/workspace/displacement_spec.rs
-@@ -47,3 +47,3 @@
+@@ -55,3 +55,3 @@
  pub open spec fn interruption_readback_rule(receipt: bool, aggregate: bool, confirmed: bool) -> bool {
 -    if receipt && aggregate { confirmed } else { !confirmed }
 +    if receipt && aggregate { true } else { !confirmed }

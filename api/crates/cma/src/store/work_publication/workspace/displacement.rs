@@ -5,7 +5,8 @@ use crate::store::agent_receiver_pause::RevivePauseProof;
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use cma_operation_runner::workspace::displacement::{
-    interruption_readback, workspace_displacement, WorkspaceDisplacement, WorkspaceRuntimePin,
+    interruption_readback, workspace_displacement, workspace_pause_stop, WorkspaceDisplacement,
+    WorkspaceRuntimePin,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
@@ -91,6 +92,23 @@ fn paused_runtime(parent: &Sandbox, proof: RevivePauseProof) -> Option<RuntimeSt
     })
 }
 
+// formal: blocked — Use the recorded Pause's verified binding and all five lineage fields. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+fn recorded_pause_matches(pinned: WorkspaceRuntimePin<'_>, proof: &RevivePauseProof) -> bool {
+    let Some(binding) = proof.recorded_stop_binding() else {
+        return false;
+    };
+    workspace_pause_stop(
+        pinned,
+        WorkspaceRuntimePin {
+            sandbox_id: proof.runtime.sandbox_id.as_str(),
+            runtime_id: &binding.runtime_id,
+            generation: proof.runtime.generation,
+            boot_id: &proof.runtime.boot_id,
+            home_identity: &proof.runtime.home_identity,
+        },
+    )
+}
+
 // formal: blocked — Preserve the committed physical Pause on matching pinned creations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 pub(in crate::store) async fn retain_pause(
     store: &MongoSandboxStore,
@@ -119,14 +137,24 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
         boot_id: binding.boot_id.as_deref().ok_or_else(conflict)?,
         home_identity: &home.home_identity,
     };
-    Ok(store
+    let mut rows = store
         .workspaces
-        .find_one(waiting_for_stop(parent, pinned)?)
-        .projection(doc! {"_id": 1})
-        .session(session)
+        .find(pinned_initializations(parent, pinned)?)
+        .projection(doc! {"_id": 1, "owner": 1, "workspace_operation_claim.originating_fence": 1, (EFFECT_TARGET): 1, (STOP): 1})
+        .session(&mut *session)
         .await
+        .map_err(LifecycleError::Driver)?;
+    while let Some(row) = rows
+        .next(&mut *session)
+        .await
+        .transpose()
         .map_err(LifecycleError::Driver)?
-        .is_some())
+    {
+        if !pinned_pause_is_recorded(&row, pinned) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 // formal: blocked — Store the qualified stopped predecessor before reserving the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
@@ -179,7 +207,7 @@ pub(in crate::store) async fn retain_runtime_loss(
 }
 
 // formal: blocked — Render the same exact pinned-Workspace selector for Resume admission and the stop write. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
-fn waiting_for_stop(
+fn pinned_initializations(
     parent: &Sandbox,
     predecessor: WorkspaceRuntimePin<'_>,
 ) -> Result<Document, LifecycleError> {
@@ -188,7 +216,6 @@ fn waiting_for_stop(
     Ok(doc! {
         "sandbox_id": predecessor.sandbox_id,
         "status": "preparing",
-        (STOP): {"$exists": false},
         "$expr": {"$and": [
             {"$eq": ["$sandbox_id", {"$literal": predecessor.sandbox_id}]},
             {"$eq": ["$record.sandbox_id", "$sandbox_id"]},
@@ -206,6 +233,31 @@ fn waiting_for_stop(
     })
 }
 
+// formal: blocked — Match the recorded physical Pause and the envelope to this exact Workspace pin. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
+fn pinned_pause_is_recorded(row: &Document, pinned: WorkspaceRuntimePin<'_>) -> bool {
+    let Some(proof) = row
+        .get_document(STOP)
+        .ok()
+        .and_then(|stored| bson::deserialize_from_document::<StoredStop>(stored.clone()).ok())
+    else {
+        return false;
+    };
+    let origin = row
+        .get_document("workspace_operation_claim")
+        .ok()
+        .and_then(|claim| match claim.get("originating_fence")? {
+            bson::Bson::Int32(fence) => u64::try_from(*fence).ok(),
+            bson::Bson::Int64(fence) => u64::try_from(*fence).ok(),
+            _ => None,
+        });
+    row.get_str("_id").ok() == Some(proof.workspace.as_str())
+        && row.get_str("owner").ok() == Some(proof.owner.as_str())
+        && row.get_document(EFFECT_TARGET).ok() == Some(&proof.target)
+        && origin == Some(proof.originating_fence)
+        && workspace_pause_stop(pinned, proof.stop.runtime.borrow(&proof.stop.sandbox))
+        && matches!(&proof.stop.physical, PhysicalStop::Pause(pause) if recorded_pause_matches(pinned, pause))
+}
+
 // formal: blocked — Copy the matched Workspace, owner and pin beside the qualified physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn retain_stop(
     store: &MongoSandboxStore,
@@ -215,21 +267,46 @@ async fn retain_stop(
 ) -> Result<(), LifecycleError> {
     let encoded =
         bson::serialize_to_bson(&stop).map_err(|error| LifecycleError::Domain(corrupt(error)))?;
-    store
+    let pin = stop.runtime.borrow(&stop.sandbox);
+    let filter = pinned_initializations(parent, pin)?;
+    let mut rows = store
         .workspaces
-        .update_many(
-            waiting_for_stop(parent, stop.runtime.borrow(&stop.sandbox))?,
-            vec![doc! {"$set": {(STOP): {
+        .find(filter.clone())
+        .projection(doc! {"_id": 1, "owner": 1, "workspace_operation_claim.originating_fence": 1, (EFFECT_TARGET): 1, (STOP): 1})
+        .session(&mut *session)
+        .await
+        .map_err(LifecycleError::Driver)?;
+    while let Some(row) = rows
+        .next(&mut *session)
+        .await
+        .transpose()
+        .map_err(LifecycleError::Driver)?
+    {
+        if pinned_pause_is_recorded(&row, pin) {
+            continue;
+        }
+        let id = row
+            .get_str("_id")
+            .map_err(|error| LifecycleError::Domain(corrupt(error)))?;
+        let updated = store
+            .workspaces
+            .update_one(
+                doc! {"$and": [filter.clone(), doc! {"_id": id}]},
+                vec![doc! {"$set": {(STOP): {
                 "workspace": "$_id",
                 "owner": "$owner",
                 "target": "$workspace_effect_target",
                 "originating_fence": "$workspace_operation_claim.originating_fence",
-                "stop": {"$literal": encoded},
-            }}}],
-        )
-        .session(session)
-        .await
-        .map_err(LifecycleError::Driver)?;
+                "stop": {"$literal": encoded.clone()},
+                }}}],
+            )
+            .session(&mut *session)
+            .await
+            .map_err(LifecycleError::Driver)?;
+        if updated.matched_count != 1 {
+            return Err(LifecycleError::Domain(SandboxStoreError::Conflict));
+        }
+    }
     Ok(())
 }
 
@@ -313,6 +390,8 @@ fn observe(
                 || proof.owner != workspace.owner.as_str()
                 || proof.originating_fence != lease.originating_fence()
                 || raw.as_document() != Some(&proof.target)
+                || matches!(&proof.stop.physical, PhysicalStop::Pause(pause)
+                    if !recorded_pause_matches(target.runtime.borrow(workspace.sandbox_id.as_str()), pause))
             {
                 return Err(SandboxStoreError::Conflict);
             }

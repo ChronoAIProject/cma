@@ -43,16 +43,14 @@ pub proof fn workspace_displacement_has_one_answer(
 }
 
 pub fn check_workspace_resume_stop() {
-    let waits = resume_needs_workspace_stop(true, true, false, true);
-    assert(waits); // checks workspace_resume_stop_rule with workspace_displacement_client::check_workspace_resume_stop in workspace_displacement::only_missing_stop_for_a_pinned_runtime_loss_resume_defers
-    let recorded = resume_needs_workspace_stop(true, true, true, true);
-    assert(!recorded);
-    let unpinned = resume_needs_workspace_stop(true, true, false, false);
-    assert(!unpinned);
-    let suspend = resume_needs_workspace_stop(false, true, false, true);
-    assert(!suspend);
-    let ordinary = resume_needs_workspace_stop(true, false, false, true);
-    assert(!ordinary);
+    let unread = resume_workspace_stop(true, true, false, None);
+    let pinned = resume_workspace_stop(true, true, false, Some(true));
+    let unpinned = resume_workspace_stop(true, true, false, Some(false));
+    assert(unread is ObservePins && pinned is WaitForStop && unpinned is Admit); // checks workspace_resume_stop_rule with workspace_displacement_client::check_workspace_resume_stop in workspace_displacement::only_missing_stop_for_a_pinned_runtime_loss_resume_defers
+    let recorded = resume_workspace_stop(true, true, true, None);
+    let suspend = resume_workspace_stop(false, true, false, None);
+    let ordinary = resume_workspace_stop(true, false, false, None);
+    assert(recorded is Admit && suspend is Admit && ordinary is Admit);
 }
 
 pub fn check_interruption_readback() {
@@ -61,6 +59,23 @@ pub fn check_interruption_readback() {
     let neither = interruption_readback(false, false);
     let exact = interruption_readback(true, true);
     assert(!receipt_only && !aggregate_only && !neither && exact); // checks interruption_readback_rule with workspace_displacement_client::check_interruption_readback in workspace_displacement::interruption_requires_the_exact_receipt_and_aggregate
+}
+
+pub fn check_workspace_pause_stop(
+    pin: WorkspaceRuntimePin<'_>, other_boot: &str,
+)
+    requires pin.boot_id@ != other_boot@,
+{
+    let changed = WorkspaceRuntimePin {
+        sandbox_id: pin.sandbox_id,
+        runtime_id: pin.runtime_id,
+        generation: pin.generation,
+        boot_id: other_boot,
+        home_identity: pin.home_identity,
+    };
+    let exact = workspace_pause_stop(pin, pin);
+    let foreign = workspace_pause_stop(pin, changed);
+    assert(exact && !foreign); // checks workspace_pause_stop_rule with workspace_displacement_client::check_workspace_pause_stop in workspace_displacement::recorded_pause_requires_the_exact_pin
 }
 
 }

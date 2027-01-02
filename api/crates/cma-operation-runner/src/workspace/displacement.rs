@@ -61,19 +61,48 @@ pub fn workspace_displacement(
     WorkspaceDisplacement::WaitForStop
 }
 
-/// Rule — A fresh detached Runtime Resume needs a physical stop record when an initialization is pinned to its predecessor.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceResumeStop {
+    Admit,
+    ObservePins,
+    WaitForStop,
+}
+
+/// Rule — A fresh detached Runtime Resume without stop evidence reads the pinned initializations before deciding.
+/// `pinned` is absent until the caller reads the Workspace rows in its transaction.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_resume_stop_rule(resume, runtime_loss, evidence, pinned, result)))]
-pub fn resume_needs_workspace_stop(
+pub fn resume_workspace_stop(
     resume: bool,
     runtime_loss: bool,
     evidence: bool,
-    pinned: bool,
-) -> bool {
-    resume && runtime_loss && !evidence && pinned
+    pinned: Option<bool>,
+) -> WorkspaceResumeStop {
+    if !resume || !runtime_loss || evidence {
+        return WorkspaceResumeStop::Admit;
+    }
+    match pinned {
+        None => WorkspaceResumeStop::ObservePins,
+        Some(true) => WorkspaceResumeStop::WaitForStop,
+        Some(false) => WorkspaceResumeStop::Admit,
+    }
 }
 
 // Rule — A lost settlement reply is confirmed only by the exact receipt and failed aggregate.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures interruption_readback_rule(receipt, aggregate, confirmed)))]
 pub fn interruption_readback(receipt: bool, aggregate: bool) -> bool {
     receipt && aggregate
+}
+
+// Rule — A recorded Pause must name the complete pinned Runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_pause_stop_rule(pinned, paused, accepted)))]
+pub fn workspace_pause_stop(
+    pinned: WorkspaceRuntimePin<'_>,
+    paused: WorkspaceRuntimePin<'_>,
+) -> bool {
+    pinned.sandbox_id == paused.sandbox_id
+        && pinned.runtime_id == paused.runtime_id
+        && pinned.generation == paused.generation
+        && pinned.boot_id == paused.boot_id
+        && pinned.home_identity == paused.home_identity
 }

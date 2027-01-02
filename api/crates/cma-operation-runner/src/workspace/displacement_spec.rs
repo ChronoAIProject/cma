@@ -39,13 +39,27 @@ pub open spec fn workspace_displacement_rule(
 }
 
 pub open spec fn workspace_resume_stop_rule(
-    resume: bool, runtime_loss: bool, evidence: bool, pinned: bool, result: bool,
+    resume: bool, runtime_loss: bool, evidence: bool, pinned: Option<bool>, result: WorkspaceResumeStop,
 ) -> bool {
-    if evidence || !pinned || !runtime_loss || !resume { !result } else { result }
+    if resume && runtime_loss && !evidence {
+        match pinned {
+            None => result is ObservePins,
+            Some(true) => result is WaitForStop,
+            Some(false) => result is Admit,
+        }
+    } else {
+        result is Admit
+    }
 }
 
 pub open spec fn interruption_readback_rule(receipt: bool, aggregate: bool, confirmed: bool) -> bool {
     if receipt && aggregate { confirmed } else { !confirmed }
+}
+
+pub open spec fn workspace_pause_stop_rule(
+    pinned: WorkspaceRuntimePin<'_>, paused: WorkspaceRuntimePin<'_>, accepted: bool,
+) -> bool {
+    same_workspace_runtime_rule(pinned, paused, accepted)
 }
 
 }
