@@ -117,14 +117,36 @@ pub fn credential_source<'a>(
     if authority.version != 1 || !authority.expiry.is_empty() || has_route {
         return Refuse;
     }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(supplied_authority_matches(source, authority, has_route, observed));
+        if source is Binding {
+            assert(observed.binding is Some && observed.binding->0.valid_id);
+            assert(observed.binding->0.endpoint is Some);
+        }
+    }
     let Some(digest) = observed.digest else {
         return DigestValue;
     };
-    if digest.as_bytes() == provider_digest {
-        Accept
-    } else {
-        Refuse
+    let digest_bytes = digest.as_bytes();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(observed.digest == Some(digest));
+        assert(digest_bytes@ == digest.spec_bytes());
     }
+    if digest_bytes == provider_digest {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(digest_bytes@ == provider_digest@);
+            assert(digest.spec_bytes() == authority.provider_id.spec_bytes().skip(9));
+            assert(observed.digest->0.spec_bytes() == digest.spec_bytes());
+            assert(!(source is Managed) && !(source is ManagedConnection));
+            assert(!(source is Binding) || observed.binding->0.endpoint is Some);
+            assert(supplied_authority_matches(source, authority, has_route, observed));
+        }
+        return Accept;
+    }
+    Refuse
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

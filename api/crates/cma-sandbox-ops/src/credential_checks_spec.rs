@@ -15,6 +15,31 @@ pub open spec fn valid_endpoint_facts(bytes: usize, whitespace: bool, control: b
     1 <= bytes <= 4096 && !whitespace && !control
 }
 
+pub open spec fn supplied_authority_matches(
+    source: MaterialSource,
+    authority: SourceAuthority,
+    has_route: bool,
+    observed: SourceObservations,
+) -> bool {
+    let prefix = seq![112u8, 114u8, 111u8, 118u8, 105u8, 100u8, 101u8, 100u8, 45u8];
+    let provider = authority.provider_id.spec_bytes();
+    let supplied = prefix.is_prefix_of(provider) && authority.version == 1
+        && authority.expiry@.len() == 0 && !has_route;
+    supplied && match source {
+            MaterialSource::Binding { .. } => {
+                let binding = observed.binding->0;
+                binding.valid_id
+                    && (binding.endpoint->0 is None || valid_endpoint_facts(
+                        (binding.endpoint->0->0).0, (binding.endpoint->0->0).1, (binding.endpoint->0->0).2))
+                    && credential_digest_shape(provider.skip(9))
+            },
+            MaterialSource::Provided { key_sha256 } =>
+                provider.skip(9) == key_sha256.spec_bytes()
+                    && credential_digest_shape(key_sha256.spec_bytes()),
+            _ => source is Binding || source is Provided,
+    }
+}
+
 pub open spec fn credential_source_result(
     source: MaterialSource,
     authority: SourceAuthority,
@@ -22,10 +47,6 @@ pub open spec fn credential_source_result(
     observed: SourceObservations,
     result: SourceAction,
 ) -> bool {
-    let prefix = seq![112u8, 114u8, 111u8, 118u8, 105u8, 100u8, 101u8, 100u8, 45u8];
-    let provider = authority.provider_id.spec_bytes();
-    let supplied = prefix.is_prefix_of(provider) && authority.version == 1
-        && authority.expiry@.len() == 0 && !has_route;
     if source is Managed || source is ManagedConnection {
         if authority.expiry@.len() == 0 {
             result is Refuse
@@ -49,26 +70,13 @@ pub open spec fn credential_source_result(
             _ => !(source is Binding) && result is ReadBindingEndpoint,
         }
     } else {
-        let admissible = supplied && match source {
-            MaterialSource::Binding { .. } => {
-                let binding = observed.binding->0;
-                binding.valid_id
-                    && (binding.endpoint->0 is None || valid_endpoint_facts(
-                        (binding.endpoint->0->0).0, (binding.endpoint->0->0).1, (binding.endpoint->0->0).2))
-                    && credential_digest_shape(provider.skip(9))
-            },
-            MaterialSource::Provided { key_sha256 } =>
-                provider.skip(9) == key_sha256.spec_bytes()
-                    && credential_digest_shape(key_sha256.spec_bytes()),
-            _ => source is Binding || source is Provided,
-        };
-        if !admissible {
+        if !supplied_authority_matches(source, authority, has_route, observed) {
             result is Refuse
         } else if observed.digest is None {
             result is DigestValue
         } else {
-            (result is Accept <==> observed.digest->0.spec_bytes() == provider.skip(9))
-                && (result is Refuse <==> observed.digest->0.spec_bytes() != provider.skip(9))
+            (result is Accept <==> observed.digest->0.spec_bytes() == authority.provider_id.spec_bytes().skip(9))
+                && (result is Refuse <==> observed.digest->0.spec_bytes() != authority.provider_id.spec_bytes().skip(9))
         }
     }
 }
