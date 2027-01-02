@@ -1,0 +1,7 @@
+--- a/src/retirement_archive_rules.rs
++++ b/src/retirement_archive_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn retirement_archive_pending<T>(archive: Option<Option<T>>) -> bool {
+-    matches!(archive, Some(None))
++    matches!(archive, Some(_))
+ }

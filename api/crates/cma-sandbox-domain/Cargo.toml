@@ -1395,3 +1395,11 @@ items = [
     "work_lease_authority::work_lease_grant_accepted",
     "work_lease_authority::work_renewal_uses_request_window",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether an existing permanent retirement archive requirement still holds a Sandbox."
+items = [
+    "retirement_archive_rules",
+    "retirement_archive_rules::retirement_archive_pending",
+]

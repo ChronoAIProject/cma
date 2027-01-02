@@ -31,6 +31,7 @@ pub mod pause;
 pub mod placement;
 pub mod profile_roster;
 pub mod readiness;
+pub mod retirement_archive_rules;
 pub mod retirement_expiry_evidence;
 pub mod runtime_binding;
 pub mod sandbox_operation;

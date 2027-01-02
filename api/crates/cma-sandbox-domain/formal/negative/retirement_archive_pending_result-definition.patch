@@ -1,0 +1,7 @@
+--- a/src/retirement_archive_rules_spec.rs
++++ b/src/retirement_archive_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retirement_archive_pending_result<T>(archive: Option<Option<T>>, pending: bool) -> bool {
+-    pending <==> (archive matches Some(verification) && verification is None)
++    pending ==> (archive matches Some(verification) && verification is None)
+ }
