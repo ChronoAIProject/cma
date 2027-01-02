@@ -283,3 +283,39 @@ async fn a_notice_that_could_not_be_stored_is_to_be_sent_again() {
         assert_eq!(receiver.notices.rows(), vec![]);
     }
 }
+
+#[tokio::test]
+async fn narrowing_app_consent_neither_records_account_disablement_nor_wakes_the_worker() {
+    let receiver = receiver();
+    let narrowed = event(
+        EVENT,
+        "oauth_consent.revoked",
+        "2026-12-24T08:00:00Z",
+        serde_json::json!({"user_id":PERSON, "client_id":"client", "allow_all_services":false,
+            "allowed_service_ids":["selected"]}),
+    );
+    for _ in 0..2 {
+        assert_eq!(receiver.sent(EVENT, &narrowed).await, Accepted);
+        assert!(receiver.notices.rows().is_empty());
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), receiver.recorded.notified())
+            .await
+            .is_err()
+    );
+
+    // The independent disable event still reaches the same worker.
+    let disabled = "f0b36161-fee3-4510-a6a9-cd937979b262";
+    let body = event(
+        disabled,
+        "user.disabled",
+        "2026-12-24T08:00:01Z",
+        serde_json::json!({"user_id":PERSON}),
+    );
+    assert_eq!(receiver.sent(disabled, &body).await, Accepted);
+    assert_eq!(receiver.notices.rows().len(), 1);
+    assert_eq!(receiver.notices.rows()[0].notice_id, disabled);
+    tokio::time::timeout(Duration::from_secs(1), receiver.recorded.notified())
+        .await
+        .unwrap();
+}
