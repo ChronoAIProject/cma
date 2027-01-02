@@ -1,5 +1,5 @@
 --- a/src/custom_runtime_validation_spec.rs
 +++ b/src/custom_runtime_validation_spec.rs
-@@ -66,1 +66,1 @@
+@@ -61,1 +61,1 @@
 -    equivalent <==> custom_image_identity(profile, requested)
 +    equivalent ==> custom_image_identity(profile, requested)

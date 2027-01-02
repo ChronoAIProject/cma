@@ -35,7 +35,7 @@ pub fn check_custom_repository_size() {
 pub fn check_custom_repository<'a>(repository: &'a str, leaf: &'a [u8]) {
     let actual = custom_repository(Some((repository, leaf)));
     let missing = custom_repository(None);
-    assert((actual == Some(repository) <==> (forall |i: int| 0 <= i < leaf@.len() ==> #[trigger] leaf@[i] != b':')) && missing is None); // checks custom_repository_rule with custom_runtime_validation_client::check_custom_repository in custom_runtime_validation_cases::custom_migration_obeys_key_revision_and_repository_bounds
+    assert((actual == Some(repository) <==> !leaf@.contains(58u8)) && missing is None); // checks custom_repository_rule with custom_runtime_validation_client::check_custom_repository in custom_runtime_validation_cases::custom_migration_obeys_key_revision_and_repository_bounds
 }
 
 pub fn check_custom_repository_match(profile: Option<&str>, expected: Option<&str>) {

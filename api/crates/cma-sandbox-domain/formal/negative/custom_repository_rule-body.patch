@@ -1,5 +1,5 @@
 --- a/src/custom_runtime_validation.rs
 +++ b/src/custom_runtime_validation.rs
-@@ -105,1 +105,1 @@
--    Some(repository)
-+    None
+@@ -80,1 +80,1 @@
+-        Some((name, component)) if !component.contains(&b':') => Some(name),
++        Some((name, component)) if component.contains(&b':') => Some(name),

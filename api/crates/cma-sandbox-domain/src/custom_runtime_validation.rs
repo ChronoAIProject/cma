@@ -76,33 +76,10 @@ pub fn custom_repository_size(image_bytes: usize) -> bool {
     ensures custom_repository_rule(repository, valid),
 ))]
 pub fn custom_repository<'a>(repository: Option<(&'a str, &'a [u8])>) -> Option<&'a str> {
-    let Some((repository, component)) = repository else {
-        return None;
-    };
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= component.len(),
-            forall |i: int| 0 <= i < index ==> #[trigger] component@[i] != b':',
-        decreases component.len() - index,
-    ))]
-    while index < component.len() {
-        if component[index] == b':' {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(component@[index as int] == b':');
-                assert(!custom_repository_untagged(component@)) by {
-                    if custom_repository_untagged(component@) {
-                        assert(component@[index as int] != b':');
-                    }
-                }
-            }
-            return None;
-        }
-        index += 1;
+    match repository {
+        Some((name, component)) if !component.contains(&b':') => Some(name),
+        _ => None,
     }
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! { assert(custom_repository_untagged(component@)); }
-    Some(repository)
 }
 
 /// The requested old and new pins must stay in the captured profile's repository.

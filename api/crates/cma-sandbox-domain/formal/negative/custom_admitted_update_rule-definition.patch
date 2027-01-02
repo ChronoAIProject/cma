@@ -1,5 +1,5 @@
 --- a/src/custom_runtime_validation_spec.rs
 +++ b/src/custom_runtime_validation_spec.rs
-@@ -99,1 +99,1 @@
+@@ -94,1 +94,1 @@
 -    valid == (admitted is None || (admitted matches Some(image)
 +    valid ==> (admitted is None || (admitted matches Some(image)

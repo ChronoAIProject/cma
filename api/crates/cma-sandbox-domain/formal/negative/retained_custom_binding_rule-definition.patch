@@ -1,5 +1,5 @@
 --- a/src/custom_runtime_validation_spec.rs
 +++ b/src/custom_runtime_validation_spec.rs
-@@ -122,1 +122,1 @@
+@@ -117,1 +117,1 @@
 -    equivalent == ((admitted || status is Failed || status is Retiring || status is Retired)
 +    equivalent ==> ((admitted || status is Failed || status is Retiring || status is Retired)

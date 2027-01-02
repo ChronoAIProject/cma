@@ -1,5 +1,5 @@
 --- a/src/custom_runtime_validation_spec.rs
 +++ b/src/custom_runtime_validation_spec.rs
-@@ -71,1 +71,1 @@
+@@ -66,1 +66,1 @@
 -        Some(validation) => result == validation,
 +        Some(validation) => (result is Ok) == (validation is Ok),

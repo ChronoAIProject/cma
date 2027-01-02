@@ -43,18 +43,13 @@ pub open spec fn custom_repository_size_rule(image_bytes: usize, eligible: bool)
     eligible <==> image_bytes <= 512
 }
 
-pub open spec fn custom_repository_untagged(component: Seq<u8>) -> bool {
-    forall |i: int| 0 <= i < component.len() ==> #[trigger] component[i] != b':'
-}
-
 pub open spec fn custom_repository_rule(
     repository: Option<(&str, &[u8])>, admitted: Option<&str>,
 ) -> bool {
     match repository {
-        Some((repository, component)) => {
-            let eligible = custom_repository_untagged(component@);
-            &&& (eligible ==> admitted == Some(repository))
-            &&& (!eligible ==> admitted is None)
+        Some((name, component)) => {
+            &&& (!component@.contains(58u8) ==> admitted == Some(name))
+            &&& (component@.contains(58u8) ==> admitted is None)
         }
         None => admitted is None,
     }
