@@ -691,6 +691,8 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         ),
         ("agent_startup_claim_revision", Bson::Int64(1)),
         ("startup_receiver_epoch", Bson::Int64(1)),
+        ("startup_open_payload", Bson::Null),
+        ("owner_stop_acknowledgement", Bson::Null),
     ] {
         let witness = Document::from_iter([(field.to_owned(), value)]);
         let contradictory = store

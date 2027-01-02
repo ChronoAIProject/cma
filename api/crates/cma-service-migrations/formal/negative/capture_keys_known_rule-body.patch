@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -266,3 +266,3 @@
+     ))]
+-    while index < keys.len() {
++    while index < keys.len() && index == 0 {
+         let key = keys[index];

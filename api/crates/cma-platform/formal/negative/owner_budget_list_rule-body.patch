@@ -1,0 +1,7 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -179,3 +179,3 @@
+         ))]
+-        while index < owners.len() {
++        while index < owners.len() && index == 0 {
+             let candidate = &owners[index];

@@ -199,3 +199,31 @@ fn phase_grammar_cannot_skip_barriers_or_release_a_restored_aborted_home() {
     assert!(RestoreHeld.accepts_successor(AbortedHeld));
     assert!(!RestoreHeld.accepts_successor(HeldVerified));
 }
+
+#[test]
+fn maintenance_record_requires_exact_phase_receipt_presence() {
+    use LedgerMaintenancePhaseV1::*;
+
+    for (phase, allowed) in [
+        (Requested, &[0, 1, 2, 3][..]),
+        (Draining, &[0, 1, 2, 3][..]),
+        (Excluded, &[1, 3][..]),
+        (BackedUp, &[3][..]),
+        (Applying, &[3][..]),
+        (HeldVerified, &[3][..]),
+        (Released, &[7][..]),
+        (RestoreHeld, &[3][..]),
+        (AbortedHeld, &[0, 1, 2, 3][..]),
+    ] {
+        for bits in 0..8 {
+            let mut candidate = record(phase);
+            candidate.authority_receipt_sha256 = (bits & 1 != 0).then(|| "a".repeat(64));
+            candidate.backup_receipt_sha256 = (bits & 2 != 0).then(|| "b".repeat(64));
+            candidate.release_receipt_sha256 = (bits & 4 != 0).then(|| "c".repeat(64));
+            assert_eq!(candidate.validate().is_ok(), allowed.contains(&bits), "{phase:?}, receipts {bits:03b}");
+        }
+    }
+    let mut candidate = record(Released);
+    candidate.record_revision = 0;
+    assert_eq!(candidate.validate(), Err(LedgerMaintenanceRefusal::InvalidEvidence));
+}

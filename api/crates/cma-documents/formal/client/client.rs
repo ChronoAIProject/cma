@@ -9,6 +9,15 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_artifact_store_failure_case(failure: cma_documents::agent_artifacts::ArtifactStoreFailure) {
+    use cma_documents::agent_artifacts::{select_artifact_store_failure, ArtifactStoreFailureCases};
+    let tag = select_artifact_store_failure(failure, ArtifactStoreFailureCases {
+        not_found: 1u8, conflict: 2, corrupt: 3, unavailable: 4, capacity: 5, invalid: 6,
+        idempotency_conflict: 7,
+    });
+    assert((tag == 1) == (failure is NotFound) && (tag == 2) == (failure is Conflict) && (tag == 3) == (failure is Corrupt) && (tag == 4) == (failure is Unavailable) && (tag == 5) == (failure is Capacity) && (tag == 6) == (failure is Invalid) && (tag == 7) == (failure is IdempotencyConflict)); // checks artifact_store_failure_case with check_artifact_store_failure_case in artifact_store_failure_keeps_the_named_case
+}
+
 pub fn check_delivery_identity_bytes() {
     use cma_documents::deliverable_reference::InvalidDeliverableReference;
     use cma_documents::deliverable_reference_rules::delivery_identity_bytes;

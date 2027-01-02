@@ -4,6 +4,7 @@ use vstd::prelude::*;
 mod binding_cases;
 mod capacity_activation_readback_client;
 
+include!("completed_turn_client.rs");
 include!("funding_client.rs");
 include!("lease_client.rs");
 include!("open_send_client.rs");
@@ -120,3 +121,9 @@ pub fn check_grant_disabled() {
 }
 
 }
+
+#[path = "ledger_maintenance_validation_client.rs"]
+mod ledger_maintenance_validation_client;
+
+#[path = "agent_ledger_recovery_validation_client.rs"]
+mod agent_ledger_recovery_validation_client;

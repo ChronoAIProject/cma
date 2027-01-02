@@ -1,0 +1,9 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -390,3 +390,6 @@
+     while index < approval_ids.len() {
++        if !retained.is_empty() {
++            return retained;
++        }
+         if retain_renewal_approval_evidence(approval_ids[index], current, pending) {
+             retained.push(index);

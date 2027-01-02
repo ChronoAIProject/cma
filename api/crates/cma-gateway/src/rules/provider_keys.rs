@@ -155,3 +155,24 @@ pub fn select_route_credential(
         }
     }
 }
+
+// Rule — Select every active key with the Bot's exact retained name in inventory order.
+#[cfg_attr(verus_keep_ghost, verus_spec(positions =>
+    ensures key_candidate_positions_rule(keys@, bot, generation, positions@),
+))]
+pub fn key_candidate_positions(keys: &[(bool, &str)], bot: &str, generation: u64) -> Vec<usize> {
+    let mut retained = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= keys.len(),
+            retained@ == key_candidate_positions_prefix(keys@, bot, generation, index as nat),
+        decreases keys.len() - index,
+    ))]
+    while index < keys.len() {
+        if key_list_candidate(keys[index].0, bot, generation, keys[index].1) {
+            retained.push(index);
+        }
+        index += 1;
+    }
+    retained
+}

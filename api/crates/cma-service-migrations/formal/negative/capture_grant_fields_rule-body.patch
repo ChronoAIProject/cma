@@ -1,0 +1,11 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -311,7 +311,7 @@
+                 ==> capture_grant_field_rule((#[trigger] fields@[i]).0, &fields@[i].1, true),
+         decreases fields.len() - index,
+     ))]
+-    while index < fields.len() {
++    while index < fields.len() && index == 0 {
+         let (key, value) = fields[index];
+         if !valid_capture_grant_field(key, value) {
+             return false;
