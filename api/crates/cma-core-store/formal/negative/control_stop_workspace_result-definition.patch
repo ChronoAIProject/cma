@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_lineage_rules_spec.rs
++++ b/src/operation_rules/control_lineage_rules_spec.rs
+@@ -80,5 +80,5 @@
+         StopWorkspacePermit::CheckUndispatched => may_settle_locally && undispatched is None,
+         StopWorkspacePermit::Refused =>
+-            !visible && (!may_settle_locally || (undispatched matches Some(qualified) && !qualified)),
++            !may_settle_locally || (undispatched matches Some(qualified) && !qualified),
+     }
+ }

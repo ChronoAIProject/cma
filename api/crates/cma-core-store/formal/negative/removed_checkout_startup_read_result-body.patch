@@ -1,0 +1,7 @@
+--- a/src/delete_publication/removed_checkout.rs
++++ b/src/delete_publication/removed_checkout.rs
+@@ -212,3 +212,3 @@
+     } else if ready_field {
+-        RemovedCheckoutStartupRead::ReadyReceipt
++        RemovedCheckoutStartupRead::PendingOpen
+     } else {

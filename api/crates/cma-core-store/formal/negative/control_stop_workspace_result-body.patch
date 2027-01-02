@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_lineage_rules.rs
++++ b/src/operation_rules/control_lineage_rules.rs
+@@ -208,5 +208,5 @@
+     use StopWorkspacePermit::*;
+
+-    if matches!(status, WorkspaceStatus::Ready | WorkspaceStatus::Removing) {
++    if matches!(status, WorkspaceStatus::Ready | WorkspaceStatus::Failed) {
+         Allowed
+     } else if local_claim && matches!(status, WorkspaceStatus::Preparing) {

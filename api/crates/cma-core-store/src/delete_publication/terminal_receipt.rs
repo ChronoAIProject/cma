@@ -127,3 +127,46 @@ pub fn delete_receipt_next<'a>(
         _ => DeleteReceiptNext::Refuse,
     }
 }
+
+/// Exact selector operands for reading back an ambiguous terminal commit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DeleteReadbackFrame<'a, L, F> {
+    pub subject: DeleteReceiptIdentity<&'a str>,
+    pub status: AgentStatus,
+    pub revision: i64,
+    pub lease: &'a L,
+    pub finality: F,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DeleteReadback<'a, L, F> {
+    RevisionExhausted,
+    RevisionOutsideBson,
+    Read(DeleteReadbackFrame<'a, L, F>),
+}
+
+/// Rule — Read the exact Deleted successor and the original lease and finality
+/// in the transaction's snapshot, after checking overflow before BSON range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    delete_readback_frame_result(previous_revision, subject, lease, finality, result),
+))]
+pub fn delete_readback_frame<'a, L, F>(
+    previous_revision: u64,
+    subject: DeleteReceiptIdentity<&'a str>,
+    lease: &'a L,
+    finality: F,
+) -> DeleteReadback<'a, L, F> {
+    let Some(revision) = previous_revision.checked_add(1) else {
+        return DeleteReadback::RevisionExhausted;
+    };
+    let Some(revision) = cma_kit_mongo::integer::signed_value(revision) else {
+        return DeleteReadback::RevisionOutsideBson;
+    };
+    DeleteReadback::Read(DeleteReadbackFrame {
+        subject,
+        status: AgentStatus::Deleted,
+        revision,
+        lease,
+        finality,
+    })
+}

@@ -8,8 +8,6 @@ include!("delete_publication_spec.rs");
 pub mod checkout;
 pub mod offline_path;
 pub mod removed_checkout;
-pub mod terminal;
-pub mod terminal_receipt;
 
 /// Qualify the stored Agent predecessor before choosing a Delete finality source.
 #[cfg_attr(verus_keep_ghost, verus_spec(qualified => ensures delete_predecessor_result(revision, expected_revision, status, has_turn, has_stop, agent, worktree_agent, qualified)))]
@@ -113,3 +111,11 @@ pub fn delete_purge_matches(
         && matches!(authority.boot, Some(boot) if boot == provenance.boot)
         && matches!(authority.home, Some(home) if home == provenance.home)
 }
+
+pub mod terminal;
+
+pub mod terminal_receipt;
+
+pub mod receipt_route;
+
+pub mod claim_terminal;

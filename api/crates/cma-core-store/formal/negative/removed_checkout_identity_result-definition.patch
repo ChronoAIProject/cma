@@ -1,0 +1,7 @@
+--- a/src/delete_publication/removed_checkout_spec.rs
++++ b/src/delete_publication/removed_checkout_spec.rs
+@@ -87,3 +87,3 @@
+     &&& (result matches RemovedCheckoutIdentityAction::ReadStartup(key) ==>
+-        observation.key matches Some((_, retained)) && key@ == retained@)
++        observation.key matches Some((_, retained)) && key@ == key@)
+ }
