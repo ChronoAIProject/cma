@@ -231,7 +231,9 @@ impl WorkerFailure {
 pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
     match error {
         CredentialError::WaitingForAccess => WorkerFailure::waiting("waiting for personal access"),
-        CredentialError::MissingConsent { .. } => WorkerFailure::new("service_not_allowed","A service needs consent",false),
+        CredentialError::MissingConsent { .. } => {
+            WorkerFailure::new("service_not_allowed", "A service needs consent", false)
+        }
         CredentialError::RenewalApprovalRequired => WorkerFailure::new(
             "credential_renewal_approval_required",
             "Sandbox service access needs owner approval",
@@ -307,14 +309,22 @@ pub(in crate::sandbox) async fn settle_revive_credential(
     let retry = || PhaseBError::RetryAfter(std::time::Duration::from_secs(1));
     let missing = match &result {
         Err(CredentialError::WaitingForAccess) => None,
-        Err(CredentialError::MissingConsent{services,consent_url}) => Some((services.as_slice(), consent_url.as_deref())),
+        Err(CredentialError::MissingConsent {
+            services,
+            consent_url,
+        }) => Some((services.as_slice(), consent_url.as_deref())),
         Err(CredentialError::Uncertain | CredentialError::Unavailable(_)) => return Err(retry()),
         _ => return result.map_err(|_| PhaseBError::Fatal),
     };
-    use cma_auth::access_gap::{access_end,AccessEnd};
-    Err(match store.note_key_access(ctx,missing).await {
+    use cma_auth::access_gap::{access_end, AccessEnd};
+    Err(match store.note_key_access(ctx, missing).await {
         Ok(false) => PhaseBError::CustodyLost,
-        Ok(true) if access_end(missing.is_none(),missing.is_some(),false) == AccessEnd::MissingService => PhaseBError::Fatal,
+        Ok(true)
+            if access_end(missing.is_none(), missing.is_some(), false)
+                == AccessEnd::MissingService =>
+        {
+            PhaseBError::Fatal
+        }
         _ => retry(),
     })
 }
@@ -330,7 +340,7 @@ pub(crate) async fn create_issuance_refusal(
     error: CredentialError,
 ) -> PhaseBError {
     if error == CredentialError::WaitingForAccess {
-        return match store.note_key_access(ctx,None).await {
+        return match store.note_key_access(ctx, None).await {
             Ok(false) => PhaseBError::CustodyLost,
             _ => super::native_create::retry(ctx),
         };

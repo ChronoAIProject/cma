@@ -136,7 +136,9 @@ pub async fn verify_with_timeout(
     state: SubjectAuthState,
     timeout: Duration,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    verify_status(auth, owner, &state, timeout).await.map(|(request, _)|request)
+    verify_status(auth, owner, &state, timeout)
+        .await
+        .map(|(request, _)| request)
 }
 
 // formal: no decision — Preserve the provider refusal beside the ordinary custody and lifetime checks.
@@ -145,7 +147,7 @@ pub(super) async fn verify_status(
     owner: &SubjectId,
     state: &SubjectAuthState,
     timeout: Duration,
-) -> Result<(Option<RequestAuth>,Option<u16>), StoreError> {
+) -> Result<(Option<RequestAuth>, Option<u16>), StoreError> {
     let mut status = None;
     let mut receipt = None;
     let request = verify_cookie(
@@ -166,7 +168,7 @@ pub(super) async fn verify_status(
         check_evidence_lifetime(auth, &receipt.evidence).map_err(CustodyError::into_store)?;
         super::identity_lifetime::retain(&receipt.evidence);
     }
-    Ok((request,status))
+    Ok((request, status))
 }
 
 pub(super) async fn request_for_browser_cookie_with_receipt(

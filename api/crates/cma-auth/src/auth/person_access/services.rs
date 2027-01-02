@@ -93,42 +93,67 @@ impl AuthState {
         &self,
         owner: &SubjectId,
         refused: &crate::SecretValue,
-    ) -> Result<Option<crate::SecretValue>,layer2_core::StoreError> {
-        let Some(mut row) = self.store.subject(owner).await? else { return Ok(None); };
+    ) -> Result<Option<crate::SecretValue>, layer2_core::StoreError> {
+        let Some(mut row) = self.store.subject(owner).await? else {
+            return Ok(None);
+        };
         row.validate()?;
         if row.subject != *owner {
-            return Err(layer2_core::StoreError::Malformed("credential owner mismatch".into()));
+            return Err(layer2_core::StoreError::Malformed(
+                "credential owner mismatch".into(),
+            ));
         }
-        if row.tokens.as_ref().is_some_and(|tokens|tokens.access_token == *refused) {
+        if row
+            .tokens
+            .as_ref()
+            .is_some_and(|tokens| tokens.access_token == *refused)
+        {
             if row.renewal() == Renewal::Absent {
                 return Ok(None);
             }
             refresh::renew_current(self, &mut row, true).await?;
         }
-        Ok(row.usable_tokens(SystemTime::now()).map(|tokens|tokens.access_token.clone()))
+        Ok(row
+            .usable_tokens(SystemTime::now())
+            .map(|tokens| tokens.access_token.clone()))
     }
 
     // formal: core — Compare the selected connections with this exact handle before issuing a replacement key. | person_access::service_answer
     pub async fn missing_key_services(
-        &self, owner: &SubjectId, issuer: &KeyIssuer, token: &crate::SecretValue, required: &[ServiceId],
-    ) -> Result<Option<(Vec<String>, Option<String>)>,KeyIssuerError> {
-        let AuthMode::Provider { client_id, .. } = &self.mode else { return Ok(None); };
-        let unavailable = ||KeyIssuerError::Unavailable("owner access changed".into());
-        let row = self.store.subject(owner).await.map_err(|_|unavailable())?.ok_or_else(unavailable)?;
-        if row.subject != *owner || row.validate().is_err() ||
-            row.usable_tokens(SystemTime::now()).is_none_or(|t|t.access_token != *token) {
+        &self,
+        owner: &SubjectId,
+        issuer: &KeyIssuer,
+        token: &crate::SecretValue,
+        required: &[ServiceId],
+    ) -> Result<Option<(Vec<String>, Option<String>)>, KeyIssuerError> {
+        let AuthMode::Provider { client_id, .. } = &self.mode else {
+            return Ok(None);
+        };
+        let unavailable = || KeyIssuerError::Unavailable("owner access changed".into());
+        let row = self
+            .store
+            .subject(owner)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        if row.subject != *owner
+            || row.validate().is_err()
+            || row
+                .usable_tokens(SystemTime::now())
+                .is_none_or(|t| t.access_token != *token)
+        {
             return Err(unavailable());
         }
         if row.renewal() != Renewal::Handle || required.is_empty() {
             return Ok(None);
         }
-        let selected = issuer.consent_connections(token.expose(),required).await?;
-        let slugs = missing(&row,&selected).ok_or_else(unavailable)?;
+        let selected = issuer.consent_connections(token.expose(), required).await?;
+        let slugs = missing(&row, &selected).ok_or_else(unavailable)?;
         if slugs.is_empty() {
             return Ok(None);
         }
-        let url = link(&self.nyxid_public_url,client_id,&slugs);
-        Ok(Some((slugs.into_iter().collect(),url)))
+        let url = link(&self.nyxid_public_url, client_id, &slugs);
+        Ok(Some((slugs.into_iter().collect(), url)))
     }
 
     /// A service check only supplies refusal guidance. Resource admission still checks all authority.

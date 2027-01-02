@@ -17,7 +17,10 @@ pub struct Rejection {
 impl From<&str> for Rejection {
     // formal: no decision — Local refusals carry no issuer status.
     fn from(reason: &str) -> Self {
-        Self { reason: reason.into(), status: None }
+        Self {
+            reason: reason.into(),
+            status: None,
+        }
     }
 }
 

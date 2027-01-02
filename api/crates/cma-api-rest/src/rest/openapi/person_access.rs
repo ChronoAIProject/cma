@@ -91,7 +91,11 @@ mod tests {
             }
             let conflict = responses["409"]["description"].as_str().unwrap();
             for term in ["service_not_allowed", "allow_these_services"] {
-                assert_eq!(conflict.contains(term),matches!(path,"/api/v1/agents" | "/api/v1/sandboxes"),"{path}");
+                assert_eq!(
+                    conflict.contains(term),
+                    matches!(path, "/api/v1/agents" | "/api/v1/sandboxes"),
+                    "{path}"
+                );
             }
             for (status, code, step) in [
                 ("403", "person_required", "person_makes_this_call"),

@@ -234,7 +234,9 @@ fn failed_result_wire_fixture_omits_retry_after() {
                 SandboxLifecycleAction::Observe,
                 SandboxLifecycleAction::Retire,
             ],
-            detail: None, services: None, consent_url: None,
+            detail: None,
+            services: None,
+            consent_url: None,
             retry_after_seconds: None,
         },
     );

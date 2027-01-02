@@ -762,12 +762,18 @@ fn access_token(services: &[&str], nodes: &[&str], own_resource: bool, generatio
         };
         resources.insert(format!("{ISSUER}/api/v1/proxy/s/{slug}"));
     }
-    let jti = format!("caller.{}.00000000-0000-4000-8000-{generation:012}", "a".repeat(64));
+    let jti = format!(
+        "caller.{}.00000000-0000-4000-8000-{generation:012}",
+        "a".repeat(64)
+    );
     let claims = json!({"token_type":"access","sub":"owner","client_id":"client",
         "scope":"openid profile email roles proxy","jti":jti,"resources":resources,
         "allow_all_services":false,"allowed_service_ids":services,
         "allowed_node_ids":nodes,"allow_all_nodes":false});
-    format!("e30.{}.signature", URL_SAFE_NO_PAD.encode(claims.to_string()))
+    format!(
+        "e30.{}.signature",
+        URL_SAFE_NO_PAD.encode(claims.to_string())
+    )
 }
 
 fn personal_token() -> String {
@@ -784,29 +790,42 @@ async fn both_live_checks_require_the_apps_own_resource_even_with_no_services_or
     let f = Fixture::new(vec![]).await;
     let metadata = f.auth.metadata.read().await;
     let two = ["first", "other"];
-    for (services,nodes) in [
+    for (services, nodes) in [
         (&[][..], &[][..]),
         (&two[..], &[][..]),
         (&two[..], &["worker-node"][..]),
     ] {
-        for own in [true,false] {
-            let token = access_token(services,nodes,own,1);
+        for own in [true, false] {
+            let token = access_token(services, nodes, own, 1);
             let claims = oauth_commands::claims(&token).unwrap();
-            assert_eq!(claims["allow_all_nodes"],false);
+            assert_eq!(claims["allow_all_nodes"], false);
             assert!(claims.get("cnf").is_none());
             assert!(oauth_commands::requires_resource(&token));
             assert!(!f.auth.permits_oauth_or_key_commands(&token));
             let live = json!({"resource":claims["resources"],"scope":claims["scope"]});
-            assert_eq!(oauth_commands::provider_allows(&live,Some(RESOURCE),true),own);
-            for profile in [false,true] {
+            assert_eq!(
+                oauth_commands::provider_allows(&live, Some(RESOURCE), true),
+                own
+            );
+            for profile in [false, true] {
                 let evidence = identity::verify_subject_expected(
-                    &f.auth,metadata.as_ref().unwrap(),&token,Some("owner"),
-                    tokio::time::Instant::now()+Duration::from_secs(5),profile,&TokenEpoch::default(),
-                ).await.unwrap();
-                assert_eq!(evidence.subject,request().subject);
-                assert!(matches!(evidence.permissions,crate::auth::permissions::PermissionEvidence::Active(_)));
-                assert_eq!(evidence.independent_commands,own);
-                assert_eq!(evidence.api_expires_at.is_some(),own);
+                    &f.auth,
+                    metadata.as_ref().unwrap(),
+                    &token,
+                    Some("owner"),
+                    tokio::time::Instant::now() + Duration::from_secs(5),
+                    profile,
+                    &TokenEpoch::default(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(evidence.subject, request().subject);
+                assert!(matches!(
+                    evidence.permissions,
+                    crate::auth::permissions::PermissionEvidence::Active(_)
+                ));
+                assert_eq!(evidence.independent_commands, own);
+                assert_eq!(evidence.api_expires_at.is_some(), own);
             }
         }
     }
@@ -1261,11 +1280,7 @@ async fn new_sandboxes_name_only_missing_live_connections_then_accept_widened_co
     for name in ["view", "disabled", "absent", "model"] {
         assert!(f
             .auth
-            .review_handle_services(
-                &owner,
-                &f.issuer,
-                &[ServiceId::new(name)]
-            )
+            .review_handle_services(&owner, &f.issuer, &[ServiceId::new(name)])
             .await
             .is_none());
     }
@@ -1593,15 +1608,19 @@ async fn a_signed_agent_without_a_turn_gets_the_person_step_unless_exchange_is_o
         let f = Fixture::configured(
             vec![(403, json!({"error":code,"consent_url":LINK}).to_string())],
             true,
-        ).await;
+        )
+        .await;
         let admissions = Arc::new(AtomicUsize::new(0));
         let count = admissions.clone();
         let path = "/api/v1/agents";
         let app = Router::new()
-            .route(path, post(move || async move {
-                count.fetch_add(1, Ordering::SeqCst);
-                StatusCode::ACCEPTED
-            }))
+            .route(
+                path,
+                post(move || async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::ACCEPTED
+                }),
+            )
             .layer(axum::middleware::from_fn_with_state(
                 f.auth.clone(),
                 crate::auth::attach_subject,
@@ -1613,11 +1632,15 @@ async fn a_signed_agent_without_a_turn_gets_the_person_step_unless_exchange_is_o
             assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
             assert_eq!(answer["code"], code);
             assert_eq!(answer["consent_url"], CREATE_LINK);
-            assert_eq!(answer["next_steps"], json!(["agree_in_nyxid","person_makes_this_call"]));
+            assert_eq!(
+                answer["next_steps"],
+                json!(["agree_in_nyxid", "person_makes_this_call"])
+            );
             assert_eq!(admissions.load(Ordering::SeqCst), 0);
         } else {
             assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
-            let (status, answer) = signed_post(&app, path, &agent_assertion("agent-two"), body).await;
+            let (status, answer) =
+                signed_post(&app, path, &agent_assertion("agent-two"), body).await;
             assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
             assert_eq!(admissions.load(Ordering::SeqCst), 2);
         }
@@ -1634,33 +1657,64 @@ async fn existing_keys_keep_their_services_after_consent_narrows() {
     let mut access = f.fetch().await;
     // The access grants no services. The running Sandbox key already has repo and tools.
     access.tokens.access_token = SecretValue::new(personal_token());
-    f.auth.publish_access(&request(), None, access).await.unwrap();
+    f.auth
+        .publish_access(&request(), None, access)
+        .await
+        .unwrap();
     for (template, body) in [
         ("/api/v1/agents/{id}/input", r#"{"text":"hello"}"#),
-        ("/api/v1/responses", r#"{"conversation":"fixture","input":"hello"}"#),
-        ("/api/v2/responses", r#"{"conversation":"fixture","input":"hello"}"#),
-        ("/api/v2/agents/{agent_id}/responses", r#"{"input":"hello"}"#),
-        ("/api/v1/agents", r#"{"name":"Second","sandbox_id":"existing"}"#),
-        ("/api/v1/agents", r#"{"name":"Second","workspace_id":"existing"}"#),
+        (
+            "/api/v1/responses",
+            r#"{"conversation":"fixture","input":"hello"}"#,
+        ),
+        (
+            "/api/v2/responses",
+            r#"{"conversation":"fixture","input":"hello"}"#,
+        ),
+        (
+            "/api/v2/agents/{agent_id}/responses",
+            r#"{"input":"hello"}"#,
+        ),
+        (
+            "/api/v1/agents",
+            r#"{"name":"Second","sandbox_id":"existing"}"#,
+        ),
+        (
+            "/api/v1/agents",
+            r#"{"name":"Second","workspace_id":"existing"}"#,
+        ),
     ] {
-        let app = Router::new()
-            .route(template, post(move |review: Review, owner: Option<Extension<HandleOwner>>, body: String| async move {
-                if template == "/api/v1/agents" {
-                    assert!(owner.is_some());
-                    let request = serde_json::from_str(&body).unwrap();
-                    assert!(review.check(Target::Create(&request)).await.is_none());
-                } else {
-                    assert!(owner.is_none());
-                    assert!(review.check(Target::Message(&AgentId("fixture".into()))).await.is_none());
-                }
-                StatusCode::ACCEPTED
-            }))
-            .layer(axum::middleware::from_fn_with_state(
-                f.auth.clone(),
-                crate::auth::attach_subject,
-            ))
-            .layer(Extension(review_reader()));
-        let path = template.replace("{id}","fixture").replace("{agent_id}","fixture");
+        let app =
+            Router::new()
+                .route(
+                    template,
+                    post(
+                        move |review: Review,
+                              owner: Option<Extension<HandleOwner>>,
+                              body: String| async move {
+                            if template == "/api/v1/agents" {
+                                assert!(owner.is_some());
+                                let request = serde_json::from_str(&body).unwrap();
+                                assert!(review.check(Target::Create(&request)).await.is_none());
+                            } else {
+                                assert!(owner.is_none());
+                                assert!(review
+                                    .check(Target::Message(&AgentId("fixture".into())))
+                                    .await
+                                    .is_none());
+                            }
+                            StatusCode::ACCEPTED
+                        },
+                    ),
+                )
+                .layer(axum::middleware::from_fn_with_state(
+                    f.auth.clone(),
+                    crate::auth::attach_subject,
+                ))
+                .layer(Extension(review_reader()));
+        let path = template
+            .replace("{id}", "fixture")
+            .replace("{agent_id}", "fixture");
         let (status, answer) = submit(&app, &path, &personal_token(), body).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{template} {answer}");
     }

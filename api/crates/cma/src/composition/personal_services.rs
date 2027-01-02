@@ -32,7 +32,9 @@ pub(super) fn routes(
 ) -> Router {
     let defaults = profiles::default_spec(config).sandbox_content();
     let services = defaults.credential_services(&config.baseline_services);
-    let routes = routes.layer(Extension(layer1_public::rest::personal_services::CreationServices(services)));
+    let routes = routes.layer(Extension(
+        layer1_public::rest::personal_services::CreationServices(services),
+    ));
     let Some(authority) = authority else {
         return routes;
     };
@@ -122,27 +124,25 @@ impl ServiceReview for Reader {
     async fn slugs(&self, owner: &SubjectId, target: Target<'_>) -> Option<Vec<ServiceId>> {
         let model = &self.stores.sandbox_model;
         let mut services = match target {
-            Target::Create(request) => {
-                match (&request.sandbox_id, &request.workspace_id) {
-                    (None, None) => inline(
-                        request,
-                        self.defaults.clone(),
-                        &self.baseline,
-                        self.public_choice,
-                        false,
-                    )?,
-                    (Some(id), None) => self.current(owner, SandboxId(id.clone())).await?,
-                    (None, Some(id)) => {
-                        let id = WorkspaceId(id.clone());
-                        let row = model.get_workspace(&id).await.ok()??;
-                        if row.owner != *owner || row.id != id {
-                            return None;
-                        }
-                        self.current(owner, row.sandbox_id).await?
+            Target::Create(request) => match (&request.sandbox_id, &request.workspace_id) {
+                (None, None) => inline(
+                    request,
+                    self.defaults.clone(),
+                    &self.baseline,
+                    self.public_choice,
+                    false,
+                )?,
+                (Some(id), None) => self.current(owner, SandboxId(id.clone())).await?,
+                (None, Some(id)) => {
+                    let id = WorkspaceId(id.clone());
+                    let row = model.get_workspace(&id).await.ok()??;
+                    if row.owner != *owner || row.id != id {
+                        return None;
                     }
-                    _ => return None,
+                    self.current(owner, row.sandbox_id).await?
                 }
-            }
+                _ => return None,
+            },
             Target::Sandbox(id, revision) => self.profile(owner, id, revision).await?,
             Target::Message(id) => {
                 let row = model.get_agent(id).await.ok()??;
@@ -160,12 +160,18 @@ impl ServiceReview for Reader {
     async fn refusal(&self, owner: &SubjectId, target: Target<'_>) -> Option<Response> {
         let services = match target {
             Target::Create(request) => inline(
-                request, self.defaults.clone(), &self.baseline, self.public_choice, true,
+                request,
+                self.defaults.clone(),
+                &self.baseline,
+                self.public_choice,
+                true,
             )?,
             Target::Sandbox(id, revision) => self.profile(owner, id, revision).await?,
             _ => return None,
         };
-        self.auth.review_handle_services(owner, &self.issuer, &services).await
+        self.auth
+            .review_handle_services(owner, &self.issuer, &services)
+            .await
     }
 }
 

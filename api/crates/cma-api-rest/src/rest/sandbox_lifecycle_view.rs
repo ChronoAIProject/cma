@@ -217,9 +217,9 @@ impl From<layer2_core::sandbox::SandboxLifecycleResult> for SandboxLifecycleResu
             owner_slot_released: value.owner_slot_released,
             actions: value.actions,
             retry_after_seconds: value.retry_after_seconds,
-            detail:value.detail,
-            services:value.services,
-            consent_url:value.consent_url,
+            detail: value.detail,
+            services: value.services,
+            consent_url: value.consent_url,
         }
     }
 }

@@ -65,7 +65,7 @@ pub struct SandboxLifecycleMetadata {
     pub committed_revive_failure: Option<(u64, &'static str)>,
     /// Missing service slugs and the consent link of this committed Revive only.
     #[serde(skip)]
-    pub revive_consent: Option<(Vec<String>,Option<String>)>,
+    pub revive_consent: Option<(Vec<String>, Option<String>)>,
     /// Hydrated from the store's retirement settlement marker.
     #[serde(skip)]
     pub owner_slot_released: bool,

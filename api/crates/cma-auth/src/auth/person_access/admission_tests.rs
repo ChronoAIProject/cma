@@ -38,13 +38,18 @@ async fn first_proxy_message_keeps_its_generation_until_the_handler_responds_eve
             .await
         });
         let owner = request().subject;
-        tokio::time::timeout(Duration::from_secs(5), gate.wait()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), gate.wait())
+            .await
+            .unwrap();
         // Yield to any spawned renewal while the handler still holds the first token.
         tokio::time::sleep(Duration::from_millis(50)).await;
         let initial = f.store.subject(&owner).await.unwrap().unwrap();
         assert_eq!(initial.token_generation, 1);
         assert!(initial.refresh_lease.is_none());
-        assert_eq!(initial.tokens.as_ref().unwrap().access_token.expose(), personal_token());
+        assert_eq!(
+            initial.tokens.as_ref().unwrap().access_token.expose(),
+            personal_token()
+        );
         gate.wait().await;
         let (actual, body) = call.await.unwrap();
         assert_eq!(actual, status, "{body}");
@@ -59,18 +64,29 @@ async fn first_proxy_message_keeps_its_generation_until_the_handler_responds_eve
                 }
                 tokio::task::yield_now().await;
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
     }
 }
 
 #[tokio::test]
-async fn initial_refusals_use_creation_defaults_then_the_provider_link_when_selection_is_unavailable() {
+async fn initial_refusals_use_creation_defaults_then_the_provider_link_when_selection_is_unavailable(
+) {
     let base = "https://issuer.example.test/oauth-consent?app=client";
     for (template, path, body) in [
-        ("/api/v1/agents/{id}/input", "/api/v1/agents/unmanaged/input", "{}"),
+        (
+            "/api/v1/agents/{id}/input",
+            "/api/v1/agents/unmanaged/input",
+            "{}",
+        ),
         ("/api/v1/agents", "/api/v1/agents", "{"),
-        ("/api/v1/agents/{id}/input", "/api/v1/agents/unknown/input", "{}"),
+        (
+            "/api/v1/agents/{id}/input",
+            "/api/v1/agents/unknown/input",
+            "{}",
+        ),
     ] {
         for (token, status, code) in [
             (personal_token(), 409, "consent_required"),
@@ -80,7 +96,8 @@ async fn initial_refusals_use_creation_defaults_then_the_provider_link_when_sele
                 let f = Fixture::new(vec![(
                     status,
                     json!({"error":code,"consent_url":base}).to_string(),
-                )]).await;
+                )])
+                .await;
                 let mut app = Router::new()
                     .route(template, post(|| async { StatusCode::ACCEPTED }))
                     .layer(axum::middleware::from_fn_with_state(
@@ -90,13 +107,16 @@ async fn initial_refusals_use_creation_defaults_then_the_provider_link_when_sele
                     .layer(Extension(review_reader()));
                 if defaults {
                     app = app.layer(Extension(CreationServices(
-                        ["tools","model","tools"].map(ServiceId::new).to_vec(),
+                        ["tools", "model", "tools"].map(ServiceId::new).to_vec(),
                     )));
                 }
                 let (actual, value) = submit(&app, path, &token, body).await;
                 assert_eq!(actual.as_u16(), status, "{path} {value}");
                 assert_eq!(value["code"], code);
-                assert_eq!(value["consent_url"], if defaults { CREATE_LINK } else { base });
+                assert_eq!(
+                    value["consent_url"],
+                    if defaults { CREATE_LINK } else { base }
+                );
                 assert!(f.store.subject(&request().subject).await.unwrap().is_none());
             }
         }

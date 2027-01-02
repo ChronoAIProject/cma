@@ -194,7 +194,8 @@ impl SandboxWorker {
             let material = managed
                 .issue_for_revive(store, custody, sandbox, ctx, generation, now)
                 .await;
-            let material = super::super::support::settle_revive_credential(store, ctx, material).await?;
+            let material =
+                super::super::support::settle_revive_credential(store, ctx, material).await?;
             let authority = &material.authority;
             if authority.generation != generation
                 || !material_matches(sandbox, authority, &material)

@@ -1,8 +1,7 @@
 //! Atomically publish the qualified create rollback and its child outcomes.
 use super::{
-    cold_home_dispatch, create_publication_at, create_slot_release,
-    matches_prepared_workspace, record_create_rollback_debts, settle_create_work,
-    CREATE_PUBLICATION_AT, HOME_DISPATCH,
+    cold_home_dispatch, create_publication_at, create_slot_release, matches_prepared_workspace,
+    record_create_rollback_debts, settle_create_work, CREATE_PUBLICATION_AT, HOME_DISPATCH,
 };
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
@@ -13,14 +12,12 @@ use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandbo
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    transition_with_fence_where, FenceCheck, GuardedWriteError,
-    TransitionOutcome,
+    transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    Sandbox, SandboxStatus,
-    SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
+    Sandbox, SandboxStatus, SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},

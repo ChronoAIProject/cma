@@ -181,7 +181,10 @@ pub(crate) enum CredentialError {
     #[error("waiting for personal access")]
     WaitingForAccess,
     #[error("replacement key needs additional service consent")]
-    MissingConsent { services: Vec<String>, consent_url: Option<String> },
+    MissingConsent {
+        services: Vec<String>,
+        consent_url: Option<String>,
+    },
     #[error("Sandbox service access needs owner approval")]
     RenewalApprovalRequired,
     #[error("Sandbox service renewal authority could not be verified")]
@@ -222,8 +225,11 @@ pub(crate) struct MaintenanceOwnerToken {
 
 #[async_trait::async_trait]
 pub(crate) trait OwnerTokenSource: Send + Sync {
-    async fn preparation_authority(&self, sandbox: &Sandbox) -> Result<(Option<SecretValue>,Option<&AuthState>),String> {
-        Ok((self.token_for_sandbox(sandbox).await?,None))
+    async fn preparation_authority(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<(Option<SecretValue>, Option<&AuthState>), String> {
+        Ok((self.token_for_sandbox(sandbox).await?, None))
     }
     async fn return_access_for_erasure(&self, _owner: &SubjectId) {}
     async fn retirement_baseline(
@@ -275,8 +281,11 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for AuthState {
-    async fn preparation_authority(&self, sandbox: &Sandbox) -> Result<(Option<SecretValue>,Option<&AuthState>),String> {
-        Ok((self.token_for(&sandbox.owner).await?,Some(self)))
+    async fn preparation_authority(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<(Option<SecretValue>, Option<&AuthState>), String> {
+        Ok((self.token_for(&sandbox.owner).await?, Some(self)))
     }
     async fn return_access_for_erasure(&self, owner: &SubjectId) {
         AuthState::return_access_for_erasure(self, owner).await;

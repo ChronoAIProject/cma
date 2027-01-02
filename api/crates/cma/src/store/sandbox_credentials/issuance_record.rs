@@ -380,8 +380,13 @@ impl MongoSandboxCredentialStore {
             }
         };
         let mut mutation = doc! { "$inc": { "credential_issuance_fence": 1_i64 } };
-        if let CredentialIssuanceFence::Create(ctx) | CredentialIssuanceFence::Revive(ctx) = authority {
-            mutation.insert("$set", crate::store::work_schema::key_access::reserve(&ctx.lease));
+        if let CredentialIssuanceFence::Create(ctx) | CredentialIssuanceFence::Revive(ctx) =
+            authority
+        {
+            mutation.insert(
+                "$set",
+                crate::store::work_schema::key_access::reserve(&ctx.lease),
+            );
         }
         match write_fence {
             Some(fence) => {

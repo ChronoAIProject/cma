@@ -233,7 +233,13 @@ impl MongoSandboxStore {
         owner_member: &str,
         owner_epoch: u64,
     ) -> OperationContext {
-        self.admit_named_revive_fixture(current,owner_member,owner_epoch,"fixture-revive-updated-sandbox").await
+        self.admit_named_revive_fixture(
+            current,
+            owner_member,
+            owner_epoch,
+            "fixture-revive-updated-sandbox",
+        )
+        .await
     }
 
     pub(crate) async fn admit_named_revive_fixture(
@@ -241,7 +247,7 @@ impl MongoSandboxStore {
         current: &Sandbox,
         owner_member: &str,
         owner_epoch: u64,
-        operation_id:&str,
+        operation_id: &str,
     ) -> OperationContext {
         use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
         use layer2_core::sandbox::SandboxReviveCause;

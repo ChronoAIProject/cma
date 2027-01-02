@@ -281,23 +281,28 @@ async fn repository_failure_preserves_the_actionable_diagnostic() {
 
 #[tokio::test]
 async fn access_wait_timeout_has_the_same_public_text_with_or_without_a_workspace() {
-    let f=Fixture::new().await;
-    let failure=layer2_core::sandbox::TypedFailure {
-        class:"sandbox_create_access_timeout".into(),
-        detail:"private fixture".into(),
+    let f = Fixture::new().await;
+    let failure = layer2_core::sandbox::TypedFailure {
+        class: "sandbox_create_access_timeout".into(),
+        detail: "private fixture".into(),
     };
-    let mut workspace=f.workspace.clone();
-    workspace.status=WorkspaceStatus::Failed;
-    workspace.failed=Some(failure.clone());
-    workspace.revision+=1;
-    f.store.save_workspace(1,workspace).await.unwrap();
-    let mut sandbox=f.store.get_sandbox(&f.workspace.sandbox_id).await.unwrap().unwrap();
-    let previous=sandbox.revision;
-    sandbox.status=SandboxStatus::Failed;
-    sandbox.failure=Some(failure);
-    sandbox.revision+=1;
-    f.store.save_sandbox(previous,sandbox).await.unwrap();
-    for exact in [true,false] {
+    let mut workspace = f.workspace.clone();
+    workspace.status = WorkspaceStatus::Failed;
+    workspace.failed = Some(failure.clone());
+    workspace.revision += 1;
+    f.store.save_workspace(1, workspace).await.unwrap();
+    let mut sandbox = f
+        .store
+        .get_sandbox(&f.workspace.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let previous = sandbox.revision;
+    sandbox.status = SandboxStatus::Failed;
+    sandbox.failure = Some(failure);
+    sandbox.revision += 1;
+    f.store.save_sandbox(previous, sandbox).await.unwrap();
+    for exact in [true, false] {
         assert!(matches!(f.observe(exact).await,
             Err(AgentLifecycleProvisioningError::Conflict(detail))
             if detail=="Your permission for CMA did not arrive in time. Nothing was created. You can start again."));

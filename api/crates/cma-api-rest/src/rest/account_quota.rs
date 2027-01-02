@@ -127,8 +127,15 @@ async fn nyxid_access(ready: Option<axum::Extension<AccessReady>>) -> Response {
         return StatusCode::NO_CONTENT.into_response();
     }
     let status = StatusCode::UNAUTHORIZED;
-    super::problem_response(status, super::problem_document(status, "nyxid-session-required",
-        "A signed personal NyxID session is required.", "nyxid_session_required"))
+    super::problem_response(
+        status,
+        super::problem_document(
+            status,
+            "nyxid-session-required",
+            "A signed personal NyxID session is required.",
+            "nyxid_session_required",
+        ),
+    )
 }
 
 #[derive(utoipa::OpenApi)]

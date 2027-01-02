@@ -53,7 +53,7 @@ pub(crate) fn bootstrap_failure(
     tree.transition(WorktreeStatus::Failed)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let failure = match &parent.failure {
-        Some(reason) if reason.class=="sandbox_create_access_timeout" => TypedFailure {
+        Some(reason) if reason.class == "sandbox_create_access_timeout" => TypedFailure {
             class: reason.class.clone(),
             detail: layer2_core::sandbox::SandboxLifecycleResult::CREATE_ACCESS_TIMEOUT.into(),
         },

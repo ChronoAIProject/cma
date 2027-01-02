@@ -40,9 +40,11 @@ pub(super) fn hydrate_sandbox_operation(
         persisted_sandbox_status,
         super::agent_receiver_pause::committed_revive_failure,
     )?;
-    sandbox.lifecycle.revive_consent = sandbox.lifecycle.committed_revive_failure
-        .filter(|(_,code)| *code=="service_not_allowed")
-        .and_then(|_|key_access::guidance(sandbox.operation_lease()?, document));
+    sandbox.lifecycle.revive_consent = sandbox
+        .lifecycle
+        .committed_revive_failure
+        .filter(|(_, code)| *code == "service_not_allowed")
+        .and_then(|_| key_access::guidance(sandbox.operation_lease()?, document));
     Ok(())
 }
 

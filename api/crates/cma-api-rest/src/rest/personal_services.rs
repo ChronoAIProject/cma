@@ -45,7 +45,11 @@ impl Review {
         let (owner, service) = self.0?;
         match &target {
             Target::Message(_) => return None,
-            Target::Create(request) if request.workspace_id.is_some() || request.sandbox_id.is_some() => return None,
+            Target::Create(request)
+                if request.workspace_id.is_some() || request.sandbox_id.is_some() =>
+            {
+                return None
+            }
             _ => {}
         }
         service.refusal(&owner.0, target).await
@@ -59,13 +63,16 @@ pub async fn requested(
     request: &mut axum::extract::Request,
 ) -> Option<Vec<layer2_core::ServiceId>> {
     let defaults = request.extensions().get::<CreationServices>().cloned();
-    selected(owner, request).await.filter(|services| !services.is_empty())
-        .or_else(||defaults.map(|services|services.0))
+    selected(owner, request)
+        .await
+        .filter(|services| !services.is_empty())
+        .or_else(|| defaults.map(|services| services.0))
 }
 
 // formal: no decision — Decode only the refused request and preserve the verified resource owner.
 async fn selected(
-    owner: &SubjectId, request: &mut axum::extract::Request,
+    owner: &SubjectId,
+    request: &mut axum::extract::Request,
 ) -> Option<Vec<layer2_core::ServiceId>> {
     use axum::{
         body::{Body, Bytes},

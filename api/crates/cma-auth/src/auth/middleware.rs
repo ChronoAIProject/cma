@@ -63,7 +63,10 @@ async fn attach_subject_inner(
     if super::person_access::press::matches(&request) {
         return super::person_access::press::attach(auth, request, next, renewal).await;
     }
-    let route = request.extensions().get::<MatchedPath>().map(MatchedPath::as_str);
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
     let lookup = route == Some(auth.http_projection.routes().control_receipt);
     if lookup
         && (request.headers().contains_key(super::nyxid_proxy::HEADER)
@@ -90,7 +93,10 @@ async fn attach_subject_inner(
     if super::worker_credentials::matches_path(auth.http_projection, request.uri().path()) {
         return super::worker_credentials::attach(&auth, request, next).await;
     }
-    if request.headers().contains_key(super::resource_request::HEADER) {
+    if request
+        .headers()
+        .contains_key(super::resource_request::HEADER)
+    {
         return super::resource_request::attach(&auth, request, next).await;
     }
     if bypasses_ambient_auth(request.uri().path()) {
@@ -129,11 +135,11 @@ async fn attach_subject_inner(
     let mut observation = crate::request_observation::Resolution::start(&request, "ambient");
     let personal_inventory = is_personal_inventory(&request);
     let mut browser_proof = None;
-    let route = request.extensions().get::<MatchedPath>().map(MatchedPath::as_str);
-    let browser_command = post_auth::is_response_command_route(
-        request.method(),
-        route,
-    );
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
+    let browser_command = post_auth::is_response_command_route(request.method(), route);
     let capture_relay = ambient_routes::capture_relay(&request);
     // Submissions and reads share issuer capacity. Interrupt, stop and queue
     // controls keep their immediate path, including an expedited shared check.
@@ -142,29 +148,30 @@ async fn attach_subject_inner(
     } else if !lookup
         && !capture_relay
         && !browser_command
-        && route.is_some_and(|path| super::polling::eligible(request.method().as_str(),path,request.uri().query()))
+        && route.is_some_and(|path| {
+            super::polling::eligible(request.method().as_str(), path, request.uri().query())
+        })
     {
         BearerUse::Poll
     } else if matches!(request.method().as_str(), "GET" | "HEAD") && !lookup {
         BearerUse::Read
     } else if route.is_some_and(|path| {
-            matches!(
-                (request.method().as_str(), path),
-                (
-                    "POST",
-                    "/api/v2/responses"
-                        | "/api/v2/agents/{agent_id}/responses"
-                        | "/api/v1/agents"
-                        | "/api/v1/agents/{id}/input"
-                        | "/api/v1/agents/{id}/restart"
-                        | "/api/v1/sandboxes"
-                        | "/api/v1/sandboxes/{id}/pause"
-                        | "/api/v1/sandboxes/{id}/revive"
-                ) | ("PATCH", "/api/v1/agents/{id}/settings")
-                    | ("DELETE", "/api/v1/agents/{id}" | "/api/v1/sandboxes/{id}")
-            )
-        })
-    {
+        matches!(
+            (request.method().as_str(), path),
+            (
+                "POST",
+                "/api/v2/responses"
+                    | "/api/v2/agents/{agent_id}/responses"
+                    | "/api/v1/agents"
+                    | "/api/v1/agents/{id}/input"
+                    | "/api/v1/agents/{id}/restart"
+                    | "/api/v1/sandboxes"
+                    | "/api/v1/sandboxes/{id}/pause"
+                    | "/api/v1/sandboxes/{id}/revive"
+            ) | ("PATCH", "/api/v1/agents/{id}/settings")
+                | ("DELETE", "/api/v1/agents/{id}" | "/api/v1/sandboxes/{id}")
+        )
+    }) {
         BearerUse::Submission
     } else {
         BearerUse::Request

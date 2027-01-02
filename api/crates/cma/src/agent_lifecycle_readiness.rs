@@ -3,7 +3,8 @@ use super::*;
 use layer2_core::sandbox::{Sandbox, Workspace};
 use layer2_core::WorkspaceId;
 
-pub(super) const ACCESS_TIMEOUT:&str=layer2_core::sandbox::SandboxLifecycleResult::CREATE_ACCESS_TIMEOUT;
+pub(super) const ACCESS_TIMEOUT: &str =
+    layer2_core::sandbox::SandboxLifecycleResult::CREATE_ACCESS_TIMEOUT;
 
 pub(super) struct Observation {
     pub sandbox: Sandbox,
@@ -33,7 +34,9 @@ pub(super) async fn observe(
     if let Some(workspace) = &workspace {
         if workspace.status == WorkspaceStatus::Failed {
             let detail = match workspace.failed.as_ref() {
-                Some(failure) if failure.class == "sandbox_create_access_timeout" => ACCESS_TIMEOUT.into(),
+                Some(failure) if failure.class == "sandbox_create_access_timeout" => {
+                    ACCESS_TIMEOUT.into()
+                }
                 Some(failure) if failure.class == "sandbox_create_timeout" => {
                     "The sandbox took too long to start. Your task did not run. Please try again."
                         .into()
@@ -99,8 +102,12 @@ impl Observation {
 }
 
 // formal: no decision — Project only the stable access timeout text on replay.
-pub(in crate::agent_lifecycle) fn parent_failure(sandbox:&Sandbox) -> &'static str {
-    if sandbox.failure.as_ref().is_some_and(|failure|failure.class=="sandbox_create_access_timeout") {
+pub(in crate::agent_lifecycle) fn parent_failure(sandbox: &Sandbox) -> &'static str {
+    if sandbox
+        .failure
+        .as_ref()
+        .is_some_and(|failure| failure.class == "sandbox_create_access_timeout")
+    {
         ACCESS_TIMEOUT
     } else {
         "Sandbox provisioning failed"
