@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline.rs
++++ b/src/fenced_timeout/remove_workspace_offline.rs
+@@ -28,1 +28,1 @@
+-        if matches!(scalar, '/' | '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
++        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {

@@ -39,6 +39,8 @@ mod create_terminal_store_client;
 
 #[path = "remove_workspace_client.rs"]
 mod remove_workspace_client;
+#[path = "remove_workspace_offline_client.rs"]
+mod remove_workspace_offline_client;
 
 #[path = "provision_store_client.rs"]
 mod provision_store_client;

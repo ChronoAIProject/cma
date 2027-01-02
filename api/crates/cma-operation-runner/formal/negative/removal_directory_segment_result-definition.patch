@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -15,1 +15,1 @@
+-    result <==> value@.len() != 0 && value@ != "."@ && value@ != ".."@
++    result ==> value@.len() != 0 && value@ != "."@ && value@ != ".."@

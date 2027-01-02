@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline.rs
++++ b/src/fenced_timeout/remove_workspace_offline.rs
+@@ -74,1 +74,1 @@
+-        Some(Err(error)) => Err(RemovalHomeError::Corrupt(error)),
++        Some(Err(_)) => Err(RemovalHomeError::NotReady),

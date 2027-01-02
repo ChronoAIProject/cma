@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -20,1 +20,1 @@
+-    result <==> name_valid && observed@ == home@ + name@
++    result ==> name_valid && observed@ == home@ + name@

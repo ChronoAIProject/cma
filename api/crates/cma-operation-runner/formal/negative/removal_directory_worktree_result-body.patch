@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline.rs
++++ b/src/fenced_timeout/remove_workspace_offline.rs
+@@ -55,1 +55,1 @@
+-    matches!(ordinal, Some(number) if number > 0) && observed == expected.as_str()
++    ordinal.is_some() && observed == expected.as_str()
