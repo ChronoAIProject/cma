@@ -85,7 +85,7 @@ impl NativeTemplateNetworkPolicy {
         crate::provider_request_digest(&("cma-static-netpol-v1", self))
     }
 
-    // formal: no decision — Pass the original ingress and egress rows to cma_sandbox_adapter::template_network_admission::network_entries_valid and each check to cma_sandbox_contract::native_network::native_network_check.
+    // formal: blocked — Validate bounds, serialization, ingress, and egress in order. | Serde serialization and staged policy validation | The Contract and Adapter rules check each stage. The caller still selects the order between stages. | agent_sandbox::network_policy::tests::native_template_policy_byte_and_list_limits
     pub(crate) fn validate(&self) -> Result<()> {
         struct ByteCounter {
             len: usize,
@@ -123,7 +123,7 @@ impl NativeTemplateNetworkPolicy {
     }
 }
 
-// formal: no decision — Forward the original peer and each successful ipnet observation to cma_sandbox_contract::native_network::native_network_check in their original order.
+// formal: blocked — Validate selectors, parse the original CIDR, then check the block and its exclusions. | Kubernetes and ipnet observations | The Contract checks each observation, and the Adapter checks the ordered exclusions. The caller still selects progression between those checks. | agent_sandbox::network_policy::tests::native_template_policy_exclusions_are_strict_subnets
 fn peer_allowed(peer: &NetworkPolicyPeer) -> bool {
     network_entries_valid(peer.ip_block.as_slice(), |block| {
         if !native_network_check(NativeNetworkCheck::PeerSelectors(
@@ -170,7 +170,7 @@ fn port_allowed(port: &NetworkPolicyPort) -> bool {
     })
 }
 
-// formal: no decision — Use cma_sandbox_contract::native_network::native_network_check for the original widths, then cma_sandbox_adapter::template_network_admission::network_entries_valid for both typed lists.
+// formal: blocked — Check both retained widths before inspecting peers and ports. | Kubernetes peer and port lists | The Contract checks widths, and the Adapter checks each ordered list. The caller still selects which list to inspect next. | agent_sandbox::network_policy::tests::native_template_policy_ports_preserve_numeric_ranges
 fn rule_allowed(peers: Option<&[NetworkPolicyPeer]>, ports: Option<&[NetworkPolicyPort]>) -> bool {
     native_network_check(NativeNetworkCheck::RuleWidths(
         peers.map(<[_]>::len),
