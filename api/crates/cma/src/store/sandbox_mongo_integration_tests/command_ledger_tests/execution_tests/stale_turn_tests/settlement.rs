@@ -21,6 +21,7 @@ mod competing;
 mod long_turn;
 mod longest_message;
 mod publication_diagnostics;
+mod refused_round;
 mod requested_stop;
 mod unclear_send;
 use competing::{budget_turn, Competition, Race};
