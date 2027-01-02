@@ -1,6 +1,9 @@
 --- a/src/log_keyset_policy.rs
 +++ b/src/log_keyset_policy.rs
-@@ -61,3 +61,2 @@
-     if options.sparse == Some(true)
--        || options.hidden == Some(true)
+@@ -63,5 +63,5 @@
          || options.partial_filter_present
+         || (order.needs_unique_index && options.unique != Some(true))
+     {
+-        return false;
++        return options.hidden == Some(true);
+     }
