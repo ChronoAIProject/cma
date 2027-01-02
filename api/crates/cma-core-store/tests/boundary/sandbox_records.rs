@@ -327,7 +327,7 @@ const ROW_SCHEMA: cma_core_store::sandbox_storage::sandbox_records::SandboxRowSc
                 sandbox,
                 row,
                 |_| panic!("an ordinary lease has no numbered operation"),
-                |_, _| None,
+                |_, _| Ok(None),
             )
         },
         add_generation: envelope::add_runtime_generation,

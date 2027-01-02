@@ -25,7 +25,8 @@ pub use rules::{
 };
 
 /// Read the failure of a Revive whose rollback the stored row has committed.
-type CommittedReviveFailure = fn(&Sandbox, &Document) -> Option<(u64, &'static str)>;
+type CommittedReviveFailure =
+    fn(&Sandbox, &Document) -> Result<Option<(u64, &'static str)>, SandboxStoreError>;
 
 // formal: core — Project the generation column of the current status. | Domain aggregate | Pass the bound and the retained generation and refuse a value that BSON cannot store. Also decided by cma_kit_mongo::integer::signed_value. | work_schema::envelope::rules::generation_column
 fn projected_runtime_generation(
@@ -153,7 +154,7 @@ pub fn hydrate_sandbox_operation(
     let owner_slot_released = stored_flag_value(released).ok_or_else(invalid)?;
     let rollback_image = optional_text(document, "rollback_image", false)?;
     sandbox.hydrate_operation_lease(lease);
-    sandbox.lifecycle.committed_revive_failure = committed_revive_failure(sandbox, document);
+    sandbox.lifecycle.committed_revive_failure = committed_revive_failure(sandbox, document)?;
     sandbox.lifecycle.owner_slot_released = owner_slot_released;
     sandbox.lifecycle.rollback_image = rollback_image;
     sandbox
