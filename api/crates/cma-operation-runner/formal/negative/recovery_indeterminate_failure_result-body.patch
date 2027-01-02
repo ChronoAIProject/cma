@@ -1,0 +1,8 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -31,4 +31,3 @@
+     class == "agent_runtime_rejected"
+-        && (detail.starts_with(b"runtime_mutation_outcome_unknown: ")
+-            || startup_checkout_detail_offset(detail).is_some())
++        && startup_checkout_detail_offset(detail).is_some()
+ }

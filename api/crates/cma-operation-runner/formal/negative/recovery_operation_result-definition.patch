@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn recovery_operation_result(value: &[u8], valid: bool) -> bool {
+-    valid <==> 1 <= value@.len() <= 128
++    valid ==> 1 <= value@.len() <= 128
+         && (forall |index: int| 0 <= index < value@.len() ==> recovery_operation_byte(#[trigger] value@[index]))

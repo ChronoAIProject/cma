@@ -1,11 +1,12 @@
-use super::agent_admission_tests::{admission, ready_store, NOW};
+use super::agent_admission_tests::{NOW, admission, ready_store};
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::{
     AgentAdmissionStore, AgentControlStore, AgentControlStoreError, AgentCreation,
 };
 use crate::sandbox::{
-    AgentCleanupDebt, AgentStatus, FirstMessageRecord, TypedFailure, WorktreeStatus,
+    AgentCleanupDebt, AgentStatus, FirstMessageRecord, SandboxModelError, TypedFailure,
+    WorktreeStatus,
 };
 use crate::{Authorization, Caller, Capability};
 
@@ -366,9 +367,101 @@ async fn recovery_chain_retains_all_failures_and_old_replay_never_allocates_agai
     assert_eq!(latest.work.worktree_recoveries.len(), 2);
     assert_eq!(latest.creation_worktree_id(), &original.worktree_id);
     assert_eq!(recover(&store, &latest, "first").await.unwrap(), latest);
-    let mut corrupt = latest.clone();
-    corrupt.work.worktree_recoveries[0].successor_worktree_id = WorktreeId::generate();
-    assert!(corrupt.validate_worktree_recoveries().is_err());
+    assert_eq!(latest.validate_worktree_recoveries(), Ok(()));
+    let invalid = || SandboxModelError::invalid_value("agent.work.worktree_recoveries");
+    // Every original field and each strict/inclusive counter boundary on the
+    // actual archived records must maintain the same typed refusal.
+    for case in 0..23 {
+        let mut corrupt = latest.clone();
+        let first = &mut corrupt.work.worktree_recoveries[0];
+        match case {
+            0 => first.operation_id = "malformed key".into(),
+            1 => first.admitted_at = "invalid".into(),
+            2 => first.requested_by = SubjectId::new(""),
+            3 => first.original_worktree.workspace_id = WorkspaceId::generate(),
+            4 => first.original_worktree.sandbox_id = SandboxId::generate(),
+            5 => first.original_worktree.owner = SubjectId::new("other"),
+            6 => first.original_worktree.agent_id = None,
+            7 => first.original_worktree.status = WorktreeStatus::Ready,
+            8 => first.original_worktree.revision = 0,
+            9 => first.original_worktree.branch = "foreign".into(),
+            10 => first.original_worktree.base_commit.clear(),
+            11 => {
+                first.original_worktree.name = "wt-0".into();
+                first.original_worktree.branch = "cma/wt-0".into();
+            }
+            12 => first.original_failure.class = "other".into(),
+            13 => first.original_failure.detail = "foreign refusal".into(),
+            14 => first.original_cleanup_debt.operation_id = "other-operation".into(),
+            15 => first.original_cleanup_debt.request_sha256 = "changed".into(),
+            16 => first.original_agent_revision = 0,
+            17 => first.original_agent_revision = latest.revision,
+            18 => first.original_log_sequence = latest.conversation.last_seq + 1,
+            19 => first.original_next_fence = 0,
+            20 => first.original_next_fence = latest.work.next_fence,
+            21 => first.successor_worktree_id = first.original_worktree.id.clone(),
+            22 => first.successor_worktree_id = WorktreeId::generate(),
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            corrupt.validate_worktree_recoveries(),
+            Err(invalid()),
+            "row case {case}"
+        );
+    }
+    for case in 0..4 {
+        let mut corrupt = latest.clone();
+        let (first, second) = corrupt.work.worktree_recoveries.split_at_mut(1);
+        match case {
+            0 => second[0].operation_id = first[0].operation_id.clone(),
+            1 => second[0].original_worktree.id = first[0].original_worktree.id.clone(),
+            2 => second[0].successor_worktree_id = first[0].original_worktree.id.clone(),
+            3 => second[0].successor_worktree_id = WorktreeId::generate(),
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            corrupt.validate_worktree_recoveries(),
+            Err(invalid()),
+            "link case {case}"
+        );
+    }
+
+    // This validator allows exactly 64 retained attempts and never requires
+    // distinct Worktree names, only distinct operation and original IDs.
+    let template = latest.work.worktree_recoveries[0].clone();
+    let mut bounded = latest.clone();
+    bounded.work.worktree_recoveries.clear();
+    assert_eq!(bounded.validate_worktree_recoveries(), Ok(()));
+    let mut original_id = WorktreeId::generate();
+    for index in 0..64 {
+        let mut attempt = template.clone();
+        attempt.operation_id = format!("recovery-{index}");
+        attempt.original_worktree.id = original_id;
+        attempt.successor_worktree_id = WorktreeId::generate();
+        original_id = attempt.successor_worktree_id.clone();
+        bounded.work.worktree_recoveries.push(attempt);
+    }
+    bounded.worktree_id = original_id;
+    assert_eq!(bounded.validate_worktree_recoveries(), Ok(()));
+    for (name, expected) in [("wt-+01", Ok(())), ("wt-0", Err(invalid()))] {
+        let mut spelling = bounded.clone();
+        let attempt = &mut spelling.work.worktree_recoveries[0];
+        attempt.original_worktree.name = name.into();
+        attempt.original_worktree.branch = format!("cma/{name}");
+        attempt.original_worktree.path = format!("/home/cma/project/.worktrees/{name}");
+        let operation = format!("worktree:project:{name}:add:v1");
+        let request = layer3_adapter::WorktreeRequest::new(
+            operation,
+            "project",
+            name,
+            attempt.original_worktree.base_commit.as_str(),
+        );
+        attempt.original_cleanup_debt.operation_id = request.operation_id;
+        attempt.original_cleanup_debt.request_sha256 = request.request_sha256;
+        assert_eq!(spelling.validate_worktree_recoveries(), expected, "{name}");
+    }
+    bounded.work.worktree_recoveries.push(template);
+    assert_eq!(bounded.validate_worktree_recoveries(), Err(invalid()));
     assert_eq!(store.lock().worktrees.len(), 3);
 }
 

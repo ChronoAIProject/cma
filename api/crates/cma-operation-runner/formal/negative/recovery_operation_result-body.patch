@@ -1,0 +1,6 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -14,3 +14,2 @@
+     !value.is_empty()
+-        && value.len() <= 128
+         && value.iter().all(

@@ -1,0 +1,8 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -151,4 +151,3 @@
+ pub fn recovery_distinct(prior: RecoveryLink<'_>, current: RecoveryLink<'_>) -> bool {
+-    prior.operation != current.operation
+-        && prior.original != current.original
++    prior.original != current.original
+         && prior.original != current.successor

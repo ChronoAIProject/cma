@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -134,3 +134,3 @@
+     expected.push_str(name);
+-    expected.push_str(":add:v1");
++    expected.push_str(":remove:v1");
+     operation == expected.as_str()

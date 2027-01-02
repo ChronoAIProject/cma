@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -25,3 +25,3 @@
+     let old = prefix.is_prefix_of(detail@);
+-    valid <==> (class@ == "agent_runtime_rejected"@ && old)
++    valid ==> (class@ == "agent_runtime_rejected"@ && old)
+         || numbered_checkout_evidence(class, detail)

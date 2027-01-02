@@ -9009,3 +9009,43 @@ items = [
     "fenced_timeout::agent_validation_rules::agent_settings_refusal",
     "fenced_timeout::agent_validation_rules::queued_agent_message_step",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original Worktree recovery evidence and ordered Agent history."
+items = [
+    "agent_worktree_recovery",
+    "agent_worktree_recovery::RecoveryAgent",
+    "agent_worktree_recovery::RecoveryAgent::id",
+    "agent_worktree_recovery::RecoveryAgent::workspace",
+    "agent_worktree_recovery::RecoveryAgent::sandbox",
+    "agent_worktree_recovery::RecoveryAgent::owner",
+    "agent_worktree_recovery::RecoveryAgent::revision",
+    "agent_worktree_recovery::RecoveryAgent::log_sequence",
+    "agent_worktree_recovery::RecoveryAgent::next_fence",
+    "agent_worktree_recovery::RecoveryOriginal",
+    "agent_worktree_recovery::RecoveryOriginal::workspace",
+    "agent_worktree_recovery::RecoveryOriginal::sandbox",
+    "agent_worktree_recovery::RecoveryOriginal::owner",
+    "agent_worktree_recovery::RecoveryOriginal::agent",
+    "agent_worktree_recovery::RecoveryOriginal::status",
+    "agent_worktree_recovery::RecoveryOriginal::revision",
+    "agent_worktree_recovery::RecoveryOriginal::branch",
+    "agent_worktree_recovery::RecoveryOriginal::name",
+    "agent_worktree_recovery::RecoveryOriginal::base",
+    "agent_worktree_recovery::RecoveryLink",
+    "agent_worktree_recovery::RecoveryLink::operation",
+    "agent_worktree_recovery::RecoveryLink::original",
+    "agent_worktree_recovery::RecoveryLink::successor",
+    "agent_worktree_recovery::recovery_counters_valid",
+    "agent_worktree_recovery::recovery_distinct",
+    "agent_worktree_recovery::recovery_edges_valid",
+    "agent_worktree_recovery::recovery_indeterminate_failure",
+    "agent_worktree_recovery::recovery_numbered_failure",
+    "agent_worktree_recovery::recovery_operation_valid",
+    "agent_worktree_recovery::recovery_original_valid",
+    "agent_worktree_recovery::recovery_prefix_valid",
+    "agent_worktree_recovery::recovery_receipt_operation_matches",
+    "agent_worktree_recovery::recovery_workspace",
+    "agent_worktree_recovery::validate_recovery_archive",
+]

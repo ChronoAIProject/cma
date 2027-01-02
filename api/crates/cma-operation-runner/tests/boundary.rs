@@ -352,3 +352,6 @@ mod provision_reserved_home_release;
 mod turn_publication;
 
 mod agent_model_validation;
+
+#[path = "boundary/agent_worktree_recovery.rs"]
+mod agent_worktree_recovery;

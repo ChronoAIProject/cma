@@ -22,3 +22,5 @@ pub mod receiver_maintenance;
 pub mod removal;
 pub mod workspace;
 pub mod turn_publication;
+
+pub mod agent_worktree_recovery;
