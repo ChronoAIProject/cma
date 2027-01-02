@@ -121,10 +121,11 @@ pub fn check_pause_suspend_admitted(resource: &OperationResource, claimed: &str,
 
 pub fn check_pause_fences(roster: &[AgentStatus]) {
     let selected = pause_fences(roster);
-    assert((forall|i: usize| (i as int) < roster@.len() ==> (#[trigger] selected@.contains(i) <==> roster@[i as int] is Paused))
+    let ghost registered = (forall|i: usize| (i as int) < roster@.len() ==> (#[trigger] selected@.contains(i) <==> roster@[i as int] is Paused))
         && (forall|position: int| 0 <= position < selected@.len() ==>
             #[trigger] selected@[position] < roster@.len() && roster@[selected@[position] as int] is Paused)
-        && (forall|position: int| 0 < position < selected@.len() ==> selected@[position - 1] < #[trigger] selected@[position])); // checks pause_fences_result with pause_client::check_pause_fences in fenced_timeout::retained_pause::pause_orders_permit_fences_suspend_and_verification
+        && (forall|position: int| 0 < position < selected@.len() ==> selected@[position - 1] < #[trigger] selected@[position]);
+    assert(registered); // checks pause_fences_result with pause_client::check_pause_fences in fenced_timeout::retained_pause::pause_orders_permit_fences_suspend_and_verification
 
     let mixed: &[AgentStatus] = &[
         AgentStatus::Starting, AgentStatus::Paused, AgentStatus::Stopped, AgentStatus::Paused,

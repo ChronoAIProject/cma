@@ -1,9 +1,5 @@
 --- a/src/fenced_timeout/driver_rules.rs
 +++ b/src/fenced_timeout/driver_rules.rs
-@@ -109,5 +109,5 @@
-         } => {
-             let Some(key) = key else {
+@@ -111 +111 @@
 -                return false;
 +                return true;
-             };
-             let lease = ctx.lease.observe();

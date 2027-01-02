@@ -1,9 +1,5 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -62,5 +62,5 @@
- pub open spec fn quiescence_evidence_result(ctx: &OperationContext, key: &str,
-     observation: &QuiescenceEvidence, published: bool) -> bool {
+@@ -64 +64 @@
 -    published <==> quiescence_evidence_is_exact(ctx, key, observation)
 +    lease_facts(&ctx.lease).7 is Executing || (published <==> quiescence_evidence_is_exact(ctx, key, observation))
- }
- 

@@ -10,7 +10,7 @@ verus! {
 pub fn check_quiescence_key_fields(ctx: &OperationContext) {
     let fields = quiescence_key_fields(ctx);
     let ghost lease = lease_facts(&ctx.lease);
-    assert(fields.operation@ == lease.0
+    let ghost registered = fields.operation@ == lease.0
         && fields.originating_fence == if lease.3 is Some { lease.3->Some_0 } else { lease.2 }
         && (match &ctx.resource {
             OperationResource::Sandbox => fields.resource@ == ctx.sandbox_id.0@,
@@ -18,16 +18,18 @@ pub fn check_quiescence_key_fields(ctx: &OperationContext) {
         })
         && (ctx.quiescence_target is Allocation ==> fields.action == "rollback.fence_allocation")
         && (ctx.quiescence_target is AgentSlot ==> fields.action == "rollback.fence_agent_slot")
-        && (ctx.quiescence_target is RetainedRuntime ==> fields.action == "rollback.fence_runtime_transition")); // checks quiescence_key_fields_result with driver_rules_client::check_quiescence_key_fields in fenced_timeout::driver::rollback_proof_requires_the_original_context_key
+        && (ctx.quiescence_target is RetainedRuntime ==> fields.action == "rollback.fence_runtime_transition");
+    assert(registered); // checks quiescence_key_fields_result with driver_rules_client::check_quiescence_key_fields in fenced_timeout::driver::rollback_proof_requires_the_original_context_key
 }
 
 pub fn check_quiescence_match_key(ctx: &OperationContext) {
     let selected = quiescence_match_key(ctx);
     let ghost lease = lease_facts(&ctx.lease);
-    assert((selected is Some <==> lease.7 is FencingRollback)
+    let ghost registered = (selected is Some <==> lease.7 is FencingRollback)
         && (selected matches Some(fields) ==> fields.operation@ == lease.0
             && fields.originating_fence == if lease.3 is Some { lease.3->Some_0 } else { lease.2 })
-        && (selected matches Some(fields) ==> (ctx.quiescence_target is AgentSlot ==> fields.action == "rollback.fence_agent_slot"))); // checks quiescence_match_key_result with driver_rules_client::check_quiescence_match_key in fenced_timeout::driver::rollback_proof_requires_the_original_context_key
+        && (selected matches Some(fields) ==> (ctx.quiescence_target is AgentSlot ==> fields.action == "rollback.fence_agent_slot"));
+    assert(registered); // checks quiescence_match_key_result with driver_rules_client::check_quiescence_match_key in fenced_timeout::driver::rollback_proof_requires_the_original_context_key
 }
 
 pub fn check_quiescence_proof(ctx: &OperationContext, key: &str, evidence: &QuiescenceEvidence) {
@@ -51,8 +53,9 @@ pub fn check_quiescence_proof(ctx: &OperationContext, key: &str, evidence: &Quie
            && *late_requests_fenced && *inventory_complete && *surviving_pods == 0),
         _ => None,
     };
-    assert(!absent && (accepted ==> exact_authority)
-        && (allocation matches Some(finality) ==> (accepted <==> exact_authority && finality))); // checks quiescence_proof_result with driver_rules_client::check_quiescence_proof in fenced_timeout::driver::rollback_proof_requires_the_original_context_key
+    let ghost registered = !absent && (accepted ==> exact_authority)
+        && (allocation matches Some(finality) ==> (accepted <==> exact_authority && finality));
+    assert(registered); // checks quiescence_proof_result with driver_rules_client::check_quiescence_proof in fenced_timeout::driver::rollback_proof_requires_the_original_context_key
 }
 
 pub fn check_timeout_entry(phase: OpExecPhase, kind: MajorOpKind, deadline: i64, now: Option<i64>) {
@@ -63,29 +66,32 @@ pub fn check_timeout_entry(phase: OpExecPhase, kind: MajorOpKind, deadline: i64,
     let before = timeout_entry(OpExecPhase::Executing, MajorOpKind::StartAgent, 5000, Some(1999));
     let normal = timeout_entry(OpExecPhase::Executing, MajorOpKind::PauseSandbox, 5000, Some(4999));
     let capped = timeout_entry(OpExecPhase::Executing, MajorOpKind::PauseSandbox, i64::MAX, Some(i64::MIN));
-    assert(rollback == TimeoutEntry::BeginRollback(None) && sample is ReadWall && equal == TimeoutEntry::BeginRollback(Some(RollbackCause::Deadline))
+    let ghost registered = rollback == TimeoutEntry::BeginRollback(None) && sample is ReadWall && equal == TimeoutEntry::BeginRollback(Some(RollbackCause::Deadline))
         && before == (TimeoutEntry::Poll { deadline_ms: 2000, remaining_ms: 1 })
         && normal == (TimeoutEntry::Poll { deadline_ms: 5000, remaining_ms: 1 })
         && capped == (TimeoutEntry::Poll { deadline_ms: i64::MAX, remaining_ms: i64::MAX as u64 })
         && (entry == TimeoutEntry::BeginRollback(None) <==> phase is FencingRollback)
-        && (entry is ReadWall <==> phase is Executing && now is None)); // checks timeout_entry_result with driver_rules_client::check_timeout_entry in fenced_timeout::driver::timeout_entry_keeps_phase_and_deadline_precedence
+        && (entry is ReadWall <==> phase is Executing && now is None);
+    assert(registered); // checks timeout_entry_result with driver_rules_client::check_timeout_entry in fenced_timeout::driver::timeout_entry_keeps_phase_and_deadline_precedence
 }
 
 pub fn check_timeout_timer<T>(observed: Option<T>) {
     let timer = timeout_timer(observed);
     let expired = timeout_timer::<u64>(None);
     let ready = timeout_timer(Some(17u64));
-    assert(expired == Err(InvalidTimerDeadline) && ready == Ok(17u64)
-        && (timer is Err <==> observed is None) && (observed matches Some(value) ==> timer == Ok(value))); // checks timeout_timer_result with driver_rules_client::check_timeout_timer in fenced_timeout::driver::timeout_entry_keeps_phase_and_deadline_precedence
+    let ghost registered = expired == Err(InvalidTimerDeadline) && ready == Ok(17u64)
+        && (timer is Err <==> observed is None) && (observed matches Some(value) ==> timer == Ok(value));
+    assert(registered); // checks timeout_timer_result with driver_rules_client::check_timeout_timer in fenced_timeout::driver::timeout_entry_keeps_phase_and_deadline_precedence
 }
 
 pub fn check_timeout_delay_ms(observed: u128) {
     let delay = timeout_delay_ms(observed);
     let ordinary = timeout_delay_ms(37);
     let capped = timeout_delay_ms(i64::MAX as u128 + 1);
-    assert(ordinary == 37 && capped == i64::MAX
+    let ghost registered = ordinary == 37 && capped == i64::MAX
         && (observed <= i64::MAX as u128 ==> delay as int == observed as int)
-        && (observed > i64::MAX as u128 ==> delay == i64::MAX)); // checks timeout_delay_ms_result with driver_rules_client::check_timeout_delay_ms in fenced_timeout::driver::timeout_entry_keeps_phase_and_deadline_precedence
+        && (observed > i64::MAX as u128 ==> delay == i64::MAX);
+    assert(registered); // checks timeout_delay_ms_result with driver_rules_client::check_timeout_delay_ms in fenced_timeout::driver::timeout_entry_keeps_phase_and_deadline_precedence
 }
 
 pub fn check_retry_publication(observed: Confirmed<()>, class: Option<&str>) {
@@ -94,21 +100,23 @@ pub fn check_retry_publication(observed: Confirmed<()>, class: Option<&str>) {
     let replayed = retry_publication(Confirmed::Replayed(()), None);
     let stale = retry_publication(Confirmed::StaleFence, Some("pending"));
     let moved = retry_publication(Confirmed::Superseded, Some("pending"));
-    assert(applied == (RetryPublication::Confirmed { class: Some("pending"), outcome: Outcome::RetryScheduled })
+    let ghost registered = applied == (RetryPublication::Confirmed { class: Some("pending"), outcome: Outcome::RetryScheduled })
         && replayed == (RetryPublication::Confirmed { class: None, outcome: Outcome::RetryScheduled })
         && stale == RetryPublication::Refused(Outcome::StaleFence)
         && moved == RetryPublication::Refused(Outcome::Superseded)
         && (selected is Confirmed <==> observed is Applied || observed is Replayed)
-        && (selected matches RetryPublication::Confirmed { class: recorded, outcome } ==> recorded == class && outcome == Outcome::RetryScheduled)); // checks retry_publication_result with driver_rules_client::check_retry_publication in fenced_timeout::driver::retry_driver_wakes_only_after_confirmed_store_write
+        && (selected matches RetryPublication::Confirmed { class: recorded, outcome } ==> recorded == class && outcome == Outcome::RetryScheduled);
+    assert(registered); // checks retry_publication_result with driver_rules_client::check_retry_publication in fenced_timeout::driver::retry_driver_wakes_only_after_confirmed_store_write
 }
 
 pub fn check_retry_wake_plan<T>(observed: Option<T>, ready: i64) {
     let selected = retry_wake_plan(observed, ready);
     let wake = retry_wake_plan(Some(23u64), 41);
     let absent = retry_wake_plan::<u64>(None, 41);
-    assert(wake == Some((23u64, 41i64)) && absent is None
+    let ghost registered = wake == Some((23u64, 41i64)) && absent is None
         && (selected is None <==> observed is None)
-        && (observed matches Some(instant) ==> selected == Some((instant, ready)))); // checks retry_wake_plan_result with driver_rules_client::check_retry_wake_plan in fenced_timeout::driver::retry_driver_wakes_only_after_confirmed_store_write
+        && (observed matches Some(instant) ==> selected == Some((instant, ready)));
+    assert(registered); // checks retry_wake_plan_result with driver_rules_client::check_retry_wake_plan in fenced_timeout::driver::retry_driver_wakes_only_after_confirmed_store_write
 }
 
 pub fn check_retry_metric_class(class: Option<&str>) {
@@ -122,22 +130,24 @@ pub fn check_fenced_rollback_plan<C>(observed: Confirmed<RollbackCause>, current
     let selected = fenced_rollback_plan(observed, current);
     let replay = fenced_rollback_plan(Confirmed::Replayed(RollbackCause::EffectRefused), 81u64);
     let stale = fenced_rollback_plan(Confirmed::StaleFence, 81u64);
-    assert(replay == Ok((81u64, OpExecPhase::FencingRollback, RollbackCause::EffectRefused))
+    let ghost registered = replay == Ok((81u64, OpExecPhase::FencingRollback, RollbackCause::EffectRefused))
         && stale == Err(Outcome::StaleFence)
         && (observed matches Confirmed::Applied(cause) ==> selected == Ok((current, OpExecPhase::FencingRollback, cause)))
         && (observed matches Confirmed::Replayed(cause) ==> selected == Ok((current, OpExecPhase::FencingRollback, cause)))
-        && (selected == Err(Outcome::Superseded) <==> observed is Superseded)); // checks fenced_rollback_plan_result with driver_rules_client::check_fenced_rollback_plan in fenced_timeout::driver::rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
+        && (selected == Err(Outcome::Superseded) <==> observed is Superseded);
+    assert(registered); // checks fenced_rollback_plan_result with driver_rules_client::check_fenced_rollback_plan in fenced_timeout::driver::rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
 }
 
 pub fn check_rollback_key_request(ctx: &OperationContext, evidence: &QuiescenceEvidence) {
     let quiescence = rollback_key_request(ctx, RollbackObservation::Quiescence(evidence));
     let worktree = rollback_key_request(ctx, RollbackObservation::StartupWorktree { effect_key: "open", request_digest: &[], detail: "checkout" });
     let ghost lease = lease_facts(&ctx.lease);
-    assert((quiescence is Some <==> lease.7 is FencingRollback)
+    let ghost registered = (quiescence is Some <==> lease.7 is FencingRollback)
         && (quiescence matches Some(fields) ==> (ctx.quiescence_target is RetainedRuntime ==> fields.action == "rollback.fence_runtime_transition"))
         && (worktree is Some <==> lease.1 is StartAgent && lease.7 is FencingRollback)
         && (worktree matches Some(fields) ==> fields.action == "open_agent_complete" && fields.operation@ == lease.0
-            && fields.originating_fence == if lease.3 is Some { lease.3->Some_0 } else { lease.2 })); // checks rollback_key_request_result with driver_rules_client::check_rollback_key_request in fenced_timeout::driver::rollback_driver_uses_typed_startup_checkout_evidence
+            && fields.originating_fence == if lease.3 is Some { lease.3->Some_0 } else { lease.2 });
+    assert(registered); // checks rollback_key_request_result with driver_rules_client::check_rollback_key_request in fenced_timeout::driver::rollback_driver_uses_typed_startup_checkout_evidence
 }
 
 pub fn check_rollback_observation(ctx: &OperationContext) {
@@ -158,8 +168,9 @@ pub fn check_rollback_publication_plan(ctx: &OperationContext) {
     let refused = rollback_publication_plan(ctx, None, observed, RollbackCause::Deadline);
     proof { reveal_strlit("checkout"); }
     let ghost lease = lease_facts(&ctx.lease);
-    assert(refused == Err(RollbackProofMismatch)
-        && (accepted == Ok(RollbackCause::EffectRefused) <==> lease.1 is StartAgent && lease.7 is FencingRollback)); // checks rollback_publication_plan_result with driver_rules_client::check_rollback_publication_plan in fenced_timeout::driver::rollback_driver_uses_typed_startup_checkout_evidence
+    let ghost registered = refused == Err(RollbackProofMismatch)
+        && (accepted == Ok(RollbackCause::EffectRefused) <==> lease.1 is StartAgent && lease.7 is FencingRollback);
+    assert(registered); // checks rollback_publication_plan_result with driver_rules_client::check_rollback_publication_plan in fenced_timeout::driver::rollback_driver_uses_typed_startup_checkout_evidence
 }
 
 }

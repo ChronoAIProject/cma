@@ -1,8 +1,4 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -100,5 +100,4 @@
- pub open spec fn rollback_publication_plan_result(ctx: &OperationContext, key: Option<&str>, observation: RollbackObservation<'_>, cause: RollbackCause, result: Result<RollbackCause, RollbackProofMismatch>) -> bool {
-     &&& rollback_observation_result(ctx, key, observation, result is Ok)
+@@ -102 +101,0 @@
 -    &&& (result is Ok ==> result == Ok(cause))
-     &&& (result is Err ==> result == Err(RollbackProofMismatch))
- }

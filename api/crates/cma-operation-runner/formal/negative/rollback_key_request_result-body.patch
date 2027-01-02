@@ -1,9 +1,5 @@
 --- a/src/fenced_timeout/driver_rules.rs
 +++ b/src/fenced_timeout/driver_rules.rs
-@@ -88,5 +88,5 @@
-                 operation: lease.id,
-                 originating_fence: lease.origin,
+@@ -90 +90 @@
 -                action: "open_agent_complete",
 +                action: "rollback.fence_agent_slot",
-             })
-         }

@@ -1,9 +1,5 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -88,5 +88,5 @@
- 
- pub open spec fn retry_metric_class_result(class: Option<&str>, result: Option<&str>) -> bool {
+@@ -90 +90 @@
 -    result == class
 +    result == class || result is None
- }
- 

@@ -1,9 +1,5 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -61,5 +61,5 @@
-     &&& (result is Poll <==> executing && (now_ms matches Some(now) && (now as int) < deadline))
-     &&& (result matches TimeoutEntry::Poll { deadline_ms, remaining_ms } ==>
+@@ -63 +63 @@
 -        deadline_ms as int == deadline && remaining_ms as int == bounded_timestamp(deadline - now_ms->Some_0 as int))
 +        remaining_ms as int == bounded_timestamp(deadline - now_ms->Some_0 as int))
- }
- 

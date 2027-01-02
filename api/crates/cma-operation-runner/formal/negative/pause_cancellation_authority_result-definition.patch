@@ -1,8 +1,4 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -80,5 +80,4 @@
- ) -> bool {
-     accepted <==> lease_facts(&ctx.lease).1 is PauseSandbox
+@@ -82 +81,0 @@
 -        && stored_cause_allowed(cause, ctx)
-         && quiescence_evidence_is_exact(ctx, key, evidence)
- }

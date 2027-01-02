@@ -1,8 +1,4 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -84,5 +84,4 @@
- pub open spec fn retry_wake_plan_result<T>(observed: Option<T>, ready_at_ms: i64, result: Option<(T, i64)>) -> bool {
-     &&& (result is None <==> observed is None)
+@@ -86 +85,0 @@
 -    &&& (observed matches Some(wake) ==> result == Some((wake, ready_at_ms)))
- }
- 

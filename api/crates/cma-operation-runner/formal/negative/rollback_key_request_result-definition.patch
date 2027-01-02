@@ -1,8 +1,4 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -38,5 +38,4 @@
-         && fields.originating_fence == if lease.3 is Some { lease.3->Some_0 } else { lease.2 })
-     &&& (result matches Some(fields) ==> (observation is Quiescence ==> quiescence_action_is(&ctx.quiescence_target, fields.action)))
+@@ -40 +39,0 @@
 -    &&& (result matches Some(fields) ==> (observation is StartupWorktree ==> fields.action == "open_agent_complete"))
- }
- 
