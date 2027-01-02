@@ -123,3 +123,54 @@ async fn retained_revocation_debt_is_retried_before_recovering_legacy_material()
     assert_eq!(provider.mints.load(Ordering::SeqCst), 0);
     server.abort();
 }
+
+#[tokio::test]
+async fn a_refused_selected_connection_stops_before_scope_preparation_and_dispatch() {
+    use crate::auth::{AuthMode, AuthState};
+    use crate::trigger::{CmaServiceConnectionBroker, GITHUB_SERVICE};
+    use layer2_core::sandbox::{
+        InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialSource,
+        ServiceConnectionSelection,
+    };
+
+    let (endpoint, provider, server) = provider().await;
+    let mode = || AuthMode::Trusted {
+        subject: "owner".into(),
+    };
+    let auth = AuthState::in_memory(crate::auth::http_projection::PROJECTION, mode(), None);
+    let broker = CmaServiceConnectionBroker::from_auth_config(&mode(), None, auth).unwrap();
+    let tokens = Arc::new(Tokens::default());
+    let custody = Arc::new(MemoryCustody::default());
+    let controller = ManagedSandboxCredentials::new(
+        Arc::new(KeyIssuer::new(reqwest::Client::new(), endpoint, "test")),
+        tokens.clone(),
+        custody.clone(),
+    )
+    .with_exact_connections(Arc::new(broker));
+    let mut row = sandbox();
+    let service = ServiceId::new(GITHUB_SERVICE);
+    row.credential.reaches = vec![service.clone()];
+    row.profile.content.service_scopes = row.credential.reaches.clone();
+    row.credential.source = SandboxCredentialSource::ManagedConnection {
+        initial: InitialServiceConnection {
+            selection: ServiceConnectionSelection {
+                service: service.clone(),
+                connection_id: "provider-github-id".into(),
+            },
+            requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+            repository: "fixture/example".into(),
+        },
+    };
+
+    // The trusted broker always refuses the exact connection. The fixture
+    // issuer would accept an ordinary service read if the broker were skipped.
+    assert!(matches!(
+        protected_issue(&controller, &row, 1).await,
+        Err(CredentialError::ServiceNotGranted(actual)) if actual == service
+    ));
+    assert_eq!(tokens.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.service_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(provider.mints.load(Ordering::SeqCst), 0);
+    assert!(custody.intent.lock().unwrap().is_none());
+    server.abort();
+}
