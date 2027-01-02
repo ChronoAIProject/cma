@@ -278,7 +278,7 @@ async fn bounded(mut response: Response) -> Option<Zeroizing<Vec<u8>>> {
 }
 
 // formal: no decision — Decode a bounded HTTPS URL with no user information, retaining its original bytes.
-fn consent_link(link: &str) -> bool {
+pub(super) fn consent_link(link: &str) -> bool {
     link.len() <= 2048
         && !link.chars().any(|c| c.is_control() || c.is_whitespace())
         && Url::parse(link).is_ok_and(|url| {

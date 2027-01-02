@@ -328,6 +328,7 @@ items = [
     "auth::AuthState::retirement_token_generation",
     "auth::AuthState::retirement_wake_enabled",
     "auth::AuthState::return_access_for_erasure",
+    "auth::AuthState::review_handle_services",
     "auth::AuthState::sandbox_renewal_owner_token",
     "auth::AuthState::revoke_actor_link",
     "auth::AuthState::revoke_browser_login",

@@ -85,7 +85,7 @@ fn permits_client(token: &str, expected: Option<&str>, client: Option<&str>) -> 
         None => false,
     }
 }
-fn claims(token: &str) -> Option<Value> {
+pub(super) fn claims(token: &str) -> Option<Value> {
     let parts: Vec<_> = token.split('.').collect();
     if parts.len() != 3 {
         return None;

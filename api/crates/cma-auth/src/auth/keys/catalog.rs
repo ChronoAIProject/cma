@@ -42,12 +42,38 @@ pub(super) struct ServiceSelection<'a> {
 }
 
 impl KeyIssuer {
-    // formal: core — Select a direct match from the listed sources before the existing key scope plan. Resolve catalog aliases only when there is no direct match. | account_access_rules::service_connection::select_service_connection
+    // formal: core — The issuer checks organization authority in its key scope plan. | account_access_rules::service_connection::select_service_connection
     pub(super) async fn resolve_service_rows<'a>(
         &self,
         owner_token: &str,
         rows: &'a [ServiceRow],
         wanted: &'a [ServiceId],
+    ) -> Result<Vec<ServiceSelection<'a>>, KeyIssuerError> {
+        self.selections(owner_token, rows, wanted, true).await
+    }
+
+    // formal: core — A consent link needs a usable listed connection, including organization permission. | account_access_rules::service_connection::select_service_connection
+    pub(in crate::auth) async fn consent_connections(
+        &self,
+        token: &str,
+        wanted: &[ServiceId],
+    ) -> Result<Vec<String>, KeyIssuerError> {
+        let rows = self.service_rows(super::USER_SERVICES_PATH, token).await?;
+        Ok(self
+            .selections(token, &rows, wanted, false)
+            .await?
+            .into_iter()
+            .map(|choice| choice.row.id.clone())
+            .collect())
+    }
+
+    // formal: core — Select a direct match before resolving a catalog alias. | account_access_rules::service_connection::select_service_connection
+    async fn selections<'a>(
+        &self,
+        owner_token: &str,
+        rows: &'a [ServiceRow],
+        wanted: &'a [ServiceId],
+        scope_plan: bool,
     ) -> Result<Vec<ServiceSelection<'a>>, KeyIssuerError> {
         let mut catalog = None;
         let mut resolved = Vec::with_capacity(wanted.len());
@@ -56,24 +82,7 @@ impl KeyIssuer {
             let (matching, candidates): (Vec<_>, Vec<_>) = rows
                 .iter()
                 .filter(|row| row.id == slug || row.slug.as_deref() == Some(slug))
-                .map(|row| {
-                    let source = &row.credential_source;
-                    let source = match source["type"].as_str() {
-                        Some("personal") => ConnectionSource::Personal,
-                        Some("org") => ConnectionSource::Organization {
-                            allowed: source["allowed"].as_bool().unwrap_or(false),
-                        },
-                        _ => ConnectionSource::Unspecified,
-                    };
-                    (
-                        row,
-                        ConnectionCandidate {
-                            exact_id: row.id == slug,
-                            source,
-                            active: row.is_active == Some(true),
-                        },
-                    )
-                })
+                .map(|row| (row, candidate(row, slug)))
                 .unzip();
             // An inactive direct match must never fall through to a catalog alias.
             let (row, route_slug) = if matching.is_empty()
@@ -84,12 +93,14 @@ impl KeyIssuer {
                     None => catalog.insert(self.service_rows(SERVICES_PATH, owner_token).await?),
                 };
                 let row = resolve_alias(entries, rows, slug)
-                    .filter(|row| row.is_active == Some(true))
+                    .filter(|row| {
+                        select_service_connection(&[candidate(row, slug)], scope_plan).is_some()
+                    })
                     .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
                 (row, Some(slug))
             } else {
                 // NyxID's scope plan checks organization authority for the selected ID.
-                let index = select_service_connection(&candidates, true)
+                let index = select_service_connection(&candidates, scope_plan)
                     .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
                 let row = matching[index];
                 (row, row.slug.as_deref())
@@ -129,4 +140,21 @@ fn resolve_alias<'a>(
     });
     let row = matching.next()?;
     matching.next().is_none().then_some(row)
+}
+
+// formal: no decision — Translate a listed provider row into the shared selection inputs.
+fn candidate(row: &ServiceRow, slug: &str) -> ConnectionCandidate {
+    let source = &row.credential_source;
+    let source = match source["type"].as_str() {
+        Some("personal") => ConnectionSource::Personal,
+        Some("org") => ConnectionSource::Organization {
+            allowed: source["allowed"].as_bool().unwrap_or(false),
+        },
+        _ => ConnectionSource::Unspecified,
+    };
+    ConnectionCandidate {
+        exact_id: row.id == slug,
+        source,
+        active: row.is_active == Some(true),
+    }
 }

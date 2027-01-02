@@ -47,7 +47,7 @@ pub(super) fn renew_first(auth: std::sync::Arc<AuthState>, mut state: SubjectAut
 }
 
 // formal: core — Both the first exchange and ordinary renewal use the observed generation and the same live lease. | person_access::renewal
-async fn refresh(
+pub(super) async fn refresh(
     auth: &AuthState,
     state: &mut SubjectAuthState,
     first: bool,

@@ -58,6 +58,7 @@ fn request() -> RequestAuth {
 #[derive(Default)]
 struct Calls {
     end_handle: bool,
+    renewed: Option<String>,
     posts: HashMap<String, (Value, Value, Value)>,
     returns: Vec<(String, Value, Value)>,
 }
@@ -68,6 +69,7 @@ struct Fixture {
     observed: Arc<ObservedAuthStore>,
     calls: Arc<Mutex<Calls>>,
     server: tokio::task::JoinHandle<()>,
+    issuer: crate::auth::keys::KeyIssuer,
 }
 
 fn claims(headers: &HeaderMap) -> (Value, Value) {
@@ -137,10 +139,20 @@ impl Fixture {
                     }
                 }),
             );
+        let app = app.route("/api/v1/user-services",axum::routing::get(|| async {
+            axum::Json(json!([
+                {"id":"first","slug":"model","credential_source":{"type":"personal"},"is_active":true},
+                {"id":"team","slug":"repo","credential_source":{"type":"org","allowed":true},"is_active":true},
+                {"id":"mine","slug":"repo","credential_source":{"type":"personal"},"is_active":true},
+                {"id":"other","slug":"tools","credential_source":{"type":"org","allowed":true},"is_active":true},
+                {"id":"viewer","slug":"view","credential_source":{"type":"org","allowed":false},"is_active":true},
+                {"id":"paused","slug":"disabled","credential_source":{"type":"personal"},"is_active":false}
+            ]))
+        }));
         let exchange = calls.clone();
         let app = app.route("/oauth/token",post(move |headers:HeaderMap| async move {
             if headers.contains_key("dpop") && !exchange.lock().unwrap().end_handle {
-                (StatusCode::OK, axum::Json(json!({"token_type":"Bearer","access_token":"worker-access","expires_in":300})))
+                (StatusCode::OK, axum::Json(json!({"token_type":"Bearer","access_token":exchange.lock().unwrap().renewed.clone().unwrap_or_else(||"worker-access".into()),"expires_in":300})))
             } else {
                 (StatusCode::BAD_REQUEST, axum::Json(json!({"error":"invalid_grant"})))
             }
@@ -189,6 +201,7 @@ impl Fixture {
             observed,
             calls,
             server,
+            issuer: crate::auth::keys::KeyIssuer::new(reqwest::Client::new(), local, "deployment"),
         }
     }
 
@@ -1116,4 +1129,66 @@ async fn another_row_cannot_settle_an_unresolved_first_insert() {
     assert_eq!(winner.renewal(), Renewal::SignIn);
     f.check_returns(1);
     assert_eq!(f.calls.lock().unwrap().returns[0].0, id);
+}
+
+#[tokio::test]
+async fn creation_and_message_name_only_missing_live_connections_then_accept_widened_consent() {
+    use crate::person_access::Operation;
+    use layer2_core::ServiceId;
+    let token = |allowed: &[&str]| {
+        format!(
+            "e30.{}.fixture",
+            URL_SAFE_NO_PAD.encode(
+                json!({"allowed_service_ids":allowed,"allow_all_services":false}).to_string()
+            )
+        )
+    };
+    let f = Fixture::new(vec![]).await;
+    let mut access = f.fetch().await;
+    access.tokens.access_token = SecretValue::new(token(&["first", "team"]));
+    let owner = request().subject;
+    f.auth
+        .publish_access(&request(), None, access)
+        .await
+        .unwrap();
+    f.calls.lock().unwrap().renewed = Some(token(&["first", "team"]));
+    let services = ["repo", "tools", "model", "mine"].map(ServiceId::new);
+    for operation in [Operation::Create, Operation::Message] {
+        let response = f
+            .auth
+            .review_handle_services(&owner, &f.issuer, &services, operation)
+            .await
+            .unwrap();
+        let (status, body) = read_response(response).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "consent_required");
+        assert_eq!(
+            body["consent_url"],
+            "https://issuer.example.test/oauth-consent?app=client&service=mine&service=other"
+        );
+        assert_eq!(
+            body["next_steps"],
+            json!(["agree_in_nyxid", "repeat_this_call"])
+        );
+    }
+    for name in ["view", "disabled", "absent", "model"] {
+        assert!(f
+            .auth
+            .review_handle_services(
+                &owner,
+                &f.issuer,
+                &[ServiceId::new(name)],
+                Operation::Create
+            )
+            .await
+            .is_none());
+    }
+    f.calls.lock().unwrap().renewed = Some(token(&["mine", "other", "first"]));
+    assert!(f
+        .auth
+        .review_handle_services(&owner, &f.issuer, &services, Operation::Message)
+        .await
+        .is_none());
+    assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
+    f.check_returns(0);
 }
