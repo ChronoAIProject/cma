@@ -452,4 +452,5 @@ mod turn_claim;
 mod restart_dispatch;
 mod create_home_store;
 mod restart_rollback;
+mod restart_credit;
 mod retained_revive;
