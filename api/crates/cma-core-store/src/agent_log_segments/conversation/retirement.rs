@@ -24,10 +24,11 @@ use crate::{
 
 #[doc(hidden)]
 pub mod rules;
+use crate::retained_agent_reads::observed_retirement_status;
+use crate::stored_value::{text, StoredNull};
 use rules::{
-    lease_of, retirement_closes, retirement_condition, retirement_fence, retirement_settlement,
-    ClosingEntry, FenceCell, FenceRefusal, LeaseCell, RetirementFacts, RetirementSettlement,
-    StoredLease,
+    lease_of, retirement_condition, retirement_fence, retirement_settlement, ClosingEntry,
+    FenceCell, FenceRefusal, LeaseCell, RetirementFacts, RetirementSettlement, StoredLease,
 };
 
 /// One retired Agent, its last log entries and the lease of the operation that retires it.
@@ -41,7 +42,7 @@ pub struct RetirementPublication<'a> {
 /// Prepare and queue a segmented Agent retirement onto the caller's ordered
 /// `bulk_write` batch, merging lease preemption, aggregate deletion, and
 /// optional `agent_settled_operation` into ONE `agents.update_one`.
-// formal: core — Refuse a second retirement, take the next fence and queue the closing publication against the read row. | MongoDB driver, BSON and typed equality | The caller's transaction runs the batch, and the writer guards the Agent row itself. Also decided by agent_log_segments::conversation::retirement::rules::retirement_fence, agent_log_segments::conversation::retirement::rules::retirement_condition, agent_log_segments::conversation::retirement::rules::retirement_settlement, agent_log_segments::writer_commit::rules::adoption_fits. | agent_log_segments::conversation::retirement::rules::retirement_closes
+// formal: core — Refuse a second retirement, take the next fence and queue the closing publication against the read row. | MongoDB driver, BSON and typed equality | The caller's transaction runs the batch, and the writer guards the Agent row itself. Also decided by agent_log_segments::conversation::retirement::rules::retirement_fence, agent_log_segments::conversation::retirement::rules::retirement_condition, agent_log_segments::conversation::retirement::rules::retirement_settlement, agent_log_segments::writer_commit::rules::adoption_fits. | retained_agent_reads::observed_retirement_status
 pub async fn plan_retirement<A: Sync, P: ReadPort, B>(
     store: AgentLogs<'_, A, P>,
     scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
@@ -70,9 +71,10 @@ pub async fn plan_retirement<A: Sync, P: ReadPort, B>(
         status: next.status,
         active_turn: next.conversation.active_turn.is_some(),
         operation: op_id.as_ref().map(|id| id.as_bytes()),
-        stored_status: agent_row.get_str("status").ok(),
+        stored_status: None,
     };
-    let (true, Some(terminal), Some(op_id)) = (retirement_closes(facts), terminal, op_id) else {
+    let closes = closes_stored_agent(facts, agent_row)?;
+    let (true, Some(terminal), Some(op_id)) = (closes, terminal, op_id) else {
         return Err(SandboxStoreError::Conflict.into());
     };
     let fence = retirement_fence(stored_lease(agent_row)).map_err(refused_fence)?;
@@ -175,4 +177,52 @@ pub fn refused_fence(refusal: FenceRefusal) -> SandboxStoreError {
         FenceRefusal::Exhausted => "op_fence exceeds the BSON integer range",
     };
     SandboxStoreError::Corrupt(message.into())
+}
+
+// formal: core — A malformed stored status refuses an otherwise eligible retirement. | BSON | retained_agent_reads::observed_retirement_status
+fn closes_stored_agent(
+    facts: RetirementFacts<'_>,
+    row: &Document,
+) -> Result<bool, SandboxStoreError> {
+    observed_retirement_status(facts, text(row.get("status"), StoredNull::IsMalformed))
+        .map_err(|()| SandboxStoreError::Corrupt("invalid stored Agent status".into()))
+}
+
+#[cfg(test)]
+mod stored_status_tests {
+    use super::*;
+    use crate::agent_log_codec::turn::LogEvent;
+    use cma_sandbox_domain::status::AgentStatus;
+
+    #[test]
+    fn malformed_retirement_status_refuses_only_after_the_predecessor_checks() {
+        let facts = RetirementFacts {
+            agent: "agent",
+            entry: Some(ClosingEntry {
+                agent: "agent",
+                sequence: 3,
+                event: LogEvent::Deleted,
+            }),
+            head: 3,
+            status: AgentStatus::Deleted,
+            active_turn: false,
+            operation: Some(b"retire"),
+            stored_status: None,
+        };
+        let malformed = doc! { "status": 7_i64 };
+        assert!(matches!(
+            closes_stored_agent(facts, &malformed),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+        assert!(!closes_stored_agent(
+            RetirementFacts {
+                active_turn: true,
+                ..facts
+            },
+            &malformed,
+        )
+        .unwrap());
+        assert!(closes_stored_agent(facts, &doc! {}).unwrap());
+        assert!(!closes_stored_agent(facts, &doc! { "status": "deleted" }).unwrap());
+    }
 }

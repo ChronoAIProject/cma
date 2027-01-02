@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads_spec.rs
++++ b/src/retained_agent_reads_spec.rs
+@@ -68,3 +68,3 @@
+         StoredValue::Absent => result is Current,
+-        StoredValue::Malformed => result is Malformed,
++        StoredValue::Malformed => result is Malformed || result is Current,
+         StoredValue::Present(tag) => !(result is Malformed)

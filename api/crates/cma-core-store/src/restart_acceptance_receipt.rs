@@ -4,6 +4,11 @@ use cma_types::OperationClaim;
 use layer2_core::sandbox::store::{AgentControlStoreError, AgentRestartAcceptance};
 use mongodb::bson::Document;
 
+use crate::retained_agent_reads::{
+    observed_restart_outcome, RestartOutcomeSource, RetainedRecordRead,
+};
+use crate::stored_value::{stored_value, StoredNull};
+
 pub mod rules;
 
 use rules::{receipt_header, replay_operation, Header, HistoricalSource, ReceiptKey, StoredKey};
@@ -47,44 +52,44 @@ pub fn decode(
     Ok(acceptance)
 }
 
-// formal: core — Serde decodes current and historical DTOs. Only the exact legacy source shape can replay without typed Stop authority. | restart_acceptance_receipt::rules::historical_source
+// formal: core — Select the original receipt codec from the observed source before decoding the outcome. | JSON and AgentRestartAcceptance | A malformed current receipt refuses without reaching the historical decoder. | retained_agent_reads::observed_restart_outcome
 fn decode_outcome(bytes: &[u8]) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
-    if let Ok(acceptance) = serde_json::from_slice::<AgentRestartAcceptance>(bytes) {
-        if acceptance.source.is_some() {
-            return Ok(acceptance);
-        }
-    }
+    use serde_json::Value;
 
-    let mut outcome: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| corrupt())?;
-    let source = outcome
-        .as_object_mut()
-        .and_then(|record| record.get_mut("source"))
-        .ok_or_else(corrupt)?;
-    let historical = source.as_object().ok_or_else(corrupt)?;
-    let object = |field| {
-        historical
-            .get(field)
-            .is_some_and(serde_json::Value::is_object)
-    };
-    let revision = |field| historical.get(field).and_then(serde_json::Value::as_u64);
-    if !rules::historical_source(HistoricalSource {
-        fields: historical.len(),
-        conversation: historical
-            .get("conversation_id")
-            .and_then(serde_json::Value::as_str),
-        runtime: object("runtime"),
-        open: object("predecessor_open"),
-        close: object("predecessor_close"),
-        worktree: revision("worktree_revision"),
-        workspace: revision("workspace_revision"),
-        sandbox: revision("sandbox_revision"),
-    }) {
-        return Err(corrupt());
+    let mut outcome: Value = serde_json::from_slice(bytes).map_err(|_| corrupt())?;
+    let source = outcome.get("source");
+    let observed = source.and_then(Value::as_object).map(|source| {
+        let object = |field| source.get(field).is_some_and(Value::is_object);
+        let revision = |field| source.get(field).and_then(Value::as_u64);
+        RestartOutcomeSource {
+            stop_present: source.contains_key("stop"),
+            qualified_runtime_present: source.contains_key("qualified_runtime"),
+            historical: HistoricalSource {
+                fields: source.len(),
+                conversation: source.get("conversation_id").and_then(Value::as_str),
+                runtime: object("runtime"),
+                open: object("predecessor_open"),
+                close: object("predecessor_close"),
+                worktree: revision("worktree_revision"),
+                workspace: revision("workspace_revision"),
+                sandbox: revision("sandbox_revision"),
+            },
+        }
+    });
+    match observed_restart_outcome(stored_value(
+        source.is_some(),
+        source.is_some_and(Value::is_null),
+        StoredNull::IsMalformed,
+        observed,
+    )) {
+        RetainedRecordRead::Current => serde_json::from_slice(bytes).map_err(|_| corrupt()),
+        RetainedRecordRead::Historical => {
+            // Historical Open and Close DTOs carry no typed Stop authority.
+            outcome["source"] = Value::Null;
+            serde_json::from_value(outcome).map_err(|_| corrupt())
+        }
+        RetainedRecordRead::Malformed => Err(corrupt()),
     }
-    // The public acceptance can replay its original metadata. Historical
-    // Open and Close DTOs supply no typed Stop authority for a new effect.
-    *source = serde_json::Value::Null;
-    serde_json::from_value(outcome).map_err(|_| corrupt())
 }
 
 // formal: no decision — Construct the fixed error for an invalid retained acceptance.

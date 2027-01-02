@@ -6,8 +6,12 @@ use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentPreparationStage, T
 use mongodb::bson::{self, doc, Bson, Document};
 use serde::Deserialize;
 
-use cma_kit_mongo::{read_record, record_bson, signed};
+use cma_kit_mongo::{read_record, record_bson, require_version, signed};
 
+use crate::retained_agent_reads::{
+    observed_historical_log_tag, observed_turn_coordinates, RetainedRecordRead,
+};
+use crate::stored_value::{document as stored_document, text, StoredNull, StoredValue};
 use crate::DOCUMENT_SCHEMA_VERSION;
 
 pub mod historical;
@@ -87,16 +91,16 @@ pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreErro
     Ok(entry)
 }
 
-// formal: core — Refuse a row whose stored turn coordinates contradict its position or event. | BSON integers | Read the ordinal by its type and the turn as text. | agent_log_codec::turn::stored_turn_read
+// formal: core — Refuse a row whose stored turn coordinates contradict its position or event. | BSON integers | Read the ordinal by its type and the turn as text. | retained_agent_reads::observed_turn_coordinates
 fn require_turn_coordinates(
     document: &Document,
     seq: i64,
     kind: &AgentLogKind,
 ) -> Result<(), SandboxStoreError> {
-    if !turn::stored_turn_read(
+    if !observed_turn_coordinates(
         seq,
         stored_ordinal(document.get("seq_no")),
-        document.get_str("turn_id").ok(),
+        text(document.get("turn_id"), StoredNull::IsMalformed),
         turn_event(kind),
     ) {
         return Err(SandboxStoreError::SequenceConflict);
@@ -218,14 +222,31 @@ impl StoredAction {
     }
 }
 
-// formal: core — Decode a retained historical event and keep its payload. | BSON and layer2_core AgentLogEntry | Every other event leaves the historical reader. | agent_log_codec::historical::retained_event_tag
+// formal: core — Route only a readable historical tag to its decoder. | BSON and layer2_core AgentLogEntry | A missing or current tag keeps the ordinary decoder. Check the original schema version before reporting a malformed tag. | retained_agent_reads::observed_historical_log_tag
 fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
-    let tag = document
-        .get_document("record")
-        .and_then(|record| record.get_document("kind"))
-        .and_then(|kind| kind.get_str("type"));
-    if !historical::retained_event_tag(tag.ok()) {
-        return Ok(None);
+    let record = stored_document(document.get("record"), StoredNull::IsMalformed);
+    let kind = match record {
+        StoredValue::Present(record) => {
+            stored_document(record.get("kind"), StoredNull::IsMalformed)
+        }
+        StoredValue::Absent => StoredValue::Absent,
+        StoredValue::Malformed => StoredValue::Malformed,
+    };
+    let tag = match kind {
+        StoredValue::Present(kind) => text(kind.get("type"), StoredNull::IsMalformed),
+        StoredValue::Absent => StoredValue::Absent,
+        StoredValue::Malformed => StoredValue::Malformed,
+    };
+    match observed_historical_log_tag(tag) {
+        RetainedRecordRead::Current => return Ok(None),
+        RetainedRecordRead::Malformed => {
+            require_version(document, DOCUMENT_SCHEMA_VERSION)
+                .map_err(SandboxStoreError::Corrupt)?;
+            return Err(SandboxStoreError::Corrupt(
+                "invalid stored Agent log event tag".into(),
+            ));
+        }
+        RetainedRecordRead::Historical => {}
     }
     let stored: StoredAgentLogEntry =
         read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt)?;
@@ -270,6 +291,43 @@ mod stored_format_pins_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_turn_id_refuses_an_unindexed_row() {
+        assert!(matches!(
+            require_turn_coordinates(&doc! { "turn_id": 7_i64 }, 7, &AgentLogKind::Deleted),
+            Err(SandboxStoreError::SequenceConflict)
+        ));
+        assert!(require_turn_coordinates(&doc! {}, 7, &AgentLogKind::Deleted).is_ok());
+        assert!(require_turn_coordinates(
+            &doc! { "seq_no": Bson::Null, "turn_id": "7" },
+            7,
+            &AgentLogKind::Deleted,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn malformed_historical_tag_refuses_before_the_ordinary_codec() {
+        let mut malformed = historical_row(doc! { "type": 7_i64 });
+        assert!(matches!(
+            read_historical_entry(&malformed),
+            Err(SandboxStoreError::Corrupt(detail)) if detail == "invalid stored Agent log event tag"
+        ));
+        malformed.insert("document_schema_version", 0_i64);
+        assert!(matches!(
+            read_historical_entry(&malformed),
+            Err(SandboxStoreError::Corrupt(detail)) if detail.contains("unsupported document schema version")
+        ));
+        assert!(read_historical_entry(&historical_row(doc! {}))
+            .unwrap()
+            .is_none());
+        assert!(
+            read_historical_entry(&historical_row(doc! { "type": "deleted" }))
+                .unwrap()
+                .is_none()
+        );
+    }
 
     fn historical_row(kind: Document) -> Document {
         let agent_id = AgentId("agt_archived_history".into());

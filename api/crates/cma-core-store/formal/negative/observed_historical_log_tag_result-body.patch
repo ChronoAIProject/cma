@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads.rs
++++ b/src/retained_agent_reads.rs
+@@ -123,3 +123,3 @@
+     let Ok(tag) = readable(tag, ()) else {
+-        return RetainedRecordRead::Malformed;
++        return RetainedRecordRead::Current;
+     };

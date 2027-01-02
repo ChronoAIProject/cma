@@ -143,3 +143,35 @@ fn historical_receipt_requires_exact_source_shape_and_positive_revisions() {
         );
     }
 }
+
+#[test]
+fn malformed_current_restart_source_cannot_enter_the_historical_codec() {
+    let claim = claim();
+    let mut current = historical_outcome();
+    let source = current["source"].as_object_mut().unwrap();
+    source.remove("runtime");
+    source.insert(
+        "stop".into(),
+        json!({"originating_fence": "not an integer"}),
+    );
+    assert_eq!(
+        decode(&claim, &receipt(&current), 1, || panic!(
+            "a malformed outcome has no replay identity"
+        )),
+        Err(bad_receipt()),
+    );
+
+    let mut absent = historical_outcome();
+    absent.as_object_mut().unwrap().remove("source");
+    assert_eq!(
+        decode(&claim, &receipt(&absent), 1, || panic!(
+            "an absent source has no replay identity"
+        )),
+        Err(bad_receipt()),
+    );
+    let legacy = decode(&claim, &receipt(&historical_outcome()), 1, || {
+        OPERATION.into()
+    })
+    .unwrap();
+    assert!(legacy.source.is_none());
+}

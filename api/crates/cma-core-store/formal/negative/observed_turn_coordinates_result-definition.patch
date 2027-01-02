@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads_spec.rs
++++ b/src/retained_agent_reads_spec.rs
+@@ -59,3 +59,3 @@
+         StoredValue::Present(text) => stored_turn_read_rule(sequence, ordinal, Some(text), event, result),
+-        StoredValue::Malformed => !result,
++        StoredValue::Malformed => result ==> ordinal is Missing || ordinal is Null,
+     }

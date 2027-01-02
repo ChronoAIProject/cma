@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads_spec.rs
++++ b/src/retained_agent_reads_spec.rs
+@@ -92,3 +92,3 @@
+         StoredValue::Absent => result == Ok(None),
+-        StoredValue::Malformed => result is Err,
++        StoredValue::Malformed => result is Err || result == Ok(None),
+         StoredValue::Present(document) => result matches Ok(Some(observed))

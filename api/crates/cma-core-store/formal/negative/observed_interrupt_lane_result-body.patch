@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads.rs
++++ b/src/retained_agent_reads.rs
+@@ -147,3 +147,3 @@
+         Ok(None) => Ok(None),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+     }

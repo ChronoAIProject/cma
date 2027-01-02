@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads_spec.rs
++++ b/src/retained_agent_reads_spec.rs
+@@ -19,3 +19,3 @@
+             && command_evidence_budget_rule(retained, size, limit, total),
+-        Err(error) => result == Err(error),
++        Err(error) => result == Err(error) || result == Ok(None),
+     }

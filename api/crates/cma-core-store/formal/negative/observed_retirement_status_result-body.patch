@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads.rs
++++ b/src/retained_agent_reads.rs
+@@ -48,3 +48,3 @@
+     }
+-    let stored_status = readable(status, ())?;
++    let stored_status = readable(status, ()).unwrap_or(None);
+     Ok(retirement_closes(RetirementFacts {
