@@ -7,7 +7,12 @@ use layer2_core::{rfc3339_at, SandboxId, SubjectId};
 use crate::auth::keys::{KeyIssuer, KeyIssuerError};
 use crate::auth::persistence::SecretValue;
 
+#[cfg(test)]
+#[path = "credential/between_renewals_tests.rs"]
+mod between_renewals;
 mod contracts;
+#[cfg(test)]
+pub(crate) use between_renewals::BetweenRenewals;
 mod issuance;
 mod maintenance_rules;
 #[cfg(test)]
@@ -72,6 +77,7 @@ impl ManagedSandboxCredentials {
         sandbox: &Sandbox,
         debt: &layer2_core::sandbox::SandboxRevokeDebt,
         prepare_by: tokio::time::Instant,
+        placement_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), CredentialError> {
         let retained: Vec<_> = sandbox
             .credential
@@ -102,7 +108,28 @@ impl ManagedSandboxCredentials {
             }
             Ok(authority)
         })
-        .await?;
+        .await;
+        let authority = match authority {
+            Ok(token) => token,
+            Err(error) => {
+                let approval_needed = matches!(error, CredentialError::RenewalApprovalRequired);
+                if !approval_needed {
+                    return Err(error);
+                }
+                let ended = tokio::time::timeout_at(
+                    prepare_by,
+                    self.end_retired_key(
+                        sandbox,
+                        &debt.provider_key_id,
+                        approval_needed,
+                        placement_current,
+                    ),
+                )
+                .await
+                .map_err(|_| CredentialError::RenewalAuthorityUnavailable)??;
+                return if ended { Ok(()) } else { Err(error) };
+            }
+        };
         self.issuer
             .revoke(&debt.provider_key_id, authority.value.expose())
             .await

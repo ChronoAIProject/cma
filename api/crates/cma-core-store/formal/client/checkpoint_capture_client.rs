@@ -2,6 +2,15 @@ use cma_core_store::work_schema::checkpoint_capture_rules::*;
 use vstd::prelude::*;
 
 verus! {
+    pub fn check_checkpoint_fields_list() {
+        let empty = historical_checkpoint_keys(&[]);
+        let single = historical_checkpoint_keys(&["generation"]);
+        let complete = historical_checkpoint_keys(&["operation_id", "generation", "requested_at"]);
+        let bad_last = historical_checkpoint_keys(&["generation", "requested_at", "capture_id"]);
+        let bad_first = historical_checkpoint_keys(&["capture_id", "generation", "requested_at"]);
+        assert(empty && single && complete && !bad_last && !bad_first); // checks historical_checkpoint_keys_rule with checkpoint_capture_client::check_checkpoint_fields_list in checkpoint_capture::historical_capture_requires_exact_authority
+    }
+
     pub fn check_fields() {
         let empty = checkpoint_field_collision(false, false);
         let started = checkpoint_field_collision(false, true);

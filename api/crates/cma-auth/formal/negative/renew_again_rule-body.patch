@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -368,3 +368,3 @@
+ pub fn renew_again(renewal: Renewal, due: bool) -> bool {
+-    due && matches!(renewal, Renewal::Handle)
++    !due && matches!(renewal, Renewal::Handle)
+ }

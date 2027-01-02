@@ -23,6 +23,7 @@ pub(in crate::rest) async fn create(
     State(state): State<HierarchyState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     creation: Option<Extension<std::sync::Arc<dyn crate::rest::creation_outcomes::Backend>>>,
+    personal: crate::rest::personal_services::Review,
     key: IdempotencyKey,
     body: Result<RequestBody<CreateSandboxRequest>, BodyProblem>,
 ) -> Response {
@@ -33,6 +34,18 @@ pub(in crate::rest) async fn create(
     use layer2_core::sandbox::SandboxServiceError;
     if !caller.authorization.allows(Capability::CreateSandbox) {
         return HierarchyProblem::Forbidden.into_response();
+    }
+    if let Some(body) = body.as_ref().ok().and_then(RequestBody::value) {
+        let profile = &body.sandbox_profile;
+        if let Some(response) = personal
+            .check(crate::rest::personal_services::Target::Sandbox(
+                &profile.id,
+                profile.revision,
+            ))
+            .await
+        {
+            return response;
+        }
     }
     let backend = creation.map(|Extension(backend)| backend);
     let fence = if key

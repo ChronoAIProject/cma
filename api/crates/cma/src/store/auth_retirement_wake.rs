@@ -105,10 +105,157 @@ impl MongoAuthStore {
         previous: SignInSubject<'_>,
         state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
-        match self.write_subject(previous, state).await {
+        match self.write_subject(previous, state, None).await {
             Ok(written) => Ok(written),
             Err(Failure::Driver(error)) => Err(unavailable(error)),
             Err(Failure::Invalid(error)) => Err(error),
+        }
+    }
+
+    // formal: no decision — Read the shared mark before the provider exchange and create it only under the subject fence.
+    pub(super) async fn take_access_mark(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<Option<String>, StoreError> {
+        use crate::store::account_deletions::{erasing_in_session, fence_subject_in_session};
+        let db = self.client.database(&self.subjects.namespace().db);
+        let admissions: Collection<Document> = majority_collection(&db, "sandbox_admissions");
+        let filter = doc! { "_id":owner.as_str() };
+        let projection = doc! { "_id":1, "access_mark":1 };
+        let read = |row: Document| {
+            if row.get_str("_id").ok() != Some(owner.as_str()) {
+                return Err(StoreError::Malformed("invalid access owner".into()));
+            }
+            match row.get("access_mark") {
+                None => Ok(None),
+                Some(mongodb::bson::Bson::String(value)) if !value.is_empty() => {
+                    Ok(Some(value.clone()))
+                }
+                _ => Err(StoreError::Malformed("invalid access mark".into())),
+            }
+        };
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        let row = admissions
+            .find_one(filter.clone())
+            .projection(projection.clone())
+            .session(&mut session)
+            .await
+            .map_err(unavailable)?;
+        if let Some(mark) = row.map(read).transpose()?.flatten() {
+            let closed = erasing_in_session(&db, owner, &mut session)
+                .await
+                .map_err(unavailable)?;
+            return Ok((!closed).then_some(mark));
+        }
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            tokio::time::sleep(crate::store::sandbox_mongo::transient_retry_delay(attempt)).await;
+            start_transaction(&mut session).await.map_err(unavailable)?;
+            let result = async {
+                if fence_subject_in_session(&db, owner, &mut session).await? {
+                    return Ok(None);
+                }
+                admissions
+                    .update_one(
+                        doc! { "_id":owner.as_str(), "access_mark":{ "$exists":false } },
+                        doc! { "$set":{ "access_mark":uuid::Uuid::new_v4().to_string() } },
+                    )
+                    .session(&mut session)
+                    .await?;
+                let row = admissions
+                    .find_one(filter.clone())
+                    .projection(projection.clone())
+                    .session(&mut session)
+                    .await?;
+                let mark = row
+                    .map(read)
+                    .transpose()?
+                    .flatten()
+                    .ok_or_else(|| StoreError::Unavailable("missing access mark".into()))?;
+                Ok::<_, Failure>(Some(mark))
+            }
+            .await;
+            match result {
+                Ok(Some(mark)) => match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => return Ok(Some(mark)),
+                    CommitOutcome::Retry(_) => continue,
+                    CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                        return Err(unavailable(error))
+                    }
+                },
+                other => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    match other {
+                        Ok(_) => return Ok(None),
+                        Err(Failure::Driver(error)) if is_confirmed_body_retry(&error) => continue,
+                        Err(Failure::Driver(error)) => return Err(unavailable(error)),
+                        Err(Failure::Invalid(error)) => return Err(error),
+                    }
+                }
+            }
+        }
+        Err(StoreError::Unavailable(
+            "access admission remained contended".into(),
+        ))
+    }
+
+    // formal: core — A scalar equality write holds the original owner's mark until standing and the subject write commit. | person_access::may_publish
+    pub(super) async fn publish_marked_access(
+        &self,
+        mark: &str,
+        previous: SignInSubject<'_>,
+        state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
+        use crate::store::account_deletions::erasing_in_session;
+        if mark.is_empty()
+            || state.access_handle.is_none()
+            || matches!(previous, SignInSubject::Unfenced)
+        {
+            return Ok(false);
+        }
+        let db = self.client.database(&self.subjects.namespace().db);
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        start_transaction(&mut session).await.map_err(unavailable)?;
+        let result = async {
+            let held = db
+                .collection::<Document>("sandbox_admissions")
+                .update_one(
+                    doc! { "_id":state.subject.as_str(), "access_mark":mark,
+                        "$expr":{ "$and":[
+                            { "$eq":[{ "$type":"$_id" }, "string"] },
+                            { "$eq":[{ "$type":"$access_mark" }, "string"] },
+                        ] }
+                    },
+                    doc! { "$inc":{ "fence":1_i64 } },
+                )
+                .session(&mut session)
+                .await?;
+            let now = (held.matched_count == 1).then_some(mark);
+            let erasing =
+                now.is_some() && erasing_in_session(&db, &state.subject, &mut session).await?;
+            if !cma_auth::person_access::may_publish(mark, now, erasing) {
+                return Ok(false);
+            }
+            self.write_subject(previous, state, Some(&mut session))
+                .await
+        }
+        .await;
+        match result {
+            Ok(true) => match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(true),
+                CommitOutcome::Retry(_) => Ok(false),
+                CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
+                    Err(unavailable(error))
+                }
+            },
+            other => {
+                session.abort_guarded().await.map_err(unavailable)?;
+                match other {
+                    Ok(_) => Ok(false),
+                    Err(Failure::Driver(error)) if is_confirmed_body_retry(&error) => Ok(false),
+                    Err(Failure::Driver(error)) => Err(unavailable(error)),
+                    Err(Failure::Invalid(error)) => Ok(false),
+                }
+            }
         }
     }
 
@@ -116,11 +263,20 @@ impl MongoAuthStore {
         &self,
         previous: SignInSubject<'_>,
         state: SubjectAuthState,
+        session: Option<&mut ClientSession>,
     ) -> Result<bool, Failure> {
         let mut filter = doc! { "_id": state.subject.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION };
         match previous {
             SignInSubject::Absent => {
-                let result = self.subjects.insert_one(self.subject_to_doc(state)?).await;
+                if session.is_none() && state.access_handle.is_some() {
+                    return Ok(false);
+                }
+                let insert = self.subjects.insert_one(self.subject_to_doc(state)?);
+                if let Some(session) = session {
+                    insert.session(session).await?;
+                    return Ok(true);
+                }
+                let result = insert.await;
                 return match result {
                     Ok(_) => Ok(true),
                     Err(error) if is_duplicate_key(&error) && is_confirmed_body_retry(&error) => {
@@ -160,7 +316,11 @@ impl MongoAuthStore {
                 {},
             ] },
         ] } };
-        let result = self.subjects.update_one(filter, vec![update]).await?;
+        let write = self.subjects.update_one(filter, vec![update]);
+        let result = match session {
+            Some(session) => write.session(session).await?,
+            None => write.await?,
+        };
         Ok(result.matched_count == 1)
     }
 }

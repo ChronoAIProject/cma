@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -288,3 +288,3 @@
+     accepted == (super::capture_rules::release_authority_generation_rule(generation, next, true)
+-        && capture_operation_matches(operation, render) && timestamp.ensures((), true)
++        && timestamp.ensures((), true)
+         && capture_projected_keys_known(keys, CaptureKeySet::Authority))

@@ -1,0 +1,7 @@
+--- a/src/access_gap.rs
++++ b/src/access_gap.rs
+@@ -58,3 +58,3 @@
+     } else {
+-        PressStep::Fetch
++        PressStep::Wake
+     }

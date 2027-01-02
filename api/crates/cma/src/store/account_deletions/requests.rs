@@ -99,6 +99,16 @@ async fn once(
         .session(&mut *session)
         .await
         .map_err(AttemptError::Driver)?;
+    store
+        .database
+        .collection::<Document>("sandbox_admissions")
+        .update_one(
+            doc! { "_id": subject.as_str() },
+            doc! { "$unset": { "access_mark": 1 } },
+        )
+        .session(&mut *session)
+        .await
+        .map_err(AttemptError::Driver)?;
     let event = initial.current_event(&initial.requested_at, ErasureEventKind::Started);
     store
         .events

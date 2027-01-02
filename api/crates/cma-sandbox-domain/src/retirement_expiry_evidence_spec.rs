@@ -60,4 +60,17 @@ pub open spec fn retirement_expiry_evidence_rule(evidence: RetirementExpiryEvide
     }
 }
 
+pub open spec fn covered_retirement_key_rule(
+    credential: bool, same_sandbox: bool, covered: bool, targets: &[SealedExpiryTarget<'_>],
+    result: Option<usize>,
+) -> bool {
+    if !(credential && same_sandbox && covered) {
+        result.is_none()
+    } else if targets@.len() == 1 {
+        result == if targets@[0].target is Key { Some(0usize) } else { None }
+    } else {
+        covered_expiry_key_rule(targets, result)
+    }
+}
+
 }

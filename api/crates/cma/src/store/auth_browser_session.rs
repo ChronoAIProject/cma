@@ -50,7 +50,7 @@ impl MongoAuthStore {
         let state = match subjects.as_slice() {
             [] => None,
             [mongodb::bson::Bson::Document(document)] => {
-                Some(self.decode_session_subject(document.clone())?)
+                Some(self.subject_from_document(document.clone())?)
             }
             _ => {
                 return Err(StoreError::Malformed(
@@ -59,12 +59,6 @@ impl MongoAuthStore {
             }
         };
         Ok(Some((login, state)))
-    }
-
-    fn decode_session_subject(&self, document: Document) -> Result<SubjectAuthState, StoreError> {
-        let document = deserialize_from_document(document)
-            .map_err(|_| StoreError::Malformed("subject auth document is invalid".into()))?;
-        self.subject_from_doc(document)
     }
 }
 

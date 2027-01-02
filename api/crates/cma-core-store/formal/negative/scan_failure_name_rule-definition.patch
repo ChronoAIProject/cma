@@ -1,7 +1,7 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -6,3 +6,3 @@
-         ScanFailure::ProofBudget => "proof_byte_budget"@,
--        ScanFailure::Database => "database_unavailable"@,
-+        ScanFailure::Database => name@,
-         ScanFailure::Evidence => "evidence_unavailable"@,
+@@ -4,3 +4,3 @@
+     name@ == match failure {
+-        ScanFailure::Invalid => "invalid_scan_state"@,
++        ScanFailure::Invalid => "database_unavailable"@,
+         ScanFailure::Database => "database_unavailable"@,

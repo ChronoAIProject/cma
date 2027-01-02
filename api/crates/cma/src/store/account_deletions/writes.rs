@@ -230,6 +230,22 @@ async fn once(
     if result.matched_count != 1 {
         return Err(AttemptError::Domain(AccountDeletionError::Conflict));
     }
+    if deletion.status == AccountDeletionStatus::Completed {
+        // Keep custody until the receipt and its completion evidence commit.
+        // Active erasure excludes publication of another fetched binding.
+        let subject = old
+            .subject
+            .as_ref()
+            .filter(|_| live && old.subject_hash == deletion.subject_hash)
+            .ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
+        store
+            .database
+            .collection::<Document>(crate::store::auth::SUBJECTS)
+            .delete_one(doc! {"_id": subject.as_str()})
+            .session(&mut *session)
+            .await
+            .map_err(AttemptError::Driver)?;
+    }
     if !events.is_empty() {
         let rows = events
             .iter()

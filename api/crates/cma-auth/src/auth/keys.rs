@@ -20,6 +20,7 @@ mod approval;
 mod bots;
 pub use bots::owner_matches;
 mod catalog;
+mod client_retirement;
 mod dispatch;
 pub use dispatch::{MintDispatchFailure, PreparedMint, ResolvedMintService};
 mod grant;
@@ -185,6 +186,7 @@ impl ServiceListing {
 
 /// Thin HTTP client for the identity platform's service and key APIs.
 pub struct KeyIssuer {
+    retirement_client: Option<(String, crate::SecretValue)>,
     http: reqwest::Client,
     base_url: String,
     deployment: String,
@@ -200,6 +202,7 @@ impl KeyIssuer {
             http,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             deployment: deployment.into(),
+            retirement_client: None,
         }
     }
 

@@ -4,8 +4,8 @@ use super::*;
 use layer2_core::sandbox::{
     key_expired_for_retirement,
     retirement_expiry_evidence::{
-        covered_expiry_key, retirement_expiry_evidence_matches, ExpiryIssuance, ExpiryTarget,
-        RetirementExpiryEvidence, SealedExpiryTarget,
+        covered_expiry_key, covered_retirement_key, retirement_expiry_evidence_matches,
+        ExpiryIssuance, ExpiryTarget, RetirementExpiryEvidence, SealedExpiryTarget,
     },
 };
 
@@ -52,23 +52,52 @@ fn expiry_issuance(issuance: &SealedCredentialIssuance) -> ExpiryIssuance<'_> {
     }
 }
 
-/// The accepted issuance journal records one key. Borrow that key and its
-/// issuance only after the exact decoded target list qualifies.
-// formal: core — Borrow each decoded target, then select the original entry at the checked index. | covered_expiry_key_rule
-pub(super) fn covered_key(
-    authority: &SealedCredentialAuthority,
-) -> Option<(&SealedCredentialTargetAuthority, &SealedCredentialIssuance)> {
-    let targets: Vec<_> = authority
+// formal: no decision — Borrow every target and its associated issuance in their original order.
+fn sealed_targets(authority: &SealedCredentialAuthority) -> Vec<SealedExpiryTarget<'_>> {
+    authority
         .targets
         .iter()
         .map(|entry| SealedExpiryTarget {
             target: expiry_target(&entry.target),
             issuance: entry.issuance.as_ref().map(expiry_issuance),
         })
-        .collect();
-    let index = covered_expiry_key(&targets)?;
+        .collect()
+}
+
+/// The accepted issuance journal records one key. Borrow that key and its
+/// issuance only after the exact decoded target list qualifies.
+// formal: core — Borrow each decoded target, then select the original entry at the checked index. | covered_expiry_key_rule
+pub(super) fn covered_key(
+    authority: &SealedCredentialAuthority,
+) -> Option<(&SealedCredentialTargetAuthority, &SealedCredentialIssuance)> {
+    let index = covered_expiry_key(&sealed_targets(authority))?;
     let key = &authority.targets[index];
     Some((key, key.issuance.as_ref()?))
+}
+
+impl SealedCredentialAuthority {
+    // formal: core — Require a sealed target list for this exact owner and Sandbox. A mint must be covered by the same issued key. | covered_retirement_key_rule
+    pub(crate) fn retirement_key<'a>(
+        &'a self,
+        row: &DebtCandidate,
+        targets: &[CredentialTarget],
+    ) -> Option<(&'a str, &'a str)> {
+        let index = covered_retirement_key(
+            row.kind == CREDENTIAL,
+            self.sandbox_id.as_str() == row.sandbox_id,
+            self.validate(&row.owner_id, &self.sandbox_id, targets)
+                .is_ok(),
+            &sealed_targets(self),
+        )?;
+        let entry = &self.targets[index];
+        match &entry.target {
+            CredentialTarget::Key {
+                provider_identity,
+                provider_key_id,
+            } => Some((provider_identity, provider_key_id)),
+            CredentialTarget::Mint { .. } => None,
+        }
+    }
 }
 
 // formal: blocked — Decode and match the exact settlement and sealed debt before applying the domain rule. | retirement_expiry_settles_retrying_debt_at_sixty_six_minutes

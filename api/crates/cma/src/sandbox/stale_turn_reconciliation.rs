@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use futures_util::future::BoxFuture;
 use layer2_core::{
     agent_ownership::OwnershipCoordinator,
     operation_keys::{DerivedOpKey, DeterministicKeyTree},
@@ -20,17 +21,16 @@ use layer3_adapter::{
     RuntimeHandle, SandboxAdapter,
 };
 use mongodb::bson::{DateTime, Document};
-use tokio::{
-    sync::watch,
-    task::JoinHandle,
-    time::{Instant, MissedTickBehavior},
-};
+use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
 use super::LiveAgentRegistry;
 use crate::{
     background::{self, BackgroundWork},
     store::{
-        stale_turns::{Candidate, Observation, OwnedPosition, Page, ProofBudget, StaleTurnStore},
+        stale_turns::{
+            visits::{CheckEnd, Choice, TurnChecks, TurnVisits, VisitLimits},
+            Candidate, Lane, Observation, OwnedPosition, Page, StaleTurnStore, TurnReading,
+        },
         MongoSandboxStore,
     },
     worker_supervision::{self, Activity},
@@ -42,7 +42,16 @@ const SWEEP_DEADLINE: Duration = Duration::from_secs(10);
 const INVESTIGATION_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_INVESTIGATIONS: usize = 4;
 const HOLD_CAPACITY: usize = 512;
+const OBSERVATION_TIMEOUT: &str = "observation_timeout";
+const TERMINAL_TIMEOUT: &str = "terminal_investigation_timeout";
 const HOLD_INTERVAL: Duration = Duration::from_secs(60);
+/// A round of the sweep visits both lanes, one in each interval.
+const ROUND: Duration = Duration::from_secs(2 * INTERVAL.as_secs());
+const LIMITS: VisitLimits = VisitLimits {
+    window: INVESTIGATION_DEADLINE,
+    checks: MAX_INVESTIGATIONS,
+    round: ROUND,
+};
 
 #[cfg(test)]
 mod partial_tests;
@@ -54,16 +63,26 @@ pub(crate) use partial_tests::assert_unsealed_probe;
 pub(crate) use unclear_send_tests::UnclearSendCheck;
 
 pub(super) struct Worker {
+    checks: Checks,
+    visits: TurnVisits,
+    owned_position: OwnedPosition,
+    work: BackgroundWork,
+    /// Paces the checks of reported Agents, so they never move the interval.
+    asks: BackgroundWork,
+}
+
+/// What one check of a turn needs.
+struct Checks {
     store: StaleTurnStore,
     ownership: Arc<OwnershipCoordinator>,
     registry: Arc<LiveAgentRegistry>,
     terminal_adapter: Option<Arc<dyn SandboxAdapter>>,
     automatic_stops: bool,
-    owned_position: OwnedPosition,
-    work: BackgroundWork,
-    /// Paces the checks of reported Agents, so they never move the interval.
-    asks: BackgroundWork,
     reported: HashMap<Candidate, (&'static str, Instant)>,
+    /// The database clock of the page.
+    now: DateTime,
+    /// The longest quiet time on the page.
+    oldest: Option<u64>,
 }
 
 impl Worker {
@@ -74,20 +93,25 @@ impl Worker {
         terminal_adapter: Option<Arc<dyn SandboxAdapter>>,
     ) -> Self {
         Self {
-            store: StaleTurnStore::new(store),
-            ownership,
-            registry,
-            terminal_adapter,
-            automatic_stops: true,
+            checks: Checks {
+                store: StaleTurnStore::new(store),
+                ownership,
+                registry,
+                terminal_adapter,
+                automatic_stops: true,
+                reported: HashMap::new(),
+                now: DateTime::from_millis(0),
+                oldest: None,
+            },
+            visits: TurnVisits::default(),
             owned_position: OwnedPosition::default(),
             work: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, INTERVAL),
             asks: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, Duration::ZERO),
-            reported: HashMap::new(),
         }
     }
 
     pub(super) fn with_automatic_stops(mut self, enabled: bool) -> Self {
-        self.automatic_stops = enabled;
+        self.checks.automatic_stops = enabled;
         self
     }
 
@@ -102,18 +126,19 @@ impl Worker {
             shutdown,
             |worker, activity, mut shutdown| {
                 Box::pin(async move {
-                    let mut ticker = tokio::time::interval(INTERVAL);
-                    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-                    let registry = worker.registry.clone();
-                    let asks = worker.asks.clone();
+                    let registry = worker.checks.registry.clone();
+                    let (work, asks) = (worker.work.clone(), worker.asks.clone());
                     loop {
-                        activity.waiting(INTERVAL + SWEEP_DEADLINE, "stale_turn_scan");
+                        // The shared budget sets the time, so a refused check
+                        // does not wait for a whole interval.
+                        let next = work.next_run_at();
+                        let wait = next.saturating_duration_since(Instant::now());
+                        activity.waiting(wait + SWEEP_DEADLINE, "stale_turn_scan");
                         tokio::select! {
                             _ = shutdown.changed() => break,
-                            _ = ticker.tick() => {
+                            _ = tokio::time::sleep_until(next) => {
                                 activity.scheduled();
                                 let _scan = activity.reconciliation();
-                                let work = worker.work.clone();
                                 if work.run(|| worker.sweep()).await.is_err() {
                                     outcome("sweep_unavailable");
                                 }
@@ -139,25 +164,28 @@ impl Worker {
     }
 
     async fn sweep(&mut self) -> Result<(), SandboxStoreError> {
-        if !self.ownership.is_ready() {
+        if !self.checks.ownership.is_ready() {
             outcome("ownership_unavailable");
             return Ok(());
         }
-        if self.terminal_adapter.is_some() {
+        if self.checks.terminal_adapter.is_some() {
             return self.sweep_owned().await;
         }
-        let Some(lease) = self.store.claim().await.map_err(store_error)? else {
+        let Some(lease) = self.checks.store.claim().await.map_err(store_error)? else {
             outcome("scan_busy");
             return Ok(());
         };
-        let page = self.store.page(&lease).await.map_err(store_error)?;
+        let page = self.checks.store.page(&lease).await.map_err(store_error)?;
         let examined = self.observe_page(&page.rows, lease.now).await?;
         let last_examined = examined
             .checked_sub(1)
             .map(|index| command_key(&page.rows[index]))
             .transpose()?;
         let eof = page.eof && examined == page.rows.len();
+        // Another replica may read the next page, so nothing else is kept here.
+        self.visits.pass_ended();
         if self
+            .checks
             .store
             .advance(&lease, last_examined, eof)
             .await
@@ -173,6 +201,7 @@ impl Worker {
     async fn sweep_owned(&mut self) -> Result<(), SandboxStoreError> {
         let lane = self.owned_position.next_lane();
         let agents: Vec<_> = self
+            .checks
             .ownership
             .owned()
             .await
@@ -181,14 +210,20 @@ impl Worker {
             .map(|authority| authority.token.agent_id.clone())
             .collect();
         let page = self
+            .checks
             .store
             .owned_page(&agents, &self.owned_position, lane)
             .await
             .map_err(store_error)?;
         let examined = self.observe_owned(&page).await?;
-        self.owned_position
+        let restarts = self
+            .owned_position
             .advance(lane, &page, examined)
             .map_err(store_error)?;
+        // Only turns of this lane are checked.
+        if restarts && lane == Lane::InProgress {
+            self.visits.pass_ended();
+        }
         outcome("complete");
         Ok(())
     }
@@ -200,6 +235,7 @@ impl Worker {
         let mut position = OwnedPosition::default();
         let lane = position.next_lane();
         let page = self
+            .checks
             .store
             .owned_page(agents, &position, lane)
             .await
@@ -225,104 +261,127 @@ impl Worker {
         rows: &[Document],
         now: DateTime,
     ) -> Result<usize, SandboxStoreError> {
-        let stop_investigating = Instant::now() + INVESTIGATION_DEADLINE;
-        self.reported
+        self.checks.now = now;
+        self.checks.oldest = None;
+        self.checks
+            .reported
             .retain(|_, (_, until)| *until > Instant::now());
-        let mut examined = 0;
-        let mut investigations = 0;
-        let mut oldest = None;
-        for row in rows {
-            if !self.ownership.is_ready()
-                || investigations == MAX_INVESTIGATIONS
-                || Instant::now() >= stop_investigating
-            {
-                break;
-            }
-            command_key(row)?;
-            examined += 1;
-            let Some(candidate) = Candidate::from_row(row, now) else {
-                continue;
-            };
-            // A requested Stop is authorized by its own durable control. An
-            // ordinary quiet turn still needs the separate automatic-stop opt-in.
-            // Asking whether a send ever arrived stops nothing and needs neither.
-            let check = turn_check(
-                self.terminal_adapter.is_some(),
-                self.automatic_stops,
-                candidate.interrupt.is_some(),
-                Candidate::send_state(row),
-            );
-            let can_ask = check != TurnCheck::Observe;
-            if let Some(reason) = Candidate::early_hold(row, can_ask) {
-                self.report_hold(candidate, reason);
-                continue;
-            }
-            investigations += 1;
-            let mut budget = ProofBudget::default();
-            let observation = tokio::time::timeout_at(stop_investigating, async {
-                if can_ask {
-                    self.store
-                        .observe_for_terminal(&candidate, now, &mut budget)
-                        .await
-                } else {
-                    self.store.observe(&candidate, now, &mut budget).await
-                }
-            })
-            .await;
-            let reason = match observation {
-                Ok(Ok(Observation::Progressing)) => {
-                    self.reported.remove(&candidate);
-                    tracing::info!(
-                        command_id = %candidate.command,
-                        reason = "progressing",
-                        "Stale turn reconciliation decision"
-                    );
-                    outcome("progressing");
-                    continue;
-                }
-                Ok(Ok(Observation::Hold(reason))) => reason,
-                Ok(Ok(Observation::Quiet {
-                    target,
-                    age,
-                    mut evidence,
-                })) => {
-                    evidence.prewrite_only |= check == TurnCheck::Ask;
-                    oldest = Some(oldest.map_or(age, |previous: u64| previous.max(age)));
-                    let terminal = tokio::time::timeout_at(
-                        stop_investigating,
-                        self.try_terminal(
-                            &candidate,
-                            now,
-                            target,
-                            evidence,
-                            &mut budget,
-                            |runtime| {
-                                can_ask.then_some(())?;
-                                self.terminal_adapter.as_ref()?.stale_turn_producer(runtime)
-                            },
-                        ),
-                    )
-                    .await;
-                    match terminal {
-                        Ok(Ok(())) => {
-                            self.reported.remove(&candidate);
-                            outcome("terminal_recorded");
-                            continue;
-                        }
-                        Ok(Err(reason)) => reason,
-                        Err(_) => "terminal_investigation_timeout",
-                    }
-                }
-                Ok(Err(error)) => error.outcome(),
-                Err(_) => "observation_timeout",
-            };
-            self.report_hold(candidate, reason);
-        }
+        let examined = self.visits.page(rows, LIMITS, &mut self.checks).await?;
         metrics::histogram!("cma_stale_turn_scan_rows").record(examined as f64);
-        if let Some(age) = oldest {
+        if let Some(age) = self.checks.oldest.take() {
             metrics::histogram!("cma_stale_turn_oldest_eligible_age_seconds").record(age as f64);
         }
         Ok(examined)
+    }
+}
+
+impl TurnChecks for Checks {
+    type Plan = TurnCheck;
+    type Error = SandboxStoreError;
+
+    fn is_ready(&self) -> bool {
+        self.ownership.is_ready()
+    }
+
+    fn choose(&mut self, row: &Document) -> Result<Option<Choice<TurnCheck>>, SandboxStoreError> {
+        command_key(row)?;
+        let Some(candidate) = Candidate::from_row(row, self.now) else {
+            return Ok(None);
+        };
+        // A requested Stop is authorized by its own durable control. An
+        // ordinary quiet turn still needs the separate automatic-stop opt-in.
+        // Asking whether a send ever arrived stops nothing and needs neither.
+        let check = turn_check(
+            self.terminal_adapter.is_some(),
+            self.automatic_stops,
+            candidate.interrupt.is_some(),
+            Candidate::send_state(row),
+        );
+        if let Some(reason) = Candidate::early_hold(row, check != TurnCheck::Observe) {
+            self.report_hold(candidate.clone(), reason);
+            return Ok(Some((candidate, None)));
+        }
+        Ok(Some((candidate, Some(check))))
+    }
+
+    fn check<'a>(
+        &'a mut self,
+        candidate: &'a Candidate,
+        check: TurnCheck,
+        reading: &'a mut TurnReading,
+        stop: Instant,
+    ) -> BoxFuture<'a, CheckEnd> {
+        Box::pin(async move {
+            let reason = match self.investigate(candidate, check, reading, stop).await {
+                Ok(end) => {
+                    self.reported.remove(candidate);
+                    return end;
+                }
+                Err(reason) => reason,
+            };
+            self.report_hold(candidate.clone(), reason);
+            if matches!(reason, OBSERVATION_TIMEOUT | TERMINAL_TIMEOUT) {
+                CheckEnd::OutOfTime
+            } else {
+                CheckEnd::Open
+            }
+        })
+    }
+}
+
+impl Checks {
+    /// Observe the turn, and end it when the runtime proves its end.
+    async fn investigate(
+        &mut self,
+        candidate: &Candidate,
+        check: TurnCheck,
+        reading: &mut TurnReading,
+        stop: Instant,
+    ) -> Result<CheckEnd, &'static str> {
+        let can_ask = check != TurnCheck::Observe;
+        let now = self.now;
+        let observation = tokio::time::timeout_at(stop, async {
+            if can_ask {
+                self.store
+                    .observe_for_terminal(candidate, now, reading)
+                    .await
+            } else {
+                self.store.observe(candidate, now, reading).await
+            }
+        })
+        .await
+        .map_err(|_| OBSERVATION_TIMEOUT)?
+        .map_err(|error| error.outcome())?;
+        let (target, age, mut evidence) = match observation {
+            Observation::Progressing => {
+                tracing::info!(
+                    command_id = %candidate.command,
+                    reason = "progressing",
+                    "Stale turn reconciliation decision"
+                );
+                outcome("progressing");
+                return Ok(CheckEnd::Open);
+            }
+            Observation::Hold(reason) => return Err(reason),
+            Observation::Quiet {
+                target,
+                age,
+                evidence,
+            } => (target, age, evidence),
+        };
+        evidence.prewrite_only |= check == TurnCheck::Ask;
+        self.oldest = self.oldest.max(Some(age));
+        tokio::time::timeout_at(
+            stop,
+            self.try_terminal(candidate, now, target, evidence, reading, |runtime| {
+                can_ask.then_some(())?;
+                self.terminal_adapter.as_ref()?.stale_turn_producer(runtime)
+            }),
+        )
+        .await
+        .map_err(|_| TERMINAL_TIMEOUT)??;
+        outcome("terminal_recorded");
+        Ok(CheckEnd::Settled)
     }
 
     async fn try_terminal<'producer>(
@@ -331,7 +390,7 @@ impl Worker {
         now: DateTime,
         target: super::LiveAgentTarget,
         evidence: Box<crate::store::stale_turns::QuietTurn>,
-        budget: &mut ProofBudget,
+        reading: &mut TurnReading,
         producer_for: impl FnOnce(&RuntimeHandle) -> Option<&'producer dyn StaleTurnProducer>,
     ) -> Result<(), &'static str> {
         let authority = self
@@ -369,22 +428,12 @@ impl Worker {
                         .checkpoint
                         .as_ref()
                         .is_some_and(|cp| cp.assembly.is_empty());
-                // Reserve the response allowance even if decoding fails or the
-                // probe is cancelled after reading part of the body.
-                let allowance = budget.remaining().min(MAX_SEAL_BYTES as i64);
-                if allowance == 0 {
-                    return Err("proof_byte_budget");
-                }
-                budget.charge(allowance).map_err(|error| error.outcome())?;
                 let declined = if awaiting_input {
                     let request = StaleTurnStopRequest {
                         rt_op_id: stop_key.to_string(),
                         target: expected.clone(),
                     };
-                    match producer
-                        .decline_unwritten(&request, allowance as usize)
-                        .await
-                    {
+                    match producer.decline_unwritten(&request, MAX_SEAL_BYTES).await {
                         Ok(proof) => Some(proof),
                         Err(StaleTurnHold::CanonicalResult) => return Err("canonical_result"),
                         Err(StaleTurnHold::Unsupported) if evidence.prewrite_only => {
@@ -403,11 +452,8 @@ impl Worker {
                     if evidence.prewrite_only {
                         return Err("producer_seal_unconfirmed");
                     }
-                    if awaiting_input {
-                        budget.charge(allowance).map_err(|error| error.outcome())?;
-                    }
                     producer
-                        .observe_stale_turn_seal(&expected, allowance as usize)
+                        .observe_stale_turn_seal(&expected, MAX_SEAL_BYTES)
                         .await
                 };
                 let producer_evidence = match observed {
@@ -427,7 +473,7 @@ impl Worker {
                         }
                         let fresh = self
                             .store
-                            .observe_for_terminal(candidate, now, budget)
+                            .observe_for_terminal(candidate, now, reading)
                             .await
                             .map_err(|error| error.outcome())?;
                         let Observation::Quiet {
@@ -482,14 +528,14 @@ impl Worker {
                 let seal_bytes = serde_json::to_vec(&seal)
                     .map_err(|_| "producer_seal_unconfirmed")?
                     .len();
-                if producer_evidence.bytes_read.max(seal_bytes) > allowance as usize {
-                    return Err("proof_byte_budget");
+                if producer_evidence.bytes_read.max(seal_bytes) > MAX_SEAL_BYTES {
+                    return Err("producer_seal_unconfirmed");
                 }
                 // Read a new majority snapshot after the probe. Only the attached
                 // recorder can drain retained frames and advance this checkpoint.
                 let fresh = self
                     .store
-                    .observe_for_terminal(candidate, now, budget)
+                    .observe_for_terminal(candidate, now, reading)
                     .await
                     .map_err(|error| error.outcome())?;
                 let evidence = match fresh {
@@ -521,10 +567,9 @@ impl Worker {
                     candidate.interrupt.clone(),
                 )
                 .map_err(|_| "terminal_evidence_unavailable")?;
-                Box::pin(self.store.settle(&settlement, budget))
+                Box::pin(self.store.settle(&settlement, reading))
                     .await
                     .map_err(|error| match error {
-                        _ if budget.remaining() == 0 => "proof_byte_budget",
                         SandboxStoreError::Conflict => "terminal_conflict",
                         _ => "terminal_unconfirmed",
                     })

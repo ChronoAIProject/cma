@@ -66,6 +66,14 @@ async fn erasure_gate_proves_an_admitted_mint_against_the_owner_inventory() {
         Arc::new(IssuerKeyAuthority {
             issuer: f.issuer.clone(),
             grants: Arc::new(Tokens),
+            auth: Arc::new(
+                crate::store::MongoAuthStore::handles(
+                    &f.client.database(&f.name),
+                    "work-contract",
+                    &f.key,
+                )
+                .unwrap(),
+            ),
         }),
         Options {
             billing_enabled: false,

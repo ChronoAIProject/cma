@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::State,
+    extract::{MatchedPath, State},
     http::StatusCode,
     middleware::Next,
     response::{IntoResponse, Response},
@@ -36,7 +36,11 @@ pub async fn attach_subject(
         && matches!(request.method().as_str(), "GET" | "POST");
     let projection = state.0.http_projection;
     let runtime_switch_route = projection.is_runtime_switch_route(request.uri().path());
-    let mut response = attach_subject_inner(state, request, next).await;
+    let mut renewal = None;
+    let mut response = attach_subject_inner(state.clone(), request, next, &mut renewal).await;
+    if let Some(row) = renewal {
+        super::refresh::renew_first(state.0, row);
+    }
     if runtime_switch_route {
         projection.make_runtime_switch_response_private(&mut response);
     }
@@ -54,11 +58,16 @@ async fn attach_subject_inner(
     State(auth): State<Arc<AuthState>>,
     mut request: axum::extract::Request,
     next: Next,
+    renewal: &mut Option<crate::SubjectAuthState>,
 ) -> Response {
-    let lookup = request
+    if super::person_access::press::matches(&request) {
+        return super::person_access::press::attach(auth, request, next, renewal).await;
+    }
+    let route = request
         .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .is_some_and(|path| path.as_str() == auth.http_projection.routes().control_receipt);
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
+    let lookup = route == Some(auth.http_projection.routes().control_receipt);
     if lookup
         && (request.headers().contains_key(super::nyxid_proxy::HEADER)
             || request
@@ -71,10 +80,8 @@ async fn attach_subject_inner(
             .http_projection
             .refusal(Refusal::ControlReceiptAuthenticationRequired);
     }
-    let peer_claim = request
-        .extensions_mut()
-        .remove::<super::relay::PeerBrowserClaim>();
-    if let Some(claim) = peer_claim {
+    use super::relay::PeerBrowserClaim;
+    if let Some(claim) = request.extensions_mut().remove::<PeerBrowserClaim>() {
         return attach_file_preview_peer(&auth, request, next, claim).await;
     }
     if request.uri().path() == auth.http_projection.routes().creation_lookup {
@@ -129,13 +136,11 @@ async fn attach_subject_inner(
     let personal_inventory = is_personal_inventory(&request);
     let mut browser_proof = None;
     let mut notification_browser_proof = None;
-    let browser_command = post_auth::is_response_command_route(
-        request.method(),
-        request
-            .extensions()
-            .get::<axum::extract::MatchedPath>()
-            .map(|path| path.as_str()),
-    );
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
+    let browser_command = post_auth::is_response_command_route(request.method(), route);
     let capture_relay = ambient_routes::capture_relay(&request);
     let notification = request
         .extensions()
@@ -159,47 +164,37 @@ async fn attach_subject_inner(
     } else if !lookup
         && !capture_relay
         && !browser_command
-        && request
-            .extensions()
-            .get::<axum::extract::MatchedPath>()
-            .is_some_and(|path| {
-                super::polling::eligible(
-                    request.method().as_str(),
-                    path.as_str(),
-                    request.uri().query(),
-                )
-            })
+        && route.is_some_and(|path| {
+            super::polling::eligible(request.method().as_str(), path, request.uri().query())
+        })
     {
         BearerUse::Poll
     } else if matches!(request.method().as_str(), "GET" | "HEAD") && !lookup {
         BearerUse::Read
-    } else if request
-        .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .is_some_and(|path| {
-            matches!(
-                (request.method().as_str(), path.as_str()),
-                (
-                    "POST",
-                    "/api/v2/responses"
-                        | "/api/v2/agents/{agent_id}/responses"
-                        | "/api/v1/agents"
-                        | "/api/v1/agents/{id}/input"
-                        | "/api/v1/agents/{id}/restart"
-                        | "/api/v1/sandboxes"
-                        | "/api/v1/sandboxes/{id}/pause"
-                        | "/api/v1/sandboxes/{id}/revive"
-                ) | ("PATCH", "/api/v1/agents/{id}/settings")
-                    | ("DELETE", "/api/v1/agents/{id}" | "/api/v1/sandboxes/{id}")
-            )
-        })
-    {
+    } else if route.is_some_and(|path| {
+        matches!(
+            (request.method().as_str(), path),
+            (
+                "POST",
+                "/api/v2/responses"
+                    | "/api/v2/agents/{agent_id}/responses"
+                    | "/api/v1/agents"
+                    | "/api/v1/agents/{id}/input"
+                    | "/api/v1/agents/{id}/restart"
+                    | "/api/v1/sandboxes"
+                    | "/api/v1/sandboxes/{id}/pause"
+                    | "/api/v1/sandboxes/{id}/revive"
+            ) | ("PATCH", "/api/v1/agents/{id}/settings")
+                | ("DELETE", "/api/v1/agents/{id}" | "/api/v1/sandboxes/{id}")
+        )
+    }) {
         BearerUse::Submission
     } else {
         BearerUse::Request
     };
     // Keep the resolver's state out of each diagnostic scope's future.
     let mut approval = None;
+    let mut access = super::person_access::AccessCall::for_server(&auth, &request);
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
@@ -210,6 +205,7 @@ async fn attach_subject_inner(
             || (matches!(request.method().as_str(), "GET" | "HEAD")
                 && request.uri().path() == super::service_authorization::START_PATH),
         bearer_use,
+        Some(&mut access),
     ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
         layer2_core::diagnostic_context::DiagnosticContext::current()
@@ -248,6 +244,17 @@ async fn attach_subject_inner(
     );
     observation.finish(outcome, consumer);
     drop(observation);
+    *renewal = access.first_renewal.take();
+    if resolved.is_ok() && access.refused() {
+        let mut refusal = access
+            .take_refusal(&auth, &mut request)
+            .await
+            .unwrap_or_else(identity_failure);
+        if access.opening.is_some() {
+            create_refusal::decorate(&auth, &request, &mut refusal);
+        }
+        return refusal;
+    }
     let resolved = match resolved {
         Ok(resolved) => resolved,
         Err(error) => {
@@ -280,7 +287,7 @@ async fn attach_subject_inner(
     if let Some((mut resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
         let key_read = ambient_routes::account_reader(&request, &resolved, verified_proxy);
-        let post_auth_input = post_auth::PostAuthInput::from_request(
+        let mut post_auth_input = post_auth::PostAuthInput::from_request(
             &auth,
             &request,
             &resolved,
@@ -292,6 +299,8 @@ async fn attach_subject_inner(
             ),
             verified_proxy,
         );
+        access.attach(&auth, &mut request, &resolved);
+        post_auth_input.access_opening = access.opening;
         let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {
             Ok(evidence) => evidence,
             Err(response) => return response,
@@ -333,7 +342,7 @@ async fn attach_subject_inner(
         {
             let route = request
                 .extensions()
-                .get::<axum::extract::MatchedPath>()
+                .get::<MatchedPath>()
                 .map(|path| path.as_str());
             match auth.authorize_bot_route(&mut resolved, request.method().as_str(), route).await {
                 Ok(true) => {},
@@ -508,51 +517,9 @@ async fn attach_file_preview_peer(
     }
 }
 
-pub fn identity_failure() -> Response {
-    identity_failure_after(3)
-}
-
-fn identity_failure_after(seconds: u64) -> Response {
-    let mut response = (
-        StatusCode::SERVICE_UNAVAILABLE,
-        [
-            (axum::http::header::CONTENT_TYPE, "application/problem+json"),
-            (axum::http::header::RETRY_AFTER, "3"),
-            (axum::http::header::CACHE_CONTROL, "no-store"),
-        ],
-        Json(serde_json::json!({
-            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/identity-unavailable",
-            "title": "Identity service temporarily unavailable",
-            "status": 503,
-            "detail": "The identity service is temporarily unavailable. Please retry shortly.",
-            "code": "identity_unavailable",
-            "retryable": true,
-        })),
-    )
-        .into_response();
-    response.headers_mut().insert(
-        axum::http::header::RETRY_AFTER,
-        seconds.max(1).to_string().parse().expect("integer header"),
-    );
-    response
-}
-
-pub fn store_failure() -> Response {
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        Json(serde_json::json!({
-            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
-            "title": "store failed",
-            "status": 503,
-            "detail": "Authentication authority is temporarily unavailable.",
-            "code": "store_failed",
-            // Invalid provider evidence also reaches this response. A 503 alone
-            // must not authorize automatic browser identity retries.
-            "retryable": false,
-        })),
-    )
-        .into_response()
-}
+mod errors;
+pub(super) use errors::identity_failure_after;
+pub use errors::{identity_failure, store_failure};
 
 #[cfg(test)]
 mod tests;

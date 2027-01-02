@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/model.rs
++++ b/src/agent_sandbox/model.rs
+@@ -29,3 +29,3 @@
+     ))]
+-    while index < values.len() {
++    while index < values.len() && index == 0 {
+         if !dns_label(values[index]) {

@@ -407,6 +407,14 @@ pub(super) async fn event_count(db: &Database, id: &AccountDeletionId) -> u64 {
         .unwrap()
 }
 
+pub(super) async fn receipt(store: &MongoAccountDeletionStore, key: &str) -> AccountDeletionId {
+    store
+        .request(&SubjectId::new(OWNER), key, &layer2_core::now_rfc3339())
+        .await
+        .unwrap()
+        .id
+}
+
 /// A receipt moved directly to `step`, as an earlier worker would have left it.
 pub(super) async fn at_step(
     db: &Database,

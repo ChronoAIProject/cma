@@ -78,6 +78,10 @@ struct SubjectDoc {
     access_token: Option<CipherEnvelope>,
     refresh_token: Option<CipherEnvelope>,
     token_expires_at: Option<DateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access_binding_id: Option<CipherEnvelope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access_signing_key: Option<CipherEnvelope>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +100,7 @@ fn required_refresh_lease<'de, D: serde::Deserializer<'de>>(
 /// a separate concern owned by the replacement resource service.
 pub struct MongoAuthStore {
     client: Client,
+    sign_in_wake: std::sync::OnceLock<tokio::sync::mpsc::Sender<SubjectId>>,
     browser_logins: Collection<BrowserLoginDoc>,
     login_attempts: Collection<LoginAttemptDoc>,
     subjects: Collection<SubjectDoc>,
@@ -106,6 +111,14 @@ pub struct MongoAuthStore {
 }
 
 impl MongoAuthStore {
+    pub(crate) fn sign_in_wakes(&self) -> Result<tokio::sync::mpsc::Receiver<SubjectId>, String> {
+        let (send, receive) = tokio::sync::mpsc::channel(32);
+        self.sign_in_wake
+            .set(send)
+            .map_err(|_| "browser sign-in receiver already installed".to_owned())?;
+        Ok(receive)
+    }
+
     #[cfg(test)]
     pub(crate) async fn open(
         client: &Client,
@@ -172,6 +185,7 @@ impl MongoAuthStore {
     ) -> Result<Self, StoreError> {
         Ok(Self {
             client: database.client().clone(),
+            sign_in_wake: Default::default(),
             browser_logins: majority_collection(database, BROWSER_LOGINS),
             login_attempts: majority_collection(database, LOGIN_ATTEMPTS),
             subjects: majority_collection(database, SUBJECTS),
@@ -185,6 +199,30 @@ impl MongoAuthStore {
 
 #[async_trait::async_trait]
 impl AuthStore for MongoAuthStore {
+    fn wake_waiting_creations(&self, owner: &SubjectId) {
+        // A full or closed queue leaves the durable retry in place.
+        if let Some(wake) = self.sign_in_wake.get() {
+            let _ = wake.try_send(owner.clone());
+        }
+    }
+
+    async fn waiting_for_access(&self, owner: &SubjectId, id: &str) -> Result<bool, StoreError> {
+        use cma_sandbox_ops::sign_in_wake::{CMA_CREDENTIALS, WAITING_FOR_CONNECTION};
+        let database = self.client.database(&self.subjects.namespace().db);
+        let store = super::agent_lifecycle_operations::MongoAgentLifecycleStore::handles(&database);
+        let Some(row) = store.read_for_owner(owner, id).await? else {
+            return Ok(false);
+        };
+        Ok(row.id == id
+            && row.owner == owner.as_str()
+            && row.status == WAITING_FOR_CONNECTION
+            && row.connection.is_some_and(|connection| {
+                connection.services == [CMA_CREDENTIALS]
+                    && connection.repository_access.is_none()
+                    && connection.repository_scope_repair.is_none()
+            }))
+    }
+
     async fn due_actor_wakeups(
         &self,
         due_before: u64,
@@ -292,8 +330,14 @@ impl AuthStore for MongoAuthStore {
         login: BrowserLogin,
         explicit_started_at: Option<SystemTime>,
     ) -> Result<bool, StoreError> {
-        self.complete_browser_login_record(binding, login, explicit_started_at)
-            .await
+        let subject = login.subject.clone();
+        let committed = self
+            .complete_browser_login_record(binding, login, explicit_started_at)
+            .await?;
+        if committed {
+            self.wake_waiting_creations(&subject);
+        }
+        Ok(committed)
     }
     async fn revoke_browser_binding(&self, id: &SecretDigest) -> Result<(), StoreError> {
         self.revoke_browser_custody(id, true, true).await
@@ -331,6 +375,26 @@ impl AuthStore for MongoAuthStore {
         self.delete_browser_login_record(id).await
     }
 
+    async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
+        self.take_access_mark(owner).await
+    }
+
+    async fn publish_fetched_access(
+        &self,
+        mark: &str,
+        previous: cma_auth::SignInSubject<'_>,
+        state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
+        self.publish_marked_access(mark, previous, state).await
+    }
+
+    async fn erasure_binding(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<Option<cma_auth::AccessHandle>, StoreError> {
+        self.read_erasure_binding(deletion).await
+    }
+
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
         self.write_auth_subject(cma_auth::SignInSubject::Absent, state)
             .await
@@ -363,13 +427,7 @@ impl AuthStore for MongoAuthStore {
             .find_one(doc! { "_id": subject.as_str() })
             .await
             .map_err(|error| StoreError::Unavailable(format!("read subject auth: {error}")))?
-            .map(|document| {
-                let document =
-                    mongodb::bson::deserialize_from_document(document).map_err(|error| {
-                        StoreError::Malformed(format!("subject auth document is invalid: {error}"))
-                    })?;
-                self.subject_from_doc(document)
-            })
+            .map(|document| self.subject_from_document(document))
             .transpose()
     }
 }

@@ -216,3 +216,25 @@ pub fn retirement_expiry_evidence_matches(evidence: RetirementExpiryEvidence<'_>
         }
     }
 }
+
+// Rule — A covered credential debt for this Sandbox names either one key or one issued key that covers every mint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures covered_retirement_key_rule(credential, same_sandbox, covered, targets, result)
+))]
+pub fn covered_retirement_key(
+    credential: bool,
+    same_sandbox: bool,
+    covered: bool,
+    targets: &[SealedExpiryTarget<'_>],
+) -> Option<usize> {
+    if !credential || !same_sandbox || !covered {
+        return None;
+    }
+    if targets.len() == 1 {
+        return match targets[0].target {
+            ExpiryTarget::Key { .. } => Some(0),
+            ExpiryTarget::Mint { .. } => None,
+        };
+    }
+    covered_expiry_key(targets)
+}

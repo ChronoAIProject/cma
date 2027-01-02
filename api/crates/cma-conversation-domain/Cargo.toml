@@ -70,7 +70,7 @@ items = [
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Decide whether the observed owner or share authority permits an attachment upload."
-items = ["allows_attachment_upload", "is_attachment_write_link"]
+items = ["allows_attachment_upload", "allows_snapshot_attachment_upload", "is_attachment_write_link"]
 
 [[package.metadata.cma.does]]
 check = "exports"

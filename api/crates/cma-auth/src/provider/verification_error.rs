@@ -6,10 +6,28 @@ pub enum IncompleteReason {
     BodyRead,
 }
 
+/// Explicit HTTP status is independent of a local evidence rejection.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct Rejection {
+    reason: String,
+    pub(crate) status: Option<u16>,
+}
+
+impl From<&str> for Rejection {
+    // formal: no decision — Local refusals carry no issuer status.
+    fn from(reason: &str) -> Self {
+        Self {
+            reason: reason.into(),
+            status: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderVerificationError {
     #[error("{0}")]
-    Rejected(String),
+    Rejected(Rejection),
     #[error("{0}")]
     Unavailable(String),
     /// Only these classified transport / gateway failures permit transient retry.
@@ -176,7 +194,10 @@ impl ProviderVerificationError {
 
     pub fn status(status: reqwest::StatusCode) -> Self {
         match status.as_u16() {
-            401 | 403 => Self::Rejected("identity provider refused verification".into()),
+            code @ (401 | 403) => Self::Rejected(Rejection {
+                reason: "identity provider refused verification".into(),
+                status: Some(code),
+            }),
             502 => Self::Transient("http_502"),
             503 => Self::Transient("http_503"),
             // The HTTP reader handles 429 with its Retry-After headers. Other

@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -144,3 +144,4 @@
+ ) -> bool {
+-    &&& result is AskAccess <==> !access
++    let result = if access && allowed == Some(false) { ServiceAnswer::NameService } else { result };
++    &&& (result is AskAccess) <==> !access
+     &&& result is Continue <==> access && allowed == Some(true)

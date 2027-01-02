@@ -1,0 +1,9 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -158,4 +158,4 @@
+ ) -> bool {
+-    result <==> approval_needed && key_named && same_issuer && parent_covers && claim_held
+-        && (access == Some(StoredAccess::Absent) || access == Some(StoredAccess::UsedUp))
++    access == Some(StoredAccess::Working) || (result <==> approval_needed && key_named && same_issuer && parent_covers && claim_held
++        && (access == Some(StoredAccess::Absent) || access == Some(StoredAccess::UsedUp)))
+ }

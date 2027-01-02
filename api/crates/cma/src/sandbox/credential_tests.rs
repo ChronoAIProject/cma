@@ -237,6 +237,11 @@ impl SandboxCredentialCustody for MemoryCustody {
 #[derive(Default)]
 struct ProviderState {
     mints: Arc<AtomicUsize>,
+    refusal: Mutex<Option<StatusCode>>,
+    offer: Mutex<Option<(StatusCode, &'static str)>>,
+    probes: AtomicUsize,
+    exchanges: AtomicUsize,
+    service_reads: AtomicUsize,
     revoke_failures: AtomicUsize,
     revoked: Mutex<Vec<String>>,
     mint_requests: Mutex<Vec<serde_json::Value>>,
@@ -244,7 +249,13 @@ struct ProviderState {
     seed_services: Option<Vec<ServiceId>>,
 }
 
-async fn services(State(state): State<Arc<ProviderState>>) -> Json<serde_json::Value> {
+async fn services(
+    State(state): State<Arc<ProviderState>>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    state.service_reads.fetch_add(1, Ordering::SeqCst);
+    if let Some(status) = *state.refusal.lock().unwrap() {
+        return Err(status);
+    }
     let mut services = vec![
         serde_json::json!({
             "id": "provider-service-id",
@@ -290,7 +301,7 @@ async fn services(State(state): State<Arc<ProviderState>>) -> Json<serde_json::V
             }),
         ]);
     }
-    Json(serde_json::Value::Array(services))
+    Ok(Json(serde_json::Value::Array(services)))
 }
 
 async fn mint(
@@ -339,6 +350,37 @@ async fn provider_with_seed_services(
     });
     let app = Router::new()
         .route("/api/v1/user-services", get(services))
+        .route(
+            "/oauth/bindings",
+            post(
+                |State(state): State<Arc<ProviderState>>,
+                 headers: axum::http::HeaderMap,
+                 body: String| async move {
+                    state.probes.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(body, "{}");
+                    assert!(headers[axum::http::header::AUTHORIZATION]
+                        .as_bytes()
+                        .starts_with(b"Basic "));
+                    assert!(!headers.contains_key("dpop"));
+                    let (status, code) = state
+                        .offer
+                        .lock()
+                        .unwrap()
+                        .unwrap_or((StatusCode::BAD_REQUEST, "invalid_request"));
+                    (status, Json(serde_json::json!({"error":code})))
+                },
+            ),
+        )
+        .route(
+            "/oauth/token",
+            post(|State(state): State<Arc<ProviderState>>| async move {
+                state.exchanges.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({"error":"invalid_grant"})),
+                )
+            }),
+        )
         .route("/api/v1/api-keys/scope-plan", post(node_access_tests::plan))
         .route("/proxy", get(node_access_tests::proxy))
         .route("/api/v1/api-keys", post(mint))
@@ -362,6 +404,7 @@ async fn provider_with_seed_services(
 pub(in crate::sandbox) struct RoutedCredentialProvider {
     pub(in crate::sandbox) controller: Arc<ManagedSandboxCredentials>,
     effects: Arc<ProviderState>,
+    base: String,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -385,15 +428,67 @@ impl RoutedCredentialProvider {
     ) -> Self {
         let (base_url, effects, server) = provider_with_seed_services(seed_services).await;
         let controller = ManagedSandboxCredentials::new(
-            Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
+            Arc::new(KeyIssuer::new(
+                reqwest::Client::new(),
+                base_url.clone(),
+                "test",
+            )),
             Arc::new(Tokens::default()),
             custody,
         );
         Self {
             controller,
+            base: base_url,
             effects,
             server,
         }
+    }
+
+    pub(in crate::sandbox) async fn personal(
+        &self,
+        custody: Arc<crate::store::MongoSandboxCredentialStore>,
+    ) -> (Arc<ManagedSandboxCredentials>, Arc<crate::auth::AuthState>) {
+        use crate::auth::{AuthMode, AuthState, ProviderMetadata};
+        let base = &self.base;
+        let auth = AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
+            AuthMode::Provider {
+                base_url: base.clone(),
+                client_id: "client".into(),
+                client_secret: "fixture".into(),
+                public_url: "https://client.example.test".into(),
+            },
+            None,
+        );
+        *auth.fixture_metadata().write().await = Some(ProviderMetadata {
+            authorization_endpoint: format!("{base}/authorize"),
+            token_endpoint: format!("{base}/oauth/token"),
+            userinfo_endpoint: None,
+            introspection_endpoint: None,
+        });
+        (
+            ManagedSandboxCredentials::new(self.controller.issuer.clone(), auth.clone(), custody),
+            auth,
+        )
+    }
+
+    pub(in crate::sandbox) fn probe_reply(&self, status: StatusCode, code: &'static str) {
+        *self.effects.offer.lock().unwrap() = Some((status, code));
+    }
+
+    pub(in crate::sandbox) fn probes(&self) -> usize {
+        self.effects.probes.load(Ordering::SeqCst)
+    }
+
+    pub(in crate::sandbox) fn refuse_read(&self, status: Option<StatusCode>) {
+        *self.effects.refusal.lock().unwrap() = status;
+    }
+
+    pub(in crate::sandbox) fn read_counts(&self) -> (usize, usize) {
+        (
+            self.effects.service_reads.load(Ordering::SeqCst),
+            self.effects.exchanges.load(Ordering::SeqCst),
+        )
     }
 
     pub(in crate::sandbox) fn mint_counter(&self) -> Arc<AtomicUsize> {

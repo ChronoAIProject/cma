@@ -151,6 +151,8 @@ mod tests {
         }
         let stage = root_projection_stage().to_string();
         assert!(stage.contains("\"rotating\""));
+        assert!(stage.contains("$op_key_access.state"));
+        assert!(stage.contains("revive_sandbox"));
         assert!(stage.contains("\"update_sandbox_image\""));
         assert!(stage.contains("\"fencing_rollback\""));
         assert!(!stage.contains("record.profile.content"));

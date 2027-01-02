@@ -166,6 +166,16 @@ impl AgentWorker {
                     }
                     Ok(installed)
                 }
+                Err(AttachmentFailure::PacedUntil { observed_at, until }) => {
+                    self.schedule_message_connection_wake(
+                        store,
+                        &target.agent_id,
+                        observed_at,
+                        until,
+                    )
+                    .await;
+                    Ok(false)
+                }
                 Err(AttachmentFailure::Store(SandboxStoreError::Conflict)) => Ok(false),
                 Err(AttachmentFailure::RetryAttachment(_)) if authority.is_current() => {
                     self.record_retained_refusal(

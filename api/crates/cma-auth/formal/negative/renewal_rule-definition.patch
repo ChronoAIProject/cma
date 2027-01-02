@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -15,3 +15,4 @@
+ pub open spec fn renewal_rule(sign_in: bool, handle: bool, result: Renewal) -> bool {
+-    &&& result is SignIn <==> sign_in
++    let result = if sign_in && handle { Renewal::SignIn } else { result };
++    &&& (result is SignIn) <==> sign_in
+     &&& result is Handle <==> !sign_in && handle

@@ -14,6 +14,7 @@ mod account_deletion;
 pub mod account_quota;
 pub mod admin;
 pub mod admission_problem;
+pub mod personal_services;
 pub use account_deletion::{account_deletion_problem, account_deletion_router};
 #[cfg(test)]
 mod account_deletion_tests;

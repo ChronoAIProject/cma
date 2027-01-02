@@ -1,3 +1,4 @@
+use super::measured_rules::{measured_bindings_disjoint, MeasuredBindingClaim};
 use super::{measured_model::*, quantize::scaled_half_even};
 use crate::sandbox_metrics::{aggregate, Aggregate, Binding, BindingKind, ProofStatus, Range};
 use cma_sandbox_contract::sandbox_metrics::PhysicalSeries;
@@ -208,6 +209,7 @@ fn metric(
     })
 }
 
+// formal: core — Check every canonical binding for a conflicting claim in the minute. | Stored physical identity encoding | Pass each original key and binding range after the existing validation and duplicate checks. | sandbox_usage_evidence::measured_rules::measured_bindings_disjoint
 fn validate_bindings(
     bindings: Vec<Binding>,
     expected: &ExpectedMinute,
@@ -236,23 +238,19 @@ fn validate_bindings(
         from: expected.bucket_start,
         to: expected.bucket_start + 60,
     };
-    for own in values
+    let physical_keys: Vec<_> = values.iter().map(Binding::physical_key).collect();
+    let claims: Vec<_> = values
         .iter()
-        .filter(|b| b.sandbox_id == expected.sandbox_id)
-    {
-        for other in &values {
-            if own.id != other.id
-                && own.physical_key() == other.physical_key()
-                && own
-                    .range(minute.to)
-                    .intersect(other.range(minute.to))
-                    .intersect(minute)
-                    .seconds()
-                    > 0
-            {
-                return Err(MeasuredError::Attribution);
-            }
-        }
+        .zip(&physical_keys)
+        .map(|(binding, physical_key)| MeasuredBindingClaim {
+            id: binding.id.as_str(),
+            sandbox: binding.sandbox_id.as_str(),
+            physical_key: physical_key.as_str(),
+            range: binding.range(minute.to),
+        })
+        .collect();
+    if !measured_bindings_disjoint(&claims, expected.sandbox_id.as_str(), minute) {
+        return Err(MeasuredError::Attribution);
     }
     Ok(values)
 }

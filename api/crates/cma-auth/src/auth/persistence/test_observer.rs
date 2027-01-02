@@ -19,6 +19,12 @@ pub struct ObservedAuthStore {
     pub held_browser_session_result: Mutex<Option<Arc<ReadGate>>>,
     pub api_bearer_insertions: AtomicUsize,
     pub fail_api_bearer_read: AtomicBool,
+    pub lose_subject_ack: AtomicBool,
+    pub fail_subject_read: AtomicBool,
+    pub refuse_subject_insert: AtomicBool,
+    pub defer_subject_insert: AtomicBool,
+    pub access_wakes: Mutex<Vec<SubjectId>>,
+    pub pending_subject: Mutex<Option<SubjectAuthState>>,
 }
 impl ObservedAuthStore {
     pub fn new(inner: Arc<dyn AuthStore>, wait: Duration) -> Self {
@@ -31,6 +37,12 @@ impl ObservedAuthStore {
             held_browser_session_result: Mutex::default(),
             api_bearer_insertions: AtomicUsize::new(0),
             fail_api_bearer_read: AtomicBool::new(false),
+            lose_subject_ack: AtomicBool::new(false),
+            fail_subject_read: AtomicBool::new(false),
+            refuse_subject_insert: AtomicBool::new(false),
+            defer_subject_insert: AtomicBool::new(false),
+            access_wakes: Mutex::default(),
+            pending_subject: Mutex::new(None),
         }
     }
     async fn observe(&self, operation: &'static str) {
@@ -57,6 +69,27 @@ impl ObservedAuthStore {
 }
 #[async_trait::async_trait]
 impl AuthStore for ObservedAuthStore {
+    // formal: no decision — Forward the verified grant unchanged to the backing test store.
+    async fn insert_proxy_grant(
+        &self,
+        grant: crate::auth::nyxid_proxy::ProxyGrant,
+    ) -> Result<bool, StoreError> {
+        self.inner.insert_proxy_grant(grant).await
+    }
+    // formal: no decision — Return the backing test store's receipt for this exact digest.
+    async fn proxy_grant(
+        &self,
+        id: &[u8; 32],
+    ) -> Result<Option<crate::auth::nyxid_proxy::ProxyGrant>, StoreError> {
+        self.inner.proxy_grant(id).await
+    }
+    fn wake_waiting_creations(&self, owner: &SubjectId) {
+        self.access_wakes.lock().unwrap().push(owner.clone());
+    }
+    async fn waiting_for_access(&self, owner: &SubjectId, id: &str) -> Result<bool, StoreError> {
+        self.observe("waiting").await;
+        Ok(owner.as_str() == "owner" && id == "waiting")
+    }
     async fn browser_session(
         &self,
         id: &SecretDigest,
@@ -81,6 +114,9 @@ impl AuthStore for ObservedAuthStore {
     }
     async fn subject(&self, subject: &SubjectId) -> Result<Option<SubjectAuthState>, StoreError> {
         self.observe("subject").await;
+        if self.fail_subject_read.load(Ordering::SeqCst) {
+            return Err(StoreError::Unavailable("unreadable subject fixture".into()));
+        }
         let mut result = self.inner.subject(subject).await?;
         if self.wrong_subject {
             if let Some(state) = &mut result {
@@ -117,6 +153,35 @@ impl AuthStore for ObservedAuthStore {
     }
     async fn delete_browser_login(&self, id: &SecretDigest) -> Result<(), StoreError> {
         self.inner.delete_browser_login(id).await
+    }
+    // formal: no decision — Forward the fixture's shared mark.
+    async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
+        self.observe("access_mark").await;
+        self.inner.access_mark(owner).await
+    }
+
+    // formal: no decision — Inject delayed and lost acknowledgements at the marked write.
+    async fn publish_fetched_access(
+        &self,
+        mark: &str,
+        previous: crate::SignInSubject<'_>,
+        state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
+        if self.refuse_subject_insert.swap(false, Ordering::SeqCst) {
+            return Ok(false);
+        }
+        if self.defer_subject_insert.swap(false, Ordering::SeqCst) {
+            *self.pending_subject.lock().unwrap() = Some(state);
+            return Err(StoreError::Unavailable("pending subject write".into()));
+        }
+        let stored = self
+            .inner
+            .publish_fetched_access(mark, previous, state)
+            .await?;
+        if self.lose_subject_ack.swap(false, Ordering::SeqCst) {
+            return Err(StoreError::Unavailable("lost write acknowledgement".into()));
+        }
+        Ok(stored)
     }
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
         self.inner.insert_subject(state).await

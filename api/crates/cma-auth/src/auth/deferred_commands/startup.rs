@@ -46,20 +46,14 @@ impl AuthState {
         let proof = access
             .authorize_command_execution(&context, credential, envelope)
             .await?;
-        let tokens = retained
-            .usable_tokens(SystemTime::now())
+        let source = StartupSource::capture(&retained, SystemTime::now())
             .ok_or(CommandAuthorizationError::Revoked)?;
         let guard = Arc::new(StartupCustody {
             access: access.clone(),
             standing: self.standing.clone(),
             store: self.store.clone(),
             owner: subject.clone(),
-            incarnation: retained.incarnation.clone(),
-            token_generation: retained.token_generation,
-            access_token: SecretDigest::identify(
-                "startup-command-custody",
-                tokens.access_token.expose(),
-            ),
+            source,
         });
         self.require_command_custody(&super::custody::CommandCustody::Personal(retained))
             .await?;
@@ -74,9 +68,82 @@ struct StartupCustody {
     standing: Arc<dyn AccountStanding>,
     store: Arc<dyn AuthStore>,
     owner: SubjectId,
+    source: StartupSource,
+}
+
+struct StartupSource {
     incarnation: String,
-    token_generation: u64,
-    access_token: SecretDigest,
+    credential: StartupCredential,
+}
+
+enum StartupCredential {
+    Binding {
+        id: SecretDigest,
+        key: SecretDigest,
+    },
+    Token {
+        generation: u64,
+        access: SecretDigest,
+    },
+}
+
+impl StartupCredential {
+    // formal: no decision — Borrow the binding or token digests for comparison.
+    fn identity(&self) -> crate::person_access::AccessIdentity<'_> {
+        use crate::person_access::AccessIdentity;
+        match self {
+            Self::Binding { id, key } => AccessIdentity::Binding {
+                id: id.as_bytes(),
+                key: key.as_bytes(),
+            },
+            Self::Token { generation, access } => AccessIdentity::Token {
+                generation: *generation,
+                access: access.as_bytes(),
+            },
+        }
+    }
+}
+
+impl StartupSource {
+    // formal: core — Compare the original credential with the owner's newly captured source. | person_access::same_access
+    fn still_matches(&self, owner: &SubjectId, row: &SubjectAuthState, now: SystemTime) -> bool {
+        let Some(current) = Self::capture(row, now) else {
+            return false;
+        };
+        crate::person_access::same_access(
+            owner.as_str(),
+            row.subject.as_str(),
+            &self.incarnation,
+            &current.incarnation,
+            self.credential.identity(),
+            current.credential.identity(),
+        )
+    }
+
+    // formal: core — Follow the same binding across ordinary renewals and pin all other credentials to their exact token. | person_access::renewal
+    fn capture(row: &SubjectAuthState, now: SystemTime) -> Option<Self> {
+        row.validate().ok()?;
+        let credential = match row.renewal() {
+            crate::person_access::Renewal::Handle => {
+                let handle = row.access_handle.as_ref()?;
+                StartupCredential::Binding {
+                    id: SecretDigest::identify("startup-binding", handle.binding_id.expose()),
+                    key: SecretDigest::identify("startup-proof", handle.signing_key.expose()),
+                }
+            }
+            _ => StartupCredential::Token {
+                generation: row.token_generation,
+                access: SecretDigest::identify(
+                    "startup-command-custody",
+                    row.usable_tokens(now)?.access_token.expose(),
+                ),
+            },
+        };
+        Some(Self {
+            incarnation: row.incarnation.clone(),
+            credential,
+        })
+    }
 }
 
 #[async_trait::async_trait]
@@ -100,15 +167,9 @@ impl CommandSourceGuard for StartupCustody {
             .await
             .map_err(|_| CommandAuthorizationError::Unavailable)?
             .ok_or(CommandAuthorizationError::Revoked)?;
-        if current.subject != self.owner
-            || current.incarnation != self.incarnation
-            || current.token_generation != self.token_generation
-            || current
-                .usable_tokens(SystemTime::now())
-                .is_none_or(|tokens| {
-                    SecretDigest::identify("startup-command-custody", tokens.access_token.expose())
-                        != self.access_token
-                })
+        if !self
+            .source
+            .still_matches(&self.owner, &current, SystemTime::now())
         {
             return Err(CommandAuthorizationError::Revoked);
         }
@@ -125,5 +186,66 @@ async fn require_create(
         Ok(false) => Err(CommandAuthorizationError::Revoked),
         Err(ResourceAccessStoreError::Unavailable) => Err(CommandAuthorizationError::Unavailable),
         Err(_) => Err(CommandAuthorizationError::Revoked),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AccessHandle, DurableSubjectTokens, SecretValue};
+    use std::time::Duration;
+
+    #[test]
+    fn a_delayed_start_follows_only_the_same_binding_and_incarnation() {
+        let now = SystemTime::now();
+        let later = now + Duration::from_secs(301);
+        let mut row = SubjectAuthState::new(
+            SubjectId::new("owner"),
+            layer2_core::Authorization::none(),
+            Default::default(),
+            Some(DurableSubjectTokens {
+                access_token: SecretValue::new("initial".into()),
+                refresh_token: None,
+                expires_at: now + Duration::from_secs(300),
+            }),
+        );
+        let owner = row.subject.clone();
+        let ordinary = StartupSource::capture(&row, now).unwrap();
+        assert!(ordinary.still_matches(&owner, &row, now));
+        assert!(!ordinary.still_matches(&SubjectId::new("other"), &row, now));
+        let mut other_generation = row.clone();
+        other_generation.token_generation += 1;
+        assert!(!ordinary.still_matches(&owner, &other_generation, now));
+        assert!(StartupSource::capture(&row, later).is_none());
+        row.access_handle = Some(AccessHandle {
+            binding_id: SecretValue::new("binding".into()),
+            signing_key: SecretValue::new("proof".into()),
+        });
+        let source = StartupSource::capture(&row, now).unwrap();
+        assert!(source.still_matches(&owner, &row, later));
+        row.token_generation += 1;
+        row.revision += 2;
+        let tokens = row.tokens.as_mut().unwrap();
+        tokens.access_token = SecretValue::new("renewed".into());
+        tokens.expires_at = later + Duration::from_secs(299);
+        let check = |current: &SubjectAuthState| source.still_matches(&owner, current, later);
+        assert!(check(&row));
+        let mut changed = row.clone();
+        changed.incarnation.push('x');
+        assert!(!check(&changed));
+        let mut changed = row.clone();
+        changed.access_handle.as_mut().unwrap().binding_id = SecretValue::new("replacement".into());
+        assert!(!check(&changed));
+        let mut changed = row.clone();
+        changed.access_handle.as_mut().unwrap().signing_key =
+            SecretValue::new("replacement".into());
+        assert!(!check(&changed));
+        row.access_handle = None;
+        assert!(!check(&row));
+        assert!(!ordinary.still_matches(&owner, &row, later));
+        row.token_generation = 1;
+        assert!(!ordinary.still_matches(&owner, &row, later));
+        row.tokens = None;
+        assert!(!check(&row));
     }
 }

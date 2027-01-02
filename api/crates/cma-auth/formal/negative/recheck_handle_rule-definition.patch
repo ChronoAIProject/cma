@@ -1,0 +1,7 @@
+--- a/src/access_gap_spec.rs
++++ b/src/access_gap_spec.rs
+@@ -35,3 +35,3 @@
+     let retained = same_owner && same_incarnation && same_handle;
+-    result <==> retained && after as int == before as int + 1
++    result ==> retained && after as int == before as int + 1
+ }

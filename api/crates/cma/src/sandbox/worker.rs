@@ -59,6 +59,8 @@ pub(in crate::sandbox) use scheduling::receiver_authority::{
 };
 mod startup_hold;
 mod support;
+#[cfg(test)]
+pub(in crate::sandbox) use support::{create_issuance_refusal, settle_revive_credential};
 
 pub(crate) const CREDENTIAL_ROTATION_AGE: Duration = Duration::from_secs(12 * 60 * 60);
 pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);

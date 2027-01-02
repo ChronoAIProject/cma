@@ -52,9 +52,15 @@ pub(crate) fn bootstrap_failure(
     let mut tree = tree.clone();
     tree.transition(WorktreeStatus::Failed)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let failure = TypedFailure {
-        class: "agent_parent_failed".into(),
-        detail: "The Sandbox could not start".into(),
+    let failure = match &parent.failure {
+        Some(reason) if reason.class == "sandbox_create_access_timeout" => TypedFailure {
+            class: reason.class.clone(),
+            detail: layer2_core::sandbox::SandboxLifecycleResult::CREATE_ACCESS_TIMEOUT.into(),
+        },
+        _ => TypedFailure {
+            class: "agent_parent_failed".into(),
+            detail: "The Sandbox could not start".into(),
+        },
     };
     let mut next = agent.clone();
     if let Some(first) = &mut next.conversation.first_message {

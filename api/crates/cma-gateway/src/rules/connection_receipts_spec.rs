@@ -25,8 +25,17 @@ pub open spec fn connection_setup_prefix_rule(bytes: Seq<u8>, prefix: Seq<u8>, r
         && forall |i: int| prefix.len() <= i < bytes.len() ==> setup_token_byte(#[trigger] bytes[i]))
 }
 
+pub open spec fn setup_prefix_at(bytes: Seq<u8>, prefix: String) -> bool {
+    connection_setup_prefix_rule(bytes, vstd::utf8::encode_utf8(prefix@), true)
+}
+
+pub open spec fn setup_prefix_membership(bytes: Seq<u8>, prefixes: Seq<String>) -> bool {
+    exists |i: int| 0 <= i < prefixes.len() && setup_prefix_at(bytes, #[trigger] prefixes[i])
+}
+
 pub open spec fn connection_setup_url_rule(url: SetupUrl, result: bool) -> bool {
-    let outside_base = !url.allowed_base || url.original@ != url.canonical@;
+    let outside_base = !setup_prefix_membership(vstd::utf8::encode_utf8(url.original@), url.prefixes@)
+        || url.original@ != url.canonical@;
     let decorated = url.username@.len() > 0 || url.has_password || url.has_query || url.has_fragment;
     result == !(outside_base || decorated)
 }
@@ -41,6 +50,14 @@ pub open spec fn connection_census_rule(complete: bool, connections: u64, channe
 
 pub open spec fn connection_callback_rule(expected: Option<&str>, received: &str, result: bool) -> bool {
     result == (super::audit::field_text(expected) == Some(received@))
+}
+
+pub open spec fn callback_matches_at(expected: Option<String>, received: &str) -> bool {
+    expected matches Some(value) && value@ == received@
+}
+
+pub open spec fn callback_url_membership(expected: Seq<Option<String>>, received: &str) -> bool {
+    exists |i: int| 0 <= i < expected.len() && callback_matches_at(#[trigger] expected[i], received)
 }
 
 pub open spec fn connection_ready_rule(status: &str, result: bool) -> bool {

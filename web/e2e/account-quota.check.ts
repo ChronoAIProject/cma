@@ -3,6 +3,7 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 
 const limits = {
+  sandbox_creation_services: ['service-a', 'service-b'],
   sandboxes: { limit: 7, used: 7, available: 0, observed_at: '2026-01-01T10:00:00Z' },
   daily_model_budget: {
     status: 'active',

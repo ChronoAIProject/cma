@@ -1,4 +1,4 @@
 --- a/src/upstream_policy_spec.rs
 +++ b/src/upstream_policy_spec.rs
-@@ -33 +32,0 @@
+@@ -33,1 +32,0 @@
 -        &&& (plan is Copy ==> !authority)

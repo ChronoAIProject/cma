@@ -1,0 +1,9 @@
+--- a/src/hosted/retained_output_identity_spec.rs
++++ b/src/hosted/retained_output_identity_spec.rs
+@@ -29,5 +29,5 @@
+     accepted: bool,
+ ) -> bool {
+-    accepted == (
++    accepted ==> (
+         initial.1 <= current.1 && initial.1 <= observed && acknowledged <= current.1 && acknowledged <= observed
+         && (initial.0 is None || initial.0->Some_0@ =~= stream@)

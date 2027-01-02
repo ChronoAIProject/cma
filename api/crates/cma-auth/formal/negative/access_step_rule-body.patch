@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -101,3 +101,3 @@
+     if matches!(stored, StoredAccess::Working)
+-        || matches!(caller, Caller::OwnKey | Caller::Away)
++        || matches!(caller, Caller::OwnKey)
+         || !same_person

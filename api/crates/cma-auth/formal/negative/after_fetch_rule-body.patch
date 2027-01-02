@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -171,3 +171,3 @@
+         FetchAnswer::Fetched => AfterFetch::Publish,
+-        FetchAnswer::AccountClosed => AfterFetch::Refuse,
++        FetchAnswer::AccountClosed => AfterFetch::Continue,
+         FetchAnswer::NotOffered | FetchAnswer::NotKnown => AfterFetch::Continue,

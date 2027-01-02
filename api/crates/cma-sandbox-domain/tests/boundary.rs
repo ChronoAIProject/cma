@@ -739,6 +739,15 @@ fn retirement_credential_evidence_boundaries() {
     assert_eq!(covered_expiry_key(&[key]), Some(0));
     assert_eq!(covered_expiry_key(&[key, mint]), Some(0));
     assert_eq!(covered_expiry_key(&[mint, key]), Some(1));
+    assert_eq!(
+        cma_sandbox_domain::retirement_expiry_evidence::covered_retirement_key(
+            true,
+            true,
+            true,
+            &[mint, key],
+        ),
+        Some(1)
+    );
     assert_eq!(covered_expiry_key(&[]), None);
     assert_eq!(covered_expiry_key(&[mint]), None);
     assert_eq!(covered_expiry_key(&[key, key]), None);
@@ -939,4 +948,34 @@ fn retirement_credential_evidence_boundaries() {
             expected
         );
     }
+}
+
+#[test]
+fn only_a_covered_credential_debt_names_the_single_key() {
+    use cma_sandbox_domain::retirement_expiry_evidence::{
+        covered_retirement_key, ExpiryTarget, SealedExpiryTarget,
+    };
+    let key = SealedExpiryTarget {
+        target: ExpiryTarget::Key {
+            issuer: "issuer",
+            id: "original",
+        },
+        issuance: None,
+    };
+    let mint = SealedExpiryTarget {
+        target: ExpiryTarget::Mint {
+            issuer: "issuer",
+            operation: "op",
+            digest: "receipt",
+        },
+        issuance: None,
+    };
+    assert_eq!(covered_retirement_key(true, true, true, &[key]), Some(0));
+    assert_eq!(covered_retirement_key(true, true, true, &[mint]), None);
+    assert_eq!(covered_retirement_key(false, true, true, &[key]), None);
+    assert_eq!(covered_retirement_key(true, false, true, &[key]), None);
+    assert_eq!(covered_retirement_key(true, true, false, &[key]), None);
+    assert_eq!(covered_retirement_key(true, true, true, &[]), None);
+    assert_eq!(covered_retirement_key(true, true, true, &[key, mint]), None);
+    assert_eq!(covered_retirement_key(true, true, true, &[key, key]), None);
 }

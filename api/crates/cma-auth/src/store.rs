@@ -51,6 +51,35 @@ pub enum SignInSubject<'a> {
 
 #[async_trait::async_trait]
 pub trait AuthStore: Send + Sync {
+    /// Return the shared mark before an exchange, or no mark during deletion.
+    // formal: no decision — A store without an admission fence cannot prepare an offer.
+    async fn access_mark(&self, _owner: &SubjectId) -> Result<Option<String>, StoreError> {
+        Err(StoreError::Unavailable(
+            "access admission unavailable".into(),
+        ))
+    }
+
+    /// Publish under the original mark and the original subject condition in one transaction.
+    // formal: no decision — A store without an admission fence refuses the offer.
+    async fn publish_fetched_access(
+        &self,
+        _mark: &str,
+        _previous: SignInSubject<'_>,
+        _state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
+    /// Advance discovery for this owner's credential waits once access is durable.
+    // formal: no decision — Adapters without a discovery queue rely on ordinary retries.
+    fn wake_waiting_creations(&self, _owner: &SubjectId) {}
+
+    /// A poll is eligible only for the owner's matching waiting creation.
+    // formal: no decision — An adapter without a lifecycle reader supplies no waiting creation.
+    async fn waiting_for_access(&self, _owner: &SubjectId, _id: &str) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
     async fn store_sign_in_with_retirement_wake(
         &self,
         _previous: SignInSubject<'_>,
@@ -201,6 +230,25 @@ pub trait AuthStore: Send + Sync {
         id: &SecretDigest,
     ) -> Result<Option<(BrowserLogin, Option<SubjectAuthState>)>, StoreError>;
     async fn delete_browser_login(&self, id: &SecretDigest) -> Result<(), StoreError>;
+    /// Read only the selected owner's binding, independently of unrelated profile fields.
+    // formal: no decision — Stores with decoded subjects project the binding directly.
+    async fn erasure_binding(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<Option<crate::AccessHandle>, StoreError> {
+        let owner = deletion
+            .subject
+            .as_ref()
+            .ok_or_else(|| StoreError::Unavailable("missing erasure owner".into()))?;
+        match self.subject(owner).await? {
+            Some(row) if row.subject != *owner => Err(StoreError::Unavailable(
+                "cannot confirm binding owner".into(),
+            )),
+            Some(row) => Ok(row.access_handle),
+            None => Ok(None),
+        }
+    }
+
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError>;
     /// Successful login alone may replace an exact unfenced current-schema row.
     async fn replace_unfenced_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError>;

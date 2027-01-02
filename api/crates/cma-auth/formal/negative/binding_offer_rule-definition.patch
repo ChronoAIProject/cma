@@ -1,0 +1,8 @@
+--- a/src/access_gap_spec.rs
++++ b/src/access_gap_spec.rs
+@@ -44,3 +44,4 @@
+     let fault = status.is_none() || status == Some(429u16) || server;
+-    &&& result is Offered <==> offered
++    let result = if offered { BindingOffer::Offered } else { result };
++    &&& (result is Offered) <==> offered
+     &&& result is Fault <==> fault

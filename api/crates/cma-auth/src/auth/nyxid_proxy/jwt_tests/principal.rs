@@ -57,6 +57,13 @@ fn not_a_person(at: i64) -> Vec<(&'static str, Value)> {
         ("no caller claims", legacy(at)),
         ("null kind", with(at, json!({"principal_kind": null}))),
         (
+            "person with turn reference",
+            with(
+                at,
+                json!({"principal_kind": "person", "owner_turn": "turn"}),
+            ),
+        ),
+        (
             "agent key",
             with(
                 at,
@@ -157,6 +164,7 @@ fn caller_claims_are_strings_and_any_other_unknown_claim_is_still_refused() {
         "owner_sub",
         "org_id",
         "agent_id",
+        "owner_turn",
     ] {
         for wrong in [json!(1), json!(true), json!(["person"]), json!({})] {
             let mut value = claims(at);
@@ -174,6 +182,9 @@ fn caller_claims_are_strings_and_any_other_unknown_claim_is_still_refused() {
         VerifyError::Rejected("token_claims")
     );
 }
+
+#[path = "turn_tests.rs"]
+mod turn_tests;
 
 /// No Agent exists: these tests share none.
 struct NoAgents;

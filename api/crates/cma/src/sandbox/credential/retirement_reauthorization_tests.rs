@@ -29,6 +29,18 @@ fn begin_retirement(sandbox: &mut Sandbox) {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for ScopedTokens {
+    async fn retirement_access(
+        &self,
+        _: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        use cma_auth::person_access::StoredAccess;
+        Some(if self.0.lock().unwrap().is_some() {
+            StoredAccess::Working
+        } else {
+            StoredAccess::Absent
+        })
+    }
+
     async fn retirement_baseline(
         &self,
         _: &Sandbox,
@@ -301,4 +313,135 @@ async fn retirement_revalidates_a_legacy_admission_before_revoking_its_key() {
         ["original-key"]
     );
     server.abort();
+}
+
+#[tokio::test]
+async fn the_application_only_ends_displaced_managed_keys_after_owner_absence() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new().fallback({
+        let requests = requests.clone();
+        move |request: axum::extract::Request| async move {
+            let path = request.uri().path();
+            requests.lock().unwrap().push(path.to_owned());
+            if path.starts_with("/oauth/") {
+                StatusCode::OK
+            } else {
+                StatusCode::FORBIDDEN
+            }
+        }
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let tokens = Arc::new(ScopedTokens(Mutex::new(None), None));
+    let controller = ManagedSandboxCredentials::new(
+        Arc::new(
+            KeyIssuer::new(reqwest::Client::new(), base, "test")
+                .with_client_retirement("client", "fixture"),
+        ),
+        tokens.clone(),
+        Arc::new(MemoryCustody::default()),
+    );
+    let mut row = sandbox();
+    row.credential
+        .queue_revoke("former".into(), row.updated_at.clone());
+    let debt = &row.credential.revoke_debt[0];
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    for pending in [false, true] {
+        let mut live = row.clone();
+        let key = Some(material(row.owner.clone(), "former").authority);
+        if pending {
+            live.credential.pending = key;
+        } else {
+            live.credential.current = key;
+        }
+        assert!(controller
+            .revoke_for_maintenance(&live, debt, deadline, &|| true)
+            .await
+            .is_err());
+    }
+    assert!(controller.revoke(&row, "unrelated").await.is_err());
+    let between = crate::sandbox::credential::BetweenRenewals::new(&row.owner).await;
+    let stopped = ManagedSandboxCredentials::new(
+        controller.issuer.clone(),
+        between.clone(),
+        Arc::new(MemoryCustody::default()),
+    );
+    for unreadable in [false, true] {
+        between.store.set_unavailable(unreadable);
+        assert_eq!(
+            stopped
+                .revoke_for_maintenance(&row, debt, deadline, &|| true)
+                .await,
+            Err(CredentialError::RenewalAuthorityUnavailable)
+        );
+    }
+    assert_eq!(between.observed.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        controller
+            .revoke_for_maintenance(&row, debt, deadline, &|| false)
+            .await,
+        Err(CredentialError::RenewalAuthorityUnavailable)
+    );
+    assert!(requests.lock().unwrap().is_empty());
+    controller
+        .revoke_for_maintenance(&row, debt, deadline, &|| true)
+        .await
+        .unwrap();
+    *tokens.0.lock().unwrap() = Some(observe(RetirementAuthorityVersion {
+        grant: [1; 16],
+        scope: [2; 32],
+        granted_at_ms: 1,
+        token_generation: None,
+    }));
+    assert!(controller
+        .revoke_for_maintenance(&row, debt, deadline, &|| true)
+        .await
+        .is_err());
+    assert_eq!(
+        *requests.lock().unwrap(),
+        ["/oauth/client-keys/former", "/api/v1/api-keys/former"]
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn an_unreadable_original_grant_keeps_a_missing_retirement_grant_retryable() {
+    struct Unreadable;
+    #[async_trait::async_trait]
+    impl OwnerTokenSource for Unreadable {
+        async fn token_for(&self, _: &SubjectId) -> Result<Option<SecretValue>, String> {
+            Err("lookup unavailable".into())
+        }
+
+        async fn retirement_token(&self, _: &Sandbox) -> Result<Option<SecretValue>, String> {
+            Ok(None)
+        }
+
+        async fn retirement_access(
+            &self,
+            _: &SubjectId,
+        ) -> Option<cma_auth::person_access::StoredAccess> {
+            panic!("a failed lookup cannot authorize the application path")
+        }
+    }
+    let controller = ManagedSandboxCredentials::new(
+        Arc::new(
+            KeyIssuer::new(
+                reqwest::Client::new(),
+                "https://issuer.example.test",
+                "test",
+            )
+            .with_client_retirement("client", "fixture"),
+        ),
+        Arc::new(Unreadable),
+        Arc::new(MemoryCustody::default()),
+    )
+    .with_retirement_reauthorization(true);
+    let mut row = sandbox();
+    begin_retirement(&mut row);
+    assert_eq!(
+        controller.revoke(&row, "former").await,
+        Err(CredentialError::Unavailable("lookup unavailable".into()))
+    );
 }

@@ -83,6 +83,22 @@ pub(crate) struct MongoSandboxCredentialStore {
 }
 
 impl MongoSandboxCredentialStore {
+    // formal: no decision — Read only the current operation's non-secret receipt before asking the provider.
+    pub(crate) async fn key_offer_confirmed(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> Result<bool, layer2_core::sandbox::store::SandboxStoreError> {
+        super::work_schema::key_access::confirmed(&self.sandboxes, ctx).await
+    }
+
+    // formal: no decision — The ordinary operation fence protects this receipt.
+    pub(crate) async fn remember_key_offer(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> Result<bool, layer2_core::sandbox::store::SandboxStoreError> {
+        super::work_schema::key_access::remember_offer(&self.sandboxes, ctx).await
+    }
+
     /// Read exact custody inside the caller's lineage transaction.
     pub(crate) async fn get_in_session(
         &self,

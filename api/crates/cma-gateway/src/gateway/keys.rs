@@ -3,7 +3,7 @@ use super::{
     EffectAdmission,
 };
 use crate::rules::provider_inventory::{provider_key_readback, KeyReadback, ProviderKeyFacts};
-use crate::rules::provider_keys::{bot_key_role_word, key_list_candidate};
+use crate::rules::provider_keys::{bot_key_role_word, key_candidate_positions};
 use crate::rules::provider_observation::route_key_in_use;
 use crate::rules::provider_readback::observed_expiry_matches;
 use crate::rules::removal_inventory::{
@@ -122,19 +122,24 @@ impl NyxidClient {
         Ok(result)
     }
 
-    // formal: core — Select the Bot namespace from complete owner inventory and validate each key. | rules::provider_keys::key_list_candidate
+    // formal: core — Select the Bot namespace from complete owner inventory and validate each selected key in order. | rules::provider_keys::key_candidate_positions
     pub async fn owned_keys(&self, token: &str, bot: &Bot) -> Result<Vec<BotKeyRef>, BotError> {
         let owner = bot.resource_owner();
         let result = self.key_inventory(token, bot, &owner).await?;
-        let mut owned = Vec::new();
-        for key in result
-            .value
-            .keys
-            .into_iter()
-            .filter(|k| key_list_candidate(k.is_active, &bot.bot_id, bot.generation, &k.name))
-        {
+        let keys = result.value.keys;
+        let candidates: Vec<_> = keys
+            .iter()
+            .map(|key| (key.is_active, key.name.as_str()))
+            .collect();
+        let positions = key_candidate_positions(&candidates, &bot.bot_id, bot.generation);
+        let mut owned = Vec::with_capacity(positions.len());
+        for position in positions {
+            let key = &keys[position];
             let role = key.require(bot)?;
-            owned.push(BotKeyRef { id: key.id, role });
+            owned.push(BotKeyRef {
+                id: key.id.clone(),
+                role,
+            });
         }
         Ok(owned)
     }

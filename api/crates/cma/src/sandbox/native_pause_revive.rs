@@ -152,7 +152,7 @@ impl SandboxWorker {
 
         use crate::sandbox::runtime_mapping::runtime_options;
         use crate::sandbox::worker::support::material_matches;
-        use crate::sandbox::{CredentialCustodyError, CredentialError, SandboxCredentialCustody};
+        use crate::sandbox::{CredentialCustodyError, SandboxCredentialCustody};
 
         let retry = || PhaseBError::RetryAfter(Duration::from_secs(1));
         let inputs = store
@@ -193,11 +193,9 @@ impl SandboxWorker {
             let managed = managed.ok_or(PhaseBError::Fatal)?;
             let material = managed
                 .issue_for_revive(store, custody, sandbox, ctx, generation, now)
-                .await
-                .map_err(|error| match error {
-                    CredentialError::Uncertain | CredentialError::Unavailable(_) => retry(),
-                    _ => PhaseBError::Fatal,
-                })?;
+                .await;
+            let material =
+                super::super::support::settle_revive_credential(store, ctx, material).await?;
             let authority = &material.authority;
             if authority.generation != generation
                 || !material_matches(sandbox, authority, &material)

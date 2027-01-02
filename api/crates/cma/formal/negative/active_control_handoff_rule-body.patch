@@ -1,0 +1,6 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -269,3 +269,2 @@
+                     && locator.version == locator.expected_version
+-                    && locator.call_valid
+             }

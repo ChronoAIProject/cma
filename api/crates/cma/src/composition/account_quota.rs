@@ -14,6 +14,7 @@ pub(super) struct AccountQuotaSource {
     pub(super) sandboxes: Arc<SandboxService>,
     pub(super) budgets: Arc<MongoSandboxStore>,
     pub(super) rates: RateLimitConfig,
+    pub(super) sandbox_creation_services: Vec<String>,
 }
 
 #[async_trait::async_trait]
@@ -48,6 +49,7 @@ impl AccountQuotaReader for AccountQuotaSource {
             }
         };
         AccountQuota {
+            sandbox_creation_services: self.sandbox_creation_services.clone(),
             sandboxes,
             daily_model_budget,
             request_rates: RequestRates {

@@ -42,15 +42,17 @@ pub(super) async fn read(
 pub(super) async fn acquire(
     auth: &AuthState,
     observed: &SubjectAuthState,
+    first: bool,
 ) -> Result<Acquisition, StoreError> {
     observed.validate()?;
     tokio::time::timeout(WAIT_LIMIT, async {
         loop {
             let current = read(auth, &observed.subject).await?;
-            if changed(observed, &current) || !super::due(&current) {
+            if changed(observed, &current) || (!first && !super::due(&current)) {
                 return Ok(Acquisition::Current(current));
             }
-            if current.tokens != observed.tokens {
+            if current.tokens != observed.tokens || current.access_handle != observed.access_handle
+            {
                 return Err(StoreError::Malformed(
                     "subject tokens changed without a generation".into(),
                 ));
@@ -107,6 +109,7 @@ impl Claim {
                 .is_some_and(|lease| lease.holder == self.holder)
     }
 
+    // formal: core — Apply the provider's terminal answer to the source held by this lease. | person_access::ended_source
     pub(super) async fn finish(
         &self,
         auth: &AuthState,
@@ -128,9 +131,25 @@ impl Claim {
             next.revision = next_auth_counter(current.revision)?;
             next.token_generation = next_auth_counter(current.token_generation)?;
             next.refresh_lease = None;
-            next.tokens = tokens.clone();
-            if next.tokens.is_none() {
-                next.authorization = Authorization::none();
+            if let Some(tokens) = &tokens {
+                next.tokens = Some(tokens.clone());
+            } else {
+                use crate::person_access::{ended_source, EndedSource};
+                match ended_source(current.renewal(), current.access_handle.is_some()) {
+                    EndedSource::UseHandle => {
+                        let expired = next
+                            .tokens
+                            .as_mut()
+                            .ok_or_else(|| StoreError::Malformed("missing subject token".into()))?;
+                        expired.refresh_token = None;
+                        expired.expires_at = SystemTime::UNIX_EPOCH;
+                    }
+                    EndedSource::Clear => {
+                        next.tokens = None;
+                        next.access_handle = None;
+                        next.authorization = Authorization::none();
+                    }
+                }
             }
             if auth
                 .store

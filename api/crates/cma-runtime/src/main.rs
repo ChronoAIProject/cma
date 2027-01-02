@@ -1,5 +1,8 @@
 //! Kernel-neutral sandbox supervisor for the fenced runtime protocol.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 mod agent_attachment;
 mod agent_filesystem;
 mod agent_home;

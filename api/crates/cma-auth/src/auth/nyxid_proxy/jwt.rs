@@ -54,6 +54,9 @@ pub struct VerifiedIdentity {
     /// says who called. It grants nothing and is no proof that a person is
     /// present.
     pub person: bool,
+    /// Only presence is needed to decide whether to request personal access.
+    pub(in crate::auth) has_owner_session: bool,
+    pub(in crate::auth) has_owner_turn: bool,
     /// Only a personal agent key signed for this exact subject.
     pub(super) agent_key: Option<String>,
 }
@@ -130,6 +133,20 @@ impl Verifier {
         )
         .map_err(|_| VerifyError::Unavailable("http_client"))?;
         Ok(Self { config, cache })
+    }
+
+    // formal: no decision — Reject a missing session before key discovery. Only verified claims can grant access.
+    pub(in crate::auth) async fn verify_session(
+        &self,
+        raw: &str,
+    ) -> Result<VerifiedIdentity, VerifyError> {
+        let token = Token::parse(raw)?;
+        let claims: Claims = serde_json::from_slice(&token.body)
+            .map_err(|_| VerifyError::Rejected("token_claims"))?;
+        if claims.owner_session.is_none() {
+            return Err(VerifyError::Rejected("session_required"));
+        }
+        self.verify(raw).await
     }
 
     pub async fn verify(&self, raw: &str) -> Result<VerifiedIdentity, VerifyError> {
@@ -284,6 +301,8 @@ struct Claims {
     owner_sub: Option<String>,
     org_id: Option<String>,
     agent_id: Option<String>,
+    owner_turn: Option<String>,
+    owner_session: Option<String>,
 }
 
 impl Claims {
@@ -296,6 +315,11 @@ impl Claims {
         }
         if !identifier(&self.sub)
             || !identifier(&self.jti)
+            || self.owner_turn.as_deref().is_some_and(|id| !identifier(id))
+            || self
+                .owner_session
+                .as_deref()
+                .is_some_and(|id| !identifier(id))
             || self.permissions.len() > 256
             || self.permissions.iter().any(|p| !identifier(p))
         {
@@ -320,6 +344,7 @@ impl Claims {
         let person = self.principal_kind.as_deref() == Some(PERSON)
             && self.api_key_id.is_none()
             && self.agent_id.is_none()
+            && self.owner_turn.is_none()
             && self.org_id.is_none()
             && self
                 .owner_sub
@@ -348,6 +373,8 @@ impl Claims {
             },
             expires_at: UNIX_EPOCH + Duration::from_secs(self.exp as u64),
             person,
+            has_owner_session: self.owner_session.is_some(),
+            has_owner_turn: self.owner_turn.is_some(),
             agent_key,
         })
     }

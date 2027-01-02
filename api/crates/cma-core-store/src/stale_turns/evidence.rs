@@ -14,15 +14,15 @@ use layer2_core::{
     seconds_from_rfc3339, AgentId,
 };
 use mongodb::{
-    bson::{deserialize_from_bson, doc, Bson, DateTime, Document},
+    bson::{deserialize_from_bson, doc, Bson, DateTime, Document, RawDocumentBuf},
     options::{Hint, ReadConcern},
     ClientSession, Collection,
 };
 
 use super::{
     positive,
-    progress::{self, Progress},
-    proof_budget::ProofBudget,
+    progress::{self, TurnReading},
+    rules::{TurnKey, PAGE_ROWS},
     scan::QUERY_DEADLINE,
     ScanError,
 };
@@ -31,17 +31,13 @@ use crate::{agent_commands::records, conversation_checkpoint_storage as checkpoi
 pub mod rules;
 
 use rules::{
-    agent_hold, checkpoint_hold, history_hold, hold_name, key_is_usable, newest_delivery,
-    other_control_hold, other_controls_plan, parent_hold, probe_selection, quiet_turn,
-    response_hold, stop_check, unconfirmed_turn, AgentEvidence, CheckpointEvidence, HoldReason,
-    OpenSend, ParentEvidence, ProbeRow, ProbeSelection, ResponseEvidence, StopCheck, StopRow,
-    TurnIdentity, TurnQuiet,
+    agent_hold, checkpoint_hold, hold_name, key_is_usable, newest_delivery, other_control_hold,
+    other_controls_plan, parent_hold, probe_selection, quiet_turn, response_hold, stop_check,
+    unconfirmed_turn, AgentEvidence, CheckpointEvidence, HoldReason, OpenSend, ParentEvidence,
+    ProbeRow, ProbeSelection, ResponseEvidence, StopCheck, StopRow, TurnIdentity, TurnQuiet,
 };
 
-pub const MAX_DOCUMENT_BYTES: i64 = 128 * 1024;
-pub const MAX_TURN_ROWS: u64 = progress::MAX_ROWS;
-
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Candidate {
     pub command: AgentCommandId,
     pub interrupt: Option<AgentCommandId>,
@@ -135,6 +131,20 @@ impl Candidate {
         rules::early_hold(row.get_str("status").ok(), send, can_ask).map(hold_name)
     }
 
+    /// The same turn without the Stop that asks about it.
+    // formal: no decision — Keep the four facts that identify the turn.
+    pub fn turn(&self) -> Self {
+        Self {
+            interrupt: None,
+            ..self.clone()
+        }
+    }
+
+    // formal: no decision — Start to read the log of this turn.
+    pub fn reading(&self) -> TurnReading {
+        TurnReading::new(&self.agent, self.turn, &self.command)
+    }
+
     // formal: no decision — Name the exact turn of this candidate.
     fn identity(&self) -> TurnIdentity<'_> {
         TurnIdentity {
@@ -184,6 +194,25 @@ impl<Target> Observation<Target> {
     }
 }
 
+/// Read one whole row in the snapshot of this check.
+// formal: no decision — Ask for the row by its key under the query deadline, and count it.
+async fn point(
+    collection: &Collection<Document>,
+    id: &str,
+    reading: &mut TurnReading,
+    snapshot: &mut ClientSession,
+) -> Result<Option<Document>, ScanError> {
+    collection
+        .clone_with_type::<RawDocumentBuf>()
+        .find_one(doc! {"_id": id})
+        .read_concern(ReadConcern::snapshot())
+        .session(snapshot)
+        .max_time(QUERY_DEADLINE)
+        .await?
+        .map(|row| reading.take(row))
+        .transpose()
+}
+
 /// The collections of one observation and the application readers that it needs.
 pub struct EvidenceStore<'a, Target> {
     pub agent_commands: &'a Collection<Document>,
@@ -199,27 +228,28 @@ pub struct EvidenceStore<'a, Target> {
 
 impl<Target> EvidenceStore<'_, Target> {
     /// Observe the turn through the caller's snapshot session.
-    // formal: core — Read the response, the Agent, its controls, the parent and the bounded history in one snapshot, and stop at the first hold. | MongoDB driver, domain aggregates | StaleTurnSettlement decides the delivery, the owner, the blocking operation and the unacknowledged input. The budget bounds every row. Also decided by stale_turns::evidence::rules::stop_check, stale_turns::evidence::rules::other_control_hold, stale_turns::evidence::rules::agent_hold, stale_turns::evidence::rules::parent_hold, stale_turns::evidence::rules::checkpoint_hold, stale_turns::evidence::rules::history_hold, stale_turns::evidence::rules::quiet_turn, stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::response_hold
+    // formal: core — Read the response, the Agent, its controls, the parent and the rest of the turn's log in one snapshot, and stop at the first hold. | MongoDB driver, domain aggregates | StaleTurnSettlement decides the delivery, the owner, the blocking operation and the unacknowledged input. Each row is streamed under the query deadline. Also decided by stale_turns::evidence::rules::stop_check, stale_turns::evidence::rules::other_control_hold, stale_turns::evidence::rules::agent_hold, stale_turns::evidence::rules::parent_hold, stale_turns::evidence::rules::checkpoint_hold, stale_turns::rules::same_turn, stale_turns::rules::history_page, stale_turns::evidence::rules::quiet_turn, stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::response_hold
     pub async fn observe(
         &self,
         candidate: &Candidate,
         now: DateTime,
-        budget: &ProofBudget,
+        reading: &mut TurnReading,
         read_existing_seal: bool,
         snapshot: &mut ClientSession,
     ) -> Result<Observation<Target>, ScanError> {
-        let Some(command) = self
-            .agent_commands
-            .find_one(doc! {"_id": candidate.command.as_str()})
-            .projection(budget.projection(MAX_DOCUMENT_BYTES))
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut *snapshot)
-            .max_time(QUERY_DEADLINE)
-            .await?
-        else {
+        let turn = TurnKey {
+            agent: candidate.agent.as_str(),
+            command: candidate.command.as_str(),
+            turn: candidate.turn,
+        };
+        if !reading.is_of(turn) {
+            return Err(ScanError::Invalid);
+        }
+        let command = candidate.command.as_str();
+        let Some(command) = point(self.agent_commands, command, reading, snapshot).await? else {
             return Ok(Observation::Hold("command_unavailable"));
         };
-        let command = records::read(&budget.take_row(command)?).map_err(|_| ScanError::Invalid)?;
+        let command = records::read(&command).map_err(|_| ScanError::Invalid)?;
         let envelope = &command.receipt.envelope;
         let response = ResponseEvidence {
             status: command.status,
@@ -234,18 +264,10 @@ impl<Target> EvidenceStore<'_, Target> {
         let Some(dispatch) = command.work.dispatch.as_ref() else {
             return Ok(Observation::held(HoldReason::DeliveryUncertain));
         };
-        let Some(row) = self
-            .agents
-            .find_one(doc! {"_id": candidate.agent.as_str()})
-            .projection(budget.projection(MAX_DOCUMENT_BYTES))
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut *snapshot)
-            .max_time(QUERY_DEADLINE)
-            .await?
+        let Some(row) = point(self.agents, candidate.agent.as_str(), reading, snapshot).await?
         else {
             return Ok(Observation::Hold("agent_unavailable"));
         };
-        let row = budget.take_row(row)?;
         let agent = (self.read_agent)(&row)?;
         let conversation = &agent.conversation;
         let working = AgentEvidence {
@@ -272,21 +294,11 @@ impl<Target> EvidenceStore<'_, Target> {
         let stop = |row| stop_check(candidate.interrupt.is_some(), read_existing_seal, row);
         let mut next = stop(StopRow::Unread);
         if let (StopCheck::ReadControl, Some(id)) = (next, &candidate.interrupt) {
-            let control = self
-                .agent_commands
-                .find_one(doc! {"_id": id.as_str()})
-                .projection(budget.projection(MAX_DOCUMENT_BYTES))
-                .read_concern(ReadConcern::snapshot())
-                .session(&mut *snapshot)
-                .max_time(QUERY_DEADLINE)
-                .await?;
+            let control = point(self.agent_commands, id.as_str(), reading, snapshot).await?;
             next = stop(match control {
                 Some(control) => StopRow::Read {
                     is_requested_stop: (self.matches_requested_stop)(
-                        &budget.take_row(control)?,
-                        &agent,
-                        &command,
-                        id,
+                        &control, &agent, &command, id,
                     ),
                 },
                 None => StopRow::Missing,
@@ -316,18 +328,11 @@ impl<Target> EvidenceStore<'_, Target> {
         let Some(conversation_id) = &conversation.conversation_id else {
             return Ok(Observation::held(HoldReason::IdentityChanged));
         };
-        let Some(parent) = self
-            .sandboxes
-            .find_one(doc! {"_id": agent.sandbox_id.as_str()})
-            .projection(budget.projection(MAX_DOCUMENT_BYTES))
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut *snapshot)
-            .max_time(QUERY_DEADLINE)
-            .await?
-        else {
+        let sandbox = agent.sandbox_id.as_str();
+        let Some(parent) = point(self.sandboxes, sandbox, reading, snapshot).await? else {
             return Ok(Observation::Hold("parent_unavailable"));
         };
-        let parent = (self.read_sandbox)(&budget.take_row(parent)?)?;
+        let parent = (self.read_sandbox)(&parent)?;
         let runtime = parent.runtime.as_ref();
         if let Some(reason) = parent_hold(ParentEvidence {
             owner: parent.owner.as_str(),
@@ -352,31 +357,32 @@ impl<Target> EvidenceStore<'_, Target> {
         // Both formats retain the same Agent log rows. These projected fields
         // are diagnostic only and never stand in for the recorder's proof.
         let head = conversation.last_seq;
-        if let Some(reason) = history_hold(candidate.turn, head, progress::MAX_ROWS) {
-            return Ok(Observation::held(reason));
+        let mut page = reading.next_page(None, head);
+        while let Some(rows) = page {
+            let mut cursor = self
+                .agent_log
+                .clone_with_type::<RawDocumentBuf>()
+                .find(doc! {"agent_id": candidate.agent.as_str(), "seq": {
+                    "$gte": rows.first, "$lte": rows.last,
+                }})
+                .sort(doc! {"seq": 1})
+                .hint(Hint::Name("agent_log_sequence".into()))
+                .projection(progress::fields())
+                .max_time(QUERY_DEADLINE)
+                .limit(rows.limit)
+                .batch_size(PAGE_ROWS)
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut *snapshot)
+                .await?;
+            let mut stream = cursor.stream(&mut *snapshot);
+            while let Some(row) = stream.try_next().await? {
+                let row = reading.take(row)?;
+                reading.observe(&row)?;
+            }
+            page = reading.next_page(Some(rows.first), head);
         }
-        let mut cursor = self
-            .agent_log
-            .find(doc! {"agent_id": candidate.agent.as_str(), "seq": {
-                "$gte": i64::try_from(candidate.turn).map_err(|_| ScanError::Invalid)?,
-                "$lte": i64::try_from(head).map_err(|_| ScanError::Invalid)?,
-            }})
-            .sort(doc! {"seq": 1})
-            .hint(Hint::Name("agent_log_sequence".into()))
-            .projection(progress::projection())
-            .max_time(QUERY_DEADLINE)
-            .limit(-(progress::MAX_ROWS as i64))
-            .batch_size(progress::MAX_ROWS as u32)
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut *snapshot)
-            .await?;
-        let mut progress = Progress::new(candidate.turn, &candidate.command);
-        let mut stream = cursor.stream(snapshot);
-        while let Some(row) = stream.try_next().await? {
-            budget.charge_row(&row)?;
-            progress.observe(&row)?;
-        }
-        let age = match progress.finish(head, clock_seconds(now)) {
+        let stop_requested = candidate.interrupt.is_some();
+        let age = match reading.finish(head, clock_seconds(now), stop_requested) {
             Ok(age) => age,
             Err(reason) => return Ok(Observation::Hold(reason)),
         };
@@ -386,7 +392,7 @@ impl<Target> EvidenceStore<'_, Target> {
             .map(|operation| open_send(operation.state.send_state()));
         let quiet = quiet_turn(
             age,
-            candidate.interrupt.is_some(),
+            stop_requested,
             read_existing_seal,
             awaiting_input,
             operation,

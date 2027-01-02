@@ -3,7 +3,7 @@ use super::*;
 use layer2_core::sandbox::{store::AgentLogStore, Agent, AgentLogEntry, AgentLogKind, AgentStatus};
 
 #[path = "agent_lifecycle_readiness.rs"]
-mod readiness;
+pub(super) mod readiness;
 
 impl InlineAgentLifecycle {
     pub(super) async fn progress(
@@ -289,6 +289,7 @@ pub(crate) fn preparation_diagnostic(
         return None;
     }
     let diagnostic = match failure.class.as_str() {
+        "sandbox_create_access_timeout" => readiness::ACCESS_TIMEOUT,
         "agent_startup_deadline" => {
             "agent_startup_deadline: The admitted Agent startup deadline elapsed."
         }

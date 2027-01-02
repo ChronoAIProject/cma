@@ -57,6 +57,7 @@ impl AccountStanding for Source {
 impl AccountQuotaReader for Source {
     async fn read(&self, caller: &Caller) -> AccountQuota {
         AccountQuota {
+            sandbox_creation_services: vec!["service-a".into(), "service-b".into()],
             sandboxes: None,
             daily_model_budget: DailyModelBudget::Inactive,
             request_rates: RequestRates {

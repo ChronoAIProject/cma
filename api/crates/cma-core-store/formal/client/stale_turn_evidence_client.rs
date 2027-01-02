@@ -88,14 +88,6 @@ verus! {
         assert((assembling is None <==> sealed && terminal) && settled is None && foreign == Some(HoldReason::OutputUncommitted) && absent is None); // checks checkpoint_hold_rule as stale-evidence-checkpoint with stale_turn_evidence_client::open_output_needs_a_sealed_terminal_probe in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
     }
 
-    pub fn the_turn_history_is_bounded(head: u64) {
-        let any = history_hold(10, head, 128);
-        let last = history_hold(10, 137, 128);
-        let over = history_hold(10, 138, 128);
-        let behind = history_hold(10, 9, 128);
-        assert((any is None ==> 10 <= head <= 137) && last is None && over == Some(HoldReason::HistoryBudget) && behind == over); // checks history_hold_rule as stale-evidence-history with stale_turn_evidence_client::the_turn_history_is_bounded in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
-    }
-
     pub fn a_short_wait_needs_a_stop_or_unacknowledged_input(terminal: bool) {
         let sealed = CheckpointEvidence { matches_agent: true, assembling: false, sealed: true };
         let idle = quiet_turn(900, false, false, false, None, None);
@@ -111,8 +103,7 @@ verus! {
     pub fn a_hold_keeps_its_reported_reason() {
         let result = hold_name(HoldReason::CanonicalResult);
         let output = hold_name(HoldReason::OutputUncommitted);
-        let history = hold_name(HoldReason::HistoryBudget);
-        assert(result@ == "canonical_result"@ && output@ == "output_uncommitted"@ && history@ == "history_budget"@); // checks hold_name_rule as stale-evidence-name with stale_turn_evidence_client::a_hold_keeps_its_reported_reason in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
+        assert(result@ == "canonical_result"@ && output@ == "output_uncommitted"@); // checks hold_name_rule as stale-evidence-name with stale_turn_evidence_client::a_hold_keeps_its_reported_reason in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
     }
 
     pub fn the_observed_delivery_counts_first(observed: &str, dispatched: &str) {

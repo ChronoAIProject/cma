@@ -82,23 +82,40 @@ pub(super) async fn request_for_bearer_use(
     token: String,
     usage: BearerUse,
 ) -> Result<Option<RequestAuth>, StoreError> {
+    request_for_routed_bearer(auth, token, usage, None).await
+}
+
+// formal: core — Offer only this route's verified caller and credential to the access rule. | person_access::access_step
+pub(super) async fn request_for_routed_bearer(
+    auth: &AuthState,
+    token: String,
+    usage: BearerUse,
+    access: Option<&mut super::person_access::AccessCall>,
+) -> Result<Option<RequestAuth>, StoreError> {
     let verification = super::bearer_authorization::verify_request(auth, &token, usage).await;
     match verification {
         Ok(verified) => match &verified.permissions {
-            permissions::PermissionEvidence::Active(permission_names) => Ok(Some(RequestAuth {
-                binding: None,
-                credential_source: layer2_core::resource_access::CredentialSource::Independent {
-                    expires_at: verified.api_expires_at,
-                },
-                subject: verified.subject.clone(),
-                authorization: crate::permissions::capabilities_from_permissions(
-                    permission_names.iter().cloned(),
-                ),
-                profile: verified.profile.clone(),
-                approval_origin: approval_origin(&token, verified.agent_key_id.clone()),
-                delegated_credential: Some(token),
-                asserted_person: false,
-            })),
+            permissions::PermissionEvidence::Active(permission_names) => {
+                let request = RequestAuth {
+                    binding: None,
+                    credential_source:
+                        layer2_core::resource_access::CredentialSource::Independent {
+                            expires_at: verified.api_expires_at,
+                        },
+                    subject: verified.subject.clone(),
+                    authorization: crate::permissions::capabilities_from_permissions(
+                        permission_names.iter().cloned(),
+                    ),
+                    profile: verified.profile.clone(),
+                    approval_origin: approval_origin(&token, verified.agent_key_id.clone()),
+                    delegated_credential: Some(token),
+                    asserted_person: false,
+                };
+                if let Some(access) = access {
+                    access.bearer(auth, &request, &verified.subject).await?;
+                }
+                Ok(Some(request))
+            }
             permissions::PermissionEvidence::Inactive => Ok(None),
         },
         Err(ProviderVerificationError::Rejected(error)) => {

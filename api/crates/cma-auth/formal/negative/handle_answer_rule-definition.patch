@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -91,3 +91,4 @@
+ ) -> bool {
+-    &&& result is Token <==> status == 200 && code.is_none() && token
++    let result = if status == 400 && token { HandleAnswer::Unclear } else { result };
++    &&& (result is Token) <==> status == 200 && code.is_none() && token
+     &&& result is Ended <==> status == 400 && !token && code.is_some()

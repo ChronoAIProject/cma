@@ -20,6 +20,7 @@ pub(super) use envelope::{
 pub(super) mod admitted;
 pub(crate) mod credential_maintenance;
 pub(super) mod floor;
+pub(super) mod key_access;
 #[cfg(test)]
 mod settled_rollback_tests;
 
@@ -38,7 +39,13 @@ pub(super) fn hydrate_sandbox_operation(
         document,
         persisted_sandbox_status,
         super::agent_receiver_pause::committed_revive_failure,
-    )
+    )?;
+    sandbox.lifecycle.revive_consent = sandbox
+        .lifecycle
+        .committed_revive_failure
+        .filter(|(_, code)| *code == "service_not_allowed")
+        .and_then(|_| key_access::guidance(sandbox.operation_lease()?, document));
+    Ok(())
 }
 
 pub(super) fn sandbox_phase_filter(

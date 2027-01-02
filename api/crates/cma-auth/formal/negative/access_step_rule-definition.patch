@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -39,3 +39,4 @@
+     let read = asks && operation is WaitingRead && caller is Person;
+-    &&& result is Fetch <==> (work || read) && standing is Open
++    let result = if caller is Away { AccessStep::Continue } else { result };
++    &&& (result is Fetch) <==> (work || read) && standing is Open
+     &&& result is Refuse <==> (work || read) && standing is Closed

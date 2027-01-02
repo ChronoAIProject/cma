@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -270,3 +270,3 @@
+         (None, _) => false,
+-        (Some(RowState::Absent), _) => true,
++        (Some(RowState::Absent), RowState::Absent) => true,
+         (

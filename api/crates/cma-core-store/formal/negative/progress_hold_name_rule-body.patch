@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -182,3 +182,3 @@
+@@ -206,3 +206,3 @@
          ProgressHold::IdentityChanged => "identity_changed",
 -        ProgressHold::CanonicalResult => "canonical_result",
 +        ProgressHold::CanonicalResult => "identity_changed",

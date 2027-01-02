@@ -1,0 +1,8 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -132,3 +132,4 @@
+ pub open spec fn ended_source_rule(ended: Renewal, handle: bool, result: EndedSource) -> bool {
+-    &&& result is UseHandle <==> ended is SignIn && handle
++    let result = if ended is SignIn && handle { EndedSource::UseHandle } else { result };
++    &&& (result is UseHandle) <==> ended is SignIn && handle
+     &&& result is Clear <==> !(result is UseHandle)

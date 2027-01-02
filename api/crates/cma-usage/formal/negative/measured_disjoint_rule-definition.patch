@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_evidence/measured_rules_spec.rs
++++ b/src/sandbox_usage_evidence/measured_rules_spec.rs
+@@ -20,3 +20,3 @@
+     forall |i: int, j: int| #![trigger claims[i], claims[j]]
+-        0 <= i < claims.len() && 0 <= j < claims.len()
++        0 <= i < claims.len() && i + 1 == claims.len() && 0 <= j < claims.len()
+         ==> !measured_claim_conflict(claims[i], claims[j], sandbox, minute)

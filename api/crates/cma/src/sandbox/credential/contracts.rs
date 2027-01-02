@@ -178,6 +178,13 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum CredentialError {
+    #[error("waiting for personal access")]
+    WaitingForAccess,
+    #[error("replacement key needs additional service consent")]
+    MissingConsent {
+        services: Vec<String>,
+        consent_url: Option<String>,
+    },
     #[error("Sandbox service access needs owner approval")]
     RenewalApprovalRequired,
     #[error("Sandbox service renewal authority could not be verified")]
@@ -218,6 +225,25 @@ pub(crate) struct MaintenanceOwnerToken {
 
 #[async_trait::async_trait]
 pub(crate) trait OwnerTokenSource: Send + Sync {
+    async fn preparation_authority(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<(Option<SecretValue>, Option<&AuthState>), String> {
+        Ok((self.token_for_sandbox(sandbox).await?, None))
+    }
+    async fn retirement_access(
+        &self,
+        _owner: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        None
+    }
+
+    async fn return_access_for_erasure(
+        &self,
+        _deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<(), String> {
+        Err("access return unavailable".into())
+    }
     async fn retirement_baseline(
         &self,
         _sandbox: &Sandbox,
@@ -267,6 +293,27 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for AuthState {
+    async fn preparation_authority(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<(Option<SecretValue>, Option<&AuthState>), String> {
+        Ok((self.token_for(&sandbox.owner).await?, Some(self)))
+    }
+    async fn retirement_access(
+        &self,
+        owner: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        AuthState::retirement_access(self, owner).await
+    }
+
+    async fn return_access_for_erasure(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<(), String> {
+        AuthState::return_access_for_erasure(self, deletion)
+            .await
+            .map_err(|_| "cannot prepare access return".to_owned())
+    }
     async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String> {
         self.delegated_credential_for(owner)
             .await

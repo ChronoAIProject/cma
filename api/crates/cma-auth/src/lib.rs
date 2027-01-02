@@ -10,6 +10,8 @@ extern crate self as cma_auth;
 mod http_projection_fixture;
 
 #[doc(hidden)]
+pub mod access_gap;
+#[doc(hidden)]
 pub mod account_access_rules;
 pub mod actor_links;
 #[doc(hidden)]
@@ -33,6 +35,7 @@ pub mod provider;
 mod proxy_grant;
 mod records;
 #[doc(hidden)]
+pub mod person_access;
 pub mod redirect_rules;
 pub mod request_audit;
 pub mod request_observation;
@@ -49,7 +52,7 @@ pub mod token;
 
 pub use api_bearer::ApiBearerCustody;
 pub use records::{
-    next_auth_counter, BrowserLogin, DurableSubjectTokens, SecretDigest, SecretValue,
+    next_auth_counter, AccessHandle, BrowserLogin, DurableSubjectTokens, SecretDigest, SecretValue,
     SubjectAuthState, SubjectRefreshLease,
 };
 

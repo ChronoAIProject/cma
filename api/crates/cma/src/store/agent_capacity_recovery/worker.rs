@@ -103,16 +103,20 @@ pub(super) async fn run<S: AcceptedWork, R: CapacityRecoveryRuntime>(
                 )
                 .await
                 .map_err(|_| RecoveryError::Unavailable)??;
-                if store.activation(&work).await? != activation {
-                    return Err(RecoveryError::Conflict);
-                }
-                if let CompletedAttachment::Reattached {
-                    attachment,
-                    confirmation,
-                } = attached
-                {
-                    activation.require_confirmation(&confirmation)?;
-                    runtime.acknowledge(attachment, &work).await?;
+                let current = store.activation(&work).await?;
+                match attached {
+                    CompletedAttachment::AlreadyActivated if current == activation => {}
+                    CompletedAttachment::AlreadyActivated => return Err(RecoveryError::Conflict),
+                    CompletedAttachment::Reattached {
+                        attachment,
+                        confirmation,
+                    } => {
+                        if !activation.accepts_readback(&current, runtime.has_verified_control(&attachment)) {
+                            return Err(RecoveryError::Conflict);
+                        }
+                        current.require_confirmation(&confirmation)?;
+                        runtime.acknowledge(attachment, &work).await?;
+                    }
                 }
             }
             return Ok(CommitOutcome::Recorded(*work));

@@ -2,10 +2,12 @@ import type { ResolvedConfig } from './config.js';
 import type { OperationOptions } from './http.js';
 import { read } from './resources.js';
 import {
+  array,
   boolean,
   enumeration,
   integer,
   nullable,
+  optional,
   object,
   positiveInteger,
   tagged,
@@ -14,6 +16,7 @@ import {
 } from './schema.js';
 
 const quota = object({
+  sandbox_creation_services: optional(array(text)),
   sandboxes: nullable(
     object({ limit: positiveInteger, used: integer, available: integer, observed_at: text }),
   ),

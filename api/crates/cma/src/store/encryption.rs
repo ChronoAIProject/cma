@@ -194,6 +194,32 @@ impl AuthCipher {
         field: &str,
         envelope: CipherEnvelope,
     ) -> Result<String, StoreError> {
+        self.open_with(record_kind, record_id, field, envelope, || {
+            StoreError::Malformed("authentication ciphertext failed integrity validation".into())
+        })
+    }
+
+    /// Erasure cannot distinguish a missing deployment key from damaged ciphertext.
+    pub(crate) fn open_for_erasure(
+        &self,
+        record_kind: &str,
+        record_id: &[u8],
+        field: &str,
+        envelope: CipherEnvelope,
+    ) -> Result<String, StoreError> {
+        self.open_with(record_kind, record_id, field, envelope, || {
+            StoreError::Unavailable("cannot authenticate stored binding".into())
+        })
+    }
+
+    fn open_with(
+        &self,
+        record_kind: &str,
+        record_id: &[u8],
+        field: &str,
+        envelope: CipherEnvelope,
+        unverified: impl FnOnce() -> StoreError,
+    ) -> Result<String, StoreError> {
         if envelope.version != ENVELOPE_VERSION {
             return Err(StoreError::Malformed(format!(
                 "authentication ciphertext has unsupported version {}",
@@ -224,11 +250,7 @@ impl AuthCipher {
         let opened = self
             .key
             .open_in_place(nonce, Aad::from(aad), &mut plaintext)
-            .map_err(|_| {
-                StoreError::Malformed(
-                    "authentication ciphertext failed integrity validation".into(),
-                )
-            })?;
+            .map_err(|_| unverified())?;
         let value = std::str::from_utf8(opened)
             .map_err(|_| {
                 StoreError::Malformed("authentication ciphertext is not valid UTF-8".into())

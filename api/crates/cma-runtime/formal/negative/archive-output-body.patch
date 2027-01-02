@@ -1,5 +1,5 @@
 --- a/src/retained_exclusions.rs
 +++ b/src/retained_exclusions.rs
-@@ -250 +250 @@
+@@ -250,1 +250,1 @@
 -            return None;
 +            return Some(output);

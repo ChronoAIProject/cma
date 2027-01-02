@@ -42,6 +42,7 @@ mod observation;
 mod outbox;
 #[cfg(test)]
 pub(crate) use outbox::absent_native_allocation;
+mod personal_services;
 mod profiles;
 mod routes;
 mod runtime;

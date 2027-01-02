@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -467,3 +467,3 @@
+             },
+-        ) => generation == at && access == token,
++        ) => generation != at && access == token,
+         _ => false,

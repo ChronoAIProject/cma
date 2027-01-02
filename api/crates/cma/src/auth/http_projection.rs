@@ -63,6 +63,12 @@ impl HttpProjection for PublicProjection {
     // formal: open — Attach the public extension corresponding to the verified marker. | attach_public_marker
     fn attach(&self, extensions: &mut Extensions, marker: IdentityMarker) {
         match marker {
+            IdentityMarker::AccessReady => {
+                extensions.insert(rest::account_quota::AccessReady);
+            }
+            IdentityMarker::HandleOwner(subject) => {
+                extensions.insert(rest::personal_services::HandleOwner(subject));
+            }
             IdentityMarker::Subject(subject) => {
                 extensions.insert(AuthenticatedSubject(subject));
             }
@@ -107,6 +113,15 @@ impl HttpProjection for PublicProjection {
                 rest::HttpProblem::SandboxBackendUnavailable.into_response()
             }
         }
+    }
+
+    // formal: no decision — Read only the service names of this refused request.
+    async fn consent_services(
+        &self,
+        owner: &layer2_core::SubjectId,
+        request: &mut axum::extract::Request,
+    ) -> Option<Vec<layer2_core::ServiceId>> {
+        rest::personal_services::requested(owner, request).await
     }
 
     // formal: open — Preserve the public optional caller extraction outcome. | extract_public_caller

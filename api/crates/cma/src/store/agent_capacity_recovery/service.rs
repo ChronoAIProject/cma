@@ -109,6 +109,11 @@ impl RecoveryService {
         }
     }
 
+    // formal: no decision — Borrow the same Mongo adapter used by this capacity recovery service.
+    pub(crate) fn attachment_store(&self) -> &MongoSandboxStore {
+        &self.store
+    }
+
     pub(crate) fn with_features(mut self, features: CapacityRecoveryFeatures) -> Self {
         self.features = features;
         self

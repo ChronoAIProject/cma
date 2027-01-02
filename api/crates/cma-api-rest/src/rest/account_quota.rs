@@ -17,6 +17,8 @@ use crate::{account_read_matches, AuthenticatedCaller};
 
 #[derive(Serialize, ToSchema)]
 pub struct AccountQuota {
+    /// Sorted, unique service names for a new Agent using the default Sandbox profile.
+    pub sandbox_creation_services: Vec<String>,
     /// Owner Sandbox slots, including charged Sandboxes that are retiring.
     #[schema(required = true)]
     pub sandboxes: Option<SandboxQuota>,
@@ -64,6 +66,7 @@ pub trait AccountQuotaReader: Send + Sync {
 pub fn router(reader: Arc<dyn AccountQuotaReader>) -> Router {
     Router::new()
         .route("/api/v1/account/quota", get(read))
+        .route("/api/v1/nyxid-access", axum::routing::post(nyxid_access))
         .with_state(reader)
         .layer(axum::middleware::map_response(private_no_store))
 }
@@ -105,6 +108,37 @@ async fn private_no_store(mut response: Response) -> Response {
     response
 }
 
+/// Request-local receipt from the signed session reconciliation.
+#[derive(Clone, Copy)]
+pub struct AccessReady;
+
+/// When NyxID offers personal access, renew or obtain it for the signed person and wake waiting work.
+///
+/// When NyxID offers personal access, send an empty body and a fresh signed NyxID identity with an owner session on every call.
+#[utoipa::path(post, path = "/api/v1/nyxid-access", tag = "account",
+    responses((status = 204, description = "When NyxID offers personal access, this confirms the person has access."),
+        (status = 400, body = super::ProblemDocument),
+        (status = 401, body = super::ProblemDocument),
+        (status = 403, body = super::ProblemDocument),
+        (status = 409, body = super::ProblemDocument),
+        (status = 503, body = super::ProblemDocument)))]
+// formal: no decision — Render only the confirmation supplied by the signed session middleware.
+async fn nyxid_access(ready: Option<axum::Extension<AccessReady>>) -> Response {
+    if ready.is_some() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let status = StatusCode::UNAUTHORIZED;
+    super::problem_response(
+        status,
+        super::problem_document(
+            status,
+            "nyxid-session-required",
+            "A signed personal NyxID session is required.",
+            "nyxid_session_required",
+        ),
+    )
+}
+
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(read))]
+#[openapi(paths(read, nyxid_access))]
 pub(super) struct AccountQuotaApi;

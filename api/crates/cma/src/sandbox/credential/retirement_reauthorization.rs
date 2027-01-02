@@ -168,11 +168,84 @@ impl ManagedSandboxCredentials {
             .map_err(CredentialError::Unavailable)
     }
 
+    // formal: core — Only a managed key belonging to this owner and parent may use the configured issuer under a current claim. | person_access::app_may_end_key
+    pub(super) async fn end_retired_key(
+        &self,
+        sandbox: &Sandbox,
+        id: &str,
+        approval_needed: bool,
+        current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, CredentialError> {
+        use cma_auth::person_access::{app_may_end_key, StoredAccess};
+        if !self.issuer.has_retirement_client() || !approval_needed {
+            return Ok(false);
+        }
+        let retiring = sandbox.allows_retirement_credential_recovery();
+        let displaced = !sandbox
+            .credential
+            .current
+            .iter()
+            .chain(&sandbox.credential.pending)
+            .any(|key| key.provider_key_id == id)
+            && sandbox
+                .credential
+                .revoke_debt
+                .iter()
+                .any(|debt| debt.provider_key_id == id);
+        let key_named = cma_auth::auth::keys::valid_provider_key_id(id)
+            && (displaced || (retiring && self.proves_retirement_key(sandbox, id).await?));
+        let parent_covers = sandbox.credential.source.is_managed() && (retiring || displaced);
+        // Displaced debt has no issuer field of its own. Reject any contrary issuance record.
+        let same_issuer = match self
+            .custody
+            .issuance(sandbox)
+            .await
+            .map_err(custody_error)?
+        {
+            Some(intent) => {
+                intent.sandbox_id == sandbox.id
+                    && intent.owner == sandbox.owner
+                    && matches!(intent.identity, IssuanceIdentity::Prepared { provider_identity, .. }
+                    if provider_identity == self.issuer.provider_identity())
+            }
+            None => sandbox.credential.source.is_managed(),
+        };
+        let access = self.tokens.retirement_access(&sandbox.owner).await;
+        let claim_held = current();
+        if !app_may_end_key(
+            approval_needed,
+            key_named,
+            same_issuer,
+            parent_covers,
+            claim_held,
+            access,
+        ) {
+            if !claim_held || matches!(access, None | Some(StoredAccess::Working)) {
+                return Err(CredentialError::RenewalAuthorityUnavailable);
+            }
+            return Ok(false);
+        }
+        let ended = self.issuer.end_client_key(id).await;
+        if !current() {
+            return Err(CredentialError::RenewalAuthorityUnavailable);
+        }
+        Ok(ended)
+    }
+
     pub(super) async fn revoke_managed_key(
         &self,
         sandbox: &Sandbox,
         id: &str,
     ) -> Result<(), CredentialError> {
+        let current = || {
+            use layer2_core::sandbox::store::ClaimedWork;
+            WorkAuthority::current().is_ok_and(|claims| {
+                claims.iter().any(|claim| {
+                    matches!(claim.claimed(), ClaimedWork::Sandbox(row)
+                    if row.owner == sandbox.owner && row.id == sandbox.id)
+                })
+            })
+        };
         let recovery = sandbox.work.retirement_credential_recovery;
         if !self.uses_retirement_reauthorization(sandbox) {
             if recovery.is_some() {
@@ -180,7 +253,22 @@ impl ManagedSandboxCredentials {
                     "retirement credential scope changed".into(),
                 ));
             }
-            let token = self.owner_token(sandbox).await?;
+            let token = self
+                .tokens
+                .token_for_sandbox(sandbox)
+                .await
+                .map_err(CredentialError::Unavailable)?;
+            let Some(token) = token else {
+                if self
+                    .end_retired_key(sandbox, id, token.is_none(), &current)
+                    .await?
+                {
+                    return Ok(());
+                }
+                return Err(CredentialError::Security(
+                    "the owner has no renewable NyxID authority".into(),
+                ));
+            };
             return self
                 .issuer
                 .revoke(id, token.expose())
@@ -188,14 +276,21 @@ impl ManagedSandboxCredentials {
                 .map_err(classify_issuer);
         }
         let original = if recovery.is_none() {
-            self.tokens.token_for_sandbox(sandbox).await.ok().flatten()
+            self.tokens.token_for_sandbox(sandbox).await
         } else {
-            None
+            Ok(None)
         };
-        let uses_original = original.is_some();
+        let uses_original = matches!(original, Ok(Some(_)));
         let token = match original {
-            Some(token) => Some(token),
-            None => self.retirement_owner_token(sandbox).await?,
+            Ok(Some(token)) => Some(token),
+            Ok(None) => self.retirement_owner_token(sandbox).await?,
+            // Another owner grant can still work, but a failed lookup cannot
+            // authorize an application request.
+            Err(error) => Some(
+                self.retirement_owner_token(sandbox)
+                    .await?
+                    .ok_or(CredentialError::Unavailable(error))?,
+            ),
         };
         let issued_under = if !uses_original {
             self.retirement_key_baseline(sandbox, id).await?
@@ -203,6 +298,12 @@ impl ManagedSandboxCredentials {
             None
         };
         let Some(token) = token else {
+            if self
+                .end_retired_key(sandbox, id, token.is_none(), &current)
+                .await?
+            {
+                return Ok(());
+            }
             return Err(issued_under.map_or_else(
                 || CredentialError::Security("the owner has no renewable NyxID authority".into()),
                 |baseline| {
@@ -331,9 +432,12 @@ pub(super) fn retain_strongest_refusal(
 ) {
     fn priority(error: &CredentialError) -> u8 {
         match error {
-            CredentialError::Security(_) | CredentialError::ServiceNotGranted(_) => 3,
+            CredentialError::MissingConsent { .. }
+            | CredentialError::Security(_)
+            | CredentialError::ServiceNotGranted(_) => 3,
             CredentialError::Unavailable(_)
             | CredentialError::RenewalAuthorityUnavailable
+            | CredentialError::WaitingForAccess
             | CredentialError::Uncertain => 2,
             CredentialError::RetirementAuthorityReplaced(_) => 1,
             CredentialError::OwnerReauthorization { .. }

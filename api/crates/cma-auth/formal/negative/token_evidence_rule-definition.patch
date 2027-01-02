@@ -1,0 +1,7 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -185,3 +185,3 @@
+     let empty = access.is_none() && bearer.is_none() && issued.is_none() && lifetime.is_none() && !refresh;
+-    result <==> (status == 200 && ordinary) || (status == 400 && !empty)
++    status == 400 && access == Some(false) || (result <==> (status == 200 && ordinary) || (status == 400 && !empty))
+ }

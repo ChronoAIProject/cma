@@ -59,6 +59,7 @@ include!("owner_renewal_rules_exports_spec.rs");
 pub mod organizations;
 mod permissions;
 pub mod persistence;
+mod person_access;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;
@@ -154,6 +155,7 @@ pub struct AuthState {
     pub(super) metadata: RwLock<Option<ProviderMetadata>>,
     identity_store: Arc<dyn identity_flight::IdentityStore>,
     identity_cooldowns: identity_cooldown::Cooldowns,
+    access_offer: person_access::cache::Cache,
     inventory_admission: inventory_admission::InventoryAdmission,
     verification_slots: tokio::sync::Semaphore,
     verification_waiters: tokio::sync::Semaphore,
@@ -267,6 +269,7 @@ impl AuthState {
             false,
             false,
             bearer_authorization::BearerUse::Request,
+            None,
         )
         .await
     }
@@ -280,6 +283,7 @@ impl AuthState {
         promote_browser_read: bool,
         read_only: bool,
         bearer_use: bearer_authorization::BearerUse,
+        access: Option<&mut person_access::AccessCall>,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if self.rejects_unverified_proxy_headers(headers) {
             return Ok(None);
@@ -287,7 +291,7 @@ impl AuthState {
         if headers.contains_key(nyxid_proxy::HEADER) {
             if self.identity_proxy.is_some() {
                 return self
-                    .proxy_request(headers, personal_inventory, approval)
+                    .proxy_request(headers, personal_inventory, approval, access)
                     .await;
             }
             nyxid_proxy::note_disabled();
@@ -315,7 +319,13 @@ impl AuthState {
                     );
                     return Ok(None);
                 }
-                return identity::request_for_bearer(self, token).await;
+                return identity::request_for_routed_bearer(
+                    self,
+                    token,
+                    bearer_authorization::BearerUse::Request,
+                    access,
+                )
+                .await;
             }
             other => other,
         };
@@ -355,7 +365,7 @@ impl AuthState {
                 let Some(token) = bearer else {
                     return Ok(None);
                 };
-                identity::request_for_bearer_use(self, token, bearer_use).await
+                identity::request_for_routed_bearer(self, token, bearer_use, access).await
             }
         }
     }

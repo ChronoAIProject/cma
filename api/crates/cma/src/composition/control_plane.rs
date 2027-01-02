@@ -492,18 +492,16 @@ impl ControlPlaneComposition {
         let resource_routes = resource_routes.merge(usage_metrics.router());
         let tool_routes = agent_access.tool_routes.merge(provider_tool_routes);
         let tool_routes = routes::tools(tool_routes, &auth, config)?;
-        let resource_routes =
-            creation_outcomes::routes(resource_routes, creation_outcomes.as_deref());
+        let routes = creation_outcomes::routes(resource_routes, creation_outcomes.as_deref());
         observations.finish(&relay, &sandbox_lifecycle, &projections)?;
         let router = routes::compose(
-            resource_routes,
+            routes,
             browser_connections,
             auth.clone(),
             recorder,
             (limits, config, &stores.settings),
             (
-                // Beside the health routes: outside sign-in, inside the
-                // limit on requests from one network.
+                // Keep health routes outside sign-in and inside the network limit.
                 routes::health(&stores, &workers, config)
                     .await?
                     .merge(account_notices.router)
@@ -512,6 +510,8 @@ impl ControlPlaneComposition {
             ),
             relay.as_ref(),
         );
+        let router =
+            personal_services::routes(router, config, &stores, &auth, &credential_authority);
         let router = binding_diagnostics::router(binding_diagnostics, router);
         let notification_order =
             crate::config::notifications_storage_required(&config.features).then(|| {
@@ -539,7 +539,7 @@ impl ControlPlaneComposition {
             agent_relay: relay,
             shard_router: shard_membership.router(),
             shard_membership: Some(shard_membership),
-            creation_dispatcher: Some(inline_lifecycle),
+            creation_dispatcher: Some((inline_lifecycle, stores.auth.sign_in_wakes()?)),
             outbox: Some(outbox),
             auth,
             bindings,

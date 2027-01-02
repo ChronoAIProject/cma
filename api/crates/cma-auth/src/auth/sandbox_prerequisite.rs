@@ -17,34 +17,22 @@ impl SandboxCredentialPrerequisite for AuthState {
         if state.subject != *owner {
             return Err(unavailable());
         }
-        if !has_refresh_authority(&state) {
+        if state.renewal() == crate::person_access::Renewal::Absent {
             return Err(SandboxCredentialPrerequisiteError::SetupRequired);
         }
         refresh::refresh_if_needed(self, &mut state)
             .await
             .map_err(|_| unavailable())?;
-        if !has_refresh_authority(&state) {
+        if state.renewal() == crate::person_access::Renewal::Absent {
             return Err(SandboxCredentialPrerequisiteError::SetupRequired);
         }
-        let tokens = state
-            .tokens
-            .as_ref()
-            .expect("refresh authority requires tokens");
+        let tokens = state.tokens.as_ref().ok_or_else(unavailable)?;
         if tokens.access_token.expose().trim().is_empty() || tokens.expires_at <= SystemTime::now()
         {
             return Err(unavailable());
         }
         Ok(())
     }
-}
-
-fn has_refresh_authority(state: &super::persistence::SubjectAuthState) -> bool {
-    state.tokens.as_ref().is_some_and(|tokens| {
-        tokens
-            .refresh_token
-            .as_ref()
-            .is_some_and(|token| !token.expose().trim().is_empty())
-    })
 }
 
 fn unavailable() -> SandboxCredentialPrerequisiteError {

@@ -64,11 +64,29 @@ pub fn connection_setup_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
     }
 }
 
+// Rule — A setup token must be confined to at least one of the complete configured prefixes.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures found == setup_prefix_membership(bytes@, prefixes@)))]
+pub fn connection_setup_prefixes(bytes: &[u8], prefixes: &[String]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefixes.len(),
+            forall |i: int| 0 <= i < index ==> !setup_prefix_at(bytes@, #[trigger] prefixes@[i]),
+        decreases prefixes.len() - index,
+    ))]
+    while index < prefixes.len() {
+        if connection_setup_prefix(bytes, prefixes[index].as_str().as_bytes()) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SetupUrl<'a> {
     pub original: &'a str,
     pub canonical: &'a str,
-    pub allowed_base: bool,
+    pub prefixes: &'a [String],
     pub username: &'a str,
     pub has_password: bool,
     pub has_query: bool,
@@ -78,7 +96,7 @@ pub struct SetupUrl<'a> {
 // Rule — A setup URL is unchanged by parsing, confined to an allowed base and free of credentials, a query and a fragment.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_setup_url_rule(url, result)))]
 pub fn connection_setup_url(url: SetupUrl<'_>) -> bool {
-    url.allowed_base
+    connection_setup_prefixes(url.original.as_bytes(), url.prefixes)
         && url.original == url.canonical
         && url.username.is_empty()
         && !url.has_password
@@ -106,6 +124,26 @@ pub fn connection_census(complete: bool, connections: u64, channels: u64) -> Opt
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_callback_rule(expected, received, result)))]
 pub fn connection_callback_allowed(expected: Option<&str>, received: &str) -> bool {
     field_matches(expected, Some(received))
+}
+
+// Rule — A callback must match at least one exact complete URL built from the configured bases.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures found == callback_url_membership(expected@, received)))]
+pub fn connection_callback_in(expected: &[Option<String>], received: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= expected.len(),
+            forall |i: int| 0 <= i < index ==> !callback_matches_at(#[trigger] expected@[i], received),
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        if let Some(candidate) = &expected[index] {
+            if connection_callback_allowed(Some(candidate.as_str()), received) {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
 }
 
 // Rule — The provider scan returns only rows with the exact ready status.

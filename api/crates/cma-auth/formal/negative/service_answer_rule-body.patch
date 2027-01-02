@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -323,3 +323,3 @@
+         Some(true) => ServiceAnswer::Continue,
+-        Some(false) => ServiceAnswer::NameService,
++        Some(false) => ServiceAnswer::AskAccess,
+         None => ServiceAnswer::Retry,

@@ -17,6 +17,7 @@ const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
 #[path = "refresh_lease.rs"]
 mod lease;
 
+// formal: core — Check the resulting row after the first lease, including a concurrent handover. | person_access::renew_again
 pub async fn refresh_if_needed(
     auth: &AuthState,
     state: &mut SubjectAuthState,
@@ -24,11 +25,50 @@ pub async fn refresh_if_needed(
     if !due(state) || !auth.requires_credential() {
         return Ok(());
     }
-    if let Some(tokens) = &state.tokens {
+    renew_current(auth, state, false).await
+}
+
+// formal: core — Renew the observed generation under the existing lease, then check the resulting row once, including a concurrent handover. | person_access::renew_again
+pub(super) async fn renew_current(
+    auth: &AuthState,
+    state: &mut SubjectAuthState,
+    force: bool,
+) -> Result<(), StoreError> {
+    if force && state.renewal() == crate::person_access::Renewal::Absent {
+        return Ok(());
+    }
+    refresh(auth, state, force).await?;
+    if crate::person_access::renew_again(state.renewal(), due(state)) {
+        refresh(auth, state, false).await?;
+    }
+    Ok(())
+}
+
+// formal: core — A newly acquired handle needs one exchange to enter its ordinary idle period. | person_access::renewal
+pub(super) fn renew_first(auth: std::sync::Arc<AuthState>, mut state: SubjectAuthState) {
+    if state.renewal() == crate::person_access::Renewal::Handle {
+        tokio::spawn(async move {
+            let _ = refresh(&auth, &mut state, true).await;
+        });
+    }
+}
+
+// formal: core — Both the first exchange and ordinary renewal use the observed generation and the same live lease. | person_access::renewal
+pub(super) async fn refresh(
+    auth: &AuthState,
+    state: &mut SubjectAuthState,
+    first: bool,
+) -> Result<(), StoreError> {
+    // Keep the handle and let the normal token expiry govern this read.
+    let handle = state.renewal() == crate::person_access::Renewal::Handle;
+    if handle && auth.access_offer.off() {
+        return Ok(());
+    }
+    if let Some(tokens) = state.tokens.as_ref().filter(|_| !first) {
         auth.identity_store
             .invalidate_token(tokens.access_token.expose());
     }
-    let (claim, observed) = match lease::acquire(auth, state).await? {
+    let (claim, observed) = match lease::acquire(auth, state, first).await? {
         lease::Acquisition::Current(current) => {
             *state = current;
             return Ok(());
@@ -58,7 +98,7 @@ pub async fn refresh_if_needed(
             let current = lease::read(auth, &state.subject).await?;
             let changed = lease::changed(&observed, &current);
             *state = current;
-            if changed {
+            if changed || (handle && auth.access_offer.off()) {
                 Ok(())
             } else {
                 Err(error.into_store())
@@ -71,10 +111,7 @@ pub(super) fn due(state: &SubjectAuthState) -> bool {
     let Some(tokens) = state.tokens.as_ref() else {
         return false;
     };
-    let renewable = tokens
-        .refresh_token
-        .as_ref()
-        .is_some_and(|token| !token.expose().trim().is_empty());
+    let renewable = state.renewal() != crate::person_access::Renewal::Absent;
     let refresh_at = if renewable {
         tokens
             .expires_at

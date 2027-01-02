@@ -184,6 +184,7 @@ impl AuthState {
         headers: &HeaderMap,
         personal_inventory: bool,
         approval: Option<&mut Option<SignedApprover>>,
+        access: Option<&mut super::person_access::AccessCall>,
     ) -> Result<Option<RequestAuth>, StoreError> {
         let token = match jwt::identity_token(headers) {
             Ok(Some(token)) => token,
@@ -253,27 +254,82 @@ impl AuthState {
             },
             subject: subject.clone(),
             authorization: authorization.clone(),
-            profile: identity.profile,
+            profile: identity.profile.clone(),
             delegated_credential: None,
             asserted_person: identity.person,
         };
-        let Some(mut owner) = self.store.subject(&subject).await? else {
+        let mut current = self.store.subject(&subject).await?;
+        if let Some(owner) = &mut current {
+            if owner.subject != subject {
+                return Err(StoreError::Malformed("proxy owner mismatch".into()));
+            }
+            refresh::refresh_if_needed(self, owner).await?;
+        }
+        let mut checked = None;
+        if let Some(call) = access.filter(|_| self.key_access_offered()) {
+            let request = assertion_only();
+            let can_renew =
+                identity.has_owner_session || identity.has_owner_turn || !identity.person;
+            if let Some(row) = current.as_mut().filter(|owner| {
+                call.submission()
+                    && (can_renew || owner.renewal() == crate::person_access::Renewal::Handle)
+                    && owner.renewal() != crate::person_access::Renewal::Absent
+                    && owner.usable_tokens(std::time::SystemTime::now()).is_some()
+            }) {
+                let (verified, status) = cookie_authorization::verify_submission(
+                    self,
+                    &subject,
+                    row,
+                    identity.expires_at,
+                )
+                .await?;
+                if crate::access_gap::key_step(can_renew, status, false)
+                    == crate::access_gap::KeyStep::Renew
+                    && self.key_access_offered()
+                {
+                    refresh::renew_current(self, row, true).await?;
+                    if self.key_access_off() {
+                        checked = Some(verified);
+                    }
+                } else {
+                    checked = Some(verified);
+                }
+            }
+            if let Some(published) = call
+                .proxy(
+                    self,
+                    &request,
+                    &identity,
+                    token,
+                    forwarded_key(headers),
+                    current.as_ref(),
+                )
+                .await?
+            {
+                current = Some(published);
+            }
+            if call.refused() {
+                return Ok(None);
+            }
+        }
+        let Some(owner) = current else {
             // Renewable CMA credentials are optional for synchronous resources.
             return Ok(Some(assertion_only()));
         };
-        if owner.subject != subject {
-            return Err(StoreError::Malformed("proxy owner mismatch".into()));
-        }
-        refresh::refresh_if_needed(self, &mut owner).await?;
         let owner_incarnation = owner.incarnation.clone();
         let mut request = if personal_inventory || approving {
-            let retained = cookie_authorization::verify_with_timeout(
-                self,
-                &subject,
-                owner,
-                cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT,
-            )
-            .await?;
+            let retained = match checked {
+                Some(verified) => verified,
+                None => {
+                    cookie_authorization::verify_with_timeout(
+                        self,
+                        &subject,
+                        owner,
+                        cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT,
+                    )
+                    .await?
+                }
+            };
             match retained {
                 Some(request) if request.delegated_credential.is_some() => request,
                 _ => {
@@ -282,6 +338,10 @@ impl AuthState {
                     return Ok(Some(assertion_only()));
                 }
             }
+        } else if let Some(verified) = checked {
+            verified.ok_or_else(|| {
+                StoreError::Unavailable("cookie authorization could not be verified".into())
+            })?
         } else {
             cookie_authorization::request_for_cookie(self, &subject, owner).await?
         };

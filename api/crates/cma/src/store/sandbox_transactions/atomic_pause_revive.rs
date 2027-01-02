@@ -42,6 +42,7 @@ pub(in crate::store) use revive::retained_revive_fields;
 
 pub(in crate::store) const RETAINED_OPERATION_RESET_FIELDS: &[&str] = &[
     "op_retry_at_ms",
+    "op_key_access",
     "op_rollback_cause",
     "op_committed_phase",
     crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND,

@@ -9,16 +9,25 @@ pub(crate) use agent_worker::support::lifecycle_failure::AgentStartupWrites;
 mod capacity_scheduler;
 mod composition;
 mod credential;
+#[cfg(test)]
+pub(crate) use credential::BetweenRenewals;
 pub(crate) mod funding;
 pub(crate) mod lifecycle_diagnostics;
 mod lifecycle_failure;
 pub(crate) use lifecycle_failure::{discovery_batch_id, OWNED_AGENT_DISCOVERY_DEADLINE};
 pub(crate) mod ownership_retry_hint;
-pub(crate) use credential::owner_tokens::{issuance_connection_ref, ServiceAccessOwnerTokens};
+pub(crate) use credential::owner_tokens::{
+    effective_credential_services, issuance_connection_ref, ServiceAccessOwnerTokens,
+};
 mod home;
 mod home_native;
 use cma_sandbox_ops::live_agent_stopper;
 mod live_agents;
+pub(crate) use agent_worker::same_recovery_observation;
+pub(crate) use live_agents::{
+    active_control_handoff, control_command_eligible, initial_control_attachment_matches,
+    retained_control_progress, scoped_owner_applies, ControlApprovalLocator, ControlHandoffKind,
+};
 mod native_image_update;
 pub(crate) mod native_prepared;
 use cma_sandbox_ops::policy;

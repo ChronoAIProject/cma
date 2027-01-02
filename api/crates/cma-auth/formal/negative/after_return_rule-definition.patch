@@ -1,0 +1,9 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -203,4 +203,4 @@
+     &&& result is Continue <==> absent || attempted
+-    &&& result is Warn <==> !absent && !attempted && damaged
+-    &&& result is Retry <==> !absent && !attempted && !damaged
++    &&& !absent && !attempted && damaged ==> result is Warn
++    &&& result is Retry ==> !absent && !attempted && !damaged
+ }

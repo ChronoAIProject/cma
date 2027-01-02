@@ -1,0 +1,5 @@
+--- a/src/observed_owner.rs
++++ b/src/observed_owner.rs
+@@ -92,1 +92,1 @@
+-        Some((_, true)) => return SessionScan::Superseded,
++        Some((_, true)) => return SessionScan::Clear,
