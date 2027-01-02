@@ -11,9 +11,9 @@ use cma_am_mongo_primitives::guarded::{
 };
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    exact_permit, launch_source, permit_source, permit_transition, permit_write, refresh_guard,
-    ImagePermitKind, LaterEffects, LaunchSource, PermitPin, PermitSource, PermitWrite,
-    RefreshGuard, TransitionBinding, TransitionPin,
+    exact_permit, launch_source, permit_source, permit_transition, plan_permit_change,
+    ImagePermitKind, LaterEffects, LaunchSource, PermitChange, PermitEntry, PermitPin,
+    PermitRevision, PermitSource, RefreshGuard, TransitionBinding, TransitionPin,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeTransitionPermit};
@@ -29,6 +29,14 @@ pub(crate) struct ImageUpdatePermit {
 }
 
 impl ImageUpdatePermit {
+    // formal: no decision — Keep the raw value adjacent to its borrowed coordinates.
+    fn entry(&self) -> PermitEntry<'_, Self> {
+        PermitEntry {
+            value: self,
+            pin: self.pin(),
+        }
+    }
+
     // formal: no decision — Borrow the full recorded transition and predecessor.
     pub(crate) fn pin(&self) -> PermitPin<'_> {
         PermitPin {
@@ -37,7 +45,7 @@ impl ImageUpdatePermit {
         }
     }
 
-    // formal: core — Compare both complete permit observations. | fenced_timeout::image_update_rules::exact_permit
+    // formal: blocked — Compare the scoped replay with the confirmed launch permit. | Cross-crate projection | Borrow the complete transition and optional predecessor on both permits for cma_operation_runner::fenced_timeout::image_update_rules::exact_permit. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_replays_exact_launch_before_or_after_provider_application
     pub(crate) fn matches_permit(&self, other: &Self) -> bool {
         exact_permit(self.pin(), other.pin())
     }
@@ -227,58 +235,54 @@ impl MongoSandboxStore {
             effect,
             stored.as_ref().or(proposed),
         )?;
+        let recovery = sandbox
+            .lifecycle
+            .unpublished_recovery
+            .as_ref()
+            .map(|state| (state.proof.boot_id.is_some(), state.quiescence.is_some()));
+        // Read-only validation supplies the candidate error. A stale prior
+        // or a later effect still wins before the candidate can be used.
+        let validation = if refreshing.is_some() {
+            validate_permit(ctx, &sandbox, &target, rollback.as_ref(), effect, proposed)
+        } else {
+            Ok(())
+        };
+        let change = plan_permit_change(
+            PermitRevision {
+                stored: stored.as_ref().map(ImageUpdatePermit::entry),
+                prior: refreshing.map(ImageUpdatePermit::entry),
+                proposed: proposed.map(ImageUpdatePermit::entry),
+            },
+            ImageUpdatePermit::kind(effect),
+            sandbox.runtime.is_some(),
+            recovery,
+            LaterEffects {
+                target_launch: row.contains_key(ImageUpdateEffect::StartTarget.field()),
+                rollback: row.contains_key("op_image_update_rollback"),
+                anchor_launch: row.contains_key(ImageUpdateEffect::StartAnchor.field()),
+            },
+            validation,
+        )?;
         let mut condition = Document::new();
-        match permit_write(
-            stored.as_ref().map(ImageUpdatePermit::pin),
-            refreshing.map(ImageUpdatePermit::pin),
-            proposed.map(ImageUpdatePermit::pin),
-        ) {
-            PermitWrite::Replay => return Ok(Confirmed::Replayed(stored)),
-            PermitWrite::Superseded => return Ok(Confirmed::Superseded),
-            PermitWrite::MissingProposal => return Err(conflict()),
-            PermitWrite::Insert => {
+        let permit = match change {
+            PermitChange::Replay(observed) => return Ok(Confirmed::Replayed(observed.cloned())),
+            PermitChange::Superseded => return Ok(Confirmed::Superseded),
+            PermitChange::MissingProposal => return Err(conflict()),
+            PermitChange::Insert(permit) => {
                 condition.insert(field, doc! {"$exists": false});
+                permit
             }
-            PermitWrite::CheckReplacement => {
-                let prior = refreshing.ok_or_else(conflict)?;
-                let candidate = proposed.ok_or_else(conflict)?;
-                let recovery = sandbox
-                    .lifecycle
-                    .unpublished_recovery
-                    .as_ref()
-                    .map(|state| (state.proof.boot_id.is_some(), state.quiescence.is_some()));
-                let guard = refresh_guard(
-                    ImageUpdatePermit::kind(effect),
-                    sandbox.runtime.is_some(),
-                    recovery,
-                    LaterEffects {
-                        target_launch: row.contains_key(ImageUpdateEffect::StartTarget.field()),
-                        rollback: row.contains_key("op_image_update_rollback"),
-                        anchor_launch: row.contains_key(ImageUpdateEffect::StartAnchor.field()),
-                    },
-                );
+            PermitChange::Replace { permit, guard, .. } => {
                 let later_fields = match guard {
-                    Some(RefreshGuard::BeforeRollback) => [
+                    RefreshGuard::BeforeRollback => [
                         "op_image_update_rollback",
                         ImageUpdateEffect::StartAnchor.field(),
                     ],
-                    Some(RefreshGuard::BeforeLaunch) => [
+                    RefreshGuard::BeforeLaunch => [
                         ImageUpdateEffect::StartTarget.field(),
                         ImageUpdateEffect::StartAnchor.field(),
                     ],
-                    None => return Ok(Confirmed::Superseded),
                 };
-                validate_permit(
-                    ctx,
-                    &sandbox,
-                    &target,
-                    rollback.as_ref(),
-                    effect,
-                    Some(candidate),
-                )?;
-                if candidate.matches_permit(prior) {
-                    return Ok(Confirmed::Replayed(stored));
-                }
                 condition.insert("$expr", doc! {"$eq": [
                     format!("${field}"),
                     {"$literal": row.get_document(field).map_err(|error| corrupt(error.to_string()))?},
@@ -286,9 +290,9 @@ impl MongoSandboxStore {
                 for field in later_fields {
                     condition.insert(field, doc! {"$exists": false});
                 }
+                permit
             }
-        }
-        let permit = proposed.ok_or_else(conflict)?;
+        };
         let mut update = Document::new();
         update.insert(
             field,

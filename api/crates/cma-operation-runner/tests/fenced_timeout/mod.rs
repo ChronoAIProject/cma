@@ -1,6 +1,8 @@
 use cma_operation_runner::fenced_timeout::*;
 
 mod driver;
+mod image_provider;
+mod image_update;
 
 #[test]
 fn start_agent_deadline_reserves_inline_rollback() {

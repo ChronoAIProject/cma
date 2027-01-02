@@ -7,7 +7,7 @@ use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson;
 
-// formal: core — Read the presence of all seven rollback markers for this dispatch. | fenced_timeout::image_update_rules::dispatch_phase
+// formal: blocked — Qualify the dispatch against the rollback fields on the observed row. | BSON field projection | Pass the phase and presence of all seven stored fields to cma_operation_runner::fenced_timeout::image_update_rules::dispatch_phase. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::executing_image_update_refuses_rollback_evidence_in_both_provider_reads
 pub(super) fn dispatch_phase_matches(phase: OpExecPhase, row: &bson::Document) -> bool {
     dispatch_phase(
         phase,

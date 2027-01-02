@@ -2,6 +2,9 @@
 
 mod context;
 mod driver;
+pub mod image_provider_rules;
+pub mod image_update;
+pub mod image_update_rules;
 pub mod pause;
 pub mod pause_rules;
 pub mod revive_rules;

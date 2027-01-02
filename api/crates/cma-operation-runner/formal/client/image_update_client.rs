@@ -11,6 +11,7 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
     exact_permit, permit_transition, launch_source, LaunchSource, PermitPin, TransitionBinding,
     TransitionPin,
     permit_write, PermitWrite, anchor_reservation, AnchorReservation,
+    plan_permit_change, PermitEntry, PermitRevision, PermitChange,
     image_publication, ImagePublication, active_image_binding, PublishedBinding, ReopenBinding,
     memory_image_binding, MemoryImageEvidence, MemoryImageWrite,
     dispatch_phase, image_boot_ready, image_credential, RollbackFields,
@@ -368,6 +369,62 @@ pub fn check_permit_write(
             && same_permit_fields(found, prior) && requested is Some))
         && (plan is Replay && requested is Some ==> (present matches Some(found) && requested matches Some(candidate) && same_permit_fields(found, candidate)));
     assert(safe && replay is Replay && insert is Insert && stale_write is Superseded && refresh is CheckReplacement && missing is MissingProposal && replay_match is Replay && replay_drift is Superseded); // checks permit_write_result with image_update_client::check_permit_write in fenced_timeout::image_update::stale_prior_never_replaces_a_newer_suspend
+}
+
+pub fn check_permit_change(
+    revision: PermitRevision<'_, u64>, kind: ImagePermitKind, running: bool,
+    recovery: Option<(bool, bool)>, later: LaterEffects, validation: Result<(), u64>,
+) {
+    let ghost inputs = revision;
+    let ghost fields = later;
+    let plan = plan_permit_change(revision, kind, running, recovery, later, validation);
+    let ghost observed = plan;
+    let ghost exact = match observed {
+        Ok(PermitChange::Replace { prior, permit, guard }) => {
+            &&& validation is Ok
+            &&& (inputs.stored matches Some(stored) && inputs.prior matches Some(previous)
+                && inputs.proposed matches Some(next) && previous.value == prior && next.value == permit
+                && same_permit_fields(stored.pin, previous.pin) && !same_permit_fields(next.pin, previous.pin))
+            &&& !fields.anchor_launch
+            &&& (guard is BeforeRollback ==> kind is SuspendTarget && !fields.rollback)
+            &&& (guard is BeforeLaunch ==> (kind is SuspendOriginal || kind is SuspendRollbackSource)
+                && !running && !fields.target_launch && recovery == Some((false, true)))
+        },
+        Ok(PermitChange::Replay(value)) => value == match inputs.stored {
+            Some(entry) => Some(entry.value),
+            None => None,
+        },
+        Ok(PermitChange::Insert(value)) => inputs.stored is None && inputs.prior is None
+            && (inputs.proposed matches Some(entry) && value == entry.value),
+        Err(error) => validation == Err(error) && inputs.prior is Some && !fields.anchor_launch,
+        _ => !(observed is Err),
+    };
+    let previous = 17u64;
+    let proposed = 18u64;
+    let pin = PermitPin { transition: TransitionPin { operation: "op", runtime: "rt", generation: 7,
+        action: RuntimeTransitionAction::Suspend, uid: "uid", version: "1" }, predecessor: None };
+    let replacement = PermitPin { transition: TransitionPin { version: "2", ..pin.transition }, predecessor: None };
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
+    let writable = plan_permit_change(PermitRevision {
+        stored: Some(PermitEntry { value: &previous, pin }),
+        prior: Some(PermitEntry { value: &previous, pin }),
+        proposed: Some(PermitEntry { value: &proposed, pin: replacement }),
+    }, ImagePermitKind::SuspendTarget, true, None,
+        LaterEffects { target_launch: true, rollback: false, anchor_launch: false }, Ok::<(), u64>(()));
+    let closed = plan_permit_change(PermitRevision {
+        stored: Some(PermitEntry { value: &previous, pin }),
+        prior: Some(PermitEntry { value: &previous, pin }),
+        proposed: Some(PermitEntry { value: &proposed, pin: replacement }),
+    }, ImagePermitKind::SuspendTarget, true, None,
+        LaterEffects { target_launch: true, rollback: true, anchor_launch: false }, Err(41u64));
+    let invalid = plan_permit_change(PermitRevision {
+        stored: Some(PermitEntry { value: &previous, pin }),
+        prior: Some(PermitEntry { value: &previous, pin }),
+        proposed: Some(PermitEntry { value: &previous, pin }),
+    }, ImagePermitKind::SuspendTarget, true, None,
+        LaterEffects { target_launch: true, rollback: false, anchor_launch: false }, Err(41u64));
+    let ghost allowed = writable;
+    assert(exact && (allowed matches Ok(PermitChange::Replace { prior, permit, guard }) && *prior == 17 && *permit == 18 && guard is BeforeRollback) && (closed matches Ok(PermitChange::Superseded)) && invalid == Err(41)); // checks permit_change_result with image_update_client::check_permit_change in fenced_timeout::image_update::refresh_requires_the_exact_prior_and_a_still_open_suspend
 }
 
 pub fn check_anchor_reservation(held: AnchorReservation<'_>, current: Option<AnchorReservation<'_>>) {

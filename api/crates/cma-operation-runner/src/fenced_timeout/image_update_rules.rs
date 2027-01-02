@@ -495,6 +495,94 @@ pub fn permit_write(
     }
 }
 
+/// The persisted value and the coordinates borrowed from that value.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PermitEntry<'a, P> {
+    pub value: &'a P,
+    pub pin: PermitPin<'a>,
+}
+
+/// The three slots read under the transaction's current fence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PermitRevision<'a, P> {
+    pub stored: Option<PermitEntry<'a, P>>,
+    pub prior: Option<PermitEntry<'a, P>>,
+    pub proposed: Option<PermitEntry<'a, P>>,
+}
+
+/// A replacement compares the observed BSON and excludes the named later effects.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PermitChange<'a, P> {
+    Replay(Option<&'a P>),
+    Insert(&'a P),
+    Replace {
+        prior: &'a P,
+        permit: &'a P,
+        guard: RefreshGuard,
+    },
+    MissingProposal,
+    Superseded,
+}
+
+// Rule — A stale prior or a later effect wins over candidate errors. A matching
+// candidate may replay only after all the replacement checks have succeeded.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures permit_change_result(revision, kind, running, recovery, later, validation, plan)))]
+pub fn plan_permit_change<'a, P, E>(
+    revision: PermitRevision<'a, P>,
+    kind: ImagePermitKind,
+    running: bool,
+    recovery: Option<(bool, bool)>,
+    later: LaterEffects,
+    validation: Result<(), E>,
+) -> Result<PermitChange<'a, P>, E> {
+    let stored = match &revision.stored {
+        Some(entry) => Some(entry.pin),
+        None => None,
+    };
+    let prior = match &revision.prior {
+        Some(entry) => Some(entry.pin),
+        None => None,
+    };
+    let proposed = match &revision.proposed {
+        Some(entry) => Some(entry.pin),
+        None => None,
+    };
+    match permit_write(stored, prior, proposed) {
+        PermitWrite::Replay => Ok(PermitChange::Replay(match revision.stored {
+            Some(entry) => Some(entry.value),
+            None => None,
+        })),
+        PermitWrite::Insert => match revision.proposed {
+            Some(entry) => Ok(PermitChange::Insert(entry.value)),
+            None => Ok(PermitChange::MissingProposal),
+        },
+        PermitWrite::Superseded => Ok(PermitChange::Superseded),
+        PermitWrite::MissingProposal => Ok(PermitChange::MissingProposal),
+        PermitWrite::CheckReplacement => {
+            let (Some(previous), Some(next)) = (revision.prior, revision.proposed) else {
+                return Ok(PermitChange::MissingProposal);
+            };
+            let Some(guard) = refresh_guard(kind, running, recovery, later) else {
+                return Ok(PermitChange::Superseded);
+            };
+            if let Err(error) = validation {
+                return Err(error);
+            }
+            if exact_permit(next.pin, previous.pin) {
+                return Ok(PermitChange::Replay(match revision.stored {
+                    Some(entry) => Some(entry.value),
+                    None => None,
+                }));
+            }
+            Ok(PermitChange::Replace {
+                prior: previous.value,
+                permit: next.value,
+                guard,
+            })
+        }
+    }
+}
+
 /// The immutable reservation as read under the current custody.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

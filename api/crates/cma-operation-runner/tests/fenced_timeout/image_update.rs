@@ -972,7 +972,8 @@ fn launch_predecessor_is_the_stopped_generation() {
 }
 
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    anchor_reservation, permit_write, AnchorReservation, PermitWrite,
+    anchor_reservation, permit_write, plan_permit_change, AnchorReservation, PermitChange,
+    PermitEntry, PermitRevision, PermitWrite,
 };
 
 #[test]
@@ -1026,6 +1027,64 @@ fn stale_prior_never_replaces_a_newer_suspend() {
     assert!(matches!(
         permit_write(Some(next), Some(pin), Some(next)),
         PermitWrite::Superseded
+    ));
+}
+
+#[test]
+fn refresh_requires_the_exact_prior_and_a_still_open_suspend() {
+    let old = PermitPin {
+        transition: TransitionPin {
+            action: Suspend,
+            ..transition()
+        },
+        predecessor: None,
+    };
+    let next = PermitPin {
+        transition: TransitionPin {
+            version: "2",
+            ..old.transition
+        },
+        predecessor: None,
+    };
+    let permit = |value, pin| Some(PermitEntry { value, pin });
+    let select = |prior, proposed, rollback, validation| {
+        plan_permit_change(
+            PermitRevision {
+                stored: permit(&17, old),
+                prior: permit(&17, prior),
+                proposed: permit(&18, proposed),
+            },
+            ImagePermitKind::SuspendTarget,
+            true,
+            None,
+            LaterEffects {
+                target_launch: true,
+                rollback,
+                anchor_launch: false,
+            },
+            validation,
+        )
+    };
+    assert!(matches!(
+        select(old, next, false, Ok(())),
+        Ok(PermitChange::Replace {
+            prior: &17,
+            permit: &18,
+            guard: RefreshGuard::BeforeRollback,
+        })
+    ));
+    assert!(matches!(
+        select(old, old, false, Ok(())),
+        Ok(PermitChange::Replay(Some(&17)))
+    ));
+    assert!(matches!(select(old, old, false, Err(41)), Err(41)));
+    assert!(matches!(
+        select(old, next, true, Err(41)),
+        Ok(PermitChange::Superseded)
+    ));
+    assert!(matches!(
+        select(next, old, false, Err(41)),
+        Ok(PermitChange::Superseded)
     ));
 }
 

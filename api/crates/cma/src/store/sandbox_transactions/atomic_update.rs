@@ -124,7 +124,7 @@ impl ImageUpdateRollback {
         }
     }
 
-    // formal: core — Match the new reservation read against the entire held leg. | fenced_timeout::image_update_rules::anchor_reservation
+    // formal: blocked — Compare the held reservation with the majority read before parking. | Cross-crate projection | Project both stored legs including the closed transition, generations and deadline into cma_operation_runner::fenced_timeout::image_update_rules::anchor_reservation. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_refuses_park_after_the_held_reservation_changes
     pub(crate) fn matches_reservation(&self, current: Option<&Self>) -> bool {
         cma_operation_runner::fenced_timeout::image_update_rules::anchor_reservation(
             self.observation(),

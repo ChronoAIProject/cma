@@ -749,3 +749,8 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+#[path = "image_provider_client.rs"]
+mod image_provider_client;
+#[path = "image_update_client.rs"]
+mod image_update_client;

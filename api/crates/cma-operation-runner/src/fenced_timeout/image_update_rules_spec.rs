@@ -226,6 +226,47 @@ pub open spec fn permit_write_result(
     }
 }
 
+pub open spec fn entry_pin<P>(entry: Option<PermitEntry<'_, P>>) -> Option<PermitPin<'_>> {
+    match entry {
+        Some(value) => Some(value.pin),
+        None => None,
+    }
+}
+
+pub open spec fn permit_change_result<P, E>(
+    revision: PermitRevision<'_, P>, kind: ImagePermitKind, running: bool,
+    recovery: Option<(bool, bool)>, later: LaterEffects, validation: Result<(), E>,
+    plan: Result<PermitChange<'_, P>, E>,
+) -> bool {
+    let stored = entry_pin(revision.stored);
+    let prior = entry_pin(revision.prior);
+    let proposed = entry_pin(revision.proposed);
+    let changing = permit_write_result(stored, prior, proposed, PermitWrite::CheckReplacement);
+    let blocked = refresh_guard_result(kind, running, recovery, later, None);
+    let eligible = exists |guard: RefreshGuard| refresh_guard_result(kind, running, recovery, later, Some(guard));
+    let replay = plan matches Ok(PermitChange::Replay(_));
+    match plan {
+        Err(error) => changing && eligible && validation == Err(error),
+        Ok(PermitChange::Superseded) => permit_write_result(stored, prior, proposed, PermitWrite::Superseded)
+            || changing && blocked,
+        Ok(PermitChange::MissingProposal) => permit_write_result(stored, prior, proposed, PermitWrite::MissingProposal),
+        Ok(PermitChange::Insert(permit)) => permit_write_result(stored, prior, proposed, PermitWrite::Insert)
+            && (revision.proposed matches Some(next) && next.value == permit),
+        Ok(PermitChange::Replay(value)) => value == match revision.stored {
+            Some(entry) => Some(entry.value),
+            None => None,
+        } && (permit_write_result(stored, prior, proposed, PermitWrite::Replay)
+            || (prior matches Some(previous) && proposed matches Some(next)
+                && changing && eligible && validation is Ok
+                && exact_permit_result(next, previous, replay))),
+        Ok(PermitChange::Replace { prior: old, permit, guard }) => changing && validation is Ok
+            && refresh_guard_result(kind, running, recovery, later, Some(guard))
+            && (revision.prior matches Some(previous) && revision.proposed matches Some(next)
+                && old == previous.value && permit == next.value
+                && exact_permit_result(next.pin, previous.pin, replay)),
+    }
+}
+
 pub open spec fn anchor_reservation_result(
     held: AnchorReservation<'_>, observed: Option<AnchorReservation<'_>>, retained: bool,
 ) -> bool {

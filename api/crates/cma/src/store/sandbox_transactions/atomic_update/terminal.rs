@@ -277,7 +277,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: core — Emit the selected image event after the unconditional status event. | fenced_timeout::image_update_rules::image_update_event
+// formal: blocked — Emit the selected image event after the unconditional status event. | Cross-crate event projection | Pass both statuses, rollback and the actual image to cma_operation_runner::fenced_timeout::image_update_rules::image_update_event and construct the corresponding Sandbox events. | store::sandbox_transactions::atomic_update::terminal::terminal_event_tests::emits_target_bound_rotated_event_only_on_non_rollback_activation
 fn image_update_terminal_events(
     from: SandboxStatus,
     to: SandboxStatus,
@@ -357,7 +357,7 @@ pub(super) fn image_update_replay(
     Ok(replay)
 }
 
-// formal: core — Match the published runtime against the admitted image, generation and dispatch. | fenced_timeout::image_update_rules::active_image_binding
+// formal: blocked — Match the published runtime against the admitted image, generation and dispatch. | Cross-crate binding projection | Pass the admitted image and generation, the exact receiver coordinates and the candidate runtime to cma_operation_runner::fenced_timeout::image_update_rules::active_image_binding. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack
 fn require_active_runtime(
     next: &Sandbox,
     image: &str,
