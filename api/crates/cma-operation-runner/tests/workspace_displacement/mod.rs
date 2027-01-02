@@ -484,3 +484,21 @@ fn recorded_pause_matches_both_runtime_identities() {
         Some(pin)
     ));
 }
+
+#[test]
+fn native_pin_waits_for_an_exact_pod() {
+    use cma_operation_runner::workspace::displacement::{native_workspace_pin, NativeWorkspacePin};
+    use NativeWorkspacePin::{Refuse, ReuseCapture, SaveCapture};
+    for target in [None, Some(false), Some(true)] {
+        for stored in [None, Some(false), Some(true)] {
+            for fresh in [None, Some(false), Some(true)] {
+                let wanted = match (target, stored, fresh) {
+                    (None, None, Some(true)) | (Some(true), None, Some(true)) => SaveCapture,
+                    (Some(true), Some(true), None | Some(true)) => ReuseCapture,
+                    _ => Refuse,
+                };
+                assert_eq!(native_workspace_pin(target, stored, fresh), wanted);
+            }
+        }
+    }
+}

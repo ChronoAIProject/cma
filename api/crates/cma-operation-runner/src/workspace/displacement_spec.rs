@@ -109,6 +109,13 @@ pub open spec fn workspace_capture_rule(
     }
 }
 
+pub open spec fn native_workspace_pin_rule(
+    target: Option<bool>, stored: Option<bool>, fresh: Option<bool>, result: NativeWorkspacePin,
+) -> bool {
+    &&& (result is SaveCapture <==> target != Some(false) && stored is None && fresh == Some(true))
+    &&& (result is ReuseCapture <==> target == Some(true) && stored == Some(true) && fresh != Some(false))
+}
+
 pub open spec fn workspace_runtime_loss_predecessor_rule(
     stopped: WorkspacePredecessorIdentity<'_>, captured: WorkspacePredecessorIdentity<'_>,
     retained_member: &str, stopped_version: &str, permit_version: &str, accepted: bool,

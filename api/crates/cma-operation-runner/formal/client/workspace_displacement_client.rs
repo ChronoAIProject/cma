@@ -149,6 +149,19 @@ pub fn check_workspace_capture() {
     assert(exact && !different_member);
 }
 
+pub fn check_native_workspace_pin() {
+    let first_without_pod = native_workspace_pin(None, None, None);
+    assert(first_without_pod is Refuse); // checks native_workspace_pin_rule with workspace_displacement_client::check_native_workspace_pin in workspace_displacement::native_pin_waits_for_an_exact_pod
+    let first = native_workspace_pin(None, None, Some(true));
+    let backfill = native_workspace_pin(Some(true), None, Some(true));
+    let reuse = native_workspace_pin(Some(true), Some(true), None);
+    assert(first is SaveCapture && backfill is SaveCapture && reuse is ReuseCapture);
+    let moved = native_workspace_pin(Some(false), None, Some(true));
+    let conflicting = native_workspace_pin(Some(true), Some(false), Some(true));
+    let orphan = native_workspace_pin(None, Some(true), Some(true));
+    assert(moved is Refuse && conflicting is Refuse && orphan is Refuse);
+}
+
 pub fn check_workspace_runtime_loss_predecessor() {
     proof {
         reveal_strlit("member");

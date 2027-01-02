@@ -118,6 +118,17 @@ fn read_captured_pod(
     Ok(Some(pod))
 }
 
+// formal: blocked — Decode the exact effect target before checking the stored Pod. | BSON | Forward the original operation and Runtime pin to read_captured_pod. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending
+pub(in crate::store) fn read_capture_for_effect(
+    row: &Document,
+    parent: &Sandbox,
+    target: &Document,
+    operation: &str,
+) -> Result<Option<layer3_adapter::RetainedRuntimePod>, SandboxStoreError> {
+    let target: EffectTarget = bson::deserialize_from_document(target.clone()).map_err(corrupt)?;
+    read_captured_pod(row, operation, target.runtime.borrow(parent.id.as_str()), parent)
+}
+
 // formal: blocked — Compare the exact saved pin against the observed Pod before writing the capture.
 pub(in crate::store) fn workspace_pod_for_effect(
     parent: &Sandbox,
@@ -744,7 +755,6 @@ fn observe(
                         },
                     )?;
                 }
-                _ => {}
             }
             Ok(proof.stop)
         })

@@ -120,6 +120,64 @@ async fn interruption_readback_requires_one_exact_document() {
     client.database(&name).drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn native_initialization_pins_the_pod_before_sending() {
+    let (client, name) = database("workspace_native_initialization_capture").await;
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let parent = retained_sandbox("sbx_workspace_native_capture");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    place_sandbox(&store, &parent).await;
+    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+
+    for legacy_pin in [false, true] {
+        let (id, name) = if legacy_pin {
+            ("wks_native_legacy_pin", "legacy")
+        } else {
+            ("wks_native_first_pin", "first")
+        };
+        let mut candidate = workspace(&parent, id, name);
+        candidate.profile.digest =
+            layer2_core::profiles::content_digest(&candidate.profile.content).unwrap();
+        candidate.work.execution = Some(Default::default());
+        let mut admission = workspace_admission(candidate.clone());
+        admission.event_at = layer2_core::now_rfc3339();
+        store.admit_workspace(admission).await.unwrap();
+        let (worker, calls) = WorkspaceWorker::initialize_native_capture_fixture(
+            store.clone(), store.workspaces.clone(), &parent, true,
+        );
+        assert!(matches!(
+            worker.run_one(&candidate.id, SystemTime::now()).await,
+            Err(SandboxStoreError::Unavailable(_)),
+        ));
+        assert!(calls.lock().unwrap().is_empty());
+        let filter = doc! {"_id": candidate.id.as_str()};
+        let row = store.workspaces.find_one(filter.clone()).await.unwrap().unwrap();
+        assert!(!row.contains_key("workspace_effect_target"));
+        assert!(!row.contains_key("workspace_effect_predecessor_pod_v1"));
+        let mut update = doc! {
+            "$set": {"op_lease.lease_until_ms": 0_i64, "work_lease_expires_at": Bson::Null},
+            "$unset": {"record.work.lease": ""},
+        };
+        if legacy_pin {
+            let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+                row.get_document("op_lease").unwrap().clone(),
+            ).unwrap();
+            let original_pin = crate::store::workspace_admission::commit::effect_runtime_target(
+                &lease, &parent,
+            ).unwrap();
+            update.get_document_mut("$set").unwrap().insert("workspace_effect_target", original_pin);
+        }
+        store.workspaces.update_one(filter.clone(), update).await.unwrap();
+        assert!(worker.run_one(&candidate.id, SystemTime::now()).await.unwrap());
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        let row = store.workspaces.find_one(filter).await.unwrap().unwrap();
+        assert!(row.get_document("workspace_effect_target").is_ok());
+        assert!(row.get_document("workspace_effect_predecessor_pod_v1").is_ok());
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
 #[derive(Clone, Copy)]
 enum StopFixture {
     Pause,
@@ -180,34 +238,16 @@ async fn exercise_replacement(fixture: StopFixture) {
         .attachment()
         .unwrap();
     let member = home.receipt.native_authority.as_ref().unwrap();
-    let captured = layer3_adapter::RetainedRuntimePod {
-        sandbox_id: parent.id.to_string(),
-        runtime_id: binding.runtime_id.clone(),
-        member_uid: member.sandbox_uid.clone(),
-        pod_uid: "fixture-predecessor-pod".into(),
-        generation: binding.provision_generation.unwrap(),
-        boot_id: binding.boot_id.clone().unwrap(),
-        home_identity: home.identity().unwrap(),
-        request_sha256: "a".repeat(64),
-    };
-    let captured_doc = mongodb::bson::serialize_to_document(&captured).unwrap();
-    if !matches!(
-        fixture,
-        StopFixture::Pause | StopFixture::ForeignPause | StopFixture::ForeignOwner
-    ) {
-        let write = store
-            .workspaces
-            .update_one(
-                doc! {"_id": candidate.id.as_str()},
-                doc! {"$set": {"workspace_effect_predecessor_pod_v1": {
-                    "operation": original_target.get_str("operation").unwrap(),
-                    "pod": captured_doc.clone(),
-                }}},
-            )
-            .await
-            .unwrap();
-        assert_eq!(write.modified_count, 1);
-    }
+    let recorded = original_row
+        .get_document("workspace_effect_predecessor_pod_v1")
+        .unwrap();
+    assert_eq!(recorded.get_str("operation"), original_target.get_str("operation"));
+    let captured_doc = recorded.get_document("pod").unwrap().clone();
+    let captured: layer3_adapter::RetainedRuntimePod =
+        mongodb::bson::deserialize_from_document(captured_doc.clone()).unwrap();
+    assert_eq!(captured.member_uid, member.sandbox_uid);
+    assert_eq!(captured.boot_id, binding.boot_id.as_deref().unwrap());
+    assert_eq!(captured.home_identity, home.identity().unwrap());
 
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
     let reviving = if matches!(

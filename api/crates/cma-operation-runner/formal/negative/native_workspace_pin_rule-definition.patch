@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -114,3 +114,3 @@
+ ) -> bool {
+-    &&& (result is SaveCapture <==> target != Some(false) && stored is None && fresh == Some(true))
++    &&& (result is SaveCapture <==> target != Some(false) && stored is None && fresh != Some(false))
+     &&& (result is ReuseCapture <==> target == Some(true) && stored == Some(true) && fresh != Some(false))

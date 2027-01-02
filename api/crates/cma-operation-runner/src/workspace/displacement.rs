@@ -221,6 +221,28 @@ pub fn workspace_capture_matches(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeWorkspacePin {
+    SaveCapture,
+    ReuseCapture,
+    Refuse,
+}
+
+// Rule — A native initialization may pin or retry only with a capture of its exact original Runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_workspace_pin_rule(target, stored, fresh, result)))]
+pub fn native_workspace_pin(
+    target: Option<bool>,
+    stored: Option<bool>,
+    fresh: Option<bool>,
+) -> NativeWorkspacePin {
+    match (target, stored, fresh) {
+        (None | Some(true), None, Some(true)) => NativeWorkspacePin::SaveCapture,
+        (Some(true), Some(true), None | Some(true)) => NativeWorkspacePin::ReuseCapture,
+        _ => NativeWorkspacePin::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct WorkspacePredecessorIdentity<'a> {
     pub member_uid: &'a str,

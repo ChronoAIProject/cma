@@ -4,6 +4,7 @@ use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 pub(in crate::store) use cma_core_store::workspace_effect_target::effect_runtime_target;
 use cma_core_store::workspace_effect_target::prepare_workspace_effect;
+use cma_operation_runner::workspace::displacement::{native_workspace_pin, NativeWorkspacePin};
 use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent};
 use mongodb::bson;
 
@@ -29,7 +30,7 @@ pub(in crate::store) async fn pin_effect_target_outcome(
     parent: &layer2_core::sandbox::Sandbox,
     removal_agents: &[Agent],
 ) -> Result<TransitionOutcome, SandboxStoreError> {
-    pin_target(store, claimed, lease, parent, removal_agents, None).await
+    pin_target(store, claimed, lease, parent, removal_agents, None, false).await
 }
 
 pub(in crate::store) async fn pin_initialization_target(
@@ -39,7 +40,7 @@ pub(in crate::store) async fn pin_initialization_target(
     parent: &layer2_core::sandbox::Sandbox,
     pod: Option<&layer3_adapter::RetainedRuntimePod>,
 ) -> Result<(), SandboxStoreError> {
-    match pin_target(store, claimed, lease, parent, &[], pod).await? {
+    match pin_target(store, claimed, lease, parent, &[], pod, true).await? {
         TransitionOutcome::Applied => Ok(()),
         TransitionOutcome::Superseded | TransitionOutcome::StaleFence => {
             Err(SandboxStoreError::Conflict)
@@ -56,6 +57,7 @@ async fn pin_target(
     parent: &layer2_core::sandbox::Sandbox,
     removal_agents: &[Agent],
     pod: Option<&layer3_adapter::RetainedRuntimePod>,
+    sends_initialization: bool,
 ) -> Result<TransitionOutcome, SandboxStoreError> {
     use crate::store::transaction_terminal::GuardedTerminal as _;
     use layer2_core::sandbox::store::WorkAuthority;
@@ -97,41 +99,28 @@ async fn pin_target(
     }
     let mut filters = effect.filters;
     let mut fields = doc! {"workspace_effect_target": effect.target};
-    if let Some(pod) = pod {
-        let target = fields
-            .get_document("workspace_effect_target")
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if lease.op_kind != MajorOpKind::CreateWorkspace
-            || !crate::store::work_publication::workspace::displacement::workspace_pod_for_effect(
-                &current,
-                target,
-                &lease.op_id,
-                pod,
-            )?
+    if sends_initialization
+        && current
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.receipt.as_ref())
+            .is_some_and(|receipt| receipt.native_authority.is_some())
+    {
+        if let Err(error) = pin_native_initialization(
+            store,
+            &mut tx,
+            claimed,
+            &current,
+            lease,
+            pod,
+            &mut filters,
+            &mut fields,
+        )
+        .await
         {
             let _ = tx.abort_guarded().await;
-            return Err(SandboxStoreError::Conflict);
-        }
-        let encoded = bson::serialize_to_document(pod)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let evidence = doc! {"operation": &lease.op_id, "pod": encoded};
-        let prior = store
-            .workspaces
-            .find_one(doc! {"_id": claimed.id.as_str()})
-            .projection(doc! {"workspace_effect_target": 1, (WORKSPACE_PREDECESSOR_POD): 1})
-            .session(&mut tx)
-            .await
-            .map_err(unavailable)?
-            .ok_or(SandboxStoreError::Conflict)?;
-        if !prior.contains_key("workspace_effect_target") {
-            filters.push(doc! {"workspace_effect_target": {"$exists": false}, (WORKSPACE_PREDECESSOR_POD): {"$exists": false}});
-            fields.insert(WORKSPACE_PREDECESSOR_POD, evidence);
-        } else if let Some(stored) = prior.get(WORKSPACE_PREDECESSOR_POD) {
-            if stored.as_document() != Some(&evidence) {
-                let _ = tx.abort_guarded().await;
-                return Err(SandboxStoreError::Conflict);
-            }
-            filters.push(doc! {"$expr": {"$eq": [format!("${WORKSPACE_PREDECESSOR_POD}"), {"$literal": evidence}]}});
+            return Err(error);
         }
     }
     if lease.op_kind == MajorOpKind::RemoveWorkspace {
@@ -189,4 +178,73 @@ async fn pin_target(
         | CommitOutcome::Unknown(error)
         | CommitOutcome::Failed(error) => Err(unavailable(error)),
     }
+}
+
+// formal: blocked — Observe the stored target and qualified capture under the same claim as the pin write. | MongoDB transaction and BSON | Apply native_workspace_pin to the exact target, stored capture and fresh provider facts. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending
+async fn pin_native_initialization(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    claimed: &Workspace,
+    parent: &layer2_core::sandbox::Sandbox,
+    lease: &ActiveOpLease,
+    pod: Option<&layer3_adapter::RetainedRuntimePod>,
+    filters: &mut Vec<Document>,
+    fields: &mut Document,
+) -> Result<(), SandboxStoreError> {
+    use crate::store::work_publication::workspace::displacement::{
+        read_capture_for_effect, workspace_pod_for_effect,
+    };
+
+    let corrupted = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+    let target = fields
+        .get_document("workspace_effect_target")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let prior = store
+        .workspaces
+        .find_one(doc! {"_id": claimed.id.as_str()})
+        .projection(doc! {"workspace_effect_target": 1, (WORKSPACE_PREDECESSOR_POD): 1})
+        .session(&mut *tx)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::Conflict)?;
+    let old_target = prior.get("workspace_effect_target");
+    let old_capture = prior.get(WORKSPACE_PREDECESSOR_POD);
+    let stored = read_capture_for_effect(&prior, parent, target, &lease.op_id)?;
+    let fresh = pod
+        .map(|pod| workspace_pod_for_effect(parent, target, &lease.op_id, pod))
+        .transpose()?;
+    let plan = native_workspace_pin(
+        old_target.map(|old| old.as_document() == Some(target)),
+        stored
+            .as_ref()
+            .map(|stored| pod.is_none_or(|fresh| fresh == stored)),
+        fresh,
+    );
+    match plan {
+        NativeWorkspacePin::SaveCapture => {
+            let pod = pod.ok_or(SandboxStoreError::Conflict)?;
+            let encoded = bson::serialize_to_document(pod).map_err(corrupted)?;
+            fields.insert(
+                WORKSPACE_PREDECESSOR_POD,
+                doc! {"operation": &lease.op_id, "pod": encoded},
+            );
+        }
+        NativeWorkspacePin::ReuseCapture => {}
+        NativeWorkspacePin::Refuse if old_capture.is_none() && pod.is_none() => {
+            return Err(SandboxStoreError::Unavailable(
+                "Workspace initialization is waiting for its Runtime Pod".into(),
+            ));
+        }
+        NativeWorkspacePin::Refuse => return Err(SandboxStoreError::Conflict),
+    }
+    for (field, old) in [
+        ("workspace_effect_target", old_target),
+        (WORKSPACE_PREDECESSOR_POD, old_capture),
+    ] {
+        filters.push(match old {
+            None => doc! {(field): {"$exists": false}},
+            Some(old) => doc! {"$expr": {"$eq": [format!("${field}"), {"$literal": old.clone()}]}},
+        });
+    }
+    Ok(())
 }

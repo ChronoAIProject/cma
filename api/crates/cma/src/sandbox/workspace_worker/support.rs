@@ -342,6 +342,14 @@ mod reply_loss_fixture {
         inspection: RuntimeInspection,
         requests: RecordedRequests,
         replacement: Option<Replacement>,
+        pod: Option<RetainedRuntimePod>,
+        checks: Option<CaptureChecks>,
+    }
+
+    struct CaptureChecks {
+        workspaces: mongodb::Collection<mongodb::bson::Document>,
+        calls: AtomicUsize,
+        timeout_first: bool,
     }
 
     struct Replacement {
@@ -352,27 +360,48 @@ mod reply_loss_fixture {
     }
 
     #[async_trait::async_trait]
-    impl RetainedStartupPolicyControl for Replacement {
+    impl RetainedStartupPolicyControl for Runtime {
+        async fn capture_retained_runtime_pod(
+            &self,
+            request: &RuntimeAdoptionRequest,
+            boot: &str,
+        ) -> layer3_adapter::Result<Option<RetainedRuntimePod>> {
+            let Some(pod) = &self.pod else {
+                return Ok(None);
+            };
+            if let Some(checks) = &self.checks {
+                if checks.calls.fetch_add(1, Ordering::SeqCst) == 0 && checks.timeout_first {
+                    return std::future::pending().await;
+                }
+            }
+            assert_eq!(request.handle.as_str(), pod.runtime_id);
+            assert_eq!(request.spec.sandbox_id.as_str(), pod.sandbox_id);
+            assert_eq!(request.generation, pod.generation);
+            assert_eq!(boot, pod.boot_id);
+            Ok(Some(pod.clone()))
+        }
+
         async fn observe_retained_replacement(
             &self,
             request: &RuntimeAdoptionRequest,
             captured: &RetainedRuntimePod,
             current_boot: &str,
         ) -> layer3_adapter::Result<RetainedRuntimeReplacement> {
+            let replacement = self.replacement.as_ref().expect("unexpected replacement probe");
             assert_eq!(request.handle.as_str(), captured.runtime_id);
             assert_eq!(request.spec.sandbox_id.as_str(), captured.sandbox_id);
-            assert_eq!(request.generation, self.observed.generation);
-            assert_eq!(current_boot, self.observed.boot_id);
-            assert_eq!(captured.member_uid, self.observed.member_uid);
-            assert_eq!(captured.home_identity, self.observed.home_identity);
-            assert_eq!(captured.pod_uid, self.expected_predecessor_pod);
-            self.reads.fetch_add(1, Ordering::SeqCst);
-            if let Some((store, parent)) = &self.change_parent {
+            assert_eq!(request.generation, replacement.observed.generation);
+            assert_eq!(current_boot, replacement.observed.boot_id);
+            assert_eq!(captured.member_uid, replacement.observed.member_uid);
+            assert_eq!(captured.home_identity, replacement.observed.home_identity);
+            assert_eq!(captured.pod_uid, replacement.expected_predecessor_pod);
+            replacement.reads.fetch_add(1, Ordering::SeqCst);
+            if let Some((store, parent)) = &replacement.change_parent {
                 let mut updated = parent.clone();
                 updated.revision += 1;
                 store.save_sandbox(parent.revision, updated).await.unwrap();
             }
-            Ok(self.observed.clone())
+            Ok(replacement.observed.clone())
         }
 
         async fn inspect_retained_startup_policy(
@@ -407,9 +436,11 @@ mod reply_loss_fixture {
         }
 
         fn retained_startup_policy(&self) -> Option<&dyn RetainedStartupPolicyControl> {
-            self.replacement
-                .as_ref()
-                .map(|replacement| replacement as &dyn RetainedStartupPolicyControl)
+            if self.pod.is_some() || self.replacement.is_some() {
+                Some(self)
+            } else {
+                None
+            }
         }
 
         async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
@@ -429,6 +460,20 @@ mod reply_loss_fixture {
             request: &InitializeWorkspaceRequest,
         ) -> layer3_adapter::Result<InitializeWorkspaceResponse> {
             assert_eq!(handle, &self.inspection.observation.handle);
+            if let Some(checks) = &self.checks {
+                use mongodb::bson::doc;
+
+                let row = checks.workspaces.find_one(doc! {
+                    "_id": &request.request.workspace.workspace_id,
+                }).await.unwrap().unwrap();
+                let target = row.get_document("workspace_effect_target").unwrap();
+                let capture = row.get_document("workspace_effect_predecessor_pod_v1").unwrap();
+                assert_eq!(capture.get_str("operation"), target.get_str("operation"));
+                let pod = mongodb::bson::deserialize_from_document::<RetainedRuntimePod>(
+                    capture.get_document("pod").unwrap().clone(),
+                ).unwrap();
+                assert_eq!(Some(&pod), self.pod.as_ref());
+            }
             let mut requests = self.requests.lock().unwrap();
             requests.push(request.clone());
             let plan = &request.request.workspace;
@@ -536,6 +581,24 @@ mod reply_loss_fixture {
             (incumbent, successor, requests)
         }
 
+        pub(crate) fn initialize_native_capture_fixture(
+            store: Arc<MongoSandboxStore>,
+            workspaces: mongodb::Collection<mongodb::bson::Document>,
+            parent: &Sandbox,
+            timeout_first: bool,
+        ) -> (Arc<Self>, RecordedRequests) {
+            let mut adapter = Self::initialize_reply_loss_runtime(parent);
+            Arc::get_mut(&mut adapter).unwrap().checks = Some(CaptureChecks {
+                workspaces,
+                calls: AtomicUsize::new(0),
+                timeout_first,
+            });
+            let requests = Arc::clone(&adapter.requests);
+            let worker =
+                Self::initialize_reply_loss_worker(store, adapter, "fixture-workspace-capture");
+            (worker, requests)
+        }
+
         pub(crate) fn initialize_replacement_stop_fixture(
             store: Arc<MongoSandboxStore>,
             parent: &Sandbox,
@@ -592,6 +655,19 @@ mod reply_loss_fixture {
                 "agent_processes": 0,
             }))
             .unwrap();
+            let pod = parent.lifecycle.home.as_ref()
+                .and_then(|home| home.receipt.as_ref())
+                .and_then(|receipt| receipt.native_authority.as_ref())
+                .map(|member| RetainedRuntimePod {
+                    sandbox_id: parent.id.to_string(),
+                    runtime_id: binding.runtime_id.clone(),
+                    member_uid: member.sandbox_uid.clone(),
+                    pod_uid: "fixture-predecessor-pod".into(),
+                    generation,
+                    boot_id: binding.boot_id.clone().unwrap(),
+                    home_identity: parent.lifecycle.home.as_ref().unwrap().attachment().unwrap().identity().unwrap(),
+                    request_sha256: "a".repeat(64),
+                });
             let inspection = RuntimeInspection {
                 observation,
                 status: Some(status),
@@ -600,6 +676,8 @@ mod reply_loss_fixture {
                 inspection,
                 requests: Arc::default(),
                 replacement: None,
+                pod,
+                checks: None,
             })
         }
 
