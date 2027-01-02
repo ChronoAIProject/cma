@@ -15,8 +15,12 @@ pub open spec fn control_lineage_step_result(
     step: ControlLineageStep<'_>,
 ) -> bool {
     let stop = input.incumbent matches Some((kind, id)) && kind is StopAgent && id@ == input.operation@;
-    let stop_denied = stop && (observed.stop_permitted matches Some(permitted) && !permitted);
-    let authorized = !stop || (observed.stop_permitted matches Some(permitted) && permitted);
+    let stop_denied = stop && control_stop_workspace_result(
+        input.workspace_status, input.local_claim, observed.undispatched, StopWorkspacePermit::Refused,
+    );
+    let authorized = !stop || control_stop_workspace_result(
+        input.workspace_status, input.local_claim, observed.undispatched, StopWorkspacePermit::Allowed,
+    );
     let worktree_valid = input.worktree.revision <= i64::MAX as u64;
     let workspace_valid = input.workspace.revision <= i64::MAX as u64;
     let sandbox_valid = input.sandbox.revision <= i64::MAX as u64;
@@ -27,8 +31,11 @@ pub open spec fn control_lineage_step_result(
     let workspace_refused = !workspace_valid || (observed.workspace_matches matches Some(count) && count != 1);
     let sandbox_refused = !sandbox_valid || (observed.sandbox_matches matches Some(count) && count != 1);
     match step {
-        ControlLineageStep::CheckStopWorkspace { local_claim } =>
-            stop && observed.stop_permitted is None && local_claim == input.local_claim,
+        ControlLineageStep::CheckUndispatched =>
+            stop && control_stop_workspace_result(
+                input.workspace_status, input.local_claim, observed.undispatched,
+                StopWorkspacePermit::CheckUndispatched,
+            ),
         ControlLineageStep::Fenced => sandbox_marked,
         ControlLineageStep::Conflict =>
             stop_denied || (authorized && worktree_refused)
@@ -56,6 +63,23 @@ pub open spec fn control_lineage_step_result(
                     && exclude_cleanup == input.excludes_parent_cleanup,
             }
         }
+    }
+}
+
+pub open spec fn control_stop_workspace_result(
+    status: WorkspaceStatus,
+    local_claim: bool,
+    undispatched: Option<bool>,
+    result: StopWorkspacePermit,
+) -> bool {
+    let visible = status is Ready || status is Removing;
+    let may_settle_locally = local_claim && status is Preparing;
+    match result {
+        StopWorkspacePermit::Allowed =>
+            visible || (may_settle_locally && (undispatched matches Some(qualified) && qualified)),
+        StopWorkspacePermit::CheckUndispatched => may_settle_locally && undispatched is None,
+        StopWorkspacePermit::Refused =>
+            !visible && (!may_settle_locally || (undispatched matches Some(qualified) && !qualified)),
     }
 }
 

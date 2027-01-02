@@ -6973,12 +6973,9 @@ items = [
     "operation_rules::control_lineage_rules::ControlLineage::worktree",
     "operation_rules::control_lineage_rules::ControlLineageProgress",
     "operation_rules::control_lineage_rules::ControlLineageProgress::sandbox_matches",
-    "operation_rules::control_lineage_rules::ControlLineageProgress::stop_permitted",
     "operation_rules::control_lineage_rules::ControlLineageProgress::workspace_matches",
     "operation_rules::control_lineage_rules::ControlLineageProgress::worktree_matches",
     "operation_rules::control_lineage_rules::ControlLineageStep",
-    "operation_rules::control_lineage_rules::ControlLineageStep::CheckStopWorkspace",
-    "operation_rules::control_lineage_rules::ControlLineageStep::CheckStopWorkspace::local_claim",
     "operation_rules::control_lineage_rules::ControlLineageStep::Conflict",
     "operation_rules::control_lineage_rules::ControlLineageStep::Fenced",
     "operation_rules::control_lineage_rules::ControlLineageStep::Mark",
@@ -7006,6 +7003,13 @@ items = [
     "operation_rules::control_lineage_rules::LineageParentFilter::Worktree::workspace",
     "operation_rules::control_lineage_rules::control_effect_fields",
     "operation_rules::control_lineage_rules::control_lineage_step",
+    "operation_rules::control_lineage_rules::ControlLineageProgress::undispatched",
+    "operation_rules::control_lineage_rules::ControlLineageStep::CheckUndispatched",
+    "operation_rules::control_lineage_rules::StopWorkspacePermit",
+    "operation_rules::control_lineage_rules::StopWorkspacePermit::Allowed",
+    "operation_rules::control_lineage_rules::StopWorkspacePermit::CheckUndispatched",
+    "operation_rules::control_lineage_rules::StopWorkspacePermit::Refused",
+    "operation_rules::control_lineage_rules::control_stop_workspace",
 ]
 
 [[package.metadata.cma.does]]
