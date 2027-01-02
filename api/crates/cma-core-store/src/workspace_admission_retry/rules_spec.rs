@@ -52,8 +52,8 @@ pub open spec fn claimed_removal_readback_result<W, E, R>(
     result: Result<W, ClaimedRemovalReadbackError<E, R>>,
 ) -> bool {
     match result {
-        Ok(actual) => actual == workspace && observed matches Ok(exact) && exact,
-        Err(ClaimedRemovalReadbackError::Unknown(error)) => error == unknown && observed matches Ok(exact) && !exact,
+        Ok(actual) => actual == workspace && (observed matches Ok(exact) && exact),
+        Err(ClaimedRemovalReadbackError::Unknown(error)) => error == unknown && (observed matches Ok(exact) && !exact),
         Err(ClaimedRemovalReadbackError::Read(error)) => observed == Err(error),
     }
 }

@@ -1,5 +1,5 @@
 --- a/src/workspace_admission_retry/rules_spec.rs
 +++ b/src/workspace_admission_retry/rules_spec.rs
 @@ -55,1 +55,1 @@
--        Ok(actual) => actual == workspace && observed matches Ok(exact) && exact,
+-        Ok(actual) => actual == workspace && (observed matches Ok(exact) && exact),
 +        Ok(_) => observed matches Ok(exact) && exact,
