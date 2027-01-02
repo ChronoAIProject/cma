@@ -1,5 +1,6 @@
 //! Decisions over the admitted cold Create inputs.
 
+use cma_sandbox_contract::native_pool::NativePoolMember;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::status::SandboxStatus;
 
@@ -243,9 +244,16 @@ pub fn provision_home_readback(
     };
     let same_mode = matches!(
         (target.mode, current.mode),
-        (ProvisionHomeMode::LegacySnapshot, ProvisionHomeMode::LegacySnapshot)
-            | (ProvisionHomeMode::NativeVctEmptyV1, ProvisionHomeMode::NativeVctEmptyV1)
-            | (ProvisionHomeMode::NativeVctFullHomeV2, ProvisionHomeMode::NativeVctFullHomeV2)
+        (
+            ProvisionHomeMode::LegacySnapshot,
+            ProvisionHomeMode::LegacySnapshot
+        ) | (
+            ProvisionHomeMode::NativeVctEmptyV1,
+            ProvisionHomeMode::NativeVctEmptyV1
+        ) | (
+            ProvisionHomeMode::NativeVctFullHomeV2,
+            ProvisionHomeMode::NativeVctFullHomeV2
+        )
     );
     if same_mode
         && target.storage_class == current.storage_class
@@ -365,4 +373,28 @@ pub fn provision_forward_action<P, W, R, Q, M, B, E>(
         }
         Observation::Bootstrapped(workspace, Ok(response)) => Action::Finish(workspace, response),
     }
+}
+
+/// Rule — The checkpoint must include a member with both the retained name and UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(present => ensures provision_checkpoint_member_result(target, members, present)))]
+pub fn provision_checkpoint_member(target: (&str, &str), members: &[NativePoolMember]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= members.len(),
+            forall|i: int| 0 <= i < index ==> !#[trigger] provision_checkpoint_member_match(target, members@, i),
+        decreases members.len() - index,
+    ))]
+    while index < members.len() {
+        let member = &members[index];
+        if member.name.as_str() == target.0 && member.uid.as_str() == target.1 {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(provision_checkpoint_member_match(target, members@, index as int));
+                assert(exists|i: int| #[trigger] provision_checkpoint_member_match(target, members@, i));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
 }

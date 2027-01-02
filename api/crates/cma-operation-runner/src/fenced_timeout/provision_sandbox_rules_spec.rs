@@ -163,4 +163,16 @@ pub open spec fn provision_forward_action_result<P, W, R, Q, M, B, E>(
     }
 }
 
+pub open spec fn provision_checkpoint_member_match(
+    target: (&str, &str), members: Seq<NativePoolMember>, index: int,
+) -> bool {
+    0 <= index < members.len() && (members[index].name@, members[index].uid@) == (target.0@, target.1@)
+}
+
+pub open spec fn provision_checkpoint_member_result(
+    target: (&str, &str), members: &[NativePoolMember], present: bool,
+) -> bool {
+    present <==> exists|index: int| #[trigger] provision_checkpoint_member_match(target, members@, index)
+}
+
 }

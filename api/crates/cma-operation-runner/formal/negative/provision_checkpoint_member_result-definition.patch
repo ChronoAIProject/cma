@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -174,3 +174,3 @@
+ ) -> bool {
+-    present <==> exists|index: int| #[trigger] provision_checkpoint_member_match(target, members@, index)
++    present ==> (exists|index: int| #[trigger] provision_checkpoint_member_match(target, members@, index))
+ }

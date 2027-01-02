@@ -1,5 +1,6 @@
+use cma_sandbox_contract::native_pool::NativePoolMember;
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_bootstrap_entry, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_rollback_dispatch, provision_rollback_entry,
+    provision_bootstrap_entry, provision_checkpoint_member, provision_checkpoint_member_match, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_rollback_dispatch, provision_rollback_entry,
     provision_sandbox_executes, provision_uses_issuer, ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeMode, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
     ProvisionBootstrap, ProvisionForwardAction, ProvisionForwardObservation, ProvisionWorkspace,
     ProvisionRollbackAction as Action, ProvisionRollbackObservation,
@@ -184,4 +185,29 @@ pub fn check_provision_forward_action(parent: u64, workspace: u64, roster: u64, 
     assert((refused matches Forward::ReturnError(actual) && actual == error) && (literal matches Forward::ReturnError(5)) && (accepted matches Forward::ReadCredentialSource(1, ProvisionWorkspace { workspace: 2, roster: 3 }, ProvisionBootstrap { plan: 4, freshly_bound: Some(6) }))); // checks provision_forward_action_result with provision_sandbox_client::check_provision_forward_action in fenced_timeout::provision_sandbox::provision_carries_admitted_plan_into_bootstrap
 }
 
+pub fn check_provision_checkpoint_member(target: (&str, &str), members: &[NativePoolMember]) {
+    let present = provision_checkpoint_member(target, members);
+    let original = NativePoolMember {
+        name: "original".to_string(), uid: "uid".to_string(), pvc_uid: None,
+    };
+    let replacement = NativePoolMember {
+        name: "original".to_string(), uid: "replacement".to_string(), pvc_uid: None,
+    };
+    let yes = [original];
+    let no = [replacement];
+    let yes = yes.as_slice();
+    let no = no.as_slice();
+    let exact = provision_checkpoint_member(("original", "uid"), yes);
+    let foreign = provision_checkpoint_member(("original", "uid"), no);
+    let empty: [NativePoolMember; 0] = [];
+    let empty = empty.as_slice();
+    let absent = provision_checkpoint_member(("original", "uid"), empty);
+    proof {
+        reveal_strlit("original"); reveal_strlit("uid"); reveal_strlit("replacement");
+        assert(yes@.len() == 1 && no@.len() == 1);
+        assert(provision_checkpoint_member_match(("original", "uid"), yes@, 0));
+        assert(forall|i: int| !#[trigger] provision_checkpoint_member_match(("original", "uid"), no@, i));
+    }
+    assert((members@.len() == 0 ==> !present) && !absent && exact && !foreign); // checks provision_checkpoint_member_result with provision_sandbox_client::check_provision_checkpoint_member in fenced_timeout::provision_sandbox::provision_checkpoint_requires_name_and_uid_on_one_member
+}
 }

@@ -3062,6 +3062,7 @@ items = [
     "fenced_timeout::provision_sandbox_rules::ProvisionHomeRequest::template_name",
     "fenced_timeout::provision_sandbox_rules::ProvisionHomeRequest::template_generation",
     "fenced_timeout::provision_sandbox_rules::ProvisionHomeRequest::scope",
+    "fenced_timeout::provision_sandbox_rules::provision_checkpoint_member",
     "fenced_timeout::provision_sandbox_rules::ProvisionHomeSelection::Duplicate",
 ]
 

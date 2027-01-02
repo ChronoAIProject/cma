@@ -7,12 +7,13 @@ use cma_operation_runner::fenced_timeout::{
         ProvisionSandboxPort,
     },
     provision_sandbox_rules::{
-        provision_bootstrap_entry, provision_home_inventory, provision_home_readback,
-        ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeMode,
-        ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
+        provision_bootstrap_entry, provision_checkpoint_member, provision_home_inventory,
+        provision_home_readback, ProvisionBootstrapAuthority, ProvisionCredentialSource,
+        ProvisionHomeMode, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
     },
     PhaseBAction, PhaseBError,
 };
+use cma_sandbox_contract::native_pool::NativePoolMember;
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::status::SandboxStatus;
 use tokio::sync::Notify;
@@ -755,4 +756,28 @@ fn provision_home_readback_requires_the_complete_request() {
             Conflict
         );
     }
+}
+
+#[test]
+fn provision_checkpoint_requires_name_and_uid_on_one_member() {
+    let original = ("member", "uid");
+    let member = |name: &str, uid: &str| NativePoolMember {
+        name: name.into(),
+        uid: uid.into(),
+        pvc_uid: None,
+    };
+    let decoys = [
+        member("another-member", "uid"),
+        member("member", "another-uid"),
+    ];
+    assert!(!provision_checkpoint_member(original, &[]));
+    assert!(!provision_checkpoint_member(original, &decoys));
+    assert!(provision_checkpoint_member(
+        original,
+        &[
+            decoys[0].clone(),
+            member("member", "uid"),
+            decoys[1].clone()
+        ]
+    ));
 }
