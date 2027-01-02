@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/remove_workspace_rules_spec.rs
 +++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
-@@ -49,1 +48,0 @@
+@@ -43,1 +42,0 @@
 -    &&& (result is Fence <==> !may_continue)
-@@ -51,1 +50,1 @@
+@@ -45,1 +44,1 @@
 -    &&& (result is Wait <==> may_continue && !(status is Active))
 +    &&& (may_continue && !(status is Active) ==> result is Wait)

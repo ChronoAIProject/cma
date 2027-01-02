@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -327,1 +327,1 @@
+-    &&& (may_validate ==> validate_retired.ensures((), result))
++    &&& (may_validate && result ==> validate_retired.ensures((), result))

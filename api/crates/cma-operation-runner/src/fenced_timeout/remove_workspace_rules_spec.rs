@@ -19,12 +19,6 @@ pub open spec fn removal_reply_result<S, E>(
     &&& (observed matches RemovalReply::Unavailable(error) ==> result == RemovalReplyAction::TryOffline(*error))
 }
 
-pub open spec fn removal_offline_result(
-    status: SandboxStatus, parent_owner: &str, workspace_owner: &str, result: bool,
-) -> bool {
-    result <==> parent_owner@ == workspace_owner@ && (status is Paused || status is Retired)
-}
-
 pub open spec fn removal_parent_result(
     authority: RemovalAuthority,
     parent: RemovalParent<'_>,
@@ -132,7 +126,7 @@ pub open spec fn removal_pre_pin_result<T>(observed: RemovalPrePin<T>, result: R
         ==> observed == RemovalPrePin::Children(Some(value)) || observed == RemovalPrePin::Owner(Some(value)))
 }
 
-pub open spec fn removal_offline_offer_result(
+pub open spec fn removal_offline_result(
     parent: Option<RemovalParent<'_>>, workspace_owner: &str, result: bool,
 ) -> bool {
     result <==> (parent matches Some(parent)
@@ -167,19 +161,172 @@ pub open spec fn memory_removal_child_result(
             == (agent.scope.workspace_id@, agent.scope.sandbox_id@, agent.scope.owner@);
     let witness_agrees = match witness {
         MemoryRemovalWitness::Historical { parsed_deleted_at } => agent.fence == 0 && parsed_deleted_at is Some,
-        MemoryRemovalWitness::Numbered { lease, agent_revision, worktree, worktree_revision, terminal_seq } => {
+        MemoryRemovalWitness::Numbered { lease, agent_revision, worktree, terminal_seq, .. } => {
             let facts = cma_sandbox_domain::lease::lease_facts(lease);
             let write_fence = facts.2;
             let origin = match facts.3 { Some(fence) => fence, None => write_fence };
             &&& facts.0.len() != 0 && facts.1 is DeleteAgent && facts.7 is Executing
             &&& 0 < origin <= write_fence && write_fence == agent.fence
             &&& *agent_revision == agent.revision && *terminal_seq == agent.terminal_seq
-            &&& (tree matches Some(row) && worktree@ == row.id@ && *worktree_revision == row.revision)
+            &&& (tree matches Some(row) && worktree@ == row.id@)
         },
     };
-    result <==> matching_removed_worktree && matching_terminal_log && witness_agrees
+    let matches_worktree_revision = witness matches MemoryRemovalWitness::Numbered { worktree_revision, .. }
+        ==> (tree matches Some(row) && *worktree_revision == row.revision);
+    result <==> matching_removed_worktree && matching_terminal_log && witness_agrees && matches_worktree_revision
         && settled.deleted && settled.work_settled
         && !settled.has_operation && !settled.has_requested_stop && !settled.has_active_turn
+}
+
+pub open spec fn removal_initial_parent_result<Parent, Error>(
+    observed: Result<Option<Parent>, Error>, result: RemovalParentRead<Parent, Error>,
+) -> bool {
+    &&& (result is Missing <==> observed == Ok(None))
+    &&& (result matches RemovalParentRead::Present(parent) ==> observed == Ok(Some(parent)))
+    &&& (result matches RemovalParentRead::Unavailable(error) ==> observed == Err(error))
+}
+
+pub open spec fn removal_authority_observation_result<E>(
+    observed: Result<bool, E>, result: RemovalAuthority,
+) -> bool {
+    &&& (result is Expired <==> observed is Err)
+    &&& (result is ParentChanged <==> (observed matches Ok(changed) && changed))
+    &&& (result is Current <==> (observed matches Ok(changed) && !changed))
+}
+
+pub open spec fn memory_removal_cascade_result(observed: &MemoryRemovalCascade<'_>, result: bool) -> bool {
+    let exact_active_parent = observed.status is Active && observed.parent_unchanged
+        && !observed.capturing && (observed.sandbox@, observed.owner@) == (observed.workspace_sandbox@, observed.workspace_owner@);
+    let authorized_attempt = (observed.phase is Executing && observed.now_ms < observed.deadline_ms)
+        || (observed.phase is FencingRollback && observed.target_present);
+    result <==> observed.kind is RemoveWorkspace && authorized_attempt && exact_active_parent
+}
+
+pub open spec fn memory_removal_offline_result(
+    status: SandboxStatus, phase: OpExecPhase, stopped: bool, terminal: bool,
+    eligible_children: bool, result: MemoryRemovalOffline,
+) -> bool {
+    let retired_final = status is Retired && stopped && terminal;
+    let paused_eligible = status is Paused && stopped && eligible_children
+        && (terminal || phase is Executing);
+    &&& (result is FinishRetired <==> retired_final)
+    &&& (result is SettleRetained <==> paused_eligible)
+    &&& (result is Wait <==> status is Paused && !paused_eligible)
+    &&& (result is Refuse <==> !(status is Paused || retired_final))
+}
+
+#[verifier::prophetic]
+pub open spec fn removal_request_reads_ready<'a, P, E, A: FnOnce() -> Result<P, E>, C: FnOnce() -> Vec<(&'a str, RemovalChildScope<'a>)>>(
+    status: WorkspaceStatus, kind: MajorOpKind, provenance: A, children: C,
+) -> bool {
+    (status is Removing && kind is RemoveWorkspace) ==> {
+        &&& provenance.requires(())
+        &&& ((exists |value: P| #[trigger] provenance.ensures((), Ok(value))) ==> children.requires(()))
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn removal_request_plan_result<'a, P, E, A: FnOnce() -> Result<P, E>, C: FnOnce() -> Vec<(&'a str, RemovalChildScope<'a>)>>(
+    status: WorkspaceStatus, kind: MajorOpKind, scope: RemovalChildScope<'a>, provenance: A, children: C,
+    result: Result<(P, Vec<(&'a str, RemovalChildScope<'a>)>), RemovalRequestError<E>>,
+) -> bool {
+    let eligible = status is Removing && kind is RemoveWorkspace;
+    match result {
+        Err(RemovalRequestError::Ineligible) => !eligible,
+        Err(RemovalRequestError::Provenance(error)) => eligible && provenance.ensures((), Err(error)),
+        Err(RemovalRequestError::ChildInventory) => {
+            &&& eligible
+            &&& (exists |value: P| #[trigger] provenance.ensures((), Ok(value)))
+            &&& (exists |raw: Vec<(&'a str, RemovalChildScope<'a>)>, ordered: Seq<(&'a str, RemovalChildScope<'a>)>|
+                children.ensures((), raw) && ordered_permutation(raw@, ordered)
+                && !removal_inventory_prefix(scope, ordered, ordered.len() as int))
+        },
+        Ok((value, ordered)) => {
+            &&& eligible
+            &&& provenance.ensures((), Ok(value))
+            &&& (exists |raw: Vec<(&'a str, RemovalChildScope<'a>)>|
+                #[trigger] children.ensures((), raw) && ordered_permutation(raw@, ordered@)
+                && removal_inventory_prefix(scope, ordered@, ordered@.len() as int))
+        },
+    }
+}
+
+pub open spec fn removal_inspection_result<Runtime, Inspection, Receive>(
+    observed: Result<Runtime, Inspection>, result: Result<Runtime, RemovalRetry<Inspection, Receive>>,
+) -> bool {
+    &&& (result matches Ok(runtime) ==> observed == Ok(runtime))
+    &&& (result matches Err(reason) ==> (observed matches Err(error) && reason == RemovalRetry::Inspection(error)))
+}
+
+pub open spec fn removal_publication_entry_result(
+    status: WorkspaceStatus, lease: &ActiveOpLease, now_ms: i64,
+    workspace_sandbox: &str, workspace_owner: &str, parent_sandbox: &str, parent_owner: &str,
+    result: bool,
+) -> bool {
+    let fields = cma_sandbox_domain::lease::lease_facts(lease);
+    result <==> status is Removing && fields.1 is RemoveWorkspace
+        && (fields.7 is FencingRollback || now_ms < fields.6)
+        && (workspace_sandbox@, workspace_owner@) == (parent_sandbox@, parent_owner@)
+}
+
+pub open spec fn removal_victim_rows_terminal(
+    agents: Seq<(&str, AgentStatus)>, worktrees: Seq<(&str, WorktreeStatus)>,
+) -> bool {
+    &&& (forall |i: int| 0 <= i < agents.len() ==> (#[trigger] agents[i]).1 is Deleted)
+    &&& (forall |i: int| 0 <= i < worktrees.len() ==> (#[trigger] worktrees[i]).1 is Removed)
+}
+
+#[verifier::prophetic]
+pub open spec fn removal_publication_victim_reader_ready<'a, Reader: FnOnce() -> Option<(Vec<&'a str>, Vec<&'a str>)>>(
+    agents: Seq<(&'a str, AgentStatus)>, worktrees: Seq<(&'a str, WorktreeStatus)>, read_admitted: Reader,
+) -> bool {
+    removal_victim_rows_terminal(agents, worktrees) ==> read_admitted.requires(())
+}
+
+#[verifier::prophetic]
+pub open spec fn removal_publication_victims_result<'a, Reader: FnOnce() -> Option<(Vec<&'a str>, Vec<&'a str>)>>(
+    agents: Seq<(&'a str, AgentStatus)>, worktrees: Seq<(&'a str, WorktreeStatus)>, read_admitted: Reader, result: bool,
+) -> bool {
+    let agent_ids = agents.map_values(|row: (&str, AgentStatus)| row.0);
+    let worktree_ids = worktrees.map_values(|row: (&str, WorktreeStatus)| row.0);
+    if removal_victim_rows_terminal(agents, worktrees) {
+        exists |admitted: Option<(Vec<&'a str>, Vec<&'a str>)>| #[trigger] read_admitted.ensures((), admitted)
+            && result == (admitted matches Some((a, w))
+                && crate::removal::same_victim_ids(a@, agent_ids)
+                && crate::removal::same_victim_ids(w@, worktree_ids))
+    } else {
+        !result
+    }
+}
+
+pub open spec fn memory_parent_has_stopped_work(parent: &MemoryRemovalOfflineParent<'_>) -> bool {
+    !parent.has_runtime && !parent.has_in_flight_operation && !parent.has_reserved_runtime
+        && !parent.has_capture && !parent.archive_pending
+}
+
+#[verifier::prophetic]
+pub open spec fn memory_removal_retirement_check_ready<F: FnOnce() -> bool>(
+    parent: &MemoryRemovalOfflineParent<'_>, validate_retired: F,
+) -> bool {
+    memory_parent_has_stopped_work(parent) && parent.status is Retired && parent.retired_at is Some
+        ==> validate_retired.requires(())
+}
+
+#[verifier::prophetic]
+pub open spec fn memory_removal_parent_stopped_result<F: FnOnce() -> bool>(
+    parent: &MemoryRemovalOfflineParent<'_>, validate_retired: F, result: bool,
+) -> bool {
+    let paused_fence_is_valid = parent.lease matches Some(lease) && {
+        let facts = cma_sandbox_domain::lease::lease_facts(lease);
+        let origin = match facts.3 { Some(number) => number, None => facts.2 };
+        &&& (facts.1 is PauseSandbox || facts.1 is ReviveSandbox || facts.1 is UpdateSandboxImage)
+        &&& facts.0.len() > 0 && facts.4.len() > 0
+        &&& 0 < origin <= facts.2
+    };
+    let may_validate = memory_parent_has_stopped_work(parent) && parent.status is Retired && parent.retired_at is Some;
+    &&& (may_validate ==> validate_retired.ensures((), result))
+    &&& (!may_validate ==> (result <==> (memory_parent_has_stopped_work(parent) && parent.status is Paused
+        && parent.has_home_attachment && paused_fence_is_valid)))
 }
 
 }
