@@ -3,6 +3,8 @@ mod owner_grant_fence_client;
 
 #[path = "account_access_client.rs"]
 mod account_access_client;
+#[path = "access_renewal_client.rs"]
+mod access_renewal_client;
 #[path = "notification_credential_client.rs"]
 mod notification_credential_client;
 mod credit_hint_client;

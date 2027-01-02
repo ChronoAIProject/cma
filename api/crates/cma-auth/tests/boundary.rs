@@ -4,6 +4,9 @@ mod owner_grant_fence;
 #[path = "boundary/account_access.rs"]
 mod account_access;
 
+#[path = "boundary/access_renewal.rs"]
+mod access_renewal;
+
 #[path = "boundary/access_gap.rs"]
 mod access_gap;
 
