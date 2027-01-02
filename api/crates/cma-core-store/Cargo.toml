@@ -9279,6 +9279,8 @@ items = [
     "retirement_child_rules::ChildFenceObservation::FenceInt64",
     "retirement_child_rules::retirement_child_status_fields",
     "retirement_child_rules::ChildStatusRefusal::Decode::0",
+    "retirement_child_rules::ChildFenceObservation::FenceInt32::0",
+    "retirement_child_rules::ChildFenceObservation::FenceInt64::0",
 ]
 
 [[package.metadata.cma.does]]
