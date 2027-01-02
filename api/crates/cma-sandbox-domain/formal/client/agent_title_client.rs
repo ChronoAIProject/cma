@@ -12,7 +12,7 @@ fn check_title_cleanup(raw: &str, expected: &str, limit: usize)
     requires sanitized_title_text(raw@, limit) == Some(expected@),
 {
     let title = sanitized_title(raw, limit);
-    let ghost unchanged = title matches Some(title) && title@ == expected@;
+    let ghost unchanged = (&title) matches Some(title) && title@ == expected@;
     assert(unchanged); // checks sanitized_title_result with agent_title_client::check_title_cleanup in agent_title_cases::title_cleanup_preserves_the_original_scalar_order
 }
 
@@ -52,7 +52,7 @@ fn check_title_sanitizing(raw: &str, canonical: &str, rejected: &str)
 {
     let title = sanitize_agent_title(raw);
     let refused = sanitize_agent_title(rejected);
-    let ghost exact = (title matches Some(cleaned) && cleaned@ == canonical@) && refused is None;
+    let ghost exact = ((&title) matches Some(cleaned) && cleaned@ == canonical@) && refused is None;
     assert(exact); // checks sanitize_agent_title_result with agent_title_client::check_title_sanitizing in agent_title_cases::sanitizing_returns_only_the_exact_validated_title
 }
 
