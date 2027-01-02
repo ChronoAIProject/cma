@@ -339,28 +339,33 @@ fn runtime_absent() -> AdapterError {
 /// Returns the already-bound handle for a fresh `StartAgent` Open when every
 /// identity field verified by Layer 4's `open-complete` guard is present on the
 /// durable Sandbox binding, skipping a redundant pre-Open status round-trip.
-// formal: core — Legacy Sandbox and home attachment projection feed the exact generation, boot and home proof | rules::fresh_open_ready
+// formal: core — Preserve the original Home decode error before using the exact generation, boot and Home proof | rules::fresh_open_ready
 pub fn fresh_bound_runtime_handle(
     sandbox: &Sandbox,
     expected_generation: u64,
     expected_boot_id: &str,
     expected_home_identity: &str,
-) -> Option<RuntimeHandle> {
+) -> layer3_adapter::Result<Option<RuntimeHandle>> {
     if sandbox.status != SandboxStatus::Active
         || expected_generation == 0
         || expected_boot_id.is_empty()
         || expected_home_identity.is_empty()
     {
-        return None;
+        return Ok(None);
     }
-    let binding = sandbox.runtime.as_ref()?;
-    let home_identity = sandbox
+    let Some(binding) = sandbox.runtime.as_ref() else {
+        return Ok(None);
+    };
+    let observed = sandbox
         .lifecycle
         .home
         .as_ref()
         .and_then(|home| home.attachment())
-        .and_then(|attachment| attachment.identity().ok())?;
-    fresh_open_ready(
+        .map(|attachment| attachment.identity());
+    let Some(home_identity) = review_rules::read_runtime_home(observed)? else {
+        return Ok(None);
+    };
+    Ok(fresh_open_ready(
         sandbox.status == SandboxStatus::Active,
         expected_generation,
         expected_boot_id,
@@ -371,7 +376,7 @@ pub fn fresh_bound_runtime_handle(
         &home_identity,
         binding.valid_boot_id(),
     )
-    .then(|| RuntimeHandle(binding.runtime_id.clone()))
+    .then(|| RuntimeHandle(binding.runtime_id.clone())))
 }
 
 /// Errors on a direct fresh Open that require falling back to a full bound
@@ -528,13 +533,16 @@ pub async fn direct_open_runtime(
     sandbox: &Sandbox,
     (expected_generation, expected_boot_id, expected_home_identity): (u64, &str, &str),
     takeover: bool,
-) -> Option<RuntimeHandle> {
-    let handle = fresh_bound_runtime_handle(
+) -> layer3_adapter::Result<Option<RuntimeHandle>> {
+    let Some(handle) = fresh_bound_runtime_handle(
         sandbox,
         expected_generation,
         expected_boot_id,
         expected_home_identity,
-    )?;
+    )?
+    else {
+        return Ok(None);
+    };
     let hydration = if takeover {
         match sandbox.runtime.as_ref() {
             Some(binding) => Some(
@@ -547,7 +555,7 @@ pub async fn direct_open_runtime(
     } else {
         None
     };
-    review_rules::takeover_runtime_ready(takeover, hydration).then_some(handle)
+    Ok(review_rules::takeover_runtime_ready(takeover, hydration).then_some(handle))
 }
 
 // formal: blocked — Async numbered adapter request publishes the supplied Open and its attachment | public_attachment_refusals_are_distinct

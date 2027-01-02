@@ -708,3 +708,13 @@ pub fn suggestion_headers(
 ) -> bool {
     ok && media_type == Some("application/json") && !encoding && !protected
 }
+
+// Rule — A missing attachment has no identity. A present attachment's decode result is authoritative.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_home_read_result(&observed, &result)))]
+pub fn read_runtime_home<T, E>(observed: Option<Result<T, E>>) -> Result<Option<T>, E> {
+    match observed {
+        None => Ok(None),
+        Some(Ok(home)) => Ok(Some(home)),
+        Some(Err(error)) => Err(error),
+    }
+}
