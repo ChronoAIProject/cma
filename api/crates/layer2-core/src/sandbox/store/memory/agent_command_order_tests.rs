@@ -127,7 +127,7 @@ async fn refuse(store: &InMemorySandboxStore, command: &AdmittedAgentCommand) {
 async fn memory_binding_refuses_missing_or_foreign_continuation_parents_before_writes() {
     use crate::sandbox::store::{AgentConversationMutation, SandboxMutationGuard, SandboxStoreError};
 
-    for missing in [true, false] {
+    for retained in [Some(true), None, Some(false)] {
         let (store, agent) = fixture(None).await;
         let mut parent = insert(&store, &agent, AgentCommand::message("parent"), false);
         let original = &mut parent.receipt.envelope;
@@ -168,12 +168,14 @@ async fn memory_binding_refuses_missing_or_foreign_continuation_parents_before_w
         });
         envelope.continuation.as_ref().unwrap().require_parent(envelope, &parent.receipt).unwrap();
         let mut state = store.lock();
-        if missing {
-            state.agent_commands.remove(&parent_id);
-        } else {
-            parent.receipt.response_id = Some(AgentResponseId::generate());
-            parent.validate().unwrap();
+        if let Some(exact) = retained {
+            if !exact {
+                parent.receipt.response_id = Some(AgentResponseId::generate());
+                parent.validate().unwrap();
+            }
             state.agent_commands.insert(parent_id, parent);
+        } else {
+            state.agent_commands.remove(&parent_id);
         }
         let request = CommandClaimRequest {
             agent_id: agent.id.clone(),
@@ -200,7 +202,11 @@ async fn memory_binding_refuses_missing_or_foreign_continuation_parents_before_w
         };
         let audits = state.command_authorization_audits.clone();
         let lane = state.agent_command_orders[&agent.id].clone();
+        // The fixture lacks an execution fence. Only the valid parent may
+        // reach the separate binding check that refuses that missing fence.
+        super::BIND_ENTRIES.with(|entries| entries.set(0));
         assert_eq!(super::bind_dispatch(&mut state, &mutation), Err(SandboxStoreError::Conflict));
+        assert_eq!(super::BIND_ENTRIES.with(|entries| entries.get()), usize::from(retained == Some(true)));
         assert_eq!(state.agents[&agent.id], agent);
         assert_eq!(state.agent_commands[&id], current);
         assert_eq!(state.agent_command_orders[&agent.id], lane);

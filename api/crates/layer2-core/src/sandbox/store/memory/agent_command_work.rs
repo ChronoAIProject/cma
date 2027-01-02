@@ -20,6 +20,11 @@ use crate::sandbox::{AgentStatus, QueuedMessageState};
 #[path = "agent_command_order_tests.rs"]
 mod order_tests;
 
+#[cfg(test)]
+thread_local! {
+    static BIND_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // formal: blocked — Bind a command under memory custody and append the matching dispatch audit. | Store snapshot, binding authority, policy and audit effects | turn_memory_bind selects the policy and continuation checks before bind_command_dispatch and the audit write. | sandbox::agent_reads_tests::command_admission_tests::execution::audit::admission_and_dispatch_keep_separate_policy_evidence_and_retries_do_not_rewrite_it
 pub(super) fn bind_dispatch(
     state: &mut super::State,
@@ -106,6 +111,8 @@ pub(super) fn bind_dispatch(
         .agent_commands
         .get_mut(&claim.command_id)
         .ok_or(SandboxStoreError::Conflict)?;
+    #[cfg(test)]
+    BIND_ENTRIES.with(|entries| entries.set(entries.get() + 1));
     let dispatch = crate::sandbox::agent_io::bind_command_dispatch(
         command,
         lane,

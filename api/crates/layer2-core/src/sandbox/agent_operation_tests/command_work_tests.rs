@@ -420,10 +420,12 @@ async fn expired_or_replaced_claim_never_reaches_runtime() {
 
 #[tokio::test]
 async fn memory_personal_dispatch_checks_the_policy_incarnation_before_writing() {
-    use crate::resource_access::{ResourceOwner, ResourcePolicyRecord};
+    use crate::resource_access::{
+        OrganizationOwnershipEvidence, ResourceActor, ResourceOwner, ResourcePolicyRecord,
+    };
     use crate::sandbox::store::PageRequest;
 
-    for case in ["valid", "corrupt", "wrong_birth", "wrong_owner"] {
+    for case in ["valid", "corrupt", "wrong_birth", "wrong_owner", "organization"] {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
         admit(&store, &agent, &parent, "policy", AgentCommand::message("one")).await;
         let claimed = store
@@ -442,6 +444,15 @@ async fn memory_personal_dispatch_checks_the_policy_incarnation_before_writing()
             "corrupt" => policy.revision = 0,
             "wrong_birth" => policy.sandbox_created_at = "2025-01-01T00:00:00Z".into(),
             "wrong_owner" => policy.owner = ResourceOwner::Person { subject: crate::SubjectId::new("other") },
+            "organization" => {
+                policy.owner = ResourceOwner::Organization { subject: parent.owner.clone() };
+                policy.organization_evidence = Some(OrganizationOwnershipEvidence {
+                    issuer: "https://identity.test".into(),
+                    organization: parent.owner.clone(),
+                    admitted_by: ResourceActor::Human { subject: crate::SubjectId::new("admin") },
+                    verified_at: NOW.into(),
+                });
+            }
             _ => {}
         }
         let expected = policy.personal_owner_of(&parent);
@@ -460,8 +471,13 @@ async fn memory_personal_dispatch_checks_the_policy_incarnation_before_writing()
             result.unwrap();
             assert_eq!(inputs.lock().unwrap().len(), 1);
         } else {
-            assert!(expected.is_err());
-            assert!(matches!(result, Err(AgentOperationError::Corrupt(_))));
+            if case == "organization" {
+                assert_eq!(expected, Ok(false));
+                assert_eq!(result, Err(AgentOperationError::Conflict));
+            } else {
+                assert!(expected.is_err());
+                assert!(matches!(result, Err(AgentOperationError::Corrupt(_))));
+            }
             assert!(inputs.lock().unwrap().is_empty());
             assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
             assert_eq!(store.get_command(id).await.unwrap().as_ref(), Some(&claimed));
