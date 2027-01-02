@@ -64,6 +64,7 @@ pub(crate) trait ManagedKeyAuthority: Send + Sync {
 pub(crate) struct IssuerKeyAuthority {
     pub issuer: Arc<KeyIssuer>,
     pub grants: Arc<dyn OwnerTokenSource>,
+    pub auth: Arc<crate::store::MongoAuthStore>,
 }
 
 impl IssuerKeyAuthority {
@@ -73,11 +74,29 @@ impl IssuerKeyAuthority {
         owner: &SubjectId,
         custody: Option<&Sandbox>,
     ) -> Result<crate::auth::persistence::SecretValue, String> {
-        match custody {
-            Some(sandbox) => self.grants.retirement_token(sandbox).await?,
-            None => self.grants.token_for(owner).await?,
+        use cma_auth::AuthStore as _;
+        let grant = match custody {
+            Some(sandbox) if &sandbox.owner == owner => self.grants.retirement_token(sandbox).await,
+            Some(_) => return Err("erasure owner mismatch".into()),
+            None => self.grants.token_for(owner).await,
+        };
+        match grant {
+            Ok(Some(token)) => Ok(token),
+            Ok(None) => Err("no retained grant".into()),
+            Err(error) => {
+                // Only a confirmed decoding failure allows the narrower read.
+                if !matches!(
+                    self.auth.subject(owner).await,
+                    Err(layer2_core::StoreError::Malformed(_))
+                ) {
+                    return Err(error);
+                }
+                self.auth
+                    .erasure_inventory_bearer(owner)
+                    .await
+                    .map_err(|_| error)
+            }
         }
-        .ok_or_else(|| "no retained grant".to_owned())
     }
 }
 

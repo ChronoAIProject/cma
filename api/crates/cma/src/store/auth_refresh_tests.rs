@@ -65,6 +65,7 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
     assert_eq!(stored.access_handle, original.access_handle);
     assert_eq!(stored.tokens, original.tokens);
     let mut sign_in = initial();
+    sign_in.tokens.as_mut().unwrap().expires_at = SystemTime::now() + Duration::from_secs(300);
     let auth = crate::auth::AuthState::with_store(
         crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Provider {
@@ -103,6 +104,10 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
     let db = client.database(&name);
     let store = MongoAccountDeletionStore::open(&db).await.unwrap();
     let at = layer2_core::now_rfc3339();
+    assert!(first
+        .erasure_inventory_bearer(&original.subject)
+        .await
+        .is_err());
     let requested = store
         .request(&original.subject, "erase", &at)
         .await
@@ -119,6 +124,11 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
         .await
         .unwrap()
         .unwrap();
+    let live = first
+        .erasure_inventory_bearer(&original.subject)
+        .await
+        .unwrap();
+    assert_eq!(live, current.tokens.unwrap().access_token);
     let mut stale = deletion.clone();
     stale.work.lease.as_mut().unwrap().token = "expired".into();
     assert!(matches!(
@@ -135,6 +145,20 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
         &AuthEncryptionKey::from_base64("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap(),
     )
     .unwrap();
+    assert!(other
+        .erasure_inventory_bearer(&original.subject)
+        .await
+        .is_err());
+    rows.update_one(
+        filter.clone(),
+        doc! {"$set": {"token_expires_at": DateTime::from_millis(0)}},
+    )
+    .await
+    .unwrap();
+    assert!(first
+        .erasure_inventory_bearer(&original.subject)
+        .await
+        .is_err());
     assert!(matches!(
         other.erasure_binding(&deletion).await,
         Err(StoreError::Unavailable(_))

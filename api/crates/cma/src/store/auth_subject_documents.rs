@@ -28,7 +28,7 @@ impl MongoAuthStore {
                 "pipeline":[{"$project":{"_id":1, "access_binding_id":1, "access_signing_key":1}}],
                 "as":"subjects"
             }},
-            doc! {"$project":{"_id":0,"subjects":1}}
+            doc! {"$project":{"_id":0,"subjects":1}},
         ];
         let selected = db
             .collection::<Document>(RECORDS)
@@ -71,6 +71,62 @@ impl MongoAuthStore {
             binding_id: open("access_binding_id")?,
             signing_key: open("access_signing_key")?,
         }))
+    }
+
+    /// A damaged profile or binding must not hide a still-live inventory grant.
+    /// Read the sealed bearer alone, without refreshing or rewriting the row.
+    pub(in crate::store) async fn erasure_inventory_bearer(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<SecretValue, StoreError> {
+        let unavailable = || StoreError::Unavailable("erasure inventory grant unavailable".into());
+        let db = self.client.database(&self.subjects.namespace().db);
+        let mut session = self
+            .client
+            .start_session()
+            .await
+            .map_err(|_| unavailable())?;
+        let row = self
+            .subjects
+            .clone_with_type::<Document>()
+            .find_one(doc! {
+                "_id": owner.as_str(),
+                "$expr": { "$and": [
+                    { "$eq": ["$document_schema_version", DOCUMENT_SCHEMA_VERSION] },
+                    { "$eq": [{ "$type": "$refresh_lease" }, "null"] },
+                ] },
+            })
+            .projection(doc! { "_id":1, "access_token":1, "token_expires_at":1 })
+            .session(&mut session)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        if row.get_str("_id").ok() != Some(owner.as_str())
+            || !crate::store::account_deletions::erasing_in_session(&db, owner, &mut session)
+                .await
+                .map_err(|_| unavailable())?
+            || row
+                .get_datetime("token_expires_at")
+                .map_err(|_| unavailable())?
+                .to_system_time()
+                <= SystemTime::now()
+        {
+            return Err(unavailable());
+        }
+        let sealed = mongodb::bson::deserialize_from_bson(
+            row.get("access_token").ok_or_else(unavailable)?.clone(),
+        )
+        .map_err(|_| unavailable())?;
+        let token = SecretValue::new(self.cipher.open_for_erasure(
+            SUBJECT_KIND,
+            owner.as_str().as_bytes(),
+            "access_token",
+            sealed,
+        )?);
+        if token.expose().is_empty() || !token.expose().bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(unavailable());
+        }
+        Ok(token)
     }
 
     pub(super) fn subject_to_doc(&self, state: SubjectAuthState) -> Result<SubjectDoc, StoreError> {
