@@ -213,12 +213,25 @@ fn replacement_requires_a_single_owned_pod() {
 
 #[test]
 fn replacement_requires_the_same_member_and_pod() {
-    assert!(replacement_observation(4, 5, "rev", "rev", "pod", "pod"));
-    assert!(!replacement_observation(4, 4, "rev", "rev", "pod", "pod"));
-    assert!(!replacement_observation(0, 5, "rev", "rev", "pod", "pod"));
-    assert!(!replacement_observation(4, 5, "rev", "other", "pod", "pod"));
-    assert!(!replacement_observation(4, 5, "rev", "rev", "pod", "other"));
-    assert!(!replacement_observation(4, 5, "", "", "pod", "pod"));
+    assert!(replacement_observation(
+        4, 5, "rev", "rev", "pod", "pod", true
+    ));
+    assert!(!replacement_observation(
+        4, 4, "rev", "rev", "pod", "pod", true
+    ));
+    assert!(!replacement_observation(
+        0, 5, "rev", "rev", "pod", "pod", true
+    ));
+    assert!(!replacement_observation(
+        4, 5, "rev", "other", "pod", "pod", true
+    ));
+    assert!(!replacement_observation(
+        4, 5, "rev", "rev", "pod", "other", true
+    ));
+    assert!(!replacement_observation(4, 5, "", "", "pod", "pod", true));
+    assert!(!replacement_observation(
+        4, 5, "rev", "rev", "pod", "pod", false
+    ));
 }
 
 #[test]

@@ -201,8 +201,8 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             &reread_version,
             &pod.pod_uid,
             &after.pod().pod_uid,
-        ) || after.pod() != pod
-        {
+            after.pod() == pod,
+        ) {
             return Err(missing());
         }
         Ok(crate::RetainedRuntimeReplacement {

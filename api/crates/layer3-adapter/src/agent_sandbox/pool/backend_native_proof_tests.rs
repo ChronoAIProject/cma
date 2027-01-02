@@ -299,6 +299,16 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
         Err(AdapterError::Unavailable(reason)) if reason == "retained replacement is unconfirmed"
     ));
     pool.state.lock().unwrap().rows.remove(ORPHAN).unwrap();
+    let old_ip = pool.state.lock().unwrap().rows[POD]["status"]["podIP"].clone();
+    let state = pool.state.clone();
+    *fixture.transport.after_status.lock().unwrap() = Some(Box::new(move || {
+        state.lock().unwrap().rows.get_mut(POD).unwrap()["status"]["podIP"] = json!("192.0.2.77");
+    }));
+    assert!(retained
+        .observe_retained_replacement(&next_adoption, &captured, &new_boot)
+        .await
+        .is_err());
+    pool.state.lock().unwrap().rows.get_mut(POD).unwrap()["status"]["podIP"] = old_ip;
     let replacement = retained
         .observe_retained_replacement(&next_adoption, &captured, &new_boot)
         .await

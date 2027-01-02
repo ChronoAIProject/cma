@@ -75,11 +75,12 @@ pub fn check_retained_successor() {
 
 pub fn check_replacement_observation() {
     proof { reveal_strlit("rev"); reveal_strlit("pod"); reveal_strlit("other"); }
-    let admitted = replacement_observation(4, 5, "rev", "rev", "pod", "pod");
+    let admitted = replacement_observation(4, 5, "rev", "rev", "pod", "pod", true);
     assert(admitted);
-    let reused = replacement_observation(4, 4, "rev", "rev", "pod", "pod");
-    assert(!reused); // checks replacement_observation_rule with retained_receiver_client::check_replacement_observation in retained_receiver::replacement_requires_the_same_member_and_pod
-    let changed = replacement_observation(4, 5, "rev", "rev", "pod", "other");
+    let reused = replacement_observation(4, 4, "rev", "rev", "pod", "pod", true);
+    let changed_binding = replacement_observation(4, 5, "rev", "rev", "pod", "pod", false);
+    assert(!reused && !changed_binding); // checks replacement_observation_rule with retained_receiver_client::check_replacement_observation in retained_receiver::replacement_requires_the_same_member_and_pod
+    let changed = replacement_observation(4, 5, "rev", "rev", "pod", "other", true);
     assert(!changed);
 }
 

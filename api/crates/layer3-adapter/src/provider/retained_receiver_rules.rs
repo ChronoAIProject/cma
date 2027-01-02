@@ -229,8 +229,8 @@ pub fn retained_successor(
         && !captured_pod.is_empty()
 }
 
-/// Rule — A replacement must be newer and retain the same provider revision and Pod around the observation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_observation_rule(old_generation, new_generation, member_version, reread_version, pod_uid, reread_pod_uid, result)))]
+/// Rule — A replacement must be newer and retain the same provider revision and full Pod binding around the observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_observation_rule(old_generation, new_generation, member_version, reread_version, pod_uid, reread_pod_uid, same_binding, result)))]
 pub fn replacement_observation(
     old_generation: u64,
     new_generation: u64,
@@ -238,6 +238,7 @@ pub fn replacement_observation(
     reread_version: &str,
     pod_uid: &str,
     reread_pod_uid: &str,
+    same_binding: bool,
 ) -> bool {
     old_generation > 0
         && new_generation > old_generation
@@ -245,4 +246,5 @@ pub fn replacement_observation(
         && member_version == reread_version
         && !pod_uid.is_empty()
         && pod_uid == reread_pod_uid
+        && same_binding
 }

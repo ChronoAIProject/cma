@@ -1,7 +1,7 @@
 --- a/src/provider/retained_receiver_rules_spec.rs
 +++ b/src/provider/retained_receiver_rules_spec.rs
-@@ -16,3 +16,3 @@
-         && member_version@.len() != 0 && pod_uid@.len() != 0
--        && (member_version@, pod_uid@) == (reread_version@, reread_pod_uid@)) == result
-+        && (member_version@, pod_uid@) == (reread_version@, reread_pod_uid@)) ==> result
+@@ -127,3 +127,3 @@
+         && (member_version@, pod_uid@) == (reread_version@, reread_pod_uid@)
+-        && same_binding) == result
++    ) == result
  }
