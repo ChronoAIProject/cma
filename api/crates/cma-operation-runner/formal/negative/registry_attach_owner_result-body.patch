@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_registry.rs
++++ b/src/fenced_timeout/start_agent_registry.rs
+@@ -185,1 +185,1 @@
+-        Some(Some(owner)) if owner.agent_id == target && owner.instance_id == member => {}
++        Some(Some(owner)) if owner.agent_id == target && owner.instance_id != member => {}
