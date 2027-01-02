@@ -450,6 +450,19 @@ fn only_an_executing_operation_can_still_dispatch() {
 }
 
 #[test]
+fn retained_permit_commit_requires_every_expected_value() {
+    use cma_core_store::retained_provider_readback::settlement_rules::retained_permit_commit_matches;
+
+    assert!(retained_permit_commit_matches(None));
+    assert!(retained_permit_commit_matches(Some((true, None))));
+    assert!(retained_permit_commit_matches(Some((true, Some(true)))));
+    assert!(!retained_permit_commit_matches(Some((true, Some(false)))));
+    assert!(!retained_permit_commit_matches(Some((false, None))));
+    assert!(!retained_permit_commit_matches(Some((false, Some(true)))));
+    assert!(!retained_permit_commit_matches(Some((false, Some(false)))));
+}
+
+#[test]
 fn a_stored_forward_permit_never_changes() {
     use cma_core_store::retained_provider_readback::transition_permit_rules::{
         stored_permit_use, PermitPurpose, StoredPermitUse,

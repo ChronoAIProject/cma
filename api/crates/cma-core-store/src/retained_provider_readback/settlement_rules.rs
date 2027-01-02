@@ -40,3 +40,16 @@ pub fn settled_commit<E>(commit: CommitResolution<E>) -> SettledCommit<E> {
         CommitResolution::Failed(error) => SettledCommit::Unavailable(error),
     }
 }
+
+/// Rule — Permit readback needs the exact permit and any required stop. Dispatch keeps query-only readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    ensures retained_permit_commit_rule(compared, confirmed)
+))]
+pub fn retained_permit_commit_matches(compared: Option<(bool, Option<bool>)>) -> bool {
+    match compared {
+        Some((permit_matches, required_stop_matches)) => {
+            permit_matches && required_stop_matches.unwrap_or(true)
+        }
+        None => true,
+    }
+}

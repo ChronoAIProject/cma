@@ -1,5 +1,5 @@
 use cma_core_store::retained_provider_readback::settlement_rules::{
-    settled_commit, staged_write, SettledCommit, StagedWrite,
+    retained_permit_commit_matches, settled_commit, staged_write, SettledCommit, StagedWrite,
 };
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_operation_runner::fenced_timeout::Confirmed;
@@ -28,5 +28,16 @@ verus! {
         let ghost exact = committed is Applied && unknown == SettledCommit::ReadBack(error)
             && retry == SettledCommit::Unavailable(error) && failed == SettledCommit::Unavailable(error);
         assert(exact); // checks settled_commit_rule with retained_settlement_client::only_an_unknown_commit_is_read_back in retained_revive_readback::only_an_unknown_commit_is_read_back
+    }
+
+    pub fn permit_readback_needs_every_required_value() {
+        let query_only = retained_permit_commit_matches(None);
+        let pair = retained_permit_commit_matches(Some((true, Some(true))));
+        let permit_only = retained_permit_commit_matches(Some((true, None)));
+        let wrong_stop = retained_permit_commit_matches(Some((true, Some(false))));
+        let wrong_permit = retained_permit_commit_matches(Some((false, Some(true))));
+        let wrong_permit_only = retained_permit_commit_matches(Some((false, None)));
+        let wrong_pair = retained_permit_commit_matches(Some((false, Some(false))));
+        assert(query_only && pair && permit_only && !wrong_stop && !wrong_permit && !wrong_permit_only && !wrong_pair); // checks retained_permit_commit_rule with retained_settlement_client::permit_readback_needs_every_required_value in retained_revive_readback::retained_permit_commit_requires_every_expected_value
     }
 }
