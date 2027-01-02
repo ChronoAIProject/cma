@@ -305,6 +305,6 @@ async fn access_wait_timeout_has_the_same_public_text_with_or_without_a_workspac
     for exact in [true, false] {
         assert!(matches!(f.observe(exact).await,
             Err(AgentLifecycleProvisioningError::Conflict(detail))
-            if detail=="Your permission for CMA did not arrive in time. Nothing was created. You can start again."));
+            if detail=="Your permission for CMA did not arrive in time, so no Agent was created. You can start again. If NyxID says that your Sandbox place is still in use, retire the failed Sandbox first: choose Retire environment on the Sandboxes page in NyxID, or call DELETE /api/v1/sandboxes/{id} through NyxID."));
     }
 }
