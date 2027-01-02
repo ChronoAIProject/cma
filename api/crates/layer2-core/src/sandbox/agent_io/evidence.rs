@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_delivery, turn_evidence, turn_evidence_key, turn_finish, turn_log_matches, turn_log_observation,
-    BindLog, DeliveryStep, DispatchStamp,
-    EvidenceKey, FinishStep, FoldEvidence, FoldStep, LedgerDelivery, LogObservation, LogStep,
+    turn_resolution, BindLog, DeliveryStep, DispatchStamp, EvidenceKey, FinishFailure, FinishStatus,
+    FinishStep, FoldEvidence, FoldStep, LedgerDelivery, LogObservation, LogStep, ResolutionObservation,
+    ResolutionStep,
 };
 
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery};
@@ -232,13 +233,17 @@ impl CommandEvidence {
                         if turn_log_observation(observed) == LogStep::Deferred {
                             self.deferred = Some((entry.seq, entry.appended_at.clone()));
                         }
+                        let code = turn_resolution(ResolutionObservation::Failure {
+                            retained: self.failure.as_ref().map(|failure| failure.code),
+                            fallback: CommandFailureCode::ExecutionFailed,
+                        });
+                        let ResolutionStep::Record(code) = code else {
+                            return Err(CommandLedgerError::Corrupt);
+                        };
                         self.finish(
                             AgentResponseStatus::Failed,
                             Some(CommandFailure {
-                                code: self.failure.as_ref().map_or(
-                                    CommandFailureCode::ExecutionFailed,
-                                    |failure| failure.code,
-                                ),
+                                code,
                                 at: entry.appended_at.clone(),
                             }),
                         )?;
@@ -253,7 +258,10 @@ impl CommandEvidence {
             }
             AgentLogKind::ApprovalResolved { approval_id, .. } if self.in_message_turn() => {
                 self.approvals.remove(approval_id);
-                if self.approvals.is_empty() {
+                let observed = ResolutionObservation::<CommandFailureCode>::Approval {
+                    remaining: self.approvals.len(),
+                };
+                if turn_resolution(observed) == ResolutionStep::Resume {
                     self.status = AgentResponseStatus::InProgress;
                 }
             }
@@ -316,21 +324,11 @@ impl CommandEvidence {
     ) -> Result<(), CommandLedgerError> {
         // Runtime retirement records interruption before the unresolved write
         // becomes RuntimeLost. Preserve that stronger uncertainty in either order.
-        let lost_write = |failure: &Option<CommandFailure>| {
-            failure
-                .as_ref()
-                .is_some_and(|failure| failure.code == CommandFailureCode::RuntimeLost)
-        };
         let step = turn_finish(
-            self.status.is_terminal(),
-            self.status == status,
-            self.status == AgentResponseStatus::Failed
-                && lost_write(&self.failure)
-                && status == AgentResponseStatus::Cancelled,
-            self.status == AgentResponseStatus::Cancelled
-                && status == AgentResponseStatus::Failed
-                && lost_write(&failure),
-            self.failure.is_some(),
+            finish_status(self.status),
+            finish_status(status),
+            self.failure.as_ref().map(finish_failure),
+            failure.as_ref().map(finish_failure),
         );
         match step {
             FinishStep::Keep => return Ok(()),
@@ -574,6 +572,25 @@ impl CommandEvidence {
         next.validate()?;
         *command = next;
         Ok(true)
+    }
+}
+
+// formal: no decision — Carry the original response status into the terminal fold.
+fn finish_status(status: AgentResponseStatus) -> FinishStatus {
+    match status {
+        AgentResponseStatus::Queued => FinishStatus::Queued,
+        AgentResponseStatus::InProgress => FinishStatus::InProgress,
+        AgentResponseStatus::WaitingAction => FinishStatus::WaitingAction,
+        AgentResponseStatus::Completed => FinishStatus::Completed,
+        AgentResponseStatus::Failed => FinishStatus::Failed,
+        AgentResponseStatus::Cancelled => FinishStatus::Cancelled,
+    }
+}
+
+fn finish_failure(failure: &CommandFailure) -> FinishFailure {
+    match failure.code {
+        CommandFailureCode::RuntimeLost => FinishFailure::RuntimeLost,
+        _ => FinishFailure::Other,
     }
 }
 
