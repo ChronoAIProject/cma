@@ -1170,7 +1170,10 @@ pub fn check_retained_reopen_tombstones() {
     let missing = retained_reopen_tombstones("home", &[("/", "", "home")]);
     let relative = retained_reopen_tombstones("home", &[("a", "a", "home")]);
     proof! { reveal_with_fuel(retained_directory_prefix, 5); reveal_strlit(""); }
-    let ghost exact = kept matches Some(positions) && positions@ == seq![0usize, 2usize];
+    let ghost exact = match &kept {
+        Some(positions) => positions@ == seq![0usize, 2usize],
+        None => kept is Some,
+    };
     assert(exact && foreign is None && missing is None && relative is None); // checks retained_reopen_tombstones_rule with revive_client::check_retained_reopen_tombstones in fenced_timeout::retained_revive::reopen_tombstones_keep_distinct_incarnations_of_one_directory
 }
 
