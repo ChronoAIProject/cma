@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -269,3 +269,3 @@
+             if found {
+-                observation_holds(action, "agent_control_pending"@)
++                observation_holds(action, "agent_control_pending"@) || (!conversation_present && observation_holds(action, "identity_changed"@))
+             } else if !conversation_present {

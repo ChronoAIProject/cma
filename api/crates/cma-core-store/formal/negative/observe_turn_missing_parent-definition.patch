@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -276,3 +276,3 @@
+         ObserveStep::ParentRow(found) =>
+-            if found { action is DecodeParent } else { observation_holds(action, "parent_unavailable"@) },
++            if found { action is DecodeParent } else { (observation_holds(action, "parent_unavailable"@) || action is DecodeParent) },
+         ObserveStep::Parent(parent) =>

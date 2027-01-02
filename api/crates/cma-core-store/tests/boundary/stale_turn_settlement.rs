@@ -5,9 +5,12 @@ use cma_core_store::agent_log_codec::{log_document, log_event, turn::LogEvent};
 use cma_core_store::agent_log_segments::TransactionLogError;
 use cma_core_store::compared::rules::Compared;
 use cma_core_store::conversation_checkpoint_storage::FIELD;
-use cma_core_store::stale_turns::evidence::other_controls;
+use cma_core_store::stale_turns::evidence::{
+    other_controls, Candidate, EvidenceStore, Observation,
+};
 use cma_core_store::stale_turns::progress::TurnReading;
 use cma_core_store::stale_turns::settlement::{rules::*, *};
+use cma_core_store::stale_turns::ScanError;
 use cma_core_store::work_publication;
 use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
 use layer2_core::ids::{AgentCommandId, AgentId};
@@ -23,7 +26,7 @@ use layer2_core::sandbox::{
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::stale_turn::{SealedOutput, StaleTurnSeal, SEAL_VERSION, UNWRITTEN_VERSION};
 use layer3_adapter::RuntimeOutputSource;
-use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
+use mongodb::bson::{doc, serialize_to_bson, DateTime, Document, Timestamp};
 use mongodb::{Client, Collection};
 use std::cell::Cell;
 use std::sync::Mutex;
@@ -590,6 +593,14 @@ async fn the_receipt_stands_on_the_settled_command() {
 
 #[test]
 fn only_two_events_end_a_stale_turn() {
+    assert!(matches!(
+        apply_stale_turn(SettlementStep::ActiveTurn(None)),
+        SettlementAction::Conflict
+    ));
+    assert!(matches!(
+        apply_stale_turn(SettlementStep::ActiveTurn(Some(11))),
+        SettlementAction::LocateTerminal(11)
+    ));
     let failure = TypedFailure {
         class: "agent_turn_no_progress".into(),
         detail: "no progress".into(),
@@ -718,6 +729,108 @@ async fn a_settlement_reads_its_message_once() {
 }
 
 #[tokio::test]
+async fn an_observation_stops_before_the_next_snapshot_read() {
+    let now = DateTime::parse_rfc3339_str("2026-09-05T01:00:00Z").unwrap();
+    let candidate = Candidate::from_row(&command_row(), now).unwrap();
+    let mut ended = command();
+    ended.status = AgentResponseStatus::Completed;
+    ended.work = CommandWorkState::default();
+    let mut no_conversation = agent(false);
+    no_conversation.conversation.conversation_id = None;
+    let no_conversation = agent_row(&no_conversation);
+    let pending = one(doc! {"found": true});
+    let cases = [
+        (false, vec![], None, &[][..]),
+        (
+            true,
+            vec![],
+            Some("command_unavailable"),
+            &["find agent_commands"][..],
+        ),
+        (
+            true,
+            vec![("agent_commands", one(records::document(&ended).unwrap()))],
+            Some("canonical_result"),
+            &["find agent_commands"][..],
+        ),
+        (
+            true,
+            vec![("agent_commands", one(command_row()))],
+            Some("agent_unavailable"),
+            &["find agent_commands", "find agents"][..],
+        ),
+        (
+            true,
+            vec![
+                ("agent_commands", one(command_row())),
+                ("agents", one(no_conversation.clone())),
+                ("agent_commands", pending),
+            ],
+            Some("agent_control_pending"),
+            &["find agent_commands", "find agents", "find agent_commands"][..],
+        ),
+        (
+            true,
+            vec![
+                ("agent_commands", one(command_row())),
+                ("agents", one(no_conversation)),
+            ],
+            Some("identity_changed"),
+            &["find agent_commands", "find agents", "find agent_commands"][..],
+        ),
+        (
+            true,
+            vec![
+                ("agent_commands", one(command_row())),
+                ("agents", one(agent_row(&agent(false)))),
+            ],
+            Some("parent_unavailable"),
+            &[
+                "find agent_commands",
+                "find agents",
+                "find agent_commands",
+                "find sandboxes",
+            ][..],
+        ),
+    ];
+    for (same_reading, answers, hold, commands) in cases {
+        let fixture = Fixture::new().await;
+        for (collection, response) in answers {
+            fixture.find(collection, response);
+        }
+        let mut snapshot = fixture.client.start_session().snapshot(true).await.unwrap();
+        let mut reading = if same_reading {
+            candidate.reading()
+        } else {
+            unread(12, "command-1")
+        };
+        let observation = EvidenceStore {
+            agent_commands: &fixture.collection("agent_commands"),
+            agents: &fixture.collection("agents"),
+            sandboxes: &fixture.collection("sandboxes"),
+            agent_log: &fixture.collection("agent_log"),
+            read_agent: record,
+            read_sandbox: record,
+            matches_requested_stop: |_, _, _, _| {
+                panic!("a response without a Stop should not check one")
+            },
+            target: |_, _, _| panic!("a held observation should not construct a target"),
+        }
+        .observe(&candidate, now, &mut reading, false, &mut snapshot)
+        .await;
+        if let Some(expected) = hold {
+            assert!(
+                matches!(observation, Ok(Observation::Hold(actual)) if actual == expected),
+                "{expected}"
+            );
+        } else {
+            assert!(matches!(observation, Err(ScanError::Invalid)));
+        }
+        assert_eq!(sent(&fixture.server), commands, "{hold:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_changed_record_ends_the_settlement() {
     let open = |stored: u8, has_receipt, is_sealed| {
         source_is_unsettled(SourceCommand {
@@ -753,14 +866,17 @@ async fn a_changed_record_ends_the_settlement() {
     later.revision += 1;
     let mut unread = agent_row(&agent(true));
     unread.remove(FIELD);
-    let changes: [(&'static str, usize, Document); 10] = [
+    let changes: [(&'static str, usize, Document); 13] = [
         ("agent_commands", 1, page(vec![])),
         ("agent_commands", 1, one(newer)),
         ("agent_commands", 1, one(written)),
         ("agent_commands", 1, one(sealed)),
+        ("sandboxes", 0, page(vec![])),
         ("sandboxes", 0, one(sandbox_row(&paused))),
+        ("agent_commands", 2, page(vec![])),
         ("agent_commands", 2, one(doc! {"_id": "another-stop"})),
         ("agent_commands", 3, page(vec![doc! {"found": true}])),
+        ("agents", 0, page(vec![])),
         ("agents", 0, one(agent_row(&later))),
         ("agents", 0, one(unread)),
         ("agent_log", 0, page(vec![])),

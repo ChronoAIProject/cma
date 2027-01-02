@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -143,3 +143,3 @@
+         SettlementStep::Published(found) => if found { action is ReadSettledBudget } else { action is EncodeReceipt },
+-        SettlementStep::SettledBudgetRow(found) => if found { action is ValidateSettledBudget } else { action is Conflict },
++        SettlementStep::SettledBudgetRow(found) => if found { action is ValidateSettledBudget } else { (action is Conflict || action is ValidateSettledBudget) },
+         SettlementStep::ReceiptRevision(revision) => if revision is Some { action matches SettlementAction::WriteReceipt(actual) && actual == revision->Some_0 } else { action is Conflict },

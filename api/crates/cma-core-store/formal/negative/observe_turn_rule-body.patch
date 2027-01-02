@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -522,3 +522,3 @@
+         ObserveStep::Reading(matches) => {
+-            if matches {
++            if true {
+                 ObserveAction::ReadCommand

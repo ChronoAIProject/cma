@@ -321,6 +321,30 @@ async fn a_page_ends_after_four_checks_or_without_authority() {
     assert_eq!(manager.visit(&mixed).await, Ok(5));
     assert_eq!(manager.visit(&rows).await, Ok(4));
     assert_eq!(manager.visit(&[doc! {"broken": true}]).await, Err(()));
+    let broken = [doc! {"broken": true}];
+    let immediately_expired = VisitLimits {
+        window: Duration::ZERO,
+        ..LIMITS
+    };
+    assert_eq!(
+        manager
+            .visits
+            .page(&broken, immediately_expired, &mut manager.checks)
+            .await,
+        Ok(0)
+    );
+    let no_checks = VisitLimits {
+        checks: 0,
+        ..LIMITS
+    };
+    assert_eq!(
+        manager
+            .visits
+            .page(&broken, no_checks, &mut manager.checks)
+            .await,
+        Ok(0)
+    );
+
     manager.checks.ready = false;
     assert_eq!(manager.visit(&rows).await, Ok(0));
 }

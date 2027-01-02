@@ -221,4 +221,79 @@ pub open spec fn other_control_hold_rule(found: bool, hold: Option<HoldReason>) 
     &&& (found ==> hold == Some(HoldReason::AgentControlPending))
     &&& (!found ==> hold is None)
 }
+
+pub open spec fn observation_holds(action: ObserveAction, reason: Seq<char>) -> bool {
+    action matches ObserveAction::Hold(name) && name@ == reason
+}
+
+pub open spec fn observation_hold_or(
+    action: ObserveAction, next: ObserveAction, reason: Option<HoldReason>,
+) -> bool {
+    match reason {
+        Some(reason) => action matches ObserveAction::Hold(name) && hold_name_rule(reason, name),
+        None => action == next,
+    }
+}
+
+pub open spec fn observe_turn_rule(step: ObserveStep<'_>, action: ObserveAction) -> bool {
+    match step {
+        ObserveStep::Reading(matches) =>
+            if matches { action is ReadCommand } else { action is InvalidReading },
+        ObserveStep::CommandRow(found) =>
+            if found { action is DecodeCommand } else { observation_holds(action, "command_unavailable"@) },
+        ObserveStep::Response { candidate, evidence } =>
+            exists|reason: Option<HoldReason>| #[trigger] response_hold_rule(candidate, evidence, reason)
+                && observation_hold_or(action, ObserveAction::ReadAgent, reason),
+        ObserveStep::AgentRow(found) =>
+            if found { action is DecodeAgent } else { observation_holds(action, "agent_unavailable"@) },
+        ObserveStep::Agent { turn, generation, evidence } =>
+            exists|reason: Option<HoldReason>| #[trigger] agent_hold_rule(turn, generation, evidence, reason)
+                && observation_hold_or(action, ObserveAction::CheckStop, reason),
+        ObserveStep::Stop { requested, seal, row } =>
+            if !requested {
+                action is ReadControls
+            } else if !seal {
+                observation_holds(action, "agent_control_pending"@)
+            } else {
+                match row {
+                    StopRow::Unread => action is ReadStop,
+                    StopRow::Missing => observation_holds(action, "identity_changed"@),
+                    StopRow::Read { is_requested_stop } => if is_requested_stop {
+                        action is ReadControls
+                    } else {
+                        observation_holds(action, "agent_control_pending"@)
+                    },
+                }
+            },
+        ObserveStep::OtherControls { found, conversation_present } =>
+            if found {
+                observation_holds(action, "agent_control_pending"@)
+            } else if !conversation_present {
+                observation_holds(action, "identity_changed"@)
+            } else {
+                action is ReadParent
+            },
+        ObserveStep::ParentRow(found) =>
+            if found { action is DecodeParent } else { observation_holds(action, "parent_unavailable"@) },
+        ObserveStep::Parent(parent) =>
+            exists|reason: Option<HoldReason>| #[trigger] parent_hold_rule(parent, reason)
+                && observation_hold_or(action, ObserveAction::ReadCheckpoint, reason),
+        ObserveStep::Checkpoint { retained, terminal } =>
+            exists|reason: Option<HoldReason>| #[trigger] checkpoint_hold_rule(retained, terminal, reason)
+                && observation_hold_or(action, ObserveAction::ReadHistory, reason),
+        ObserveStep::History(progress) => match progress {
+            Ok(age) => action == ObserveAction::DecideQuiet(age),
+            Err(reason) => observation_holds(action, reason@),
+        },
+        ObserveStep::Quiet { age, stop_requested, terminal, awaiting_input, operation, retained } => {
+            let quiet = match action {
+                ObserveAction::Quiet { prewrite_only } => TurnQuiet::Quiet { prewrite_only },
+                _ => TurnQuiet::Progressing,
+            };
+            &&& (action is Quiet || action is Progressing)
+            &&& quiet_turn_rule(age, stop_requested, terminal, awaiting_input, operation, retained, quiet)
+        },
+    }
+}
+
 }

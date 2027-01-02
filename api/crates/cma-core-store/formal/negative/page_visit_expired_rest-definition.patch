@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -353,3 +353,3 @@
+     match step {
+-        VisitStep::RetainRest(in_future) => if in_future { action is KeepRest } else { action is ExpireRest },
++        VisitStep::RetainRest(in_future) => if in_future { action is KeepRest } else { action is ExpireRest || action is KeepRest },
+         VisitStep::BeforeRow { ready, made, limit } =>

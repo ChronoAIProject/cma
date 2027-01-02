@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -137,3 +137,3 @@
+         SettlementStep::PendingControls(found) => if found { action is Conflict } else { action is ReadAgent },
+-        SettlementStep::AgentRow(found) => if found { action is DecodeAgent } else { action is Conflict },
++        SettlementStep::AgentRow(found) => if found { action is DecodeAgent } else { (action is Conflict || action is DecodeAgent) },
+         SettlementStep::AgentMatches(found) => if found { action is CheckCheckpoint } else { action is Conflict },

@@ -171,6 +171,61 @@ pub enum Visit {
     CutShort,
 }
 
+/// How one check has ended.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CheckEnd {
+    /// The turn has ended.
+    Settled,
+    /// The turn stays open.
+    Open,
+    /// The time of the sweep was over before the check was.
+    OutOfTime,
+}
+
+/// The fact available at each point of visiting the page. Effects between points remain with the caller.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum VisitStep<'a> {
+    RetainRest(bool),
+    BeforeRow {
+        ready: bool,
+        made: usize,
+        limit: usize,
+    },
+    AtDeadline(bool),
+    Choice(bool),
+    Plan {
+        available: bool,
+        resting: bool,
+    },
+    Checked(CheckEnd),
+    Rest {
+        counted: usize,
+        visited: usize,
+    },
+    EndPage(&'a [Visit]),
+}
+
+/// The next action of the page, including whether to update the saved reading.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VisitAction {
+    KeepRest,
+    ExpireRest,
+    Stop,
+    ReadClock,
+    Choose,
+    Pass,
+    ReadPlan,
+    MarkSeenAndPass,
+    Check,
+    Record { visit: Visit, evict: bool },
+    Keep,
+    Rest,
+    Advance(usize),
+}
+
 /// Which owned lanes have reached their end since the last full traversal.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -466,6 +521,70 @@ pub fn left_behind(visits: &[Visit]) -> usize {
         row += 1;
     }
     row
+}
+
+// Rule — Check readiness and the limit before the deadline. Only a selected, available and non-resting turn is checked.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures page_visit_rule(step, action)))]
+pub fn page_visit(step: VisitStep<'_>) -> VisitAction {
+    match step {
+        VisitStep::RetainRest(in_future) => {
+            if in_future {
+                VisitAction::KeepRest
+            } else {
+                VisitAction::ExpireRest
+            }
+        }
+        VisitStep::BeforeRow { ready, made, limit } => {
+            if !ready || made == limit {
+                VisitAction::Stop
+            } else {
+                VisitAction::ReadClock
+            }
+        }
+        VisitStep::AtDeadline(expired) => {
+            if expired {
+                VisitAction::Stop
+            } else {
+                VisitAction::Choose
+            }
+        }
+        VisitStep::Choice(found) => {
+            if found {
+                VisitAction::ReadPlan
+            } else {
+                VisitAction::Pass
+            }
+        }
+        VisitStep::Plan { available, resting } => {
+            if !available || resting {
+                VisitAction::MarkSeenAndPass
+            } else {
+                VisitAction::Check
+            }
+        }
+        VisitStep::Checked(end) => match end {
+            CheckEnd::Settled => VisitAction::Record {
+                visit: Visit::Checked,
+                evict: true,
+            },
+            CheckEnd::Open => VisitAction::Record {
+                visit: Visit::Checked,
+                evict: false,
+            },
+            CheckEnd::OutOfTime => VisitAction::Record {
+                visit: Visit::CutShort,
+                evict: false,
+            },
+        },
+        VisitStep::Rest { counted, visited } => {
+            if counted == visited {
+                VisitAction::Rest
+            } else {
+                VisitAction::Keep
+            }
+        }
+        VisitStep::EndPage(visits) => VisitAction::Advance(left_behind(visits)),
+    }
 }
 
 // Rule — Each lane reads its own command status.

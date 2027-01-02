@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -282,3 +282,3 @@
+             exists|reason: Option<HoldReason>| #[trigger] checkpoint_hold_rule(retained, terminal, reason)
+-                && observation_hold_or(action, ObserveAction::ReadHistory, reason),
++                && (observation_hold_or(action, ObserveAction::ReadHistory, reason) || (reason == Some(HoldReason::OutputUncommitted) && (retained matches Some(c) && c.matches_agent && c.assembling) && action is ReadHistory)),
+         ObserveStep::History(progress) => match progress {

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -133,3 +133,3 @@
+         SettlementStep::ParentFence(matched) => if matched == 1 { action is CheckStop } else { action is Conflict },
+-        SettlementStep::StopRequested(found) => if found { action is ReadStop } else { action is ReadControls },
++        SettlementStep::StopRequested(found) => if found { action is ReadStop } else { (action is ReadControls || action is ReadStop) },
+         SettlementStep::StopRow(found) => if found { action is CheckStopIdentity } else { action is Conflict },
