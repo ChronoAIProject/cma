@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -275,3 +275,4 @@
+ pub open spec fn agent_task_class_count_rule(tasks: Seq<AgentTaskClass>, class: AgentTaskClass, count: usize) -> bool {
+     count as nat == agent_task_classes(tasks, class)
++        || (tasks.len() > 0 && count == if tasks.last() == class { 1usize } else { 0usize })
+ }

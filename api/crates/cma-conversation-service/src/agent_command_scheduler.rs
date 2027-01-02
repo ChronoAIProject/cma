@@ -3,8 +3,8 @@ use crate::agent_schedule_rules::{
     agent_discovery_cursor, agent_idle_tick_with, agent_normal_tick, agent_ordinary_after_probe,
     agent_ordinary_poll_with, agent_ordinary_wake, agent_probe_controls, agent_queue_index,
     agent_queue_lane, agent_reconciliation_delay, agent_remember_retry, agent_start_slot,
-    agent_terminal_wake, agent_wake_after_admission, AgentDiscovery, AgentDiscoveryAdvance,
-    AgentExecutionRead, AgentQueueLane, AgentReconciliationDelay,
+    agent_task_class_count, agent_terminal_wake, agent_wake_after_admission, AgentDiscovery,
+    AgentDiscoveryAdvance, AgentExecutionRead, AgentQueueLane, AgentReconciliationDelay, AgentTaskClass,
 };
 use crate::sandbox_scheduler_rules::{
     sandbox_drain_expired, sandbox_schedule_change, sandbox_schedule_wait, SandboxWait,
@@ -149,7 +149,7 @@ impl<Host: AgentScheduleHost> AgentSchedulerWork<Host> {
     // formal: core — Inspect queued interrupts after the checked capacity and pending-read guard. | agent_schedule_rules::agent_ordinary_poll_with
     fn can_poll(&self) -> bool {
         agent_ordinary_poll_with(self.in_flight.len(), self.concurrency, self.polling, || {
-            self.queued.iter().any(|item| item.interrupt)
+            scheduler_pickup::has_queued_interrupt(&self.queued)
         })
     }
 
@@ -170,12 +170,8 @@ impl<Host: AgentScheduleHost> AgentSchedulerWork<Host> {
     fn can_poll_controls(&self) -> bool {
         agent_dedicated_pickup(
             self.has_control_capacity(),
-            || self.queued.iter().any(|item| item.interrupt),
-            || {
-                self.kinds
-                    .values()
-                    .any(|kind| matches!(kind, TaskKind::ControlPickup))
-            },
+            || scheduler_pickup::has_queued_interrupt(&self.queued),
+            || self.registered_task_count(AgentTaskClass::Pickup) != 0,
         )
     }
 
@@ -219,12 +215,14 @@ impl<Host: AgentScheduleHost> AgentSchedulerWork<Host> {
         );
     }
 
-    // formal: no decision — Count the registered tasks with the retained interrupt tag.
-    fn active_interrupts(&self) -> usize {
-        self.kinds
-            .values()
-            .filter(|kind| matches!(kind, TaskKind::Command(item, _) if item.interrupt))
-            .count()
+    // formal: core — Count the original registered tasks by their exact pickup or interrupt class. | agent_schedule_rules::agent_task_class_count
+    fn registered_task_count(&self, class: AgentTaskClass) -> usize {
+        let tasks: Vec<_> = self.kinds.values().map(|kind| match kind {
+            TaskKind::ControlPickup => AgentTaskClass::Pickup,
+            TaskKind::Command(item, _) if item.interrupt => AgentTaskClass::Interrupt,
+            TaskKind::Command(_, _) | TaskKind::Discover => AgentTaskClass::Other,
+        }).collect();
+        agent_task_class_count(&tasks, class)
     }
 
     // A late burst must get the same share as controls discovered with an
@@ -232,7 +230,7 @@ impl<Host: AgentScheduleHost> AgentSchedulerWork<Host> {
     // formal: core — Use current active count and observe registered interrupts only after the ordinary limit. | agent_schedule_rules::agent_control_capacity_with
     fn has_control_capacity(&self) -> bool {
         let active = self.in_flight.len();
-        agent_control_capacity_with(active, self.concurrency, || self.active_interrupts())
+        agent_control_capacity_with(active, self.concurrency, || self.registered_task_count(AgentTaskClass::Interrupt))
     }
 
     // formal: core — Forward the checked control trigger to the Store read and the reached result to the ordinary polling rule. | agent_schedule_rules::agent_ordinary_after_probe
@@ -314,7 +312,7 @@ impl<Host: AgentScheduleHost> AgentSchedulerWork<Host> {
             // Share available slots between backlogged classes, FIFO within
             // each class. Keep the last slot for a late first interrupt.
             let active = self.in_flight.len();
-            let interrupts = self.active_interrupts();
+            let interrupts = self.registered_task_count(AgentTaskClass::Interrupt);
             let lane = agent_queue_lane(active, self.concurrency, interrupts, self.queued.len());
             let oldest = matches!(lane, AgentQueueLane::Oldest);
             let pending_classes = if oldest {

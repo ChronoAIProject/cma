@@ -262,4 +262,18 @@ pub open spec fn agent_start_slot_rule<R: FnOnce() -> bool>(
     }
 }
 
+pub open spec fn agent_task_classes(tasks: Seq<AgentTaskClass>, class: AgentTaskClass) -> nat
+    decreases tasks.len()
+{
+    if tasks.len() == 0 {
+        0
+    } else {
+        agent_task_classes(tasks.drop_last(), class) + if tasks.last() == class { 1nat } else { 0nat }
+    }
+}
+
+pub open spec fn agent_task_class_count_rule(tasks: Seq<AgentTaskClass>, class: AgentTaskClass, count: usize) -> bool {
+    count as nat == agent_task_classes(tasks, class)
+}
+
 }

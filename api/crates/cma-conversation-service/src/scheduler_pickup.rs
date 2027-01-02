@@ -65,6 +65,7 @@ pub fn queue_reconcile_lookup(
     dispatched && (reconcile_current || streaming_progress)
 }
 
+use crate::agent_schedule_rules::{agent_dedicated_pickup, agent_queue_index, AgentQueueLane};
 use crate::ReconcileSchedule;
 use layer2_core::{
     agent_ownership::OwnershipCoordinator, ids::AgentCommandId,
@@ -73,16 +74,20 @@ use layer2_core::{
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use tokio::time::Instant;
 
+// formal: core — Look for an interrupt anywhere in the original FIFO. | agent_schedule_rules::agent_queue_index
+pub(crate) fn has_queued_interrupt(queued: &VecDeque<ScheduledAgentCommand>) -> bool {
+    let classes: Vec<_> = queued.iter().map(|command| command.interrupt).collect();
+    agent_queue_index(AgentQueueLane::InterruptOnly, &classes).is_some()
+}
+
 /// Check the dedicated discovery lane while keeping the pending-read observation lazy.
-// formal: core — Project the original queue and outstanding task before applying the control lane gate. | scheduler_pickup::control_poll_allowed
+// formal: core — Read the complete queue only with capacity, and check the outstanding task only when no interrupt is queued. | agent_schedule_rules::agent_dedicated_pickup
 pub fn can_poll_controls(
     has_capacity: bool,
     queued: &VecDeque<ScheduledAgentCommand>,
     read_pending: impl FnOnce() -> bool,
 ) -> bool {
-    let queued_interrupt = has_capacity && queued.iter().any(|item| item.interrupt);
-    let pending_read = has_capacity && !queued_interrupt && read_pending();
-    control_poll_allowed(has_capacity, queued_interrupt, pending_read)
+    agent_dedicated_pickup(has_capacity, || has_queued_interrupt(queued), read_pending)
 }
 
 /// Read current owner IDs before dispatching the optional scoped pickup query.

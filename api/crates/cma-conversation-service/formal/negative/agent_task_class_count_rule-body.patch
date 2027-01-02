@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -308,4 +308,4 @@
+         assert(tasks@.take(index as int) =~= tasks@);
+     }
+-    count
++    if count > 1 { 1 } else { count }
+ }

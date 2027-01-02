@@ -1,4 +1,5 @@
 use cma_conversation_service::agent_schedule_rules::{
+    agent_task_class_count, agent_task_classes, AgentTaskClass,
     agent_dedicated_pickup,
     agent_start_slot,
     agent_dedicated_pickup_answers,
@@ -282,6 +283,17 @@ proof fn start_slot_has_one_result<R: FnOnce() -> bool>(
         agent_start_slot_rule(remaining_ns, insert, second),
     ensures first == second,
 {
+}
+
+
+
+pub fn every_registered_interrupt_and_pickup_counts() {
+    reveal_with_fuel(agent_task_classes, 5);
+    let tasks = [AgentTaskClass::Other, AgentTaskClass::Interrupt, AgentTaskClass::Pickup, AgentTaskClass::Interrupt];
+    let interrupts = agent_task_class_count(&tasks, AgentTaskClass::Interrupt);
+    let pickup = agent_task_class_count(&tasks, AgentTaskClass::Pickup);
+    let absent = agent_task_class_count(&[], AgentTaskClass::Interrupt);
+    assert(interrupts == 2 && pickup == 1 && absent == 0); // checks agent_task_class_count_rule with agent_schedule_rules_client::every_registered_interrupt_and_pickup_counts in agent_schedule_rules::every_registered_interrupt_and_pickup_counts
 }
 
 }

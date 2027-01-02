@@ -194,3 +194,14 @@ fn positive_backoff_skips_insertion_and_the_exact_deadline_allows_it() {
     assert!(agent_start_slot(Some(0), || true));
     assert!(!agent_start_slot(None, || false));
 }
+
+
+#[test]
+fn every_registered_interrupt_and_pickup_counts() {
+    use cma_conversation_service::agent_schedule_rules::{agent_task_class_count, AgentTaskClass};
+    use AgentTaskClass::{Interrupt, Other, Pickup};
+    let tasks = [Other, Interrupt, Pickup, Interrupt];
+    assert_eq!(agent_task_class_count(&tasks, Interrupt), 2);
+    assert_eq!(agent_task_class_count(&tasks, Pickup), 1);
+    assert_eq!(agent_task_class_count(&[], Interrupt), 0);
+}

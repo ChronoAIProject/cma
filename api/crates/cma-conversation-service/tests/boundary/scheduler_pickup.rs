@@ -37,7 +37,7 @@ fn dedicated_pickup_only_uses_an_idle_control_lane() {
     }));
     let mut interrupt = command("interrupt");
     interrupt.interrupt = true;
-    let queued = VecDeque::from([interrupt]);
+    let queued = VecDeque::from([command("ordinary"), interrupt]);
     assert!(!scheduler_pickup::can_poll_controls(true, &queued, || {
         panic!("an already queued interrupt makes another pickup unnecessary")
     }));

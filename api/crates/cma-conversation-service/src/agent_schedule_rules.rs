@@ -266,3 +266,46 @@ pub fn agent_dedicated_pickup(
 pub fn agent_start_slot(remaining_ns: Option<u128>, insert: impl FnOnce() -> bool) -> bool {
     !matches!(remaining_ns, Some(remaining) if remaining != 0) && insert()
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentTaskClass {
+    Other,
+    Pickup,
+    Interrupt,
+}
+
+// Rule — Count every registered task whose original class matches the requested class.
+#[cfg_attr(verus_keep_ghost, verus_spec(count => ensures agent_task_class_count_rule(tasks@, class, count)))]
+pub fn agent_task_class_count(tasks: &[AgentTaskClass], class: AgentTaskClass) -> usize {
+    let mut index = 0;
+    let mut count = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant count <= index <= tasks.len(),
+            count as nat == agent_task_classes(tasks@.take(index as int), class),
+        decreases tasks.len() - index,
+    ))]
+    while index < tasks.len() {
+        use AgentTaskClass::{Interrupt, Other, Pickup};
+        let matches_class = matches!((tasks[index], class), (Other, Other) | (Pickup, Pickup) | (Interrupt, Interrupt));
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = tasks@.take(index as int + 1);
+            assert(prefix.drop_last() =~= tasks@.take(index as int));
+            assert(prefix.last() == tasks@[index as int]);
+            reveal_with_fuel(agent_task_classes, 2);
+            assert(matches_class == (tasks@[index as int] == class));
+            assert(agent_task_classes(prefix, class) == agent_task_classes(tasks@.take(index as int), class)
+                + if matches_class { 1nat } else { 0nat });
+        }
+        if matches_class {
+            count += 1;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(tasks@.take(index as int) =~= tasks@);
+    }
+    count
+}
