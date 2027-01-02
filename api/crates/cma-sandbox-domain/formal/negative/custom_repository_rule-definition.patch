@@ -1,0 +1,6 @@
+--- a/src/custom_runtime_authority_spec.rs
++++ b/src/custom_runtime_authority_spec.rs
+@@ -73,3 +73,2 @@
+         && (forall |i: int| 0 <= i < component@.len() ==> #[trigger] component@[i] != b':');
+-    &&& (eligible ==> admitted == Some(repository.unwrap().0))
+     &&& (!eligible ==> admitted is None)
