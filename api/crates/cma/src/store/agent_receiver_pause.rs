@@ -404,12 +404,12 @@ impl RevivePauseProof {
         self.matched_binding(sandbox)
     }
 
-    // formal: blocked — Return the recorded binding only after the checked terminal and receipt gates. | RuntimeBinding and receipt serialization | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
+    // formal: blocked — Return the recorded binding only after the checked terminal and receipt gates. | RuntimeBinding and receipt serialization | Forward the original optional binding in recorded Stop mode to checked_pause_binding. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
     pub(super) fn recorded_stop_binding(&self) -> Option<&RuntimeBinding> {
         self.checked_pause_binding(self.binding.as_ref(), true)
     }
 
-    // formal: blocked — Forward the chronology-only result of historical_pause_custody. | Persisted Pause carrier and cross-crate proof | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
+    // formal: blocked — Forward the chronology-only result of historical_pause_custody. | Persisted Pause carrier and cross-crate proof | Pass the exact stored Pause and the caller's Revive operation and fence without requesting a receipt. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
     pub(super) fn precedes_revive(&self, operation_id: &str, fence: u64) -> bool {
         historical_pause_custody(
             self.pause_evidence(),
@@ -419,7 +419,7 @@ impl RevivePauseProof {
         ) == PauseCustody::Accepted
     }
 
-    // formal: blocked — Ask the checked binding rule to qualify the supplied Runtime receipt. | RuntimeBinding and receipt serialization | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
+    // formal: blocked — Ask the checked binding rule to qualify the supplied Runtime receipt. | RuntimeBinding and receipt serialization | Forward the supplied binding to checked_pause_binding without applying the recorded Stop gate. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
     pub(super) fn matches_binding(&self, binding: &RuntimeBinding) -> bool {
         self.checked_pause_binding(Some(binding), false).is_some()
     }
@@ -436,7 +436,7 @@ impl RevivePauseProof {
         }
     }
 
-    // formal: blocked — Serialize and digest only the binding requested by the checked Pause gate. | RuntimeBinding and receipt serialization | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
+    // formal: blocked — Serialize and digest only the binding requested by the checked Pause gate. | RuntimeBinding and receipt serialization | Only ReadReceipt reaches the original digest effect, and only Accepted returns the same binding. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
     fn checked_pause_binding<'a>(
         &self,
         binding: Option<&'a RuntimeBinding>,
@@ -460,7 +460,7 @@ impl RevivePauseProof {
             .then_some(binding)
     }
 
-    // formal: blocked — Read the original binding receipt only after the historical rule requests it. | RuntimeBinding and receipt serialization | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
+    // formal: blocked — Read the original binding receipt only after the historical rule requests it. | RuntimeBinding and receipt serialization | Supply the observed digest and unchanged prior lease, Workspace pin and successor Home to the same rule. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
     pub(super) fn settles_historical_workspace(
         &self,
         previous: &ActiveOpLease,
