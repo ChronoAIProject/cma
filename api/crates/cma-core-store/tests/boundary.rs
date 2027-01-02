@@ -719,6 +719,7 @@ mod retained_revive_readback;
 
 #[path = "boundary/revive_issuance.rs"]
 mod revive_issuance;
+mod rejected_mint;
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
 
