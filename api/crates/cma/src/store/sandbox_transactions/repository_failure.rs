@@ -129,6 +129,12 @@ fn original_repository_task(operation: &LifecycleRecord, workspace: &Workspace) 
     }
 }
 
+/// A provider binding names its Sandbox inside the record. An older row may
+/// name it beside the record. Either name keeps the Sandbox.
+fn binding_of(sandbox: &str) -> Document {
+    doc! {"$or": [{"record.sandbox_id": sandbox}, {"sandbox_id": sandbox}]}
+}
+
 async fn has_other_authority(
     store: &MongoSandboxStore,
     workspace: &Workspace,
@@ -140,7 +146,7 @@ async fn has_other_authority(
             &store.workspaces,
             doc! {"sandbox_id":sandbox, "_id":{"$ne":workspace.id.as_str()}},
         ),
-        (&store.bindings.records, doc! {"sandbox_id":sandbox}),
+        (&store.bindings.records, binding_of(sandbox)),
         (&store.resource_shares, doc! {"sandbox_id":sandbox}),
         (&store.sandbox_sessions, doc! {"sandbox_id":sandbox}),
         (&store.agent_reuse_bindings, doc! {"sandbox_id":sandbox}),
