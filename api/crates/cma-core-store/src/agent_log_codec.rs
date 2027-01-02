@@ -6,7 +6,7 @@ use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentPreparationStage, T
 use mongodb::bson::{self, doc, Bson, Document};
 use serde::Deserialize;
 
-use cma_kit_mongo::{read_record, record_bson, require_version, signed};
+use cma_kit_mongo::{read_record, record_bson, signed};
 
 use crate::retained_agent_reads::{
     observed_historical_log_tag, observed_turn_coordinates, RetainedRecordRead,
@@ -222,7 +222,7 @@ impl StoredAction {
     }
 }
 
-// formal: core — Route only a readable historical tag to its decoder. | BSON and layer2_core AgentLogEntry | A missing or current tag keeps the ordinary decoder. Check the original schema version before reporting a malformed tag. | retained_agent_reads::observed_historical_log_tag
+// formal: core — Route only a readable historical tag to its decoder. | BSON and layer2_core AgentLogEntry | A missing or current tag keeps the ordinary decoder. A malformed tag returns the original codec diagnostic and cannot be accepted. | retained_agent_reads::observed_historical_log_tag
 fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     let record = stored_document(document.get("record"), StoredNull::IsMalformed);
     let kind = match record {
@@ -240,11 +240,11 @@ fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, S
     match observed_historical_log_tag(tag) {
         RetainedRecordRead::Current => return Ok(None),
         RetainedRecordRead::Malformed => {
-            require_version(document, DOCUMENT_SCHEMA_VERSION)
-                .map_err(SandboxStoreError::Corrupt)?;
-            return Err(SandboxStoreError::Corrupt(
-                "invalid stored Agent log event tag".into(),
-            ));
+            let detail = match read_record::<AgentLogEntry>(document, DOCUMENT_SCHEMA_VERSION) {
+                Err(original) => original,
+                Ok(_) => "invalid stored Agent log event tag".into(),
+            };
+            return Err(SandboxStoreError::Corrupt(detail));
         }
         RetainedRecordRead::Historical => {}
     }
@@ -309,16 +309,24 @@ mod tests {
 
     #[test]
     fn malformed_historical_tag_refuses_before_the_ordinary_codec() {
-        let mut malformed = historical_row(doc! { "type": 7_i64 });
-        assert!(matches!(
-            read_historical_entry(&malformed),
-            Err(SandboxStoreError::Corrupt(detail)) if detail == "invalid stored Agent log event tag"
-        ));
-        malformed.insert("document_schema_version", 0_i64);
-        assert!(matches!(
-            read_historical_entry(&malformed),
-            Err(SandboxStoreError::Corrupt(detail)) if detail.contains("unsupported document schema version")
-        ));
+        let malformed_tag = historical_row(doc! { "type": 7_i64 });
+        let mut malformed_kind = malformed_tag.clone();
+        malformed_kind
+            .get_document_mut("record")
+            .unwrap()
+            .insert("kind", "not a document");
+        let mut malformed_record = malformed_tag.clone();
+        malformed_record.insert("record", Bson::Null);
+        let mut wrong_version = malformed_record.clone();
+        wrong_version.insert("document_schema_version", 0_i64);
+
+        for row in [malformed_tag, malformed_kind, malformed_record, wrong_version] {
+            let old_error = read_record::<AgentLogEntry>(&row, DOCUMENT_SCHEMA_VERSION).unwrap_err();
+            assert_eq!(
+                read_historical_entry(&row),
+                Err(SandboxStoreError::Corrupt(old_error))
+            );
+        }
         assert!(read_historical_entry(&historical_row(doc! {}))
             .unwrap()
             .is_none());
