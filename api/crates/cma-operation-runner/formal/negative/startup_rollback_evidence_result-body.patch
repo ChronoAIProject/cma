@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -769,2 +769,2 @@
+@@ -773,2 +773,2 @@
 -        (Some(evidence), _) => StartupRollbackEvidence::Worktree(evidence),
 -        (None, Some(evidence)) => StartupRollbackEvidence::Skill(evidence),
 +        (_, Some(evidence)) => StartupRollbackEvidence::Skill(evidence),

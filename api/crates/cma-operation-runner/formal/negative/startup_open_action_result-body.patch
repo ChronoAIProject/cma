@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -644,3 +644,3 @@
+@@ -648,3 +648,3 @@
          Err(StartupOpenFailure::StaleFence) => {
 -            StartupOpenAction::Stop(Ok(Outcome::StaleFence), PhaseBError::CustodyLost)
 +            StartupOpenAction::Stop(Ok(Outcome::Superseded), PhaseBError::CustodyLost)

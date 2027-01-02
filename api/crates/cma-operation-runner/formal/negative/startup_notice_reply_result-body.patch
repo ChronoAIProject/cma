@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -486,2 +486,2 @@
+@@ -490,2 +490,2 @@
      let (received_fence, received) = reply.parts();
 -    received_fence == expected_fence && received.rt_op_id == expected.rt_op_id
 +    received_fence == expected_fence

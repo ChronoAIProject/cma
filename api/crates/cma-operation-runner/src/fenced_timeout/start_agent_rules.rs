@@ -138,6 +138,8 @@ pub struct StartupOpenIdentity<'a> {
     pub agent_slot: &'a str,
     pub workspace: &'a str,
     pub worktree: &'a str,
+    pub worktree_operation_id: &'a str,
+    pub worktree_request_sha256: &'a str,
     pub base_commit: &'a str,
 }
 
@@ -151,6 +153,8 @@ pub fn startup_open_request_matches(
         && expected.agent_slot == submitted.agent_slot
         && expected.workspace == submitted.workspace
         && expected.worktree == submitted.worktree
+        && expected.worktree_operation_id == submitted.worktree_operation_id
+        && expected.worktree_request_sha256 == submitted.worktree_request_sha256
         && expected.base_commit == submitted.base_commit
 }
 
@@ -886,4 +890,155 @@ pub fn startup_claim_candidate(
         && !owner.is_empty()
         && !worktree.is_empty()
         && matches!(&context.quiescence_target, QuiescenceTarget::AgentSlot { slot, .. } if slot.as_str() == agent)
+}
+
+// Rule — Once rollback has a watch, only that watch can authorize a startup effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(watch => ensures startup_effect_watch_result(executing, rollback, watch)))]
+pub fn startup_effect_watch<'a, Watch>(
+    executing: &'a Watch,
+    rollback: Option<&'a Watch>,
+) -> &'a Watch {
+    rollback.unwrap_or(executing)
+}
+
+/// Claim fields that must agree with a Ready receipt before a guarded write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupReadyClaim<'a> {
+    pub agent_id: &'a str,
+    pub open_key: &'a str,
+    pub write_fence: u64,
+    pub prior_generation: Option<u64>,
+    pub worktree_path: &'a str,
+    pub worktree_branch: &'a str,
+    pub workspace_commit: Option<&'a str>,
+}
+
+/// The MongoDB writer also binds its claimed lease phase and any pinned Worktree base.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupReadyStore<'a> {
+    Memory,
+    Mongo {
+        kind: MajorOpKind,
+        phase: OpExecPhase,
+        worktree_base: &'a str,
+    },
+}
+
+// Rule — A Ready receipt keeps the claimed Agent, Open key and write fence, advances the conversation generation once, and names its exact published Worktree. MongoDB also checks the executing StartAgent lease and any pinned base.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures startup_ready_receipt_result(claim, store, receipt, ready)))]
+pub fn startup_ready_receipt_matches(
+    claim: &StartupReadyClaim<'_>,
+    store: StartupReadyStore<'_>,
+    receipt: &AgentStartupReady,
+) -> bool {
+    let store_matches = match store {
+        StartupReadyStore::Memory => true,
+        StartupReadyStore::Mongo {
+            kind,
+            phase,
+            worktree_base,
+        } => {
+            matches!(kind, MajorOpKind::StartAgent)
+                && matches!(phase, OpExecPhase::Executing)
+                && (worktree_base.is_empty() || worktree_base == receipt.worktree_base_commit)
+        }
+    };
+    store_matches
+        && receipt.agent_id.as_str() == claim.agent_id
+        && receipt.effect_key.as_str() == claim.open_key
+        && receipt.authority_fence == claim.write_fence
+        && cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(&receipt.open_request_sha256)
+        && startup_conversation_generation(claim.prior_generation)
+            == Some(receipt.runtime_generation)
+        && valid_open_conversation_id(&receipt.conversation_id)
+        && receipt.worktree_path.as_str() == claim.worktree_path
+        && receipt.worktree_branch.as_str() == claim.worktree_branch
+        && claim.workspace_commit == Some(receipt.worktree_base_commit.as_str())
+}
+
+/// Authority and effects observed so far while publishing the verified Ready receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupReadyEffects<'a, Receiver, Started> {
+    pub before_staging: bool,
+    pub staged: Option<Option<&'a Receiver>>,
+    pub after_staging: Option<bool>,
+    pub publication: Option<(AgentStartupPublication, &'a Started)>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupReadyEffect<'a, Receiver, Started> {
+    StageReceiver,
+    CheckCustody,
+    PublishReady,
+    Commit(Option<&'a Receiver>, &'a Started),
+    Finish(StartupReadyAction, Option<&'a Receiver>),
+}
+
+// Rule — An Agent stages its optional receiver under custody, checks custody again, then publishes Ready. Only the committed or replayed result can activate the staged receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_ready_effect_result(facts, step)))]
+pub fn startup_ready_effect<'a, Receiver, Started>(
+    facts: &StartupReadyEffects<'a, Receiver, Started>,
+) -> StartupReadyEffect<'a, Receiver, Started> {
+    if !facts.before_staging {
+        return StartupReadyEffect::Finish(StartupReadyAction::Superseded, None);
+    }
+    let Some(staged) = facts.staged else {
+        return StartupReadyEffect::StageReceiver;
+    };
+    match facts.after_staging {
+        None => return StartupReadyEffect::CheckCustody,
+        Some(false) => return StartupReadyEffect::Finish(StartupReadyAction::Superseded, None),
+        Some(true) => {}
+    }
+    let Some((written, started)) = facts.publication else {
+        return StartupReadyEffect::PublishReady;
+    };
+    let action = startup_ready_action(written);
+    match action {
+        StartupReadyAction::ActivateAndNotify => StartupReadyEffect::Commit(staged, started),
+        StartupReadyAction::ActivateReplay => StartupReadyEffect::Finish(action, staged),
+        _ => StartupReadyEffect::Finish(action, None),
+    }
+}
+
+/// A stored cause observed under the rollback fence and the scope sampled after decoding it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StoredStartupRollback {
+    pub cause: RollbackCause,
+    pub scope_current: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupRollbackMarker {
+    Existing(RollbackCause),
+    Fresh {
+        cause: RollbackCause,
+        clock: StartupRollbackClock,
+    },
+    Superseded,
+    Conflict,
+}
+
+// Rule — A decoded stored rollback cause has priority over any fresh request, and it can be returned only while the scope still holds.
+#[cfg_attr(verus_keep_ghost, verus_spec(marker => ensures startup_rollback_marker_result(stored, requested, marker)))]
+pub fn startup_rollback_marker(
+    stored: Option<StoredStartupRollback>,
+    requested: Option<RollbackCause>,
+) -> StartupRollbackMarker {
+    if let Some(stored) = stored {
+        return if stored.scope_current {
+            StartupRollbackMarker::Existing(stored.cause)
+        } else {
+            StartupRollbackMarker::Superseded
+        };
+    }
+    match startup_rollback_action(requested) {
+        StartupRollbackAction::Write { cause, clock } => {
+            StartupRollbackMarker::Fresh { cause, clock }
+        }
+        StartupRollbackAction::Conflict => StartupRollbackMarker::Conflict,
+        StartupRollbackAction::Superseded => StartupRollbackMarker::Superseded,
+    }
 }

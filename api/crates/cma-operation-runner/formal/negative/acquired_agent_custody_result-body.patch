@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -337,3 +337,2 @@
+@@ -341,3 +341,2 @@
          && owner.instance_id == scope.member_instance_id
 -        && owner.protocol == scope.protocol
  }

@@ -1,6 +1,7 @@
 use cma_runtime_wire::fenced::{reply_view, request_view};
 use cma_sandbox_domain::placement::bucket_assignment_result;
 use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 
 verus! {
 
@@ -54,14 +55,7 @@ pub open spec fn startup_conversation_generation_result(recorded: Option<u64>, r
 }
 
 pub open spec fn valid_conversation_text(value: &str) -> bool {
-    let text = value@;
-    let bounded = 1 <= value.spec_bytes().len() <= 512;
-    let unpadded = text.len() == 0 || (!text[0].is_whitespace() && !text.last().is_whitespace());
-    let no_controls = forall |index: int| 0 <= index < text.len() ==> {
-        let scalar = (#[trigger] text[index]) as u32;
-        32 <= scalar && (scalar < 127 || 160 <= scalar)
-    };
-    bounded && unpadded && no_controls
+    valid_startup_conversation_chars(value@, value.spec_bytes())
 }
 
 pub open spec fn open_conversation_id_result(value: &str, result: bool) -> bool {
@@ -108,9 +102,11 @@ pub open spec fn startup_open_request_result(
 ) -> bool {
     let same_target = (submitted.key@, submitted.agent_slot@, submitted.workspace@, submitted.worktree@)
         == (expected.key@, expected.agent_slot@, expected.workspace@, expected.worktree@);
+    let same_worktree_operation = submitted.worktree_operation_id@ == expected.worktree_operation_id@;
+    let same_worktree_digest = submitted.worktree_request_sha256@ == expected.worktree_request_sha256@;
     let same_base = submitted.base_commit@ == expected.base_commit@;
-    &&& (same_target && same_base ==> result)
-    &&& (result ==> same_target && same_base)
+    &&& (same_target && same_worktree_operation && same_worktree_digest && same_base ==> result)
+    &&& (result ==> same_target && same_worktree_operation && same_worktree_digest && same_base)
 }
 
 pub open spec fn startup_open_reply_result(
@@ -408,6 +404,104 @@ pub open spec fn startup_claim_candidate_result(
     matches <==> resource && target && context.sandbox_id.0@ == sandbox.0@ && lease.4 == member@
         && context.owner_epoch == owner_epoch
         && owner@.len() != 0 && worktree@.len() != 0
+}
+
+pub open spec fn startup_effect_watch_result<Watch>(
+    executing: &Watch, rollback: Option<&Watch>, watch: &Watch,
+) -> bool {
+    match rollback {
+        None => watch == executing,
+        Some(rollback) => watch == rollback,
+    }
+}
+
+
+pub open spec fn startup_ready_receipt_result(
+    claim: &StartupReadyClaim<'_>, store: StartupReadyStore<'_>, receipt: &AgentStartupReady, ready: bool,
+) -> bool {
+    let stage = match store {
+        StartupReadyStore::Memory => store is Memory,
+        StartupReadyStore::Mongo { kind, phase, .. } => kind is StartAgent && phase is Executing,
+    };
+    let pinned_base = match store {
+        StartupReadyStore::Memory => store is Memory,
+        StartupReadyStore::Mongo { worktree_base, .. } =>
+            worktree_base@.len() == 0 || worktree_base@ == receipt.worktree_base_commit@,
+    };
+    let lower_hex = cma_runtime_wire::runtime_ledger_maintenance::ledger_hex_sha256_rule(
+        encode_utf8(receipt.open_request_sha256@),
+    );
+    let expected_generation = match claim.prior_generation {
+        None => 1int,
+        Some(prior) => prior as int + 1,
+    };
+    let base = claim.workspace_commit matches Some(commit) && commit@ == receipt.worktree_base_commit@;
+    let exact = receipt.agent_id.0@ == claim.agent_id@
+        && receipt.effect_key@ == claim.open_key@
+        && receipt.authority_fence == claim.write_fence
+        && lower_hex
+        && receipt.runtime_generation as int == expected_generation
+        && valid_startup_conversation_chars(receipt.conversation_id@, encode_utf8(receipt.conversation_id@))
+        && receipt.worktree_path@ == claim.worktree_path@
+        && receipt.worktree_branch@ == claim.worktree_branch@
+        && base;
+    &&& (stage && pinned_base && exact ==> ready)
+    &&& (ready ==> stage && pinned_base && exact)
+}
+
+pub open spec fn valid_startup_conversation_chars(text: Seq<char>, bytes: Seq<u8>) -> bool {
+    let bounded = 1 <= bytes.len() <= 512;
+    let unpadded = text.len() == 0 || (!text[0].is_whitespace() && !text.last().is_whitespace());
+    let no_controls = forall |index: int| 0 <= index < text.len() ==> {
+        let scalar = (#[trigger] text[index]) as u32;
+        32 <= scalar && (scalar < 127 || 160 <= scalar)
+    };
+    bounded && unpadded && no_controls
+}
+
+
+
+pub open spec fn startup_ready_effect_result<Receiver, Started>(
+    facts: &StartupReadyEffects<'_, Receiver, Started>, step: StartupReadyEffect<'_, Receiver, Started>,
+) -> bool {
+    let staged = facts.before_staging && facts.staged is Some;
+    let custody = staged && (facts.after_staging matches Some(current) && current);
+    let stopped = !facts.before_staging || (staged && (facts.after_staging matches Some(current) && !current));
+    &&& (step is StageReceiver <==> facts.before_staging && facts.staged is None)
+    &&& (step is CheckCustody <==> staged && facts.after_staging is None)
+    &&& (step is PublishReady <==> custody && facts.publication is None)
+    &&& (step is Commit <==> custody && facts.publication matches Some((written, _)) && written is Committed)
+    &&& (step matches StartupReadyEffect::Commit(receiver, started) ==>
+        facts.staged == Some(receiver) && facts.publication == Some((AgentStartupPublication::Committed, started)))
+    &&& (step matches StartupReadyEffect::Finish(action, receiver) ==>
+        (stopped && action is Superseded && receiver is None)
+        || (custody && facts.publication matches Some((written, _))
+            && !(action is ActivateAndNotify) && startup_ready_action_result(written, action)
+            && if action is ActivateReplay {
+                facts.staged == Some(receiver)
+            } else {
+                receiver is None
+            }))
+}
+
+
+pub open spec fn startup_rollback_marker_result(
+    stored: Option<StoredStartupRollback>, requested: Option<RollbackCause>, marker: StartupRollbackMarker,
+) -> bool {
+    match stored {
+        Some(stored) => if stored.scope_current {
+            marker == StartupRollbackMarker::Existing(stored.cause)
+        } else {
+            marker is Superseded
+        },
+        None => match marker {
+            StartupRollbackMarker::Fresh { cause, clock } =>
+                startup_rollback_action_result(requested, StartupRollbackAction::Write { cause, clock }),
+            StartupRollbackMarker::Conflict => startup_rollback_action_result(requested, StartupRollbackAction::Conflict),
+            StartupRollbackMarker::Superseded => startup_rollback_action_result(requested, StartupRollbackAction::Superseded),
+            StartupRollbackMarker::Existing(_) => stored is Some,
+        },
+    }
 }
 
 }

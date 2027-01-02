@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -213,3 +213,3 @@
+@@ -217,3 +217,3 @@
          && observed.boot == boot
 -        && matches!(observed.workspace, Some(id) if id == workspace)
 +        && (observed.workspace.is_none() || matches!(observed.workspace, Some(id) if id == workspace))

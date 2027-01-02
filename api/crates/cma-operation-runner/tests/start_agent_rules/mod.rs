@@ -217,6 +217,8 @@ fn startup_open_request_requires_every_pinned_coordinate() {
         agent_slot: "agent",
         workspace: "workspace",
         worktree: "tree",
+        worktree_operation_id: "worktree-operation",
+        worktree_request_sha256: "worktree-digest",
         base_commit: "base",
     };
     assert!(startup_open_request_matches(original(), original()));
@@ -235,6 +237,14 @@ fn startup_open_request_requires_every_pinned_coordinate() {
         },
         StartupOpenIdentity {
             worktree: "other-tree",
+            ..original()
+        },
+        StartupOpenIdentity {
+            worktree_operation_id: "other-operation",
+            ..original()
+        },
+        StartupOpenIdentity {
+            worktree_request_sha256: "other-digest",
             ..original()
         },
         StartupOpenIdentity {
@@ -1368,4 +1378,185 @@ fn startup_candidate_binds_exact_slot_sandbox_and_member() {
     assert!(!startup_claim_candidate(
         &context, "agent", &sandbox, "member", 3, "owner", "tree"
     ));
+}
+
+#[test]
+fn startup_effect_uses_the_rollback_watch_once_tracked() {
+    let executing = Some((79, 80));
+    let rollback = Some((80, 80));
+    let before = startup_effect_watch(&executing, None);
+    assert!(startup_effect_scope::<u8>(true, None, *before));
+    let after = startup_effect_watch(&executing, Some(&rollback));
+    assert!(!startup_effect_scope::<u8>(true, None, *after));
+    let removed = None;
+    let after_removal = startup_effect_watch(&executing, Some(&removed));
+    assert!(!startup_effect_scope::<u8>(true, None, *after_removal));
+}
+
+#[test]
+fn ready_store_validates_the_pinned_receipt_without_changing_legacy_memory() {
+    let claim = StartupReadyClaim {
+        agent_id: "agent",
+        open_key: "open",
+        write_fence: 17,
+        prior_generation: Some(4),
+        worktree_path: "worktree",
+        worktree_branch: "cma/tree-open",
+        workspace_commit: Some("base"),
+    };
+    let mut receipt = AgentStartupReady {
+        agent_id: AgentId("agent".into()),
+        effect_key: "open".into(),
+        open_request_sha256: "a".repeat(64),
+        authority_fence: 17,
+        runtime_generation: 5,
+        conversation_id: "conversation".into(),
+        worktree_path: "worktree".into(),
+        worktree_branch: "cma/tree-open".into(),
+        worktree_base_commit: "base".into(),
+    };
+    for base in ["base", ""] {
+        assert!(startup_ready_receipt_matches(
+            &claim,
+            StartupReadyStore::Mongo {
+                kind: MajorOpKind::StartAgent,
+                phase: OpExecPhase::Executing,
+                worktree_base: base,
+            },
+            &receipt,
+        ));
+    }
+    for (kind, phase, worktree_base) in [
+        (MajorOpKind::StartAgent, OpExecPhase::Executing, "foreign"),
+        (
+            MajorOpKind::StartAgent,
+            OpExecPhase::FencingRollback,
+            "base",
+        ),
+        (MajorOpKind::RestartAgent, OpExecPhase::Executing, "base"),
+    ] {
+        assert!(!startup_ready_receipt_matches(
+            &claim,
+            StartupReadyStore::Mongo {
+                kind,
+                phase,
+                worktree_base
+            },
+            &receipt,
+        ));
+    }
+    assert!(startup_ready_receipt_matches(
+        &claim,
+        StartupReadyStore::Memory,
+        &receipt
+    ));
+    receipt.authority_fence += 1;
+    assert!(!startup_ready_receipt_matches(
+        &claim,
+        StartupReadyStore::Memory,
+        &receipt
+    ));
+    receipt.authority_fence -= 1;
+    receipt.open_request_sha256 = "A".repeat(64);
+    assert!(!startup_ready_receipt_matches(
+        &claim,
+        StartupReadyStore::Memory,
+        &receipt
+    ));
+    receipt.open_request_sha256 = "a".repeat(64);
+    receipt.runtime_generation += 1;
+    assert!(!startup_ready_receipt_matches(
+        &claim,
+        StartupReadyStore::Memory,
+        &receipt
+    ));
+}
+
+#[test]
+fn ready_effect_rechecks_custody_and_activates_only_after_publication() {
+    use StartupReadyEffect as Effect;
+    let receiver = 31u16;
+    let started = 35u16;
+    let mut facts = StartupReadyEffects {
+        before_staging: false,
+        staged: None,
+        after_staging: None,
+        publication: None,
+    };
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Finish(StartupReadyAction::Superseded, None)
+    ));
+    facts.before_staging = true;
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::StageReceiver
+    ));
+    facts.staged = Some(Some(&receiver));
+    assert!(matches!(startup_ready_effect(&facts), Effect::CheckCustody));
+    facts.after_staging = Some(false);
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Finish(StartupReadyAction::Superseded, None)
+    ));
+    facts.after_staging = Some(true);
+    assert!(matches!(startup_ready_effect(&facts), Effect::PublishReady));
+    facts.publication = Some((AgentStartupPublication::Committed, &started));
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Commit(Some(&31), &35)
+    ));
+    facts.publication = Some((AgentStartupPublication::Replayed, &started));
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Finish(StartupReadyAction::ActivateReplay, Some(&31))
+    ));
+    facts.publication = Some((AgentStartupPublication::Unresolved, &started));
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Finish(StartupReadyAction::Unresolved, None)
+    ));
+    facts.staged = Some(None);
+    facts.publication = None;
+    assert!(matches!(startup_ready_effect(&facts), Effect::PublishReady));
+}
+
+#[test]
+fn stored_rollback_cause_precedes_a_fresh_request() {
+    use cma_operation_runner::fenced_timeout::RollbackCause;
+    let stored = StoredStartupRollback {
+        cause: RollbackCause::Deadline,
+        scope_current: true,
+    };
+    for requested in [
+        None,
+        Some(RollbackCause::EffectRefused),
+        Some(RollbackCause::CreateCredentialExpiry),
+    ] {
+        assert_eq!(
+            startup_rollback_marker(Some(stored), requested),
+            StartupRollbackMarker::Existing(RollbackCause::Deadline)
+        );
+        assert_eq!(
+            startup_rollback_marker(
+                Some(StoredStartupRollback {
+                    scope_current: false,
+                    ..stored
+                }),
+                requested
+            ),
+            StartupRollbackMarker::Superseded
+        );
+    }
+    assert_eq!(
+        startup_rollback_marker(None, Some(RollbackCause::CreateCredentialExpiry)),
+        StartupRollbackMarker::Conflict
+    );
+    assert_eq!(
+        startup_rollback_marker(None, Some(RollbackCause::EffectRefused)),
+        StartupRollbackMarker::Fresh {
+            cause: RollbackCause::EffectRefused,
+            clock: StartupRollbackClock::Executing
+        }
+    );
 }
