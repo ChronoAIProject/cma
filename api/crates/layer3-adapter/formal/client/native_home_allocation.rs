@@ -11,6 +11,7 @@ pub fn check_native_home_allocation() {
         reveal_strlit("v2");
         reveal_strlit("foreign");
         reveal_strlit("7");
+        reveal_strlit("");
         reveal_strlit("policy");
         reveal_strlit("pool");
         reveal_strlit("template");
