@@ -28,7 +28,7 @@ const NYXID_DEFAULTS: &[(&str, &str)] = &[
 type Switch = (&'static str, fn(&Config) -> bool);
 
 // The approved additions and their expected effective configuration fields.
-const SWITCHES: [Switch; 55] = [
+const SWITCHES: [Switch; 56] = [
     ("CHRONO_ADMIN_RUNTIME_INVENTORY_ENABLED", |config| {
         config.features.admin_runtime_inventory
     }),
