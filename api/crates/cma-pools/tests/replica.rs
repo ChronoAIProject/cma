@@ -419,6 +419,83 @@ async fn canary_policy_configuration_and_fence_preserve_the_named_record() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn canary_policy_fences_only_exact_scalar_authority() {
+    use cma_pools::{
+        configure_canary_policy, fence_canary_policy, CanaryPolicyAuthority, CanaryPolicyKind,
+        CanaryPolicyStoreError,
+    };
+
+    let (client, db) = replica_database(&["settings"]).await;
+    let settings = cma_kit_mongo::majority_collection::<Document>(&db, "settings");
+    let session_settings = db.collection::<Document>("settings");
+    let catalog = "a".repeat(64);
+    let scope = "b".repeat(64);
+    for (kind, id) in [
+        (CanaryPolicyKind::Fresh, "runtime_canary_policy_v1"),
+        (CanaryPolicyKind::Retained, "retained_runtime_canary_policy_v1"),
+    ] {
+        let expected = CanaryPolicyAuthority {
+            kind, schema_version: 3, revision: 7,
+            catalog_sha256: &catalog, owner_scope_sha256: &scope,
+        };
+        let filter = doc! { "_id": id };
+        let good = doc! {
+            "_id": id,
+            "document_schema_version": 3_i32,
+            "revision": 7_i32,
+            "open": true,
+            "catalog_sha256": &catalog,
+            "owner_scope_sha256": &scope,
+            "fence": 0_i64,
+        };
+        settings.insert_one(good.clone()).await.unwrap();
+        for (field, value, configuration_cas) in [
+            ("open", Bson::Array(vec![Bson::Boolean(true)]), false),
+            ("catalog_sha256", Bson::Array(vec![Bson::String(catalog.clone())]), false),
+            ("owner_scope_sha256", Bson::Array(vec![Bson::String(scope.clone())]), false),
+            ("document_schema_version", Bson::Array(vec![Bson::Int32(3)]), true),
+            ("document_schema_version", Bson::Double(3.0), true),
+            ("revision", Bson::Array(vec![Bson::Int64(7)]), true),
+            ("revision", Bson::Double(7.0), true),
+        ] {
+            let mut malformed = good.clone();
+            malformed.insert(field, value);
+            settings.replace_one(filter.clone(), malformed.clone()).await.unwrap();
+
+            let mut session = client.start_session().await.unwrap();
+            session.start_transaction().await.unwrap();
+            assert!(matches!(
+                fence_canary_policy(&session_settings, &expected, &mut session).await,
+                Err(CanaryPolicyStoreError::Closed),
+            ), "{id} {field}");
+            session.commit_transaction().await.unwrap();
+            if configuration_cas {
+                assert!(matches!(
+                    configure_canary_policy(&settings, &expected, false).await,
+                    Err(CanaryPolicyStoreError::Refused),
+                ), "{id} {field}");
+            }
+            assert_eq!(
+                settings.find_one(filter.clone()).await.unwrap().unwrap(), malformed,
+                "{id} {field}"
+            );
+        }
+        settings.replace_one(filter.clone(), good).await.unwrap();
+        let mut session = client.start_session().await.unwrap();
+        session.start_transaction().await.unwrap();
+        fence_canary_policy(&session_settings, &expected, &mut session).await.unwrap();
+        session.commit_transaction().await.unwrap();
+        assert_eq!(configure_canary_policy(&settings, &expected, false).await.unwrap(), 8);
+        let row = settings.find_one(filter).await.unwrap().unwrap();
+        assert_eq!(row.get_i64("fence").unwrap(), 1);
+        assert_eq!(row.get_i64("revision").unwrap(), 8);
+        assert!(!row.get_bool("open").unwrap());
+    }
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
 async fn prepared_target_snapshot_keeps_the_exact_document_and_session() {
     use cma_pools::{prepared_target_document_id, PreparedTargetSnapshot};
 
@@ -497,6 +574,25 @@ async fn prepared_target_snapshot_keeps_the_exact_document_and_session() {
     assert!(!stale_schema.is_current(&reservations).await.unwrap());
     assert!(!stale_target.is_current(&reservations).await.unwrap());
     assert!(!stale_plan.is_current(&reservations).await.unwrap());
+    let machine_filter = doc! { "_id": "machine-target" };
+    let mut missing_plan = machine_row.clone();
+    missing_plan.remove("plan");
+    let mut array_target = machine_row.clone();
+    array_target.insert("target", Bson::Array(vec![Bson::Int32(0)]));
+    let mut double_schema = machine_row.clone();
+    double_schema.insert("document_schema_version", Bson::Double(2.0));
+    let mut array_kind = machine_row.clone();
+    array_kind.insert("kind", Bson::Array(vec![Bson::String("target".into())]));
+    let mut array_plan = machine_row.clone();
+    array_plan.insert("plan", Bson::Array(vec![Bson::Null]));
+    for malformed in [missing_plan, array_target, double_schema, array_kind, array_plan] {
+        reservations.replace_one(machine_filter.clone(), malformed.clone()).await.unwrap();
+        assert!(!machine.is_current(&reservations).await.unwrap());
+        assert_eq!(reservations.find_one(machine_filter.clone()).await.unwrap(), Some(malformed));
+    }
+    reservations.replace_one(machine_filter, machine_row).await.unwrap();
+    assert!(machine.is_current(&reservations).await.unwrap());
+
     db.drop().await.unwrap();
 }
 
@@ -1399,6 +1495,17 @@ async fn lane_retarget_writes_only_the_selected_active_default() {
             .unwrap(),
         Some(previous.clone())
     );
+
+    let current_filter = doc! { "_id": "pool-current" };
+    let mut array_status = previous.clone();
+    array_status.insert("status", Bson::Array(vec![Bson::String("active".into())]));
+    targets.replace_one(current_filter.clone(), array_status.clone()).await.unwrap();
+    session.start_transaction().await.unwrap();
+    assert!(!retarget_native_lane_default(
+        &lanes, &targets, &mut session, WarmPoolLane::Agent, "pool-current", 0, 170,
+    ).await.unwrap());
+    session.commit_transaction().await.unwrap();
+    assert_eq!(targets.find_one(current_filter).await.unwrap(), Some(array_status));
 
     targets
         .update_one(

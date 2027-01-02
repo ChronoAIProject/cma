@@ -7,6 +7,7 @@ pub mod admin_view;
 pub mod armed_wake;
 pub mod canary_grant;
 pub mod canary_key;
+pub mod canary_policy_fields;
 mod claim_bulk;
 pub mod claim_cleanup_policy;
 pub mod cold_activation;
@@ -33,6 +34,8 @@ pub mod prepared_completion;
 mod prepared_pass;
 pub mod prepared_plan_set;
 pub mod prepared_ready_health;
+mod prepared_target_identity;
+pub use prepared_target_identity::prepared_target_document_id;
 pub mod prepared_retirement;
 mod native_prepared;
 pub mod ready_probe_policy;
@@ -150,7 +153,7 @@ pub use pools_store::sandbox_maintenance::runtime_activity::{
     fence_runtime_activity, runtime_activity_projection, RuntimeActivityFenceError,
 };
 pub use pools_store::{
-    configure_canary_policy, fence_canary_policy, prepared_target_document_id,
+    configure_canary_policy, fence_canary_policy,
     read_canary_grant_slot, replace_canary_grant_slot, CanaryGrantSlot, CanaryLane,
     CanaryPolicyAuthority, CanaryPolicyKind, CanaryPolicyStoreError, CanarySlotReadError,
     CanarySlotWriteError, PoolClaimDetachError, PoolsStore, PreparedTargetSnapshot,

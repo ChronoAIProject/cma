@@ -68,6 +68,8 @@ mod selected_lane;
 mod target_operation;
 #[path = "cases/canary_grant.rs"]
 mod canary_grant;
+#[path = "cases/canary_policy_fields.rs"]
+mod canary_policy_fields;
 
 #[path = "cases/ready_probe.rs"]
 mod ready_probe;

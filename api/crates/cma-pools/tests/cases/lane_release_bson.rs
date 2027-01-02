@@ -231,7 +231,7 @@ fn lane_retarget_keeps_the_exact_pool_size_and_time() {
     use cma_pools::{plan_lane_retarget_update, LaneRetargetObservation, LaneRetargetUpdate};
 
     assert_eq!(
-        plan_lane_retarget_update("pool-a", 7, -4, LaneRetargetObservation::Selected(None)),
+        plan_lane_retarget_update("pool-a", 7, -4, LaneRetargetObservation::Selected { active_pool_id: Some("pool-a"), operator: None }),
         Some(LaneRetargetUpdate {
             pool_id: "pool-a",
             replicas: 7,
@@ -239,7 +239,7 @@ fn lane_retarget_keeps_the_exact_pool_size_and_time() {
         }),
     );
     assert_eq!(
-        plan_lane_retarget_update("pool-b", 0, 8, LaneRetargetObservation::Selected(Some(0))),
+        plan_lane_retarget_update("pool-b", 0, 8, LaneRetargetObservation::Selected { active_pool_id: Some("pool-b"), operator: Some(0) }),
         Some(LaneRetargetUpdate {
             pool_id: "pool-b",
             replicas: 0,
@@ -247,11 +247,22 @@ fn lane_retarget_keeps_the_exact_pool_size_and_time() {
         }),
     );
     assert_eq!(
-        plan_lane_retarget_update("pool-a", 4, 1, LaneRetargetObservation::Selected(Some(3))),
+        plan_lane_retarget_update("pool-a", 4, 1, LaneRetargetObservation::Selected { active_pool_id: Some("pool-a"), operator: Some(3) }),
         None,
     );
     assert_eq!(
         plan_lane_retarget_update("pool-a", 3, 1, LaneRetargetObservation::Missing),
         None,
     );
+    for active_pool_id in [None, Some("different")] {
+        assert_eq!(
+            plan_lane_retarget_update(
+                "pool-a",
+                7,
+                -4,
+                LaneRetargetObservation::Selected { active_pool_id, operator: None },
+            ),
+            None
+        );
+    }
 }

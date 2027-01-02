@@ -8,14 +8,8 @@ use serde::Serialize;
 
 use crate::warm_pool::WarmPoolLane;
 
-/// The stable target row for one lane in the prepared reservations collection.
-// formal: no decision — Project either lane tag to its distinct stored target ID.
-pub fn prepared_target_document_id(lane: WarmPoolLane) -> &'static str {
-    match lane {
-        WarmPoolLane::Agent => "target",
-        WarmPoolLane::Machine => "machine-target",
-    }
-}
+use crate::pools_store::pool_bson_fields::{bson_field_has_type, bson_field_is_integer};
+use crate::prepared_target_document_id;
 
 /// The exact fields compared on the fast read and stored by a fenced write.
 pub struct PreparedTargetSnapshot {
@@ -44,13 +38,26 @@ impl PreparedTargetSnapshot {
     }
 
     /// Check whether this exact snapshot already exists before opening a transaction.
-    // formal: blocked — Test the named lane's exact persisted target snapshot. | MongoDB read and BSON equality | All four original fields and the stable target ID are part of the filter. | prepared_target_snapshot_keeps_the_exact_document_and_session
+    // formal: blocked — Test the named lane's exact persisted target snapshot. | MongoDB read and BSON equality | Match both actual integer fields, the exact kind and the whole present BSON plan. | prepared_target_snapshot_keeps_the_exact_document_and_session
     pub async fn is_current(
         &self,
         reservations: &Collection<Document>,
     ) -> mongodb::error::Result<bool> {
         let mut matched = self.fields.clone();
+        matched.remove("plan");
         matched.insert("_id", self.id);
+        // Compare the whole plan, with explicit presence even when it is null.
+        matched.insert(
+            "$expr",
+            doc! { "$and": [
+                bson_field_has_type("$_id", "string"),
+                bson_field_has_type("$kind", "string"),
+                bson_field_is_integer("$target"),
+                bson_field_is_integer("$document_schema_version"),
+                { "$ne": [{ "$type": "$plan" }, "missing"] },
+                { "$eq": ["$plan", { "$literal": &self.fields["plan"] }] },
+            ] },
+        );
         Ok(reservations.find_one(matched).await?.is_some())
     }
 

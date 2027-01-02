@@ -8,6 +8,7 @@ use mongodb::{
 use super::{
     lane_release_bson::decode_pool_lane_release,
     lane_retarget_policy::{plan_lane_retarget_update, LaneRetargetObservation},
+    pool_bson_fields::bson_field_has_type,
 };
 use crate::{
     claim_cleanup_policy::pool_write_matched,
@@ -38,13 +39,16 @@ pub async fn retarget_native_lane_default(
         .find_one(doc! {"_id": lane.as_str(), "active_default_pool_id": pool_id})
         .session(&mut *tx)
         .await?;
-    let observation = match raw_lane {
-        Some(raw) => LaneRetargetObservation::Selected(
-            decode_pool_lane_release(&raw)
-                .map_err(|error| PoolLaneRetargetError::Invalid(error.0))?
-                .release
-                .active_operator_replicas,
-        ),
+    let decoded = raw_lane
+        .as_ref()
+        .map(decode_pool_lane_release)
+        .transpose()
+        .map_err(|error| PoolLaneRetargetError::Invalid(error.0))?;
+    let observation = match &decoded {
+        Some(lane) => LaneRetargetObservation::Selected {
+            active_pool_id: lane.release.active_default_pool_id.as_deref(),
+            operator: lane.release.active_operator_replicas,
+        },
         None => LaneRetargetObservation::Missing,
     };
     let Some(write) = plan_lane_retarget_update(pool_id, replicas, now_ms, observation) else {
@@ -52,7 +56,14 @@ pub async fn retarget_native_lane_default(
     };
     let updated = targets
         .update_one(
-            doc! {"_id": write.pool_id, "status": WarmPoolStatus::Active.as_str()},
+            doc! {
+                "_id": write.pool_id,
+                "status": WarmPoolStatus::Active.as_str(),
+                "$expr": { "$and": [
+                    bson_field_has_type("$_id", "string"),
+                    bson_field_has_type("$status", "string"),
+                ] },
+            },
             doc! {
                 "$set": {"target_replicas": i64::from(write.replicas), "updated_at_ms": write.now_ms},
                 "$inc": {"revision": 1_i64},

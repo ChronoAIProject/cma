@@ -12,7 +12,7 @@ use crate::{
 const ACTIVATION_RECHECK: Duration = Duration::from_millis(25);
 
 /// The supplied readers observe the same cold pool, using the caller's existing ports.
-// formal: blocked — Arm the original watch before reading and return the first active or deadline outcome. | Tokio and caller-provided async store | usable_cold_observation controls storage reads, cold_activation_complete checks success from both the same observation and stored status, and the retained ordering and wait are covered at the public boundary. | cold_activation::cold_activation_reads_only_after_a_usable_observation
+// formal: blocked — Arm the original watch and check each observation before deciding whether to wait again. | Tokio and caller-provided async store | usable_cold_observation controls storage reads, cold_activation_complete checks success from both the same observation and stored status, and the retained ordering and wait are covered at the public boundary. | cold_activation::cold_activation_reads_only_after_a_usable_observation
 pub async fn await_cold_activation<E, Read>(
     changed: Option<&Notify>,
     deadline: Instant,

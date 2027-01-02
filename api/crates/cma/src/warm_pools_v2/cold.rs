@@ -110,8 +110,8 @@ impl ColdPools {
         Ok(record)
     }
 
-    /// Wait until the pool is active and observed, or `deadline` passes.
-    // formal: blocked — Await the actual target's provider and durable Active status before the caller's deadline. | Tokio and provider/store ports | await_cold_activation preserves the exact observation, target ID and original store error. | warm_pools_v2::tests::wake_tests::a_cold_pool_observed_while_its_creation_reads_it_is_served_before_its_deadline
+    /// Accept an observed Active pool, including on the final check at the wait deadline.
+    // formal: blocked — Check the actual target's provider and durable Active status, including the final observation. | Tokio and provider/store ports | await_cold_activation preserves the exact observation, target ID and original store error. | warm_pools_v2::tests::wake_tests::a_cold_pool_observed_while_its_creation_reads_it_is_served_before_its_deadline
     pub(crate) async fn await_active(
         &self,
         pool_id: &str,

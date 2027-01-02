@@ -1,6 +1,6 @@
 //! Scalar BSON fields shared by native pool documents.
 
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::{doc, Bson, Document};
 
 use super::lane_release_bson_policy::pool_lane_count;
 use super::pool_bson_fields_policy::pool_unsigned_bson_field;
@@ -88,4 +88,16 @@ pub(super) fn read_opt_u64(
     read_opt_i64(raw, field)?
         .map(|value| pool_unsigned_bson_field(value, field))
         .transpose()
+}
+
+// MongoDB's aggregation $type reports the field's own type, including arrays:
+// https://www.mongodb.com/docs/manual/reference/operator/aggregation/type/
+// formal: no decision — Render the supplied field and scalar type as an aggregation equality.
+pub(super) fn bson_field_has_type(path: &str, kind: &str) -> Document {
+    doc! { "$eq": [{ "$type": path }, kind] }
+}
+
+// formal: no decision — Render the field's membership in MongoDB's integer types.
+pub(super) fn bson_field_is_integer(path: &str) -> Document {
+    doc! { "$in": [{ "$type": path }, ["int", "long"]] }
 }

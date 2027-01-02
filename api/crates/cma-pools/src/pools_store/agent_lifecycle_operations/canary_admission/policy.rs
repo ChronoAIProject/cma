@@ -12,32 +12,10 @@ use crate::canary_grant::{
     canary_expiry_fence, canary_policy_write, CanaryExpiryFence, CanaryGrantState,
     CanaryPolicyWrite,
 };
+use crate::canary_policy_fields::{canary_policy_authorizes, CanaryPolicyObservation, OWNER_SLOTS};
+pub use crate::canary_policy_fields::{CanaryLane, CanaryPolicyAuthority, CanaryPolicyKind};
 use crate::claim_cleanup_policy::pool_write_matched;
-
-const OWNER_SLOTS: &str = "runtime_canary_slots";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CanaryLane {
-    Agent,
-    DebianDesktop,
-}
-
-impl CanaryLane {
-    // formal: no decision — Project each lane tag to its distinct persisted field name.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Agent => "agent",
-            Self::DebianDesktop => "debian_desktop",
-        }
-    }
-
-    /// The dotted field used by both readers and updates of the admission record.
-    // formal: no decision — Prefix the lane's stored field name with the fixed namespace.
-    pub fn path(self) -> String {
-        format!("{OWNER_SLOTS}.{}", self.name())
-    }
-}
+use crate::pools_store::pool_bson_fields::{bson_field_has_type, bson_field_is_integer, read_i64};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -148,31 +126,6 @@ pub async fn replace_canary_grant_slot(
     }
 }
 
-/// The two independent policy records in the Settings collection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CanaryPolicyKind {
-    Fresh,
-    Retained,
-}
-
-impl CanaryPolicyKind {
-    // formal: no decision — Project each policy tag to its distinct stable record ID.
-    fn id(self) -> &'static str {
-        match self {
-            Self::Fresh => "runtime_canary_policy_v1",
-            Self::Retained => "retained_runtime_canary_policy_v1",
-        }
-    }
-}
-
-pub struct CanaryPolicyAuthority<'a> {
-    pub kind: CanaryPolicyKind,
-    pub schema_version: i64,
-    pub revision: i64,
-    pub catalog_sha256: &'a str,
-    pub owner_scope_sha256: &'a str,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum CanaryPolicyStoreError {
     #[error(transparent)]
@@ -184,12 +137,31 @@ pub enum CanaryPolicyStoreError {
 }
 
 /// Fence the exact open policy used for the owner's outstanding mutation.
-// formal: blocked — Increment the fence of the exact open policy in the caller's transaction. | MongoDB session and BSON filter | The policy kind, schema, revision and both digests must match; pool_write_matched requires exactly one row. | canary_policy_configuration_and_fence_preserve_the_named_record
+// formal: blocked — Increment the fence of the exact open policy in the caller's transaction. | MongoDB session and BSON | Decode the actual scalar policy and require canary_policy_authorizes before the guarded update in the same session. | canary_policy_fences_only_exact_scalar_authority
 pub async fn fence_canary_policy(
     settings: &Collection<Document>,
     authority: &CanaryPolicyAuthority<'_>,
     session: &mut ClientSession,
 ) -> Result<(), CanaryPolicyStoreError> {
+    let Some(row) = settings
+        .find_one(doc! { "_id": authority.kind.id() })
+        .session(&mut *session)
+        .await?
+    else {
+        return Err(CanaryPolicyStoreError::Closed);
+    };
+    let stored = CanaryPolicyObservation {
+        id: row.get_str("_id").ok(),
+        schema_version: read_i64(&row, "document_schema_version").ok(),
+        revision: read_i64(&row, "revision").ok(),
+        open: row.get_bool("open").ok(),
+        catalog_sha256: row.get_str("catalog_sha256").ok(),
+        owner_scope_sha256: row.get_str("owner_scope_sha256").ok(),
+    };
+    if !canary_policy_authorizes(authority, &stored) {
+        return Err(CanaryPolicyStoreError::Closed);
+    }
+
     let updated = settings
         .update_one(
             doc! {
@@ -199,6 +171,13 @@ pub async fn fence_canary_policy(
                 "open": true,
                 "catalog_sha256": authority.catalog_sha256,
                 "owner_scope_sha256": authority.owner_scope_sha256,
+                "$expr": { "$and": [
+                    bson_field_is_integer("$document_schema_version"),
+                    bson_field_is_integer("$revision"),
+                    bson_field_has_type("$open", "bool"),
+                    bson_field_has_type("$catalog_sha256", "string"),
+                    bson_field_has_type("$owner_scope_sha256", "string"),
+                ] },
             },
             doc! { "$inc": { "fence": 1_i64 } },
         )
@@ -255,6 +234,10 @@ pub async fn configure_canary_policy(
                 "_id": authority.kind.id(),
                 "document_schema_version": authority.schema_version,
                 "revision": authority.revision,
+                "$expr": { "$and": [
+                    bson_field_is_integer("$document_schema_version"),
+                    bson_field_is_integer("$revision"),
+                ] },
             },
             doc! { "$set": {
                 "revision": revision,

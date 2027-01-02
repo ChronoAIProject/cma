@@ -145,6 +145,8 @@ use cma_pools::runtime_activity_update_settlement::{
     RuntimeActivityUpdateReceipt,
 };
 
+use cma_pools::canary_policy_fields::{canary_policy_authorizes, CanaryPolicyObservation};
+
 verus! {
 
 pub fn check_ready_probe_retry(stage: ReadyProbeStage, error: ReadyProbeErrorKind) {
@@ -2970,11 +2972,13 @@ pub fn check_lane_bootstrap_plan() {
 }
 
 pub fn check_lane_retarget_update() {
-    let open = plan_lane_retarget_update("pool-a", 7, -4, LaneRetargetObservation::Selected(None));
-    let zero = plan_lane_retarget_update("pool-b", 0, 8, LaneRetargetObservation::Selected(Some(0)));
-    let wrong_size = plan_lane_retarget_update("pool-a", 4, 1, LaneRetargetObservation::Selected(Some(3)));
+    let open = plan_lane_retarget_update("pool-a", 7, -4, LaneRetargetObservation::Selected { active_pool_id: Some("pool-a"), operator: None });
+    let zero = plan_lane_retarget_update("pool-b", 0, 8, LaneRetargetObservation::Selected { active_pool_id: Some("pool-b"), operator: Some(0) });
+    let wrong_size = plan_lane_retarget_update("pool-a", 4, 1, LaneRetargetObservation::Selected { active_pool_id: Some("pool-a"), operator: Some(3) });
     let absent = plan_lane_retarget_update("pool-a", 3, 1, LaneRetargetObservation::Missing);
-    assert(open matches Some(write) && write.pool_id == "pool-a" && write.replicas == 7 && write.now_ms == -4); // checks lane_retarget_update_rule as lane-retarget-update with check_lane_retarget_update in lane_release_bson::lane_retarget_keeps_the_exact_pool_size_and_time
+    let wrong_pool = plan_lane_retarget_update("pool-a", 7, -4, LaneRetargetObservation::Selected { active_pool_id: Some("pool-b"), operator: None });
+    let no_default = plan_lane_retarget_update("pool-a", 7, -4, LaneRetargetObservation::Selected { active_pool_id: None, operator: None });
+    assert((open matches Some(write) && write.pool_id == "pool-a" && write.replicas == 7 && write.now_ms == -4) && wrong_pool.is_none() && no_default.is_none()); // checks lane_retarget_update_rule as lane-retarget-update with check_lane_retarget_update in lane_release_bson::lane_retarget_keeps_the_exact_pool_size_and_time
     assert(zero matches Some(write) && write.pool_id == "pool-b" && write.replicas == 0 && write.now_ms == 8);
     assert(wrong_size is None && absent is None);
 }
@@ -3129,6 +3133,57 @@ pub fn check_runtime_activity_update_settlement() {
     let paused = runtime_activity_update_settled(SandboxStatus::Paused, Some(false), &lease, &receipt);
     proof! { reveal_strlit("update"); reveal_strlit("chosen"); }
     assert(active && !rollback && !paused); // checks runtime_activity_update_settlement_rule as runtime-activity-update-settlement with check_runtime_activity_update_settlement in runtime_activity_update_settlement::runtime_activity_image_settlement_uses_its_original_evidence
+}
+
+
+pub fn check_canary_lane_name(lane: cma_pools::canary_policy_fields::CanaryLane) {
+    let agent = cma_pools::canary_policy_fields::CanaryLane::Agent.name();
+    let desktop = cma_pools::canary_policy_fields::CanaryLane::DebianDesktop.name();
+    assert(agent@ == "agent"@ && desktop@ == "debian_desktop"@); // checks canary_lane_name_rule as canary-policy-lane-name with check_canary_lane_name in canary_policy_fields::canary_lane_and_policy_names_are_exact
+    let actual = lane.name();
+    assert(actual@ == "agent"@ ==> lane is Agent);
+}
+
+pub fn check_canary_policy_id(kind: cma_pools::canary_policy_fields::CanaryPolicyKind) {
+    let fresh = cma_pools::canary_policy_fields::CanaryPolicyKind::Fresh.id();
+    let retained = cma_pools::canary_policy_fields::CanaryPolicyKind::Retained.id();
+    assert(fresh@ == "runtime_canary_policy_v1"@ && retained@ == "retained_runtime_canary_policy_v1"@); // checks canary_policy_id_rule as canary-policy-kind-id with check_canary_policy_id in canary_policy_fields::canary_lane_and_policy_names_are_exact
+    let actual = kind.id();
+    assert(actual@ == "retained_runtime_canary_policy_v1"@ ==> kind is Retained);
+}
+
+pub fn check_canary_policy_authority(expected: &cma_pools::canary_policy_fields::CanaryPolicyAuthority<'_>, stored: &CanaryPolicyObservation<'_>) {
+    let request = cma_pools::canary_policy_fields::CanaryPolicyAuthority {
+        kind: cma_pools::canary_policy_fields::CanaryPolicyKind::Fresh,
+        schema_version: 3,
+        revision: 7,
+        catalog_sha256: "catalog",
+        owner_scope_sha256: "owner",
+    };
+    let matching = CanaryPolicyObservation {
+        id: Some("runtime_canary_policy_v1"),
+        schema_version: Some(3),
+        revision: Some(7),
+        open: Some(true),
+        catalog_sha256: Some("catalog"),
+        owner_scope_sha256: Some("owner"),
+    };
+    let accepted = canary_policy_authorizes(&request, &matching);
+    let closed = canary_policy_authorizes(&request, &CanaryPolicyObservation { open: Some(false), ..matching });
+    let stale = canary_policy_authorizes(&request, &CanaryPolicyObservation { revision: Some(8), ..matching });
+    let wrong_kind = canary_policy_authorizes(&request, &CanaryPolicyObservation { id: Some("retained_runtime_canary_policy_v1"), ..matching });
+    assert(accepted && !closed && !stale && !wrong_kind); // checks canary_policy_authority_rule as canary-policy-authority with check_canary_policy_authority in canary_policy_fields::canary_policy_authority_requires_each_observed_value
+    let allowed = canary_policy_authorizes(expected, stored);
+    assert(allowed ==> stored.revision == Some(expected.revision) && stored.open == Some(true));
+}
+
+
+pub fn check_prepared_target_document_id(lane: WarmPoolLane) {
+    let agent = cma_pools::prepared_target_document_id(WarmPoolLane::Agent);
+    let machine = cma_pools::prepared_target_document_id(WarmPoolLane::Machine);
+    assert(agent@ == "target"@ && machine@ == "machine-target"@); // checks prepared_target_document_id_rule as prepared-target-document-id with check_prepared_target_document_id in canary_policy_fields::prepared_target_ids_are_distinct
+    let actual = cma_pools::prepared_target_document_id(lane);
+    assert(actual@ == "target"@ ==> lane is Agent);
 }
 
 }

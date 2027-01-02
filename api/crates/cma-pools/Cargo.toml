@@ -1531,7 +1531,7 @@ items = [
     "PoolLaneRetargetError::Mongo", "PoolLaneRetargetError::Mongo::0",
     "PoolLaneRetargetError::Invalid", "PoolLaneRetargetError::Invalid::0",
     "LaneRetargetObservation", "LaneRetargetObservation::Missing",
-    "LaneRetargetObservation::Selected", "LaneRetargetObservation::Selected::0",
+    "LaneRetargetObservation::Selected", "LaneRetargetObservation::Selected::active_pool_id", "LaneRetargetObservation::Selected::operator",
     "LaneRetargetUpdate", "LaneRetargetUpdate::pool_id", "LaneRetargetUpdate::replicas",
     "LaneRetargetUpdate::now_ms",
 ]
@@ -1716,7 +1716,7 @@ check = "exports"
 text = "Own the durable runtime canary policy and grant slot reads, guarded writes and storage format."
 items = [
     "configure_canary_policy", "fence_canary_policy", "CanaryPolicyAuthority", "CanaryPolicyKind",
-    "CanaryPolicyKind::Fresh", "CanaryPolicyKind::Retained", "CanaryPolicyAuthority::kind",
+    "CanaryPolicyKind::Fresh", "CanaryPolicyKind::Retained", "CanaryPolicyKind::id", "CanaryPolicyAuthority::kind",
     "CanaryPolicyAuthority::schema_version", "CanaryPolicyAuthority::revision",
     "CanaryPolicyAuthority::catalog_sha256", "CanaryPolicyAuthority::owner_scope_sha256",
     "CanaryPolicyStoreError", "CanaryPolicyStoreError::Mongo", "CanaryPolicyStoreError::Mongo::0",
@@ -1725,7 +1725,7 @@ items = [
     "CanarySlotWriteError::Mongo::0", "CanarySlotWriteError::Invalid", "CanarySlotWriteError::Refused",
     "read_canary_grant_slot", "CanarySlotReadError", "CanarySlotReadError::Mongo",
     "CanarySlotReadError::Mongo::0", "CanarySlotReadError::Invalid",
-    "CanaryLane", "CanaryLane::Agent", "CanaryLane::DebianDesktop", "CanaryLane::path",
+    "CanaryLane", "CanaryLane::Agent", "CanaryLane::DebianDesktop", "CanaryLane::name", "CanaryLane::path",
     "CanaryGrantSlot", "CanaryGrantSlot::id", "CanaryGrantSlot::revision",
     "CanaryGrantSlot::release_key", "CanaryGrantSlot::manifest_digest",
     "CanaryGrantSlot::descriptor_sha256", "CanaryGrantSlot::consent_sha256",
@@ -1839,4 +1839,34 @@ items = [
     "PoolLaneWithdrawalError::Invalid", "PoolLaneWithdrawalError::Invalid::0",
     "PoolLaneWithdrawalError::MissingLane", "PoolLaneWithdrawalError::Fenced",
     "PoolLaneWithdrawalError::Fenced::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the exact canary policy or grant slot and qualify its observed authority."
+items = [
+    "canary_policy_fields",
+    "canary_policy_fields::CanaryLane",
+    "canary_policy_fields::CanaryLane::Agent",
+    "canary_policy_fields::CanaryLane::DebianDesktop",
+    "canary_policy_fields::CanaryLane::name",
+    "canary_policy_fields::CanaryLane::path",
+    "canary_policy_fields::CanaryPolicyAuthority",
+    "canary_policy_fields::CanaryPolicyAuthority::kind",
+    "canary_policy_fields::CanaryPolicyAuthority::schema_version",
+    "canary_policy_fields::CanaryPolicyAuthority::revision",
+    "canary_policy_fields::CanaryPolicyAuthority::catalog_sha256",
+    "canary_policy_fields::CanaryPolicyAuthority::owner_scope_sha256",
+    "canary_policy_fields::CanaryPolicyKind",
+    "canary_policy_fields::CanaryPolicyKind::Fresh",
+    "canary_policy_fields::CanaryPolicyKind::Retained",
+    "canary_policy_fields::CanaryPolicyKind::id",
+    "canary_policy_fields::CanaryPolicyObservation",
+    "canary_policy_fields::CanaryPolicyObservation::id",
+    "canary_policy_fields::CanaryPolicyObservation::schema_version",
+    "canary_policy_fields::CanaryPolicyObservation::revision",
+    "canary_policy_fields::CanaryPolicyObservation::open",
+    "canary_policy_fields::CanaryPolicyObservation::catalog_sha256",
+    "canary_policy_fields::CanaryPolicyObservation::owner_scope_sha256",
+    "canary_policy_fields::canary_policy_authorizes",
 ]

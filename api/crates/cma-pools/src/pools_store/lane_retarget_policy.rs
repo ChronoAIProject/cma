@@ -8,12 +8,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("lane_retarget_policy_spec.rs");
 
-/// The lane read requested the exact active default pool.
+/// The actual decoded active default and operator override.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LaneRetargetObservation {
+pub enum LaneRetargetObservation<'a> {
     Missing,
-    Selected(Option<u32>),
+    Selected {
+        active_pool_id: Option<&'a str>,
+        operator: Option<u32>,
+    },
 }
 
 /// Values written to the selected Active target.
@@ -29,16 +32,20 @@ pub struct LaneRetargetUpdate<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures lane_retarget_update_rule(pool_id, replicas, now_ms, observation, result),
 ))]
-pub fn plan_lane_retarget_update(
-    pool_id: &str,
+pub fn plan_lane_retarget_update<'a>(
+    pool_id: &'a str,
     replicas: u32,
     now_ms: i64,
-    observation: LaneRetargetObservation,
-) -> Option<LaneRetargetUpdate<'_>> {
-    let LaneRetargetObservation::Selected(operator) = observation else {
+    observation: LaneRetargetObservation<'_>,
+) -> Option<LaneRetargetUpdate<'a>> {
+    let LaneRetargetObservation::Selected {
+        active_pool_id: Some(active),
+        operator,
+    } = observation
+    else {
         return None;
     };
-    if !retarget_keeps_operator(operator, replicas) {
+    if active != pool_id || !retarget_keeps_operator(operator, replicas) {
         return None;
     }
     Some(LaneRetargetUpdate {

@@ -1,7 +1,6 @@
 --- a/src/pools_store/lane_retarget_policy_spec.rs
 +++ b/src/pools_store/lane_retarget_policy_spec.rs
-@@ -13,3 +13,3 @@
-     &&& (updated matches Some(write) ==> write.pool_id == pool_id
--        && write.replicas == replicas && write.now_ms == now_ms)
-+        && write.replicas == replicas)
- }
+@@ -10,3 +10,2 @@
+     let eligible = observation matches LaneRetargetObservation::Selected { active_pool_id: Some(active), operator }
+-        && active@ == pool_id@
+         && (operator matches Some(chosen) ==> chosen == replicas);

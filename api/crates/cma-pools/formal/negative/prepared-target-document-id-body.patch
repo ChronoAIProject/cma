@@ -1,0 +1,7 @@
+--- a/src/prepared_target_identity.rs
++++ b/src/prepared_target_identity.rs
+@@ -11,3 +11,3 @@
+     match lane {
+-        WarmPoolLane::Agent => "target",
++        WarmPoolLane::Agent => "machine-target",
+         WarmPoolLane::Machine => "machine-target",
