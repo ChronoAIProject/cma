@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -218,3 +218,3 @@
+     } else if value > i64::MAX as i128 {
+-        i64::MAX
++        i64::MIN
+     } else {

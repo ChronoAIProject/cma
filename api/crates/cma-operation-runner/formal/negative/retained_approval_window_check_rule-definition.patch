@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
+@@ -52,4 +52,4 @@
+     &&& (check is Invalid) == (budget_present && cause is ServiceDeadline)
+-    &&& (check is Read) == (budget_present && cause is ApprovalBudget)
+-    &&& (check is Skip) == (!budget_present || cause is ApprovalTermination)
++    &&& (check is Read) ==> (budget_present && cause is ApprovalBudget)
++    &&& (check is Skip) ==> (!budget_present || !(cause is ServiceDeadline))
+ }

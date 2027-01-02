@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn retained_approval_header_rule(header: &RetainedApprovalHeader, valid: bool) -> bool {
+-    valid == (0 <= header.admitted <= header.observed
++    valid ==> (0 <= header.admitted <= header.observed
+         && 1 <= header.episode_limit <= 300_000 && 1 <= header.cumulative_limit <= 300_000
