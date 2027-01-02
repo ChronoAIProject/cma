@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -168,3 +168,3 @@
+         && matches!(status, AgentStatus::Stopping)
+-        && active_turn.is_none()
++        && active_turn.is_some()
+         && lineage_authorized

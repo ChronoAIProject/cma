@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -98,3 +98,3 @@
+ ) -> bool {
+-    valid <==> qualified && status is Stopping && revision == expected
++    valid <==> (qualified && status is Stopping && revision != expected && valid) || qualified && status is Stopping && revision == expected
+         && (observed matches Some(stored) && comparison_equal((stored, lease), equal))

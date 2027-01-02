@@ -943,3 +943,6 @@ mod create_credential_dispatch_client;
 
 #[path = "revive_replay_client.rs"]
 mod revive_replay_client;
+
+#[path = "control_helper_client.rs"]
+mod control_helper_client;

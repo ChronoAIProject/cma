@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -90,3 +90,3 @@
+     valid <==> kind is StopAgent && phase is Executing && status is Stopping
+-        && active_turn is None && lineage_authorized
++        && (active_turn is None || valid) && lineage_authorized
+ }

@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -34,4 +34,4 @@
+     let sandbox = observed.sandbox_status is Active || observed.sandbox_status is Provisioning;
+-    &&& (step is ReadHome <==> place && runtime && observed.home is None)
+-    &&& (step is Superseded <==> !place || !runtime || observed.home is Some && !(home && workspace))
++    &&& (step is ReadHome ==> place && runtime && observed.home is None)
++    &&& (step is Superseded ==> !place || !runtime || observed.home is None || observed.home is Some && !(home && workspace))
+     &&& (step is AwaitingQuiescence <==> place && runtime && home && workspace && !sandbox)

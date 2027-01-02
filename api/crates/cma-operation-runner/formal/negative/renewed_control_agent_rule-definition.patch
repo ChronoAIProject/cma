@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -79,3 +79,3 @@
+ ) -> bool {
+-    valid <==> (persisted matches Some(stored)
++    valid <==> persisted is None && valid || (persisted matches Some(stored)
+         && compatible_control_lease(held, stored)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -99,3 +99,3 @@
+     let Some(home) = observed.home else {
+-        return ControlReceiverStep::ReadHome;
++        return ControlReceiverStep::AwaitingQuiescence;
+     };
