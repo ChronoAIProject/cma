@@ -609,7 +609,7 @@ fn dispatch_key(dispatch: &CommandDispatch) -> EvidenceKey<'_> {
 }
 
 // formal: no decision — Carry each existing delivery tag to the corresponding ledger tag.
-fn ledger_delivery(delivery: AgentOperationDelivery) -> LedgerDelivery {
+pub(in crate::sandbox) fn ledger_delivery(delivery: AgentOperationDelivery) -> LedgerDelivery {
     match delivery {
         AgentOperationDelivery::DispatchFenced => LedgerDelivery::DispatchFenced,
         AgentOperationDelivery::WriteConfirmed => LedgerDelivery::WriteConfirmed,

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind_retry, turn_issued_target, BindRetry, TurnClock,
+    turn_bind_retry, turn_interrupt_gate, turn_issued_target, BindRetry, FirstSend, InterruptCheck,
+    InterruptMode, InterruptStep, TurnClock,
 };
 
 use crate::{AgentId, Caller, RuntimeCapability};
@@ -302,6 +303,7 @@ impl AgentOperationService {
         Err(AgentOperationError::Conflict)
     }
 
+    // formal: blocked — Check an active turn before asking for send proof and fencing an Interrupt. | Authority, parent reads, guarded bind and runtime dispatch | turn_issued_target selects the original snapshot, turn_interrupt_gate checks the current status and dispatch, and turn_bind_retry gates a fresh read. | sandbox::agent_operation_tests::turn_control_cases::interrupt_requests_send_proof_before_refusing_a_reserved_first_message
     pub(super) async fn execute_interrupt(
         &self,
         caller: &Caller,
@@ -339,13 +341,50 @@ impl AgentOperationService {
                     RuntimeCapability::Interrupt,
                 ],
             )?;
-            self.require_active_status(
-                &current,
-                &[AgentStatus::Working, AgentStatus::WaitingApproval],
-            )?;
-            self.request_send_proof(&current);
-            self.require_first_message_dispatch_settled(&current)?;
-            self.require_dispatch_available(&current)?;
+            let status = InterruptCheck::Status {
+                mode: match current.status {
+                    AgentStatus::Working => InterruptMode::Working,
+                    AgentStatus::WaitingApproval => InterruptMode::WaitingApproval,
+                    _ => InterruptMode::Other,
+                },
+                turn: current.conversation.active_turn,
+            };
+            match turn_interrupt_gate(status) {
+                InterruptStep::RequestProof => self.request_send_proof(&current),
+                InterruptStep::NoActiveTurn => return Err(AgentOperationError::NoActiveTurn),
+                _ => return Err(AgentOperationError::StatusConflict { status: current.status }),
+            }
+            let first = current.conversation.first_message.as_ref();
+            let delivery = first.map(|record| match record.state {
+                FirstMessageDelivery::Queued => FirstSend::Queued,
+                FirstMessageDelivery::DispatchFenced => FirstSend::DispatchFenced,
+                FirstMessageDelivery::RecoveryRequired => FirstSend::RecoveryRequired,
+                FirstMessageDelivery::WriteConfirmed => FirstSend::WriteConfirmed,
+                FirstMessageDelivery::ExecutionObserved => FirstSend::ExecutionObserved,
+                FirstMessageDelivery::Completed => FirstSend::Completed,
+                FirstMessageDelivery::Failed => FirstSend::Failed,
+            });
+            if turn_interrupt_gate(InterruptCheck::First { delivery }) == InterruptStep::FirstReserved {
+                let state = first.ok_or(AgentOperationError::Conflict)?.state;
+                return Err(AgentOperationError::FirstMessageReserved { state });
+            }
+            let operation = InterruptCheck::Operation {
+                installing: current.work.live_skills.iter()
+                    .any(|skill| skill.status == AgentSkillInstallStatus::Pending),
+                dispatch: current.conversation.operation.as_ref().map(|record| {
+                    (super::agent_io::ledger_delivery(record.state), record.sequence)
+                }),
+            };
+            match turn_interrupt_gate(operation) {
+                InterruptStep::CheckParent => {}
+                InterruptStep::InProgress(operation_sequence) => {
+                    return Err(AgentOperationError::DispatchInProgress { operation_sequence });
+                }
+                InterruptStep::RecoveryRequired(operation_sequence) => {
+                    return Err(AgentOperationError::DispatchRecoveryRequired { operation_sequence });
+                }
+                _ => return Err(AgentOperationError::StatusConflict { status: current.status }),
+            }
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
             match self.fence_interrupt(current, parent, &mut timing).await {
                 Ok(prepared) => return self.dispatch_timed(prepared, Some(&mut timing)).await,
