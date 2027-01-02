@@ -10,7 +10,7 @@ include!("runtime_key_order_spec.rs");
 /// Rule — Use the greatest original index in the key run, keeping its first occurrence on a tie.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires start < entries.len(),
-    ensures latest_key_run_rule(entries, start, result),
+    ensures latest_key_run_rule(entries@, start, result),
 ))]
 pub fn latest_key_run<T>(entries: &[(&str, (usize, T))], start: usize) -> (usize, usize) {
     let first = entries[start].0;
@@ -48,6 +48,8 @@ pub fn ordered_latest_values<'a, T: Copy>(
     sort_entries(entries.as_mut_slice());
     let mut selected = Vec::new();
     let mut start = 0;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { no_runs(entries@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             ordered_permutation(input, entries@),
@@ -67,9 +69,7 @@ pub fn ordered_latest_values<'a, T: Copy>(
     }
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        assert(run_witness(entries@, selected@, entries@.len(), runs));
-        assert(latest_prefix(entries@, selected@, entries@.len()));
-        assert(ordered_latest_values_rule(input, selected@));
+        finish_runs(input, entries@, selected@, runs);
     }
     selected
 }

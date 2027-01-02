@@ -1,6 +1,6 @@
 use cma_sandbox_ops::{
     rules::RuntimeBindingEvidence, runtime_authority_rules::AuthorityField,
-    runtime_key_order::latest_key_run,
+    runtime_key_order::{latest_key_run, latest_key_run_rule},
 };
 use cma_sandbox_ops::runtime_recovery_request_rules::*;
 use vstd::prelude::*;
@@ -10,7 +10,10 @@ verus! {
 pub fn check_latest_key_run<T>(entries: &[(&str, (usize, T))], start: usize)
     requires start < entries@.len(),
 {
-    let (selected, next) = latest_key_run(entries, start);
+    let answer = latest_key_run(entries, start);
+    let (selected, next) = answer;
+    reveal(latest_key_run_rule);
+    assert(latest_key_run_rule(entries@, start, answer));
     let ghost exact = start <= selected < next <= entries@.len()
         && (next < entries@.len() ==> entries@[next as int].0@ != entries@[start as int].0@)
         && (forall |i: int| start <= i < next ==> {

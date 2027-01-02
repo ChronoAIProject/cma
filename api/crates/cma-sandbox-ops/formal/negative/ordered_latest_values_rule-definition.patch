@@ -1,5 +1,5 @@
 --- a/src/runtime_key_order_spec.rs
 +++ b/src/runtime_key_order_spec.rs
-@@ -49,1 +49,1 @@
--        ordered_permutation(input, sorted) && latest_prefix(sorted, output, sorted.len())
-+        ordered_permutation(input, sorted) && latest_prefix(sorted, output, sorted.len()) || output.len() == 0
+@@ -44,1 +44,1 @@
+-        #[trigger] ordered_permutation(input, sorted) && latest_prefix(sorted, output, sorted.len())
++        #[trigger] ordered_permutation(input, sorted) && latest_prefix(sorted, output, sorted.len()) || output.len() == 0

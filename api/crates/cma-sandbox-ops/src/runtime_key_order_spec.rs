@@ -3,12 +3,6 @@ use cma_types::content_digest::order::ordered_permutation;
 verus! {
 
 pub open spec fn latest_key_run_rule<T>(
-    entries: &[(&str, (usize, T))], start: usize, result: (usize, usize),
-) -> bool {
-    latest_run(entries@, start, result)
-}
-
-pub open spec fn latest_run<T>(
     entries: Seq<(&str, (usize, T))>, start: usize, result: (usize, usize),
 ) -> bool {
     let (selected, next) = result;
@@ -24,9 +18,10 @@ pub open spec fn latest_run<T>(
 pub open spec fn latest_prefix<T>(
     sorted: Seq<(&str, (usize, T))>, output: Seq<(&str, T)>, end: nat,
 ) -> bool {
-    exists|runs: Seq<(usize, usize)>| run_witness(sorted, output, end, runs)
+    exists|runs: Seq<(usize, usize)>| #[trigger] run_witness(sorted, output, end, runs)
 }
 
+#[verifier::opaque]
 pub open spec fn run_witness<T>(
     sorted: Seq<(&str, (usize, T))>, output: Seq<(&str, T)>, end: nat, runs: Seq<(usize, usize)>,
 ) -> bool {
@@ -37,7 +32,7 @@ pub open spec fn run_witness<T>(
     &&& forall|i: int| 0 <= i < runs.len() ==> {
         let run = #[trigger] runs[i];
         let start = if i == 0 { 0usize } else { runs[i - 1].1 };
-        &&& latest_run(sorted, start, run)
+        &&& latest_key_run_rule(sorted, start, run)
         &&& output[i] == (sorted[run.0 as int].0, sorted[run.0 as int].1.1)
     }
 }
@@ -46,7 +41,26 @@ pub open spec fn ordered_latest_values_rule<T>(
     input: Seq<(&str, (usize, T))>, output: Seq<(&str, T)>,
 ) -> bool {
     exists|sorted: Seq<(&str, (usize, T))>|
-        ordered_permutation(input, sorted) && latest_prefix(sorted, output, sorted.len())
+        #[trigger] ordered_permutation(input, sorted) && latest_prefix(sorted, output, sorted.len())
+}
+
+proof fn no_runs<T>(entries: Seq<(&str, (usize, T))>)
+    ensures run_witness(entries, Seq::empty(), 0, Seq::empty()),
+{
+    reveal(run_witness);
+}
+
+proof fn finish_runs<T>(
+    original: Seq<(&str, (usize, T))>, sorted: Seq<(&str, (usize, T))>,
+    output: Seq<(&str, T)>, runs: Seq<(usize, usize)>,
+)
+    requires
+        ordered_permutation(original, sorted),
+        run_witness(sorted, output, sorted.len(), runs),
+    ensures ordered_latest_values_rule(original, output),
+{
+    assert(latest_prefix(sorted, output, sorted.len()));
+    assert(ordered_latest_values_rule(original, output));
 }
 
 proof fn append_run<T>(
@@ -55,18 +69,19 @@ proof fn append_run<T>(
 )
     requires
         run_witness(entries, output, start as nat, runs),
-        latest_run(entries, start, run),
+        latest_key_run_rule(entries, start, run),
     ensures
         run_witness(entries, output.push((entries[run.0 as int].0, entries[run.0 as int].1.1)),
             run.1 as nat, runs.push(run)),
 {
+    reveal(run_witness);
     let after = runs.push(run);
     let selected = output.push((entries[run.0 as int].0, entries[run.0 as int].1.1));
     assert(after.last() == run);
     assert forall|i: int| 0 <= i < after.len() implies {
         let item = #[trigger] after[i];
         let offset = if i == 0 { 0usize } else { after[i - 1].1 };
-        &&& latest_run(entries, offset, item)
+        &&& latest_key_run_rule(entries, offset, item)
         &&& selected[i] == (entries[item.0 as int].0, entries[item.0 as int].1.1)
     } by {
         if i < runs.len() {
