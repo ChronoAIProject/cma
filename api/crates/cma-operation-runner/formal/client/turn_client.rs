@@ -1338,4 +1338,25 @@ pub fn check_turn_approval_wait(open: bool, operations: &[ApprovalWait]) {
         && active && !closed && !empty && !resolved;
     assert(exact); // checks turn_approval_wait_result with turn_client::check_turn_approval_wait in fenced_timeout::turn::approval_wait_requires_an_open_turn_and_unresolved_started_work
 }
+
+pub fn check_turn_renew_schedule(observed: RenewalObservation) {
+    let step = turn_renew_schedule(observed);
+    let due = turn_renew_schedule(RenewalObservation::Wake { scheduled: 0, remaining: 0 });
+    let tie = turn_renew_schedule(RenewalObservation::Wake { scheduled: 5, remaining: 5 });
+    let sooner = turn_renew_schedule(RenewalObservation::Wake { scheduled: 3, remaining: 5 });
+    let cutoff = turn_renew_schedule(RenewalObservation::Wake { scheduled: 5, remaining: 3 });
+    let elapsed = turn_renew_schedule(RenewalObservation::Wake { scheduled: 5, remaining: 0 });
+    let first = turn_renew_schedule(RenewalObservation::Confirmed { failures: 0 });
+    let restored = turn_renew_schedule(RenewalObservation::Confirmed { failures: 4 });
+    let timeout = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::TimedOut });
+    let unavailable = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::Unavailable });
+    let refusal = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::Refused });
+    let success = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::Confirmed });
+    let ghost exact = (step is SleepUntilScheduled ==> (observed matches RenewalObservation::Wake { scheduled, remaining }
+        && scheduled > 0 && scheduled <= remaining)) && due is Poll && tie is SleepUntilScheduled
+        && sooner is SleepUntilScheduled && cutoff is SleepUntilCutoff && elapsed is SleepUntilCutoff
+        && first is Schedule && restored == RenewalAction::Recovered(4) && timeout is Timeout
+        && unavailable is Unavailable && refusal is Stop && success is Stop;
+    assert(exact); // checks turn_renew_schedule_result with turn_client::check_turn_renew_schedule in fenced_timeout::turn::renewal_wakes_at_the_earlier_cutoff_and_retains_failure_counts
+}
 }

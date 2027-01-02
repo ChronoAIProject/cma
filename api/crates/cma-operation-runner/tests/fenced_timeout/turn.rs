@@ -1773,3 +1773,22 @@ fn approval_wait_requires_an_open_turn_and_unresolved_started_work() {
     assert!(turn_approval_wait(true, &[pending, done]));
     assert!(!turn_approval_wait(false, &[pending, done]));
 }
+
+#[test]
+fn renewal_wakes_at_the_earlier_cutoff_and_retains_failure_counts() {
+    use RenewalAction::*;
+    let wake = |scheduled, remaining| turn_renew_schedule(RenewalObservation::Wake { scheduled, remaining });
+    assert_eq!(wake(0, 0), Poll);
+    assert_eq!(wake(0, 5), Poll);
+    assert_eq!(wake(5, 5), SleepUntilScheduled);
+    assert_eq!(wake(5, 6), SleepUntilScheduled);
+    assert_eq!(wake(5, 4), SleepUntilCutoff);
+    assert_eq!(wake(5, 0), SleepUntilCutoff);
+    assert_eq!(turn_renew_schedule(RenewalObservation::Confirmed { failures: 0 }), Schedule);
+    assert_eq!(turn_renew_schedule(RenewalObservation::Confirmed { failures: u32::MAX }), Recovered(u32::MAX));
+    let transient = |reply| turn_renew_schedule(RenewalObservation::Transient { reply });
+    assert_eq!(transient(RenewReply::TimedOut), Timeout);
+    assert_eq!(transient(RenewReply::Unavailable), Unavailable);
+    assert_eq!(transient(RenewReply::Refused), Stop);
+    assert_eq!(transient(RenewReply::Confirmed), Stop);
+}

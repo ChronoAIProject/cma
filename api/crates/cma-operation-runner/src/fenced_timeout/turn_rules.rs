@@ -2761,3 +2761,51 @@ pub fn turn_approval_wait(open: bool, rows: &[ApprovalWait]) -> bool {
     }
     false
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RenewalObservation {
+    Wake { scheduled: u128, remaining: u128 },
+    Confirmed { failures: u32 },
+    Transient { reply: RenewReply },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewalAction {
+    Poll,
+    SleepUntilScheduled,
+    SleepUntilCutoff,
+    Schedule,
+    Recovered(u32),
+    Timeout,
+    Unavailable,
+    Stop,
+}
+
+// Rule — Select the next wakeup and preserve recovery counts and transient failure reasons.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_renew_schedule_result(observed, step),
+))]
+pub fn turn_renew_schedule(observed: RenewalObservation) -> RenewalAction {
+    use RenewalAction::*;
+    match observed {
+        RenewalObservation::Wake { scheduled, remaining } => {
+            if scheduled == 0 {
+                Poll
+            } else if scheduled <= remaining {
+                SleepUntilScheduled
+            } else {
+                SleepUntilCutoff
+            }
+        }
+        RenewalObservation::Confirmed { failures } => {
+            if failures > 0 { Recovered(failures) } else { Schedule }
+        }
+        RenewalObservation::Transient { reply } => match reply {
+            RenewReply::TimedOut => Timeout,
+            RenewReply::Unavailable => Unavailable,
+            _ => Stop,
+        },
+    }
+}

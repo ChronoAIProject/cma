@@ -890,4 +890,20 @@ pub open spec fn turn_approval_wait_result(
     let pending = exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i);
     waiting <==> open && pending
 }
+
+pub open spec fn turn_renew_schedule_result(observed: RenewalObservation, step: RenewalAction) -> bool {
+    match observed {
+        RenewalObservation::Wake { scheduled, remaining } =>
+            (step is Poll && scheduled == 0)
+                || (step is SleepUntilScheduled && 0 < scheduled && scheduled <= remaining)
+                || (step is SleepUntilCutoff && 0 < scheduled && remaining < scheduled),
+        RenewalObservation::Confirmed { failures } =>
+            (step is Schedule && failures == 0)
+                || (step matches RenewalAction::Recovered(count) && failures > 0 && count == failures),
+        RenewalObservation::Transient { reply } =>
+            (step is Timeout && reply is TimedOut)
+                || (step is Unavailable && reply is Unavailable)
+                || (step is Stop && (reply is Confirmed || reply is Refused)),
+    }
+}
 }
