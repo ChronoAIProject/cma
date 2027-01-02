@@ -214,10 +214,13 @@ fn retained_settings_debug_reports_instruction_presence_without_content() {
         restart_instructions: None,
     };
     let absent = format!("{settings:?}");
-    assert!(absent.contains("permission: Guarded"));
-    assert!(absent.contains("model: Some(\"fixture-model\")"));
-    assert!(absent.contains("reasoning_effort: Low"));
-    assert!(absent.contains("has_restart_instructions: false"));
+    assert_eq!(
+        absent,
+        concat!(
+            "RetainedAgentSettings { permission: Guarded, model: Some(\"fixture-model\"), ",
+            "reasoning_effort: Low, has_restart_instructions: false }",
+        ),
+    );
 
     settings.restart_instructions = Some("private fixture instruction".into());
     let present = format!("{settings:?}");
@@ -228,6 +231,8 @@ fn retained_settings_debug_reports_instruction_presence_without_content() {
             "has_restart_instructions: true"
         ),
     );
+    settings.reopened_before_attach = false;
+    assert_eq!(format!("{settings:?}"), present);
     assert!(!present.contains("private fixture instruction"));
 }
 

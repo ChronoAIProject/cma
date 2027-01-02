@@ -35,18 +35,28 @@ pub struct RetainedAgentSettings {
 }
 
 impl std::fmt::Debug for RetainedAgentSettings {
-    // formal: blocked — Format only non-content settings and whether instructions exist. | std::fmt | The Debug formatter carries the public settings and the presence flag. | retained_settings_debug_reports_instruction_presence_without_content
+    // formal: blocked — Format the exact public debug fields selected by retained_settings_debug_fields. | std::fmt | Format each selected field in order with its original Debug implementation. | retained_settings_debug_reports_instruction_presence_without_content
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RetainedAgentSettings")
-            .field("permission", &self.permission)
-            .field("model", &self.model)
-            .field("reasoning_effort", &self.reasoning_effort)
-            .field(
-                "has_restart_instructions",
-                &self.restart_instructions.is_some(),
-            )
-            .finish()
+        use cma_sandbox_adapter::hosted_observation::{
+            retained_settings_debug_fields, RetainedSettingsDebugValue,
+        };
+
+        let mut output = formatter.debug_struct("RetainedAgentSettings");
+        let fields = retained_settings_debug_fields(
+            &self.permission,
+            &self.model,
+            &self.reasoning_effort,
+            self.restart_instructions.as_deref(),
+        );
+        for (name, value) in fields {
+            match value {
+                RetainedSettingsDebugValue::Permission(value) => output.field(name, value),
+                RetainedSettingsDebugValue::Model(value) => output.field(name, value),
+                RetainedSettingsDebugValue::ReasoningEffort(value) => output.field(name, value),
+                RetainedSettingsDebugValue::HasRestartInstructions(value) => output.field(name, &value),
+            };
+        }
+        output.finish()
     }
 }
 

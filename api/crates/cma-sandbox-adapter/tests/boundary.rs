@@ -1,3 +1,9 @@
+#[path = "boundary/hosted_mutation_authority.rs"]
+mod hosted_mutation_authority;
+
+#[path = "boundary/hosted_observation.rs"]
+mod hosted_observation;
+
 #[path = "boundary/retained_native_identity.rs"]
 mod retained_native_identity;
 

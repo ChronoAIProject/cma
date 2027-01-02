@@ -69,6 +69,20 @@ fn native_provider_identity_matches_exact_typed_records() {
         sandbox_name: Some("member-a".into()),
     };
     let claim = record(&original);
+    let request_fields = retained_native_request_fields(&original);
+    let claim_fields = retained_native_claim_fields(&claim);
+    let (request_prefix, metadata) = claim_fields.split_at(request_fields.len());
+    assert!(same_claim_fields(request_prefix, &request_fields));
+    assert!(matches!(
+        metadata,
+        [
+            ClaimField::Text("claim"),
+            ClaimField::Text("claim-uid"),
+            ClaimField::Text("123"),
+            ClaimField::Present,
+            ClaimField::Text("member-a"),
+        ]
+    ));
     let cleanup = NativePoolCleanup {
         request: original.clone(),
         claim: Some(claim.clone()),

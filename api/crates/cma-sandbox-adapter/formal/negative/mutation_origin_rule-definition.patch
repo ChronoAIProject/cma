@@ -1,0 +1,7 @@
+--- a/src/hosted_mutation_authority_spec.rs
++++ b/src/hosted_mutation_authority_spec.rs
+@@ -10,3 +10,3 @@
+         MutationOrigin::Receiver(receiver) => provenance is Some && receiver == provenance->Some_0.1
+-            && 0 < provenance->Some_0.0 <= authority,
++            && 0 < provenance->Some_0.0,
+     }

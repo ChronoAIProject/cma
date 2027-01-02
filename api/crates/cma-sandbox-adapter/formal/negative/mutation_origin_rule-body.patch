@@ -1,0 +1,7 @@
+--- a/src/hosted_mutation_authority.rs
++++ b/src/hosted_mutation_authority.rs
+@@ -28,3 +28,3 @@
+         Some((origin, receiver)) => {
+-            if origin == 0 || origin > authority {
++            if origin == 0 {
+                 MutationOrigin::Invalid

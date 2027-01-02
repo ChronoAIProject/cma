@@ -125,16 +125,23 @@ pub async fn with_retained_control_output<F: std::future::Future>(
 }
 
 impl RetainedControlOutput {
-    // formal: blocked — Astra, checkpoint projection. Project the finite retained journal position from the durable observation. | hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
+    // formal: blocked — Forward the original output variant and its borrowed coordinates to retained_output_position. | Cross-crate Adapter decision | Retain both stream shapes and the original committed position. | hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_position_preserves_exact_coordinates
     pub fn position(&self) -> (Option<&str>, u64, Option<&str>) {
-        match self {
-            Self::Uncommitted { stream_id } => (stream_id.as_deref(), 0, None),
-            Self::Committed(output) => (
-                Some(output.stream_id.as_str()),
+        use cma_sandbox_adapter::hosted_observation::{
+            retained_output_position, RetainedOutputObservation,
+        };
+
+        let observed = match self {
+            Self::Uncommitted { stream_id } => {
+                RetainedOutputObservation::Uncommitted(stream_id.as_deref())
+            }
+            Self::Committed(output) => RetainedOutputObservation::Committed(
+                output.stream_id.as_str(),
                 output.cursor,
-                Some(output.payload_sha256.as_str()),
+                output.payload_sha256.as_str(),
             ),
-        }
+        };
+        retained_output_position(observed)
     }
 }
 

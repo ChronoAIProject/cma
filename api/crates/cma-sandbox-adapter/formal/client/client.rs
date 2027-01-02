@@ -1,3 +1,5 @@
+mod hosted_mutation_authority_client;
+mod hosted_observation_client;
 mod retained_native_identity_client;
 mod retained_native_request_client;
 mod released_runtime_client;

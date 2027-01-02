@@ -1,0 +1,7 @@
+--- a/src/hosted_observation.rs
++++ b/src/hosted_observation.rs
+@@ -57,3 +57,3 @@
+             "has_restart_instructions",
+-            HasRestartInstructions(instructions.is_some()),
++            HasRestartInstructions(instructions.is_none()),
+         ),

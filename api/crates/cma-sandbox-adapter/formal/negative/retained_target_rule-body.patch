@@ -1,0 +1,7 @@
+--- a/src/hosted_mutation_authority.rs
++++ b/src/hosted_mutation_authority.rs
+@@ -44,3 +44,3 @@
+ ) -> RetainedTarget<T> {
+-    if expected.0 != observed.0 || expected.1 != observed.1 {
++    if expected.0 != observed.0 {
+         return RetainedTarget::Changed;

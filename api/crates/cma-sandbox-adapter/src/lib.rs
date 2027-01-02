@@ -3,6 +3,8 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod create;
+pub mod hosted_mutation_authority;
+pub mod hosted_observation;
 pub mod receiver_renewal;
 pub mod released_runtime;
 pub mod retained_native_identity;

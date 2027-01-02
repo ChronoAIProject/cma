@@ -28,6 +28,7 @@ enum Corruption {
     WorktreePath,
     AgentHomePath,
     OpenConversation,
+    OpenOperation,
     StopSlot,
     PurgeSlot,
     RemovalIdentity,
@@ -94,6 +95,9 @@ impl HostedBackend for CorruptingBackend {
                 }
                 (Corruption::OpenConversation, Reply::OpenComplete(reply)) => {
                     reply.receipt.conversation_id = crate::ConversationId::new("\ninvalid");
+                }
+                (Corruption::OpenOperation, Reply::OpenComplete(reply)) => {
+                    reply.receipt.rt_op_id = operation_id("different-open");
                 }
                 (Corruption::StopSlot, Reply::Stop(reply)) => {
                     reply.receipt.slot = AgentSlot::new("other");
@@ -496,4 +500,91 @@ async fn corrupt_outer_fences_are_rejected_and_higher_retries_do_not_repeat_effe
     let receipt = adapter.open_agent_complete(&handle, &open).await.unwrap();
     assert_eq!(receipt.authority_fence, 2);
     assert_eq!(backend.inner.snapshot(&handle).await.unwrap(), published);
+}
+
+#[tokio::test]
+async fn mutation_authority_refuses_before_dispatch() {
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
+    let original = open_request(&receiver);
+    let unknown = RuntimeHandle::new("unknown-fixture-runtime");
+
+    let mut request = original.clone();
+    request.provenance = None;
+    assert_eq!(
+        adapter
+            .open_agent_complete(&unknown, &request)
+            .await
+            .unwrap_err(),
+        AdapterError::Rejected("runtime mutation requires receiver provenance".into()),
+    );
+
+    for fence in [0, original.authority_fence + 1] {
+        let mut request = original.clone();
+        request.provenance.as_mut().unwrap().originating_fence = fence;
+        assert_eq!(
+            adapter
+                .open_agent_complete(&unknown, &request)
+                .await
+                .unwrap_err(),
+            AdapterError::Rejected("invalid runtime mutation authority".into()),
+        );
+    }
+    assert!(matches!(
+        adapter.open_agent_complete(&unknown, &original).await,
+        Err(AdapterError::Unavailable(_)),
+    ));
+
+    let mut wrong_sandbox = original.clone();
+    wrong_sandbox
+        .provenance
+        .as_mut()
+        .unwrap()
+        .runtime
+        .sandbox_id = "another-sandbox".into();
+    let mut wrong_generation = original;
+    wrong_generation
+        .provenance
+        .as_mut()
+        .unwrap()
+        .runtime
+        .generation += 1;
+    for request in [wrong_sandbox, wrong_generation] {
+        assert_eq!(
+            adapter
+                .open_agent_complete(&handle, &request)
+                .await
+                .unwrap_err(),
+            AdapterError::AccessRevoked,
+        );
+    }
+    assert!(backend.mutations.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mutation_receipt_rejects_changed_fence_or_operation() {
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver))
+        .await
+        .unwrap();
+    let request = open_request(&receiver);
+
+    for corruption in [Corruption::AuthorityFence, Corruption::OpenOperation] {
+        *backend.next.lock().unwrap() = Some(corruption);
+        assert_eq!(
+            adapter
+                .open_agent_complete(&handle, &request)
+                .await
+                .unwrap_err(),
+            AdapterError::Rejected(
+                "runtime receipt changed mutation authority or operation identity".into(),
+            ),
+        );
+    }
+    let observed = adapter
+        .open_agent_complete(&handle, &request)
+        .await
+        .unwrap();
+    assert_eq!(observed.authority_fence, request.authority_fence);
+    assert_eq!(observed.receipt.rt_op_id, request.request.rt_op_id);
 }

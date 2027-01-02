@@ -1,0 +1,7 @@
+--- a/src/hosted_mutation_authority_spec.rs
++++ b/src/hosted_mutation_authority_spec.rs
+@@ -21,3 +21,3 @@
+         RetainedTarget::NoHome => same && home is None,
+-        RetainedTarget::VerifyHome(selected) => same && home == Some(selected),
++        RetainedTarget::VerifyHome(selected) => home == Some(selected),
+     }

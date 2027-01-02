@@ -1,0 +1,7 @@
+--- a/src/hosted_mutation_authority.rs
++++ b/src/hosted_mutation_authority.rs
+@@ -62,3 +62,3 @@
+ pub fn mutation_receipt_matches(expected: (u64, &str), observed: (u64, &str)) -> bool {
+-    expected.0 == observed.0 && expected.1 == observed.1
++    expected.0 == observed.0
+ }

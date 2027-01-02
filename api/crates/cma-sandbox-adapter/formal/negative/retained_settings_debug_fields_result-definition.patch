@@ -1,0 +1,8 @@
+--- a/src/hosted_observation_spec.rs
++++ b/src/hosted_observation_spec.rs
+@@ -23,4 +23,3 @@
+     &&& fields@[2] == ("reasoning_effort", RetainedSettingsDebugValue::ReasoningEffort(effort))
+-    &&& fields@[3] == ("has_restart_instructions",
+-        RetainedSettingsDebugValue::HasRestartInstructions(instructions is Some))
++    &&& fields@[3].0 == "has_restart_instructions"
+ }
