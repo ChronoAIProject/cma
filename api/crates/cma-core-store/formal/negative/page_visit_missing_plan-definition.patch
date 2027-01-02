@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -358,3 +358,3 @@
+         VisitStep::Plan { available, resting } =>
+-            if available && !resting { action is Check } else { action is MarkSeenAndPass },
++            if available && !resting { action is Check } else { action is MarkSeenAndPass || (!available && action is Check) },
+         VisitStep::Checked(end) => {

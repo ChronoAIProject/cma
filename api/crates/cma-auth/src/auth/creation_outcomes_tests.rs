@@ -151,6 +151,47 @@ fn router(auth: Arc<AuthState>, standing: Arc<Standing>) -> Router {
         ))
 }
 
+#[test]
+fn creation_refusals_preserve_http_status() {
+    assert_eq!(
+        StatusCode::from(LookupRefusal::Unauthorized),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        StatusCode::from(LookupRefusal::Forbidden),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        StatusCode::from(LookupRefusal::Unavailable),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn rejected_credentials_never_fall_back_to_a_live_browser_login() {
+    let standing = Arc::new(Standing::default());
+    let (auth, owner, _provider) = owner_auth(standing.clone()).await;
+    let session = auth.issue_browser_login(owner).await.unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "cookie",
+        format!("{AUTH_COOKIE}={session}").parse().unwrap(),
+    );
+    assert!(auth.creation_reader(&headers).await.is_ok());
+
+    headers.insert(AUTHORIZATION, "Bearer ordinary".parse().unwrap());
+    assert_eq!(
+        auth.creation_reader(&headers).await.err(),
+        Some(StatusCode::FORBIDDEN)
+    );
+    headers.insert(nyxid_proxy::HEADER, "invalid".parse().unwrap());
+    assert_eq!(
+        auth.creation_reader(&headers).await.err(),
+        Some(StatusCode::UNAUTHORIZED)
+    );
+    assert_eq!(standing.reads.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn browser_owner_is_required_at_entry_and_before_releasing_evidence() {
     let standing = Arc::new(Standing::default());

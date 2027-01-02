@@ -1,8 +1,7 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -25,4 +25,4 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures token_rule(bytes, has_control, replayed, allowed)))]
- pub fn continuation_allowed(bytes: usize, has_control: bool, replayed: bool) -> bool {
--    token_length_allowed(bytes) && !has_control && !replayed
-+    token_length_allowed(bytes) && !has_control
+@@ -41,3 +41,3 @@
+     let replayed = scan_history_contains(history, token);
+-    !has_control && !replayed
++    !has_control
  }

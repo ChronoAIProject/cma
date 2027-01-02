@@ -4,8 +4,8 @@ use layer2_core::agent_ownership::{
 };
 
 use super::input_rule::{
-    retained_input_action, usable_input, InputObservation, InputOwner, InputRequest,
-    RetainedInputRead,
+    closed_input_recorder_nonce, retained_input_action, usable_input, InputObservation, InputOwner,
+    InputRequest, RetainedInputRead,
 };
 
 impl<'a> From<&'a OwnershipToken> for InputOwner<'a> {
@@ -125,16 +125,14 @@ impl LiveAgentRegistry {
         self.input_status(target, Some(owner), Some(fence))
     }
 
-    // formal: core — Carry the recorder's nonce only for a closed input. | sandbox::live_agents::input_rule::usable_input
+    // formal: core — Return the observed recorder nonce only when its sender is closed. | Local registry observation | Observe the same target and owner once, without a requested fence. | sandbox::live_agents::input_rule::closed_input_recorder_nonce
     pub(crate) fn closed_input_recorder(
         &self,
         target: &LiveAgentTarget,
         owner: &OwnershipToken,
     ) -> Option<u64> {
-        match self.observe_input(target, Some(owner), None) {
-            (InputStatus::SenderClosed, nonce) => nonce,
-            _ => None,
-        }
+        let (status, nonce) = self.observe_input(target, Some(owner), None);
+        closed_input_recorder_nonce(status, nonce)
     }
 
     // formal: core — Route the exact live input, its nonce before and after the durable read and the actual active turn. | sandbox::live_agents::input_rule::retained_input_action

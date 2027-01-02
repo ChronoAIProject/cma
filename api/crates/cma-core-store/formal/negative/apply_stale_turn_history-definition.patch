@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -127,3 +127,3 @@
+         SettlementStep::Terminal(found) => if found { action is ReadHistory } else { action is Conflict },
+-        SettlementStep::History(found) => if found { action is ReadSource } else { action is Conflict },
++        SettlementStep::History(found) => if found { action is ReadSource } else { (action is Conflict || action is ReadSource) },
+         SettlementStep::SourceRow(found) => if found { action is DecodeSource } else { action is Conflict },

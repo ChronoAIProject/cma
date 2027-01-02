@@ -17,7 +17,7 @@ mod terminal_tests;
 mod terminal_transaction_tests;
 
 pub(in crate::store) struct ScopedControl {
-    authority: Arc<Authority>,
+    pub(in crate::store) authority: Arc<Authority>,
     candidate: ScopedCandidate<AgentId>,
 }
 

@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -197,2 +197,2 @@
+-    } else if reader.cookie is None {
+-        Err(Unauthorized)
++    } else if reader.cookie is None {
++        Err(Forbidden)

@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -64,3 +64,3 @@
+     if !reference_ok {
+-        result == Err(ConnectionIssue::Reference)
++        result.is_err()
+     } else if !text_ok {

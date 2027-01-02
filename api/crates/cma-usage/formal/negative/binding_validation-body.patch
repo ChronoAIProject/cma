@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_evidence/measured_rules.rs
++++ b/src/sandbox_usage_evidence/measured_rules.rs
+@@ -125,3 +125,3 @@
+         if row.claim.id.is_empty() {
+-            return Err(BindingIssue::EmptyId);
++            return Err(BindingIssue::Revision);
+         }

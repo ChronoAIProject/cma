@@ -734,6 +734,85 @@ fn open_publication_requires_the_installed_session() {
 }
 
 #[test]
+fn finish_open_records_the_exact_plan() {
+    use cma_codex_acp::{
+        plan_finish_open, CompletedOpen, OpenFinish, OpenFinishEvidence, OpenSessionObservation,
+        SessionVersion,
+    };
+
+    let order = ["oldest", "thread", "kept", "thread", "last"];
+    let evidence = |name, binding: bool, generation| OpenFinishEvidence::Probed {
+        opening: binding.then(|| CompletedOpen {
+            session: Some("thread"),
+            native_session: Some("thread"),
+            requested_generation: Some(3),
+            installed_instance: Some(7),
+            binding_cwd: "/repo",
+            carried_cwd: Some("/original"),
+            eligible: true,
+            invalid: false,
+            native_complete: true,
+            native_calls: 1,
+            installs: 1,
+        }),
+        session: OpenSessionObservation {
+            id: name,
+            cwd: Some("/repo"),
+            version: SessionVersion {
+                generation,
+                instance: 7,
+            },
+            exists: true,
+            closing: false,
+            closed_during_open: false,
+        },
+    };
+    let plan =
+        |state, records, order: &[&str]| plan_finish_open(state, true, false, records, 32, order);
+    assert!(matches!(
+        plan(OpenFinishEvidence::Absent, 32, &order),
+        OpenFinish::Skip
+    ));
+    assert!(matches!(
+        plan(OpenFinishEvidence::Unprobed, 32, &order),
+        OpenFinish::Probe
+    ));
+    assert!(matches!(
+        plan(evidence("thread", false, 3), 32, &order),
+        OpenFinish::Skip
+    ));
+    assert!(matches!(
+        plan(evidence("foreign", true, 3), 32, &order),
+        OpenFinish::Skip
+    ));
+    assert!(matches!(
+        plan(evidence("thread", true, 4), 32, &order),
+        OpenFinish::Skip
+    ));
+    for (records, evicted, positions) in [
+        (31, None, vec![0, 2, 4]),
+        (32, Some(0), vec![2, 4]),
+        (33, Some(0), vec![2, 4]),
+    ] {
+        let OpenFinish::Publish {
+            workspace,
+            evict_front,
+            retain,
+        } = plan(evidence("thread", true, 3), records, &order)
+        else {
+            panic!("exact open must publish");
+        };
+        assert_eq!(workspace, "/original");
+        assert_eq!(evict_front, evicted);
+        assert_eq!(retain, positions);
+    }
+    assert!(matches!(
+        plan(evidence("thread", true, 3), 32, &[]),
+        OpenFinish::Publish { evict_front: None, retain, .. } if retain.is_empty()
+    ));
+}
+
+#[test]
 fn open_query_requires_exact_action_and_binding() {
     use cma_codex_acp::{open_query, read_open_record, OpenQuery};
 

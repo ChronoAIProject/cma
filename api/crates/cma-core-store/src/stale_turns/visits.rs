@@ -9,19 +9,10 @@ use tokio::time::Instant;
 use super::{
     evidence::Candidate,
     progress::TurnReading,
-    rules::{left_behind, Visit},
+    rules::{left_behind, page_visit, Visit, VisitAction, VisitStep},
 };
 
-/// How one check has ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CheckEnd {
-    /// The turn has ended.
-    Settled,
-    /// The turn stays open.
-    Open,
-    /// The time of the sweep was over before the check was.
-    OutOfTime,
-}
+pub use super::rules::CheckEnd;
 
 /// What a sweep may spend.
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +60,7 @@ pub struct TurnVisits {
 
 impl TurnVisits {
     /// Check the rows of a page in their order, and return how many of them the scan leaves behind.
-    // formal: core — Check each open turn that does not rest, within one window for all of them, and note what was done with each row. | standard clock and maps | A visit that does not count leaves its turn without a rest, and its reads count with the next check. Also decided by stale_turns::rules::check_rest. | stale_turns::rules::left_behind
+    // formal: core — Stop the page, skip a row, or retain, evict or rest a checked turn in order. | Tokio clock, HashMap and TurnChecks callbacks | One deadline for the page. A dropped check retains the reading, and the scan leaves behind only the counted prefix. Also decided by stale_turns::rules::left_behind and stale_turns::rules::check_rest. | stale_turns::rules::page_visit
     pub async fn page<C: TurnChecks>(
         &mut self,
         rows: &[Document],
@@ -77,24 +68,43 @@ impl TurnVisits {
         checks: &mut C,
     ) -> Result<usize, C::Error> {
         let stop = Instant::now() + limits.window;
-        self.resting.retain(|_, until| *until > Instant::now());
+        self.resting.retain(|_, until| {
+            page_visit(VisitStep::RetainRest((*until).cmp(&Instant::now())))
+                == VisitAction::KeepRest
+        });
         let (mut visits, mut made) = (Vec::with_capacity(rows.len()), 0);
         for row in rows {
-            if !checks.is_ready() || made == limits.checks || Instant::now() >= stop {
+            if page_visit(VisitStep::BeforeRow {
+                ready: checks.is_ready(),
+                made,
+                limit: limits.checks,
+            }) != VisitAction::ReadClock
+            {
                 break;
             }
-            let Some((candidate, plan)) = checks.choose(row)? else {
+            if page_visit(VisitStep::AtDeadline(Instant::now().cmp(&stop))) != VisitAction::Choose {
+                break;
+            }
+            let choice = checks.choose(row)?;
+            if page_visit(VisitStep::Choice(choice.is_some())) != VisitAction::ReadPlan {
                 visits.push(Visit::Passed);
                 continue;
-            };
+            }
+            let (candidate, plan) = choice.expect("the visit rule selected a choice");
             let turn = candidate.turn();
-            let Some(plan) = plan.filter(|_| !self.resting.contains_key(&candidate)) else {
+            let plan_available = plan.is_some();
+            if page_visit(VisitStep::Plan {
+                available: plan_available,
+                resting: plan_available && self.resting.contains_key(&candidate),
+            }) != VisitAction::Check
+            {
                 self.readings
                     .entry(turn)
                     .and_modify(|(_, seen)| *seen = true);
                 visits.push(Visit::Passed);
                 continue;
-            };
+            }
+            let plan = plan.expect("the visit rule selected a plan");
             // The reading stays in its place, so a check that is dropped loses no row.
             let (reading, seen) = self
                 .readings
@@ -103,18 +113,32 @@ impl TurnVisits {
             *seen = true;
             let end = checks.check(&candidate, plan, reading, stop).await;
             made += 1;
-            visits.push(match end {
-                CheckEnd::OutOfTime => Visit::CutShort,
-                CheckEnd::Settled | CheckEnd::Open => Visit::Checked,
-            });
-            if end == CheckEnd::Settled {
-                self.readings.remove(&turn);
-            } else if left_behind(&visits) == visits.len() {
-                let rested = Instant::now() + limits.round * reading.rest();
-                self.resting.insert(candidate, rested);
+            match page_visit(VisitStep::Checked(end)) {
+                VisitAction::Record { visit, evict: true } => {
+                    visits.push(visit);
+                    self.readings.remove(&turn);
+                }
+                VisitAction::Record {
+                    visit,
+                    evict: false,
+                } => {
+                    visits.push(visit);
+                    if page_visit(VisitStep::Rest {
+                        counted: left_behind(&visits),
+                        visited: visits.len(),
+                    }) == VisitAction::Rest
+                    {
+                        let rested = Instant::now() + limits.round * reading.rest();
+                        self.resting.insert(candidate, rested);
+                    }
+                }
+                _ => unreachable!("the visit rule records a completed check"),
             }
         }
-        Ok(left_behind(&visits))
+        match page_visit(VisitStep::EndPage(&visits)) {
+            VisitAction::Advance(behind) => Ok(behind),
+            _ => unreachable!("the visit rule returns the counted prefix"),
+        }
     }
 
     /// The scan starts again. A turn that it has not seen since its last start is no longer open here.

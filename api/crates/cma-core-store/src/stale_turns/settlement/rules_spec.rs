@@ -121,4 +121,34 @@ pub open spec fn settlement_command_rule(terms: [SettlementTerm; 4]) -> bool {
             &&& !row.fields.contains("channel_history_seal"@)
         }
 }
+
+pub open spec fn apply_stale_turn_rule(step: SettlementStep, action: SettlementAction) -> bool {
+    match step {
+        SettlementStep::ActiveTurn(turn) => match turn {
+            Some(turn) => action matches SettlementAction::LocateTerminal(exact) && exact == turn,
+            None => action is Conflict,
+        },
+        SettlementStep::Terminal(found) => if found { action is ReadHistory } else { action is Conflict },
+        SettlementStep::History(found) => if found { action is ReadSource } else { action is Conflict },
+        SettlementStep::SourceRow(found) => if found { action is DecodeSource } else { action is Conflict },
+        SettlementStep::SourceUnsettled(found) => if found { action is ReadParent } else { action is Conflict },
+        SettlementStep::ParentRow(found) => if found { action is DecodeParent } else { action is Conflict },
+        SettlementStep::ParentMatches(found) => if found { action is FenceParent } else { action is Conflict },
+        SettlementStep::ParentFence(matched) => if matched == 1 { action is CheckStop } else { action is Conflict },
+        SettlementStep::StopRequested(found) => if found { action is ReadStop } else { action is ReadControls },
+        SettlementStep::StopRow(found) => if found { action is CheckStopIdentity } else { action is Conflict },
+        SettlementStep::StopMatches(found) => if found { action is ReadControls } else { action is Conflict },
+        SettlementStep::PendingControls(found) => if found { action is Conflict } else { action is ReadAgent },
+        SettlementStep::AgentRow(found) => if found { action is DecodeAgent } else { action is Conflict },
+        SettlementStep::AgentMatches(found) => if found { action is CheckCheckpoint } else { action is Conflict },
+        SettlementStep::CheckpointMatches(found) => if found { action is ReadLastLog } else { action is Conflict },
+        SettlementStep::LastLogRow(found) => if found { action is ReadBudget } else { action is Conflict },
+        SettlementStep::OriginalBudget(found) => if found { action is ValidateOriginalBudget } else { action is Publish },
+        SettlementStep::Published(found) => if found { action is ReadSettledBudget } else { action is EncodeReceipt },
+        SettlementStep::SettledBudgetRow(found) => if found { action is ValidateSettledBudget } else { action is Conflict },
+        SettlementStep::ReceiptRevision(revision) => if revision is Some { action matches SettlementAction::WriteReceipt(actual) && actual == revision->Some_0 } else { action is Conflict },
+        SettlementStep::ReceiptWrite(matched) => if matched == 1 { action is Complete } else { action is Conflict },
+    }
+}
+
 }

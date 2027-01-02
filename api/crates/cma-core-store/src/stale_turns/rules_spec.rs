@@ -349,6 +349,25 @@ pub open spec fn left_behind_rule(visits: Seq<Visit>, behind: usize) -> bool {
     &&& behind < visits.len() ==> !has_counted(visits, behind as int)
 }
 
+pub open spec fn page_visit_rule(step: VisitStep<'_>, action: VisitAction) -> bool {
+    match step {
+        VisitStep::RetainRest(ordering) => if ordering == Ordering::Greater { action is KeepRest } else { action is ExpireRest },
+        VisitStep::BeforeRow { ready, made, limit } =>
+            (action is ReadClock && ready && made != limit) || (action is Stop && (!ready || made == limit)),
+        VisitStep::AtDeadline(ordering) => if ordering == Ordering::Less { action is Choose } else { action is Stop },
+        VisitStep::Choice(found) => if found { action is ReadPlan } else { action is Pass },
+        VisitStep::Plan { available, resting } =>
+            if available && !resting { action is Check } else { action is MarkSeenAndPass },
+        VisitStep::Checked(end) => {
+            &&& action matches VisitAction::Record { visit, evict }
+            &&& evict == (end is Settled)
+            &&& if end is OutOfTime { visit is CutShort } else { visit is Checked }
+        },
+        VisitStep::Rest { counted, visited } => if counted == visited { action is Rest } else { action is Keep },
+        VisitStep::EndPage(visits) => action matches VisitAction::Advance(behind) && left_behind_rule(visits@, behind),
+    }
+}
+
 pub open spec fn progress_start_rule(turn: u64, state: ProgressState) -> bool {
     &&& state.turn == turn
     &&& state.next == turn

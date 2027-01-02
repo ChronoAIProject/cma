@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -149,3 +149,3 @@
+         SettlementStep::ReceiptRevision(revision) => if revision is Some { action matches SettlementAction::WriteReceipt(actual) && actual == revision->Some_0 } else { action is Conflict },
+-        SettlementStep::ReceiptWrite(matched) => if matched == 1 { action is Complete } else { action is Conflict },
++        SettlementStep::ReceiptWrite(matched) => if matched == 1 { action is Complete } else { action is Conflict || (matched > 1 && action is Complete) },
+     }

@@ -1225,7 +1225,8 @@ fn measured_binding_overlap_uses_the_whole_minute_cohort() {
     use cma_usage::{
         sandbox_metrics::Range,
         sandbox_usage_evidence::measured_rules::{
-            measured_bindings_disjoint, MeasuredBindingClaim,
+            binding_validation, measured_bindings_disjoint, BindingIssue, BindingObservation,
+            MeasuredBindingClaim,
         },
     };
     let minute = Range { from: 0, to: 60 };
@@ -1260,5 +1261,116 @@ fn measured_binding_overlap_uses_the_whole_minute_cohort() {
         &[own, foreign, next_minute],
         "sandbox",
         minute
+    ));
+
+    let row = BindingObservation {
+        claim: own,
+        revision: 1,
+        schema_version: 1,
+        proof_version: 1,
+        valid_from: 0,
+        valid_until: Some(60),
+        owner: "owner",
+        previous_equal: None,
+    };
+    let outside = BindingObservation {
+        claim: foreign,
+        owner: "other-owner",
+        ..row
+    };
+    let validate =
+        |rows: &[BindingObservation<'_>]| binding_validation(rows, "sandbox", "owner", minute);
+    let wrong_owner = BindingObservation {
+        owner: "other-owner",
+        ..row
+    };
+    let repeated = BindingObservation {
+        previous_equal: Some(true),
+        ..row
+    };
+    let changed = BindingObservation {
+        previous_equal: Some(false),
+        ..row
+    };
+    let empty = BindingObservation {
+        claim: MeasuredBindingClaim { id: "", ..own },
+        revision: 0,
+        ..row
+    };
+    let revision = BindingObservation {
+        revision: 0,
+        schema_version: 0,
+        ..row
+    };
+    let schema = BindingObservation {
+        schema_version: 2,
+        proof_version: 2,
+        ..row
+    };
+    let proof = BindingObservation {
+        proof_version: 2,
+        valid_from: 61,
+        ..row
+    };
+    let reversed = BindingObservation {
+        valid_from: 61,
+        ..wrong_owner
+    };
+
+    assert!(validate(&[]).is_ok());
+    assert!(validate(&[row, repeated]).is_ok());
+    assert!(validate(&[
+        row,
+        BindingObservation {
+            claim: next_minute,
+            ..outside
+        }
+    ])
+    .is_ok());
+    assert!(matches!(
+        validate(&[row, outside]),
+        Err(BindingIssue::Overlap)
+    ));
+    assert!(matches!(
+        validate(&[outside, row]),
+        Err(BindingIssue::Overlap)
+    ));
+
+    // Even when the first two rows overlap, the first invalid input wins.
+    assert!(matches!(
+        validate(&[outside, row, empty]),
+        Err(BindingIssue::EmptyId)
+    ));
+    assert!(matches!(
+        validate(&[outside, row, revision]),
+        Err(BindingIssue::Revision)
+    ));
+    assert!(matches!(
+        validate(&[outside, row, schema]),
+        Err(BindingIssue::Schema)
+    ));
+    assert!(matches!(
+        validate(&[outside, row, proof]),
+        Err(BindingIssue::Proof)
+    ));
+    assert!(matches!(
+        validate(&[outside, row, reversed]),
+        Err(BindingIssue::Reversed)
+    ));
+    assert!(matches!(
+        validate(&[outside, row, wrong_owner, empty]),
+        Err(BindingIssue::Owner)
+    ));
+    assert!(matches!(
+        validate(&[outside, row, changed, empty]),
+        Err(BindingIssue::Duplicate)
+    ));
+    assert!(matches!(
+        validate(&[empty, wrong_owner]),
+        Err(BindingIssue::EmptyId)
+    ));
+    assert!(matches!(
+        validate(&[wrong_owner, empty]),
+        Err(BindingIssue::Owner)
     ));
 }

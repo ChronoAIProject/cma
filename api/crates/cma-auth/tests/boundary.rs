@@ -1,3 +1,5 @@
+#[path = "boundary/creation_lookup.rs"]
+mod creation_lookup;
 #[path = "boundary/owner_grant_fence.rs"]
 mod owner_grant_fence;
 

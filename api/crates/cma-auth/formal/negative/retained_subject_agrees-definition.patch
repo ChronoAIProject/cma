@@ -1,0 +1,7 @@
+--- a/src/actor_rules_spec.rs
++++ b/src/actor_rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn retained_subject_agrees_result(left: Option<&SubjectId>, right: Option<&SubjectId>, result: bool) -> bool {
+-    result == retained_subject_agrees(left, right)
++    result ==> retained_subject_agrees(left, right)
+ }

@@ -519,3 +519,53 @@ fn capture_runtime_and_release_token_keep_original_bson_guards() {
         Err(INVALID_HOLD)
     );
 }
+
+#[test]
+fn release_token_refuses_each_original_guard() {
+    let id = "release-token-guards";
+    let row = predecessor(id, "resume_writers", 2);
+    let lifecycle = row
+        .get_document("record")
+        .unwrap()
+        .get_document("lifecycle")
+        .unwrap();
+    let hold = lifecycle.get_document("checkpoint_capture").unwrap();
+    let authority = hold.get_document("authority").unwrap();
+    let expected = authority.get_str("writer_resume_token").unwrap();
+    assert!(std::ptr::eq(release_token(id, lifecycle, hold).unwrap(), expected));
+
+    for (field, invalid) in [
+        ("generation", Bson::String("3".into())),
+        ("generation", Bson::Int64(4)),
+        ("operation_id", Bson::String(String::new())),
+        ("operation_id", Bson::String("sandbox-lifecycle-v1:other:3".into())),
+        ("requested_at", Bson::String("2026-02-30T00:00:00Z".into())),
+        ("foreign", Bson::Null),
+        ("writer_resume_generation", Bson::Null),
+        ("writer_resume_generation", Bson::Int64(-1)),
+        ("writer_resume_token", Bson::String(String::new())),
+        ("writer_resume_token", Bson::String("different".into())),
+    ] {
+        let mut changed_hold = hold.clone();
+        changed_hold.get_document_mut("authority").unwrap().insert(field, invalid);
+        assert_eq!(release_token(id, lifecycle, &changed_hold), Err(INVALID_HOLD), "{field}");
+    }
+    let mut changed_hold = hold.clone();
+    changed_hold.insert("foreign", Bson::Null);
+    assert_eq!(release_token(id, lifecycle, &changed_hold), Err(INVALID_HOLD));
+    changed_hold.remove("foreign");
+    changed_hold.insert("authority", Bson::Null);
+    assert_eq!(release_token(id, lifecycle, &changed_hold), Err(INVALID_HOLD));
+
+    let mut changed_lifecycle = lifecycle.clone();
+    changed_lifecycle.remove("next_authority");
+    assert_eq!(release_token(id, &changed_lifecycle, hold), Err(INVALID_HOLD));
+
+    let mut initial_hold = hold.clone();
+    let initial = initial_hold.get_document_mut("authority").unwrap();
+    initial.remove("writer_resume_generation");
+    let operation = initial.get_str("operation_id").unwrap();
+    let initial_token = format!("{:x}", Sha256::digest(operation.as_bytes()));
+    initial.insert("writer_resume_token", initial_token.clone());
+    assert_eq!(release_token(id, lifecycle, &initial_hold), Ok(initial_token.as_str()));
+}

@@ -1,0 +1,12 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -58,3 +58,3 @@
+ ) -> bool {
+-    hold == if response_is_terminal(response.status) {
++    hold == (if response_is_terminal(response.status) {
+         Some(HoldReason::CanonicalResult)
+@@ -69,3 +69,3 @@
+         None
+-    }
++    }) || (response.kind@ == "steer"@ && hold is None)
+ }

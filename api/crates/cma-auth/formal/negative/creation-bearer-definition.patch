@@ -1,0 +1,5 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -175,1 +175,1 @@
+-        if !agent_key_prefix_rule(token.spec_bytes()) {
++        if false {

@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 
 pub use cma_codex_acp::OpenKind;
 use cma_codex_acp::{
-    can_install_open_session, carry_open_record, counted_native_open, evict_open_record,
-    generation_target, keep_open_record, loaded_inventory_empty, native_open_effects,
-    native_work_blocks_open, needs_loaded_inventory, open_query, plan_close_open, plan_native_open,
-    publish_open_workspace, queued_session_valid, read_open_record, record_native_result,
-    record_workspace_matches, release_open_slot, reserve_open_slot, CompletedOpen, NativeOpenPlan,
-    OpenQuery, OpenSessionObservation, PendingOpen, SessionVersion,
+    can_install_open_session, carry_open_record, counted_native_open, generation_target,
+    keep_open_record, loaded_inventory_empty, native_open_effects, native_work_blocks_open,
+    needs_loaded_inventory, open_query, plan_close_open, plan_finish_open, plan_native_open,
+    queued_session_valid, read_open_record, record_native_result, record_workspace_matches,
+    release_open_slot, reserve_open_slot, CompletedOpen, NativeOpenPlan, OpenFinish,
+    OpenFinishEvidence, OpenQuery, OpenSessionObservation, PendingOpen, SessionVersion,
 };
 use serde_json::{json, Value};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -342,7 +342,8 @@ impl OpenCompletion {
         }
     }
 
-    // formal: core — Read the current open and the session probe, then publish only the authorized completion workspace. | bridge_open_rules::publish_open_workspace
+    // finish_open_consumes_once_and_preserves_record_order records the live probe and publication.
+    // formal: core — Execute the exact open completion plan under the original mutex. | bridge_open_rules::plan_finish_open
     pub fn finish_open(
         &self,
         session_id: &str,
@@ -350,61 +351,85 @@ impl OpenCompletion {
         process_alive: bool,
     ) {
         let mut inner = self.lock();
-        let Some(current) = inner.opening.take() else {
+        let evidence = if inner.opening.is_some() {
+            OpenFinishEvidence::Unprobed
+        } else {
+            OpenFinishEvidence::Absent
+        };
+        let OpenFinish::Probe =
+            plan_finish_open(evidence, process_alive, inner.dead, 0, MAX_RECORDS, &[])
+        else {
             return;
         };
+        let current = inner.opening.take().expect("the planned opening is held");
         let state = probe(session_id);
-        let Some(binding) = current.binding else {
-            return;
-        };
-        let Some(snapshot_cwd) = publish_open_workspace(
-            CompletedOpen {
-                session: current.session_id.as_deref(),
-                native_session: current.native_session_id.as_deref(),
-                requested_generation: current.requested_generation,
-                installed_instance: current.installed_instance,
-                binding_cwd: &binding.cwd,
-                carried_cwd: current
-                    .carried
-                    .as_ref()
-                    .map(|record| record.snapshot_cwd.as_str()),
-                eligible: current.eligible,
-                invalid: current.invalid,
-                native_complete: current.native_complete,
-                native_calls: current.native_calls,
-                installs: current.installs,
-            },
-            OpenSessionObservation {
-                id: session_id,
-                cwd: state.cwd.as_deref(),
-                version: SessionVersion {
-                    generation: state.generation,
-                    instance: state.instance_id,
+        let opened = current.binding.as_ref().map(|binding| CompletedOpen {
+            session: current.session_id.as_deref(),
+            native_session: current.native_session_id.as_deref(),
+            requested_generation: current.requested_generation,
+            installed_instance: current.installed_instance,
+            binding_cwd: &binding.cwd,
+            carried_cwd: current
+                .carried
+                .as_ref()
+                .map(|record| record.snapshot_cwd.as_str()),
+            eligible: current.eligible,
+            invalid: current.invalid,
+            native_complete: current.native_complete,
+            native_calls: current.native_calls,
+            installs: current.installs,
+        });
+        let order: Vec<_> = inner.record_order.iter().map(String::as_str).collect();
+        let OpenFinish::Publish {
+            workspace,
+            evict_front,
+            retain,
+        } = plan_finish_open(
+            OpenFinishEvidence::Probed {
+                opening: opened,
+                session: OpenSessionObservation {
+                    id: session_id,
+                    cwd: state.cwd.as_deref(),
+                    version: SessionVersion {
+                        generation: state.generation,
+                        instance: state.instance_id,
+                    },
+                    exists: state.exists,
+                    closing: state.closing,
+                    closed_during_open: current.closed_ids.contains(session_id),
                 },
-                exists: state.exists,
-                closing: state.closing,
-                closed_during_open: current.closed_ids.contains(session_id),
             },
             process_alive,
             inner.dead,
-        ) else {
+            inner.records.len(),
+            MAX_RECORDS,
+            &order,
+        )
+        else {
             return;
         };
-        if evict_open_record(inner.records.len(), MAX_RECORDS) {
-            if let Some(oldest) = inner.record_order.pop_front() {
-                inner.records.remove(&oldest);
-            }
+        let removed = evict_front.map(|index| order[index].to_owned());
+        let snapshot_cwd = workspace.to_owned();
+        let binding = current
+            .binding
+            .expect("publication requires the original binding");
+        if let Some(removed) = removed {
+            inner.records.remove(&removed);
         }
-        inner
-            .record_order
-            .retain(|id| keep_open_record(id, session_id));
+        let mut retained = retain.into_iter().peekable();
+        let mut position = 0;
+        inner.record_order.retain(|_| {
+            let at = position;
+            position += 1;
+            retained.next_if_eq(&at).is_some()
+        });
         inner.record_order.push_back(session_id.to_owned());
         inner.records.insert(
             session_id.to_owned(),
             OpenRecord {
                 session_id: session_id.to_owned(),
                 instance_id: state.instance_id,
-                snapshot_cwd: snapshot_cwd.to_owned(),
+                snapshot_cwd,
                 digest: binding.digest,
                 session_generation: state.generation,
                 open_generation: Uuid::new_v4().to_string(),
@@ -519,5 +544,96 @@ impl OpenCompletion {
             }
             OpenQuery::Invalid => Err(RpcError::invalid_params("Invalid open-completion action")),
         }
+    }
+}
+
+#[cfg(test)]
+mod finish_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn finish_open_consumes_once_and_preserves_record_order() {
+        let completion = OpenCompletion::new();
+        let probes = Cell::new(0);
+        let probe = |session: &str| {
+            assert_eq!(session, "thread");
+            probes.set(probes.get() + 1);
+            SessionProbe {
+                exists: true,
+                closing: false,
+                cwd: Some("/repo".into()),
+                generation: 3,
+                instance_id: 7,
+            }
+        };
+        completion.finish_open("thread", probe, true);
+        assert_eq!(probes.get(), 0);
+        completion.begin_open(OpenKind::New, &json!({}), probe, true);
+        completion.finish_open("thread", probe, true);
+        completion.finish_open("thread", probe, true);
+        assert_eq!(probes.get(), 1);
+        assert!(completion.lock().records.is_empty());
+
+        let servers = [json!({
+            "name": "cma_access",
+            "type": "http",
+            "url": "https://example.invalid/mcp",
+        })];
+        let expected_digest = binding_digest("/repo", &servers).unwrap();
+        completion.begin_open(
+            OpenKind::New,
+            &json!({"cwd": "/repo", "mcpServers": servers}),
+            probe,
+            true,
+        );
+        {
+            let mut inner = completion.lock();
+            let opening = inner.opening.as_mut().unwrap();
+            assert_eq!(opening.binding.as_ref().unwrap().digest, expected_digest);
+            opening.session_id = Some("thread".into());
+            opening.native_session_id = Some("thread".into());
+            opening.installed_instance = Some(7);
+            opening.eligible = true;
+            opening.native_complete = true;
+            opening.native_calls = 1;
+            opening.installs = 1;
+            for index in 0..MAX_RECORDS {
+                let session = format!("record-{index}");
+                inner.record_order.push_back(session.clone());
+                inner.records.insert(
+                    session.clone(),
+                    OpenRecord {
+                        session_id: session,
+                        instance_id: 1,
+                        snapshot_cwd: "/previous".into(),
+                        digest: "previous".into(),
+                        session_generation: 2,
+                        open_generation: "previous".into(),
+                    },
+                );
+            }
+            inner.record_order.insert(2, "thread".into());
+        }
+        completion.finish_open("thread", probe, true);
+        completion.finish_open("thread", probe, true);
+        assert_eq!(probes.get(), 2);
+
+        let inner = completion.lock();
+        assert!(!inner.records.contains_key("record-0"));
+        assert_eq!(inner.records.len(), MAX_RECORDS);
+        assert_eq!(
+            inner.record_order.iter().cloned().collect::<Vec<_>>(),
+            (1..MAX_RECORDS)
+                .map(|index| format!("record-{index}"))
+                .chain(["thread".into()])
+                .collect::<Vec<_>>()
+        );
+        let record = inner.records.get("thread").unwrap();
+        assert_eq!(record.session_generation, 3);
+        assert_eq!(record.instance_id, 7);
+        assert_eq!(record.snapshot_cwd, "/repo");
+        assert_eq!(record.digest, expected_digest);
+        assert!(Uuid::parse_str(&record.open_generation).is_ok());
     }
 }

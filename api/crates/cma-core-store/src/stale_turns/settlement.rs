@@ -31,16 +31,16 @@ use crate::compared::rules::{same_values, Compared};
 use crate::conversation_checkpoint_storage;
 use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
 use crate::transaction_terminal::GuardedTerminal as _;
-use crate::worktrees::rules::cas_matched_one;
 use crate::DOCUMENT_SCHEMA_VERSION;
 use cma_kit_mongo::{signed, transactions::is_transient};
 
 pub mod rules;
 use rules::{
-    apply_answer, budget_evidence, command_receipt_terms, event_confirms_receipt,
+    apply_answer, apply_stale_turn, budget_evidence, command_receipt_terms, event_confirms_receipt,
     parent_fence_terms, receipt_is_of_this_proof, settled_revision, settlement_owner_is_current,
     source_is_unsettled, term_path, turn_end_position, ApplyAnswer, ApplyFailure, BudgetEvidence,
-    SettlementOwner, SettlementTerm, SourceCommand, StoredEvent, StoredReceipt,
+    SettlementAction, SettlementOwner, SettlementStep, SettlementTerm, SourceCommand, StoredEvent,
+    StoredReceipt,
 };
 
 const RECEIPT: &str = "stale_turn_publication";
@@ -207,30 +207,50 @@ impl<C: Sync> SettlementStore<'_, C> {
         }
     }
 
-    // formal: core — Compare every observed record, fence the parent, end the turn and write its receipt, all in one transaction. | MongoDB transaction and domain equality | The application validates the budget row before and after its writer. Also decided by stale_turns::rules::history_settles, stale_turns::settlement::rules::settled_revision, stale_turns::evidence::rules::unconfirmed_turn, worktrees::rules::cas_matched_one. | stale_turns::settlement::rules::source_is_unsettled
+    // formal: core — Refuse at the first changed turn, command, parent, control, Agent, checkpoint, log, budget or receipt and preserve the transaction order. | MongoDB driver and counts, BSON codecs, Layer 2 aggregate equality, exact-Stop and budget validation callbacks | A missing or changed record produces Conflict. Original decoder and writer errors still pass through their original boundary. Also decided by stale_turns::settlement::rules::turn_end_position, stale_turns::rules::history_settles, stale_turns::settlement::rules::source_is_unsettled, stale_turns::settlement::rules::settled_revision, stale_turns::evidence::rules::unconfirmed_turn. | stale_turns::settlement::rules::apply_stale_turn
     async fn apply(
         &self,
         proof: &StaleTurnSettlement,
         scope: &mut TransactionScope<'_>,
         reading: &TurnReading,
     ) -> Result<(), TransactionLogError> {
+        // A refusal aborts before the next database effect.
+        macro_rules! next {
+            ($step:expr => $advance:ident) => {
+                let SettlementAction::$advance = next!($step) else {
+                    unreachable!("the rule returned an action for another step")
+                };
+            };
+            ($step:expr) => {
+                match apply_stale_turn($step) {
+                    SettlementAction::Conflict => return Err(CONFLICT),
+                    action => action,
+                }
+            };
+        }
+
         let parent = proof.parent();
         let agent = &proof.snapshot().agent;
         let command = proof.command();
         let id = &command.receipt.envelope.command_id;
-        let (turn, event) = terminal_event(proof)?;
+        let SettlementAction::LocateTerminal(turn) =
+            next!(SettlementStep::ActiveTurn(agent.conversation.active_turn))
+        else {
+            unreachable!("the settlement rule accepted an active turn")
+        };
+        let event = terminal_event_for_turn(proof, turn);
+        next!(SettlementStep::Terminal(event.is_some()) => ReadHistory);
+        let event = event.expect("the settlement rule found a terminal event");
         let head = agent.conversation.last_seq;
         let ended = TurnKey {
             agent: agent.id.as_str(),
             command: id.as_str(),
             turn,
         };
-        if !reading.settles(ended, head) {
-            return Err(CONFLICT);
-        }
-        let row = read_scoped(scope, self.agent_commands, id.as_str())
-            .await?
-            .ok_or(CONFLICT)?;
+        next!(SettlementStep::History(reading.settles(ended, head)) => ReadSource);
+        let row = read_scoped(scope, self.agent_commands, id.as_str()).await?;
+        next!(SettlementStep::SourceRow(row.is_some()) => DecodeSource);
+        let row = row.expect("the settlement rule selected a source row");
         let stored = records::read(&row).map_err(|_| CONFLICT)?;
         let source = SourceCommand {
             command: Compared {
@@ -241,15 +261,13 @@ impl<C: Sync> SettlementStore<'_, C> {
             has_receipt: row.contains_key(RECEIPT),
             is_sealed: row.contains_key("channel_history_seal"),
         };
-        if !source_is_unsettled(source) {
-            return Err(CONFLICT);
-        }
-        let row = read_scoped(scope, self.sandboxes, parent.id.as_str())
-            .await?
-            .ok_or(CONFLICT)?;
-        if (self.readers.sandbox)(&row)? != *parent {
-            return Err(CONFLICT);
-        }
+        next!(SettlementStep::SourceUnsettled(source_is_unsettled(source)) => ReadParent);
+        let row = read_scoped(scope, self.sandboxes, parent.id.as_str()).await?;
+        next!(SettlementStep::ParentRow(row.is_some()) => DecodeParent);
+        let row = row.expect("the settlement rule selected a parent row");
+        next!(SettlementStep::ParentMatches(
+            !((self.readers.sandbox)(&row)? != *parent)
+        ) => FenceParent);
         // This transaction writes all three rows shared with targeted control
         // admission: the Agent, the Sandbox and the original response command.
         // The reading of the log is from before it. A new log row changes the
@@ -263,16 +281,18 @@ impl<C: Sync> SettlementStore<'_, C> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if !cas_matched_one(locked.matched_count) {
-            return Err(CONFLICT);
-        }
-        if let Some(stop) = proof.interrupt() {
-            let row = read_scoped(scope, self.agent_commands, stop.as_str())
-                .await?
-                .ok_or(CONFLICT)?;
-            if !(self.readers.requested_stop)(&row, agent, command, stop) {
-                return Err(CONFLICT);
-            }
+        next!(SettlementStep::ParentFence(locked.matched_count) => CheckStop);
+        let interrupt = proof.interrupt();
+        if let SettlementAction::ReadStop =
+            next!(SettlementStep::StopRequested(interrupt.is_some()))
+        {
+            let stop = interrupt.expect("the settlement rule selected a Stop");
+            let row = read_scoped(scope, self.agent_commands, stop.as_str()).await?;
+            next!(SettlementStep::StopRow(row.is_some()) => CheckStopIdentity);
+            let row = row.expect("the settlement rule selected a Stop row");
+            next!(SettlementStep::StopMatches((self.readers.requested_stop)(
+                &row, agent, command, stop
+            )) => ReadControls);
         }
         let active = agent.conversation.active_turn;
         let unconfirmed = unconfirmed_turn(true, proof.never_received(), active);
@@ -284,36 +304,40 @@ impl<C: Sync> SettlementStore<'_, C> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if pending.is_some() {
-            return Err(CONFLICT);
-        }
-        let row = read_scoped(scope, self.agents, agent.id.as_str())
-            .await?
-            .ok_or(CONFLICT)?;
+        next!(SettlementStep::PendingControls(pending.is_some()) => ReadAgent);
+        let row = read_scoped(scope, self.agents, agent.id.as_str()).await?;
+        next!(SettlementStep::AgentRow(row.is_some()) => DecodeAgent);
+        let row = row.expect("the settlement rule selected an Agent row");
         let actual_agent = (self.readers.agent)(&row)?;
         let checkpoint = conversation_checkpoint_storage::read(&row)?;
-        if actual_agent != *agent || checkpoint.as_ref() != proof.snapshot().checkpoint.as_ref() {
-            return Err(CONFLICT);
-        }
+        next!(SettlementStep::AgentMatches(!(actual_agent != *agent)) => CheckCheckpoint);
+        next!(SettlementStep::CheckpointMatches(
+            !(checkpoint.as_ref() != proof.snapshot().checkpoint.as_ref())
+        ) => ReadLastLog);
         let last = log_id(&agent.id, head);
         let last = scope
             .find_projected(self.agent_log, doc! {"_id": last}, doc! {"_id": 1})
             .await
             .map_err(TransactionLogError::Driver)?;
-        if last.is_none() {
-            return Err(CONFLICT);
-        }
+        next!(SettlementStep::LastLogRow(last.is_some()) => ReadBudget);
         let key = (self.reservations.turn_key)(agent, turn);
         let reservation = read_scoped(scope, self.model_budget, &key).await?;
-        if let Some(row) = &reservation {
+        if let SettlementAction::ValidateOriginalBudget =
+            next!(SettlementStep::OriginalBudget(reservation.is_some()))
+        {
             // A pending budget stop already has its own failure disposition.
+            let row = reservation
+                .as_ref()
+                .expect("the settlement rule selected the original budget row");
             (self.reservations.validate)(row, agent, turn, false)?;
         }
         (self.writer.publish)(self.writer.store, scope, proof).await?;
-        let budget_key = if reservation.is_some() {
-            let row = read_scoped(scope, self.model_budget, &key)
-                .await?
-                .ok_or(CONFLICT)?;
+        let budget_key = if let SettlementAction::ReadSettledBudget =
+            next!(SettlementStep::Published(reservation.is_some()))
+        {
+            let row = read_scoped(scope, self.model_budget, &key).await?;
+            next!(SettlementStep::SettledBudgetRow(row.is_some()) => ValidateSettledBudget);
+            let row = row.expect("the settlement rule selected the settled budget row");
             (self.reservations.validate)(&row, agent, turn, true)?;
             Some(key)
         } else {
@@ -331,8 +355,11 @@ impl<C: Sync> SettlementStore<'_, C> {
         // Ledger transitions $set their own fields and preserve this sidecar.
         // The same transaction settles the targeted cancellation and advances
         // its original response exactly once before attaching this receipt.
-        let revision =
-            settled_revision(command.revision, proof.interrupt().is_some()).ok_or(CONFLICT)?;
+        let SettlementAction::WriteReceipt(revision) = next!(SettlementStep::ReceiptRevision(
+            settled_revision(command.revision, proof.interrupt().is_some())
+        )) else {
+            unreachable!("the settlement rule accepted a receipt revision")
+        };
         let updated = scope
             .update_one(
                 self.agent_commands,
@@ -341,9 +368,7 @@ impl<C: Sync> SettlementStore<'_, C> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if !cas_matched_one(updated.matched_count) {
-            return Err(CONFLICT);
-        }
+        next!(SettlementStep::ReceiptWrite(updated.matched_count) => Complete);
         Ok(())
     }
 
@@ -501,15 +526,19 @@ fn terminal_event(
         .conversation
         .active_turn
         .ok_or(CONFLICT)?;
+    terminal_event_for_turn(proof, turn)
+        .map(|event| (turn, event))
+        .ok_or(CONFLICT)
+}
+
+// formal: core — Select the proof event that ended this exact turn. | Layer 2 AgentLogKind and slice access | Translate each event with the shared log codec, then carry the original row at the proved position. | stale_turns::settlement::rules::turn_end_position
+fn terminal_event_for_turn(proof: &StaleTurnSettlement, turn: u64) -> Option<&AgentLogEntry> {
     let appended = &proof.checkpoint().outcome.appended;
     let events: Vec<_> = appended
         .iter()
         .map(|event| log_event(&event.kind))
         .collect();
-    turn_end_position(&events, turn, proof.interrupt().is_some())
-        .and_then(|at| appended.get(at))
-        .map(|event| (turn, event))
-        .ok_or(CONFLICT)
+    turn_end_position(&events, turn, proof.interrupt().is_some()).and_then(|at| appended.get(at))
 }
 
 // formal: core — Keep a refusal, and report a driver error as a conflict or as unavailable. | MongoDB driver error | The Kit reads the label of the driver error. | stale_turns::settlement::rules::apply_answer

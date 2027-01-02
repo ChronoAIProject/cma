@@ -142,6 +142,38 @@ async fn ended_task_and_lost_attachment_cannot_report_already_active() {
     assert!(!LiveAgentRegistry::default().recovery_attachment_is_active(&target, 7));
 }
 
+#[test]
+fn only_a_closed_sender_exposes_its_recorder_nonce() {
+    use super::super::input_rule::closed_input_recorder_nonce;
+
+    assert_eq!(
+        closed_input_recorder_nonce(InputStatus::SenderClosed, None),
+        None
+    );
+    for nonce in [0, u64::MAX] {
+        assert_eq!(
+            closed_input_recorder_nonce(InputStatus::SenderClosed, Some(nonce)),
+            Some(nonce)
+        );
+    }
+    for status in [
+        InputStatus::Missing,
+        InputStatus::WrongGeneration,
+        InputStatus::WrongOwner,
+        InputStatus::Unpublished,
+        InputStatus::WrongConversation,
+        InputStatus::CheckOwner,
+        InputStatus::ExpiredOwner,
+        InputStatus::WrongFence,
+        InputStatus::ClosedAtWrongFence,
+        InputStatus::ClosedAtOlderFence,
+        InputStatus::RecorderEnded,
+        InputStatus::Usable,
+    ] {
+        assert_eq!(closed_input_recorder_nonce(status, Some(7)), None);
+    }
+}
+
 #[tokio::test]
 async fn closed_input_is_not_usable_while_the_recorder_lives() {
     use layer2_core::agent_ownership::{

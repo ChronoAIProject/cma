@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -538,3 +538,3 @@
+         }
+-        scan_record_history(history, id);
++        return;
+         #[cfg(verus_keep_ghost)]

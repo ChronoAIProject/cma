@@ -1,9 +1,9 @@
 use cma_codex_acp::{
     can_install_open_session, carry_open_record, evict_open_record, generation_target,
     loaded_inventory_empty, native_work_blocks_open, needs_loaded_inventory, open_query,
-    plan_close_open, publish_open_workspace, read_open_record, record_native_result,
+    plan_close_open, plan_finish_open, publish_open_workspace, read_open_record, record_native_result,
     release_open_slot, reserve_open_slot, CompletedOpen, OpenKind, OpenQuery,
-    OpenSessionObservation, SessionVersion,
+    OpenFinish, OpenFinishEvidence, OpenSessionObservation, SessionVersion,
 };
 use vstd::prelude::*;
 
@@ -95,6 +95,41 @@ pub fn open_publication_requires_native_and_installed_identity() {
         exists: true, closing: false, closed_during_open: false,
     }, true, false);
     assert(accepted == Some("/original") && refused.is_none()); // checks publish_open_rule as publish-open with open_evidence::open_publication_requires_native_and_installed_identity in open_publication_requires_the_installed_session
+}
+
+pub fn finish_open_plans_one_probe_and_exact_retained_order(
+    order: &[&str], name: &str, other: &str, last: &str,
+)
+    requires order@ == seq![other, name, last],
+        other@ != name@,
+        last@ != name@,
+{
+    let absent = plan_finish_open(OpenFinishEvidence::Absent, true, false, 32, 32, order);
+    let unprobed = plan_finish_open(OpenFinishEvidence::Unprobed, true, false, 32, 32, order);
+    let missing_binding = plan_finish_open(OpenFinishEvidence::Probed {
+        opening: None,
+        session: OpenSessionObservation {
+            id: name, cwd: Some("/repo"), version: SessionVersion { generation: 3, instance: 7 },
+            exists: true, closing: false, closed_during_open: false,
+        },
+    }, true, false, 32, 32, order);
+    let publication = plan_finish_open(OpenFinishEvidence::Probed {
+        opening: Some(CompletedOpen {
+            session: Some(name), native_session: Some(name), requested_generation: Some(3),
+            installed_instance: Some(7), binding_cwd: "/repo", carried_cwd: Some("/original"),
+            eligible: true, invalid: false, native_complete: true, native_calls: 1, installs: 1,
+        }),
+        session: OpenSessionObservation {
+            id: name, cwd: Some("/repo"), version: SessionVersion { generation: 3, instance: 7 },
+            exists: true, closing: false, closed_during_open: false,
+        },
+    }, true, false, 32, 32, order);
+    proof! {
+        reveal_with_fuel(cma_codex_acp::finish_open_prefix, 4);
+    }
+    let ghost exact_publication = &publication matches OpenFinish::Publish { workspace, evict_front, retain }
+        && *workspace == "/original" && *evict_front == Some(0usize) && retain@ == seq![2usize];
+    assert(absent is Skip && unprobed is Probe && missing_binding is Skip && exact_publication); // checks finish_open_rule as finish-open with open_evidence::finish_open_plans_one_probe_and_exact_retained_order in finish_open_records_the_exact_plan
 }
 
 pub fn query_uses_the_protocol_action_spelling() {

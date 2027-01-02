@@ -1,11 +1,11 @@
 //! How the sweeps share their time among the open turns, on a clock that the test moves.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{cmp::Ordering, collections::BTreeMap, time::Duration};
 
 use cma_core_store::stale_turns::{
     evidence::Candidate,
     progress::TurnReading,
-    rules::{left_behind, visit_counts, Lane, Visit},
+    rules::{left_behind, page_visit, visit_counts, Lane, Visit, VisitAction, VisitStep},
     scan::{OwnedPosition, Page},
     visits::{CheckEnd, Choice, TurnChecks, TurnVisits, VisitLimits},
 };
@@ -312,6 +312,21 @@ async fn a_resting_turn_keeps_its_reading_and_its_place() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn clock_equality_ends_rest_and_closes_the_page() {
+    let deadline = Instant::now();
+    let ordering = Instant::now().cmp(&deadline);
+    assert_eq!(ordering, Ordering::Equal);
+    assert_eq!(
+        page_visit(VisitStep::RetainRest(ordering)),
+        VisitAction::ExpireRest
+    );
+    assert_eq!(
+        page_visit(VisitStep::AtDeadline(ordering)),
+        VisitAction::Stop
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_page_ends_after_four_checks_or_without_authority() {
     let mut manager = Manager::new((0..6).map(|number| Turn::new(number, 1, 0, 1)));
     let rows = manager.page(None).rows;
@@ -321,6 +336,30 @@ async fn a_page_ends_after_four_checks_or_without_authority() {
     assert_eq!(manager.visit(&mixed).await, Ok(5));
     assert_eq!(manager.visit(&rows).await, Ok(4));
     assert_eq!(manager.visit(&[doc! {"broken": true}]).await, Err(()));
+    let broken = [doc! {"broken": true}];
+    let immediately_expired = VisitLimits {
+        window: Duration::ZERO,
+        ..LIMITS
+    };
+    assert_eq!(
+        manager
+            .visits
+            .page(&broken, immediately_expired, &mut manager.checks)
+            .await,
+        Ok(0)
+    );
+    let no_checks = VisitLimits {
+        checks: 0,
+        ..LIMITS
+    };
+    assert_eq!(
+        manager
+            .visits
+            .page(&broken, no_checks, &mut manager.checks)
+            .await,
+        Ok(0)
+    );
+
     manager.checks.ready = false;
     assert_eq!(manager.visit(&rows).await, Ok(0));
 }

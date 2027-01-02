@@ -2,6 +2,7 @@ use cma_gateway::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+mod connection_validation_client;
 mod removal_inventory_cases;
 
 #[path = "response_cases.rs"]

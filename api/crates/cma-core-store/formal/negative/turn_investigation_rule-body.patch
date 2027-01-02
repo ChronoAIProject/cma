@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules.rs
++++ b/src/stale_turns/terminal_rules.rs
+@@ -57,3 +57,3 @@
+         for_terminal: !matches!(mode, CheckMode::Observe),
+-        prewrite_only: observed_prewrite || matches!(mode, CheckMode::Ask),
++        prewrite_only: observed_prewrite,
+     }

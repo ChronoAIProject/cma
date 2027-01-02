@@ -1,3 +1,6 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+use crate::rules::{agent_key_prefix_rule, browser_expiry_rule};
+
 verus! {
 
 pub open spec fn account_key_identity_rule<T>(
@@ -147,4 +150,179 @@ pub open spec fn signed_person_quota_rule(proxy: bool, person: bool, bound: bool
     &&& vouched && limits ==> result
 }
 
-} // verus!
+pub open spec fn creation_reader_rule(reader: &Reader, result: Result<ReaderAction, LookupRefusal>) -> bool {
+    result == if reader.proof_required && (reader.statement is Some || reader.resource_header) {
+        Err(Unauthorized)
+    } else if let Some(statement) = reader.statement {
+        match (statement, reader.identity) {
+            (None, _) => Err(Unauthorized),
+            (_, _) if !reader.verifier => Err(Unauthorized),
+            (Some(token), None) => Ok(ReaderAction::VerifyStatement(token)),
+            (_, Some(StatementResult::Rejected)) => Err(Unauthorized),
+            (_, Some(StatementResult::Unavailable)) => Err(Unavailable),
+            (_, Some(StatementResult::Verified { subject, person })) => match reader.owner {
+                None => Ok(ReaderAction::ReadOwner(subject)),
+                Some(Err(())) => Err(Unavailable),
+                Some(Ok(Some(owner))) => if subject.0@ =~= owner.0@ {
+                    Ok(ReaderAction::ReadyStatement)
+                } else {
+                    Err(Forbidden)
+                },
+                Some(Ok(None)) => if person { Ok(ReaderAction::ReadyStatement) } else { Err(Forbidden) },
+            },
+        }
+    } else if let Some(token) = reader.bearer {
+        if !agent_key_prefix_rule(token.spec_bytes()) {
+            Err(Forbidden)
+        } else {
+            match reader.key {
+                None => Ok(ReaderAction::ResolveKey),
+                Some(Err(())) => Err(Unavailable),
+                Some(Ok(None)) => Err(Unauthorized),
+                Some(Ok(Some((_, None)))) => Err(Forbidden),
+                Some(Ok(Some((subject, Some(_))))) => match reader.owner {
+                    None => Ok(ReaderAction::ReadOwner(subject)),
+                    Some(Err(())) => Err(Unavailable),
+                    Some(Ok(Some(owner))) => if subject.0@ =~= owner.0@ {
+                        Ok(ReaderAction::ReadyKey)
+                    } else {
+                        Err(Forbidden)
+                    },
+                    Some(Ok(None)) => Err(Forbidden),
+                },
+            }
+        }
+    } else if reader.trusted {
+        Err(Unauthorized)
+    } else if reader.cookie is None {
+        Err(Unauthorized)
+    } else {
+        match reader.login {
+            None => Ok(ReaderAction::ReadLogin(reader.cookie->Some_0)),
+            Some(Err(())) => Err(Unavailable),
+            Some(Ok(None)) => Err(Unauthorized),
+            Some(Ok(Some(login))) => if !(login.remaining matches Some(nanos) && nanos > 0) {
+                Err(Unauthorized)
+            } else {
+                match reader.owner {
+                    None => Ok(ReaderAction::ReadOwner(login.subject)),
+                    Some(Err(())) => Err(Unavailable),
+                    Some(Ok(None)) => Err(Unauthorized),
+                    Some(Ok(Some(owner))) => if login.subject.0@ =~= owner.0@ {
+                        Ok(ReaderAction::ReadyBrowser)
+                    } else {
+                        Err(Unavailable)
+                    },
+                }
+            },
+        }
+    }
+}
+
+pub open spec fn creation_stored_owner_rule(
+    tokens: Option<&OwnerGrantCredential>,
+    provider: Read<OwnerGrant>,
+    ceiling: Option<bool>,
+    result: Result<OwnerAction, LookupRefusal>,
+) -> bool {
+    result == match tokens {
+        None => Err(Unavailable),
+        Some(tokens) => {
+            let nonblank = exists |i: int| 0 <= i < tokens.access_token@.len()
+                && !(#[trigger] tokens.access_token@[i]).is_whitespace();
+            if !(tokens.remaining_nanos matches Some(nanos) && nanos > 0) {
+                Err(Unavailable)
+            } else if !nonblank {
+                Err(Unavailable)
+            } else {
+                match provider {
+                    None => Ok(OwnerAction::VerifyProvider),
+                    Some(Err(())) => Err(Unavailable),
+                    Some(Ok(None)) => Err(Forbidden),
+                    Some(Ok(Some(grant))) => if !grant.personal {
+                        Err(Forbidden)
+                    } else if !grant.sandbox {
+                        Err(Forbidden)
+                    } else if ceiling is Some && !ceiling->Some_0 {
+                        Err(Forbidden)
+                    } else {
+                        Ok(OwnerAction::Ready)
+                    },
+                }
+            }
+        },
+    }
+}
+
+pub open spec fn creation_standing_custody(input: &Standing) -> Result<StandingAction, LookupRefusal> {
+    if input.has_owner {
+        if input.has_session {
+            match input.session {
+                None => Ok(StandingAction::ReadSession),
+                Some(Err(())) => Err(Unavailable),
+                Some(Ok(None)) => Err(Forbidden),
+                Some(Ok(Some(session))) => {
+                    if !(session.actual_id@ =~= session.expected_id@) {
+                        Err(Forbidden)
+                    } else if !(session.expected_subject.0@ =~= session.login.subject.0@) {
+                        Err(Forbidden)
+                    } else if !(session.login.remaining matches Some(nanos) && nanos > 0) {
+                        Err(Forbidden)
+                    } else if !session.has_current_owner {
+                        Err(Unavailable)
+                    } else if input.custody is None {
+                        Ok(StandingAction::CheckSessionCustody)
+                    } else if input.custody == Some(Err(())) {
+                        Err(Unavailable)
+                    } else {
+                        Ok(StandingAction::CheckExpiry)
+                    }
+                },
+            }
+        } else if input.custody is None {
+            Ok(StandingAction::CheckOwnerCustody)
+        } else if input.custody == Some(Err(())) {
+            Err(Unavailable)
+        } else {
+            Ok(StandingAction::CheckExpiry)
+        }
+    } else {
+        match input.statement_owner {
+            None => Ok(StandingAction::RecheckStatement),
+            Some(Ok(None)) => Ok(StandingAction::CheckExpiry),
+            Some(Ok(Some(()))) => Err(Unavailable),
+            Some(Err(())) => Err(Unavailable),
+        }
+    }
+}
+
+pub open spec fn creation_standing_rule(input: &Standing, result: Result<StandingAction, LookupRefusal>) -> bool {
+    if !(input.initial is None || (input.initial matches Some(Some(nanos)) && nanos > 0)) {
+        result == Err(Forbidden)
+    } else if input.ceiling is Some && !input.ceiling->Some_0 {
+        result == Err(Forbidden)
+    } else if input.has_owner && input.owner_check is None {
+        result == Ok(StandingAction::VerifyOwner)
+    } else if input.has_owner && input.owner_check is Some && input.owner_check->Some_0 is Err {
+        result == Err(input.owner_check->Some_0->Err_0)
+    } else {
+        result == match input.standing {
+            None => Ok(StandingAction::ReadStanding),
+            Some(Err(())) => Err(Unavailable),
+            Some(Ok(erasing)) if erasing => Err(Forbidden),
+            Some(Ok(_)) => match creation_standing_custody(input) {
+                Ok(StandingAction::CheckExpiry) => match input.final_expiry {
+                    None => Ok(StandingAction::CheckExpiry),
+                    Some(remaining) => if remaining is None || (remaining matches Some(Some(nanos)) && nanos > 0) {
+                        Ok(StandingAction::Ready)
+                    } else {
+                        Err(Forbidden)
+                    },
+                },
+                earlier => earlier,
+            },
+        }
+    }
+}
+
+}

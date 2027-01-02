@@ -1,0 +1,8 @@
+--- a/src/sandbox_usage_evidence/measured_rules_spec.rs
++++ b/src/sandbox_usage_evidence/measured_rules_spec.rs
+@@ -58,3 +58,4 @@
+         && (forall |j: int| 0 <= j < i ==> binding_row_issue(#[trigger] rows[j], sandbox, owner) is None)
+-        ==> result == Err(binding_row_issue(rows[i], sandbox, owner)->0)
++        ==> binding_row_issue(rows[i], sandbox, owner) == Some(BindingIssue::Proof)
++            || result == Err(binding_row_issue(rows[i], sandbox, owner)->0)
+ }

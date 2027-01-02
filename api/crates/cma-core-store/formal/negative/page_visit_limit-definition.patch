@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -354,3 +354,3 @@
+         VisitStep::BeforeRow { ready, made, limit } =>
+-            (action is ReadClock && ready && made != limit) || (action is Stop && (!ready || made == limit)),
++            (action is ReadClock && ready) || (action is Stop && (!ready || made == limit)),
+         VisitStep::AtDeadline(ordering) => if ordering == Ordering::Less { action is Choose } else { action is Stop },

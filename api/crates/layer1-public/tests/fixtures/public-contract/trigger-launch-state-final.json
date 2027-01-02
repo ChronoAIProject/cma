@@ -493,6 +493,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "connection_create_expires_at": "/expires_at",
         "handoff_satisfied_updated_at": "/updated_at"
       }
     },
@@ -521,6 +522,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "connection_create_expires_at": "/expires_at",
         "handoff_satisfied_updated_at": "/updated_at"
       }
     },
@@ -706,6 +708,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "connection_create_expires_at": "/expires_at",
         "handoff_expired_updated_at": "/updated_at"
       }
     },
@@ -734,6 +737,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "connection_create_expires_at": "/expires_at",
         "handoff_expired_updated_at": "/updated_at"
       }
     },
@@ -919,6 +923,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "connection_create_expires_at": "/expires_at",
         "handoff_cancelled_updated_at": "/updated_at"
       }
     },
@@ -947,6 +952,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "connection_create_expires_at": "/expires_at",
         "handoff_cancelled_updated_at": "/updated_at"
       }
     },
@@ -1132,6 +1138,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "connection_create_expires_at": "/expires_at",
         "handoff_failed_updated_at": "/updated_at"
       }
     },
@@ -1160,6 +1167,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "connection_create_expires_at": "/expires_at",
         "handoff_failed_updated_at": "/updated_at"
       }
     },

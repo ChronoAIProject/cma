@@ -320,3 +320,60 @@ fn capture_release_checks_original_authority_in_order() {
         || vec!["operation_id", "foreign"]
     ));
 }
+#[test]
+fn release_token_stops_reading_at_the_first_refusal() {
+    use std::cell::Cell;
+    use CaptureReleaseRead as Read;
+    use CaptureReleaseRefusal as Refusal;
+    use CaptureReleaseValue as Value;
+
+    for (fault, reads) in [
+        (Refusal::HoldKeys, 0),
+        (Refusal::Authority, 1),
+        (Refusal::GenerationField, 2),
+        (Refusal::OperationField, 3),
+        (Refusal::AuthorityGeneration, 4),
+        (Refusal::Operation, 5),
+        (Refusal::Timestamp, 6),
+        (Refusal::AuthorityKeys, 7),
+        (Refusal::ResumeField, 8),
+        (Refusal::ResumeGeneration, 8),
+        (Refusal::TokenField, 9),
+        (Refusal::TokenMismatch, 9),
+    ] {
+        let completed = Cell::new(0);
+        let keys = if fault == Refusal::HoldKeys { ["foreign"] } else { ["authority"] };
+        let result = resolve_capture_release_token(&keys, |request| {
+            let step = completed.get();
+            completed.set(step + 1);
+            match (step, request) {
+                (0, Read::Authority) if fault == Refusal::Authority => Value::Unavailable,
+                (0, Read::Authority) => Value::Authority(7),
+                (1, Read::Generation(7)) if fault == Refusal::GenerationField => Value::Integer(None),
+                (1, Read::Generation(7)) => Value::Integer(Some(3)),
+                (2, Read::Operation(7)) if fault == Refusal::OperationField => Value::Text(Some("")),
+                (2, Read::Operation(7)) => Value::Text(Some("operation")),
+                (3, Read::NextAuthority) if fault == Refusal::AuthorityGeneration => Value::Integer(Some(3)),
+                (3, Read::NextAuthority) => Value::Integer(Some(4)),
+                (4, Read::ExpectedOperation(3)) if fault == Refusal::Operation => Value::ExpectedOperation("foreign".into()),
+                (4, Read::ExpectedOperation(3)) => Value::ExpectedOperation("operation".into()),
+                (5, Read::Timestamp(7)) => Value::Timestamp(fault != Refusal::Timestamp),
+                (6, Read::AuthorityKeys(7)) if fault == Refusal::AuthorityKeys => Value::AuthorityKeys(vec!["foreign"]),
+                (6, Read::AuthorityKeys(7)) => Value::AuthorityKeys(vec!["operation_id"]),
+                (7, Read::ResumeGeneration(7)) if fault == Refusal::ResumeField => Value::Resume(Some(Err(()))),
+                (7, Read::ResumeGeneration(7)) if fault == Refusal::ResumeGeneration => Value::Resume(Some(Ok(-1))),
+                (7, Read::ResumeGeneration(7)) => Value::Resume(Some(Ok(2))),
+                (8, Read::Token { authority: 7, operation: "operation", resumed: Some(2) }) => {
+                    if fault == Refusal::TokenField {
+                        Value::Unavailable
+                    } else {
+                        Value::Token("actual", "expected".into())
+                    }
+                }
+                _ => panic!("unexpected release token read at step {step} for {fault:?}"),
+            }
+        });
+        assert_eq!(result, Err(fault));
+        assert_eq!(completed.get(), reads, "{fault:?}");
+    }
+}

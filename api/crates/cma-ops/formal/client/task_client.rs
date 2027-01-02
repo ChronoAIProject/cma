@@ -22,14 +22,30 @@ pub fn check_page_size(count: usize) {
     assert(last && !oversized); // checks page_size_rule as page-size with check_page_size in orphan_page_checks_precede_every_catalog_write
 }
 
-pub fn check_continuation(bytes: usize, control: bool, replayed: bool) {
-    let allowed = continuation_allowed(bytes, control, replayed);
-    assert(allowed ==> !replayed && !control);
-    let fresh = continuation_allowed(4096, false, false);
-    let replayed = continuation_allowed(500, false, true);
-    let control = continuation_allowed(500, true, false);
-    let empty = continuation_allowed(0, false, false);
-    assert(fresh && !replayed && !control && !empty); // checks token_rule as continuation with check_continuation in orphan_page_checks_precede_every_catalog_write
+pub fn check_continuation() {
+    use vstd::laws_eq::obeys_deep_eq;
+    use vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq;
+
+    let mut history = scan_empty_history();
+    let repeated_token = "r".to_owned();
+    let ghost previous = history;
+    let ghost inserted_token = repeated_token;
+    let inserted = history.insert(repeated_token);
+    proof {
+        reveal(obeys_deep_eq);
+        assert(obeys_deep_eq::<String>());
+        lemma_hash_set_insert_ensures_if_obeys_deep_eq(&previous, &history, inserted_token, inserted);
+        reveal_strlit("r");
+        reveal_strlit("x");
+        reveal_strlit("\u{85}");
+        reveal_strlit("");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    let fresh = continuation_allowed(&history, &"x".to_owned());
+    let replayed = continuation_allowed(&history, &"r".to_owned());
+    let control = continuation_allowed(&history, &"\u{85}".to_owned());
+    let empty = continuation_allowed(&history, &"".to_owned());
+    assert(fresh && !replayed && !control && !empty); // checks token_rule as continuation with check_continuation in orphan_tokens_bind_to_history_before_catalog_writes
 }
 
 pub fn check_effect_budget(remaining: Option<u128>, budget: u128) {
@@ -68,15 +84,20 @@ pub fn check_token_length(bytes: usize) {
     assert(!empty && largest && !oversized); // checks token_length_rule as token-length with check_token_length in orphan_page_checks_precede_every_catalog_write
 }
 
-pub fn check_worker_registration(enabled: bool, provider: bool, blank: bool, nil: bool) {
-    let registration = worker_registration(enabled, provider, blank, nil);
-    assert(registration is Ready ==> (!enabled || provider) && !blank && !nil);
+pub fn check_worker_registration(enabled: bool, provider: Option<u64>, deployment: &str, incarnation: u128) {
+    let registration = worker_registration(enabled, provider, deployment, incarnation);
+    assert(registration is Ready ==> (!enabled || provider is Some) && incarnation != 0);
 
-    let both_missing = worker_registration(true, false, true, true);
+    let both_missing = worker_registration(true, None::<u64>, "", 0);
     assert(both_missing is MissingProvider); // checks worker_registration_rule as worker-registration with check_worker_registration in expiry_boundary::registration_requires_the_provider_before_the_worker_identity
-    let blank = worker_registration(true, true, true, false);
-    let nil = worker_registration(false, false, false, true);
-    let ready = worker_registration(false, false, false, false);
+    let blank = worker_registration(true, Some(7u64), "\u{2003}", 1);
+    let nil = worker_registration(false, None::<u64>, "worker", 0);
+    let ready = worker_registration(false, None::<u64>, " worker ", 0x8000_0000_0000_0000_0000_0000_0000_0000);
+    proof {
+        reveal_strlit("\u{2003}");
+        reveal_strlit(" worker ");
+        assert(" worker "@[1] == 'w');
+    }
     assert(blank is InvalidIncarnation && nil is InvalidIncarnation && ready is Ready);
 }
 
@@ -163,13 +184,93 @@ pub fn check_complete_index_options(second: bool, sparse: Option<bool>, hidden: 
     assert(options && !ambiguous && !invalid_sparse && !unknown); // checks complete_index_rule as complete-index with check_complete_index_options in index_boundary::index_requires_one_ordered_full_match_and_a_bounded_name
 }
 
-pub fn check_orphan_identity(prior: bool, current: bool) {
-    let accepted = orphan_identity_is_new(prior, current);
-    assert(accepted ==> !prior && !current);
-    let new = orphan_identity_is_new(false, false);
-    let cross_page = orphan_identity_is_new(true, false);
-    let same_page = orphan_identity_is_new(false, true);
-    assert(new && !cross_page && !same_page); // checks orphan_identity_rule as orphan-identity with check_orphan_identity in orphan_page_checks_precede_every_catalog_write
+pub fn check_orphan_identity() {
+    let empty = scan_empty_history();
+    let mut seen = scan_empty_history();
+    let mut page = scan_empty_page();
+    let id = "identity".to_owned();
+    let other = "other".to_owned();
+    scan_record_history(&mut seen, id.clone());
+    let cross_page = record_orphan_identity(&seen, &mut page, &id);
+    let new = record_orphan_identity(&empty, &mut page, &id);
+    let same_page = record_orphan_identity(&empty, &mut page, &id);
+    let both = record_orphan_identity(&seen, &mut page, &id);
+    proof {
+        reveal_strlit("identity");
+        reveal_strlit("other");
+    }
+    assert(new && !cross_page && !same_page && !both); // checks orphan_identity_rule as orphan-identity with check_orphan_identity in orphan_page_checks_precede_every_catalog_write
+    assert(page.deep_view().dom().contains(id@) && !page.deep_view().dom().contains(other@));
+}
+
+pub fn check_orphan_page() {
+    let progress = scan_start_progress();
+    let head = "head".to_owned();
+    let tail = "tail".to_owned();
+    let refusals = (41u8, 42u8, 43u8);
+    let rows: &[&String] = &[&head, &tail];
+    let observe = |row: &&String| -> (answer: Result<String, u8>)
+        ensures answer == Ok(**row),
+    {
+        Ok((*row).clone())
+    };
+    proof {
+        reveal_strlit("head");
+        reveal_strlit("tail");
+        assert(head@ != tail@);
+        assert(rows@ =~= seq![&head, &tail]);
+        assert forall |i: int| 0 <= i < rows@.len() implies
+            #[trigger] call_requires(observe, (&rows@[i],)) by {
+        }
+        assert forall |i: int| #![trigger rows@[i]] 0 <= i < rows@.len() implies
+            exists |answer: Result<String, u8>| call_ensures(observe, (&rows@[i],), answer) by {
+            let row = &rows@[i];
+            assert(call_ensures(observe, (row,), Ok(**row)));
+        }
+        assert forall |i: int, first: Result<String, u8>, second: Result<String, u8>|
+            #![trigger call_ensures(observe, (&rows@[i],), first),
+                       call_ensures(observe, (&rows@[i],), second)]
+            0 <= i < rows@.len()
+                && call_ensures(observe, (&rows@[i],), first)
+                && call_ensures(observe, (&rows@[i],), second)
+            implies first == second by {
+        }
+        assert(orphan_page_observation_answers(rows, observe));
+    }
+    let result = validate_orphan_page(&progress, rows, None, observe, refusals);
+    proof {
+        let replies = orphan_page_observations(rows, observe);
+        assert(call_ensures(observe, (&rows@[0],), Ok(head)));
+        assert(call_ensures(observe, (&rows@[1],), Ok(tail)));
+        assert(replies[0] == Ok(head) && replies[1] == Ok(tail));
+        assert(orphan_page_prefix_keys(replies, 0) =~= set![]);
+        assert(orphan_page_prefix_keys(replies, 1) =~= set![head@]);
+        assert(orphan_page_prefix_keys(replies, 2) =~= set![head@, tail@]);
+        if let Err(error) = result {
+            let i = choose |i: int| 0 <= i < 2
+                && orphan_page_prefix_clear(replies, progress.identities.deep_view(), i)
+                && #[trigger] orphan_page_refusal_at(replies, progress.identities.deep_view(), i, 43u8)
+                    == Some(error);
+            assert(i == 0 || i == 1);
+            assert(orphan_page_refusal_at(replies, progress.identities.deep_view(), i, 43u8) is None);
+        }
+    }
+    assert(result is Ok && result->Ok_0.deep_view().dom() =~= set![head@, tail@]); // checks orphan_page_rule as orphan-page with check_orphan_page in orphan_page_returns_the_first_refusal_and_remembers_every_accepted_identity
+}
+
+pub fn check_orphan_page_refuses_two_observation_answers() {
+    let rows: &[u8] = &[1];
+    let weak = |_row: &u8| -> (answer: Result<String, u8>)
+        ensures answer is Err,
+    {
+        Err(1)
+    };
+    proof {
+        assert(rows@ =~= seq![1u8]);
+        assert(call_ensures(weak, (&rows@[0],), Err(1u8)));
+        assert(call_ensures(weak, (&rows@[0],), Err(2u8)));
+        assert(!orphan_page_observation_answers(rows, weak));
+    }
 }
 
 pub fn check_catalog_grant(collection: bool) {
@@ -197,15 +298,6 @@ pub fn check_index_field(field: &str) {
     let background = index_field_allowed("background");
     let partial = index_field_allowed("partialFilterExpression");
     assert(background && !partial); // checks index_field_rule as index-field with check_index_field in index_boundary::index_requires_one_ordered_full_match_and_a_bounded_name
-}
-
-pub fn check_restart_inventory(kind: InventoryErrorKind) {
-    let reset = restart_inventory(kind);
-    assert(reset ==> kind is Conflict || kind is Invalid);
-    let conflict = restart_inventory(InventoryErrorKind::Conflict);
-    let invalid = restart_inventory(InventoryErrorKind::Invalid);
-    let transient = restart_inventory(InventoryErrorKind::Other);
-    assert(conflict && invalid && !transient); // checks inventory_reset_rule as inventory-reset with check_restart_inventory in orphan_page_checks_precede_every_catalog_write
 }
 
 } // verus!

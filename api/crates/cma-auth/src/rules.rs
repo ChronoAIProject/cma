@@ -5,8 +5,6 @@ use std::collections::HashSet;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-use vstd::std_specs::hash::hash_set_inv;
-#[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
 /// The next authentication counter must fit in a signed BSON integer.
@@ -55,7 +53,7 @@ pub fn scope_key_ids_valid(ids: &[String]) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= ids.len(), ids.len() <= 1000,
-            hash_set_inv(&seen),
+            vstd::std_specs::hash::hash_set_inv(&seen),
             forall |key: Seq<char>| #[trigger] seen.deep_view().contains(key)
                 <==> exists |i: int| 0 <= i < index && (#[trigger] ids@[i])@ == key,
             forall |i: int| 0 <= i < index ==> provider_key_id_rule(vstd::utf8::encode_utf8((#[trigger] ids@[i])@)),

@@ -1,0 +1,9 @@
+--- a/src/stale_turns/terminal_rules.rs
++++ b/src/stale_turns/terminal_rules.rs
+@@ -264,4 +264,4 @@
+         } => match kind {
+-            ProofKind::Unwritten => matches_unwritten && our_stop_key,
+-            ProofKind::Stopped => matches_admitted_stop,
++            ProofKind::Unwritten => matches_admitted_stop && our_stop_key,
++            ProofKind::Stopped => matches_unwritten,
+         },

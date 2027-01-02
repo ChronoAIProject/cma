@@ -48,11 +48,18 @@ verus! {
         assert(approval == Some(HoldReason::ApprovalPending) && confirmed is None && (fenced is None <==> terminal) && (unclear is None <==> terminal) && closed == Some(HoldReason::DeliveryUncertain)); // checks early_hold_rule as stale-evidence-early with stale_turn_evidence_client::an_unacknowledged_write_needs_the_terminal_reconciliation in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
     }
 
+    pub fn steer_cannot_stand_in_for_the_original_message() {
+        let candidate = TurnIdentity { command: "message", agent: "agent", turn: 8, generation: 2 };
+        let reply = ResponseEvidence { status: AgentResponseStatus::InProgress, command: candidate.command, agent: candidate.agent, kind: "steer", dispatch: Some(candidate) };
+        let action = response_hold(candidate, reply);
+        assert(action == Some(HoldReason::IdentityChanged)); // checks response_hold_rule as stale-evidence-steer-tag with stale_turn_evidence_client::steer_cannot_stand_in_for_the_original_message in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait definition of stale_turns::evidence::rules::response_hold
+    }
+
     pub fn only_the_open_message_of_the_dispatch_goes_on(candidate: TurnIdentity<'_>, agent: &str) {
-        let open = ResponseEvidence { status: AgentResponseStatus::InProgress, command: candidate.command, agent: candidate.agent, is_message: true, dispatch: Some(candidate) };
+        let open = ResponseEvidence { status: AgentResponseStatus::InProgress, command: candidate.command, agent: candidate.agent, kind: "send_message", dispatch: Some(candidate) };
         let same = response_hold(candidate, open);
         let moved = response_hold(candidate, ResponseEvidence { dispatch: Some(TurnIdentity { agent, ..candidate }), ..open });
-        let control = response_hold(candidate, ResponseEvidence { is_message: false, ..open });
+        let control = response_hold(candidate, ResponseEvidence { kind: "interrupt", ..open });
         let unsent = response_hold(candidate, ResponseEvidence { dispatch: None, ..open });
         let waiting = response_hold(candidate, ResponseEvidence { status: AgentResponseStatus::WaitingAction, ..open });
         let done = response_hold(candidate, ResponseEvidence { status: AgentResponseStatus::Failed, dispatch: None, ..open });
@@ -147,4 +154,116 @@ verus! {
         let free = other_control_hold(false);
         assert(held == Some(HoldReason::AgentControlPending) && free is None); // checks other_control_hold_rule as stale-evidence-other-control with stale_turn_evidence_client::another_open_control_holds in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
     }
+
+    fn observe_snapshot() {
+        let reading = observe_turn(ObserveStep::Reading(true));
+        let foreign = observe_turn(ObserveStep::Reading(false));
+        let missing_command = observe_turn(ObserveStep::CommandRow(false));
+        let command = observe_turn(ObserveStep::CommandRow(true));
+        let candidate = TurnIdentity { command: "command", agent: "agent", turn: 3, generation: 2 };
+        let response = ResponseEvidence {
+            status: AgentResponseStatus::InProgress, command: "command", agent: "agent",
+            kind: "send_message", dispatch: Some(candidate),
+        };
+        let open_response = observe_turn(ObserveStep::Response { candidate, evidence: response });
+        let completed_response = observe_turn(ObserveStep::Response {
+            candidate, evidence: ResponseEvidence { status: AgentResponseStatus::Completed, dispatch: None, ..response },
+        });
+        let undispatched_response = observe_turn(ObserveStep::Response {
+            candidate, evidence: ResponseEvidence { dispatch: None, ..response },
+        });
+        let wrong_dispatch = observe_turn(ObserveStep::Response {
+            candidate, evidence: ResponseEvidence {
+                dispatch: Some(TurnIdentity { generation: 4, ..candidate }), ..response
+            },
+        });
+        let approval_response = observe_turn(ObserveStep::Response {
+            candidate, evidence: ResponseEvidence { status: AgentResponseStatus::WaitingAction, ..response },
+        });
+        let missing_agent = observe_turn(ObserveStep::AgentRow(false));
+        let agent = observe_turn(ObserveStep::AgentRow(true));
+        let agent_evidence = AgentEvidence {
+            response: AgentResponseStatus::InProgress, delivery_allows_probe: true, active_turn: Some(3),
+            generation: Some(2), owner_matches: true, status: AgentStatus::Working, operation_blocks: false,
+        };
+        let current = observe_turn(ObserveStep::Agent { turn: 3, generation: 2, evidence: agent_evidence });
+        let unacknowledged = observe_turn(ObserveStep::Agent {
+            turn: 3, generation: 2, evidence: AgentEvidence { delivery_allows_probe: false, active_turn: None, ..agent_evidence },
+        });
+        let changed = observe_turn(ObserveStep::Agent {
+            turn: 3, generation: 2, evidence: AgentEvidence { owner_matches: false, ..agent_evidence },
+        });
+        let approval_agent = observe_turn(ObserveStep::Agent {
+            turn: 3, generation: 2, evidence: AgentEvidence { status: AgentStatus::WaitingApproval, operation_blocks: true, ..agent_evidence },
+        });
+        let busy = observe_turn(ObserveStep::Agent {
+            turn: 3, generation: 2, evidence: AgentEvidence { operation_blocks: true, ..agent_evidence },
+        });
+        let no_stop = observe_turn(ObserveStep::Stop { requested: false, seal: false, row: StopRow::Unread });
+        let unsealed_stop = observe_turn(ObserveStep::Stop { requested: true, seal: false, row: StopRow::Missing });
+        let read_stop = observe_turn(ObserveStep::Stop { requested: true, seal: true, row: StopRow::Unread });
+        let missing_stop = observe_turn(ObserveStep::Stop { requested: true, seal: true, row: StopRow::Missing });
+        let wrong_stop = observe_turn(ObserveStep::Stop {
+            requested: true, seal: true, row: StopRow::Read { is_requested_stop: false },
+        });
+        let exact_stop = observe_turn(ObserveStep::Stop {
+            requested: true, seal: true, row: StopRow::Read { is_requested_stop: true },
+        });
+        let pending = observe_turn(ObserveStep::OtherControls { found: true, conversation_present: false });
+        let no_conversation = observe_turn(ObserveStep::OtherControls { found: false, conversation_present: false });
+        let conversation = observe_turn(ObserveStep::OtherControls { found: false, conversation_present: true });
+        let missing_parent = observe_turn(ObserveStep::ParentRow(false));
+        let parent = observe_turn(ObserveStep::ParentRow(true));
+        let parent_evidence = ParentEvidence {
+            owner: "owner", agent_owner: "owner", status: SandboxStatus::Active, credential_pending: false,
+            operation_in_flight: false, boot_known: true,
+        };
+        let ready_parent = observe_turn(ObserveStep::Parent(parent_evidence));
+        let busy_parent = observe_turn(ObserveStep::Parent(ParentEvidence { credential_pending: true, boot_known: false, ..parent_evidence }));
+        let unknown_boot = observe_turn(ObserveStep::Parent(ParentEvidence { boot_known: false, ..parent_evidence }));
+        let checkpoint = CheckpointEvidence { matches_agent: true, assembling: true, sealed: true };
+        let retained = observe_turn(ObserveStep::Checkpoint { retained: Some(checkpoint), terminal: true });
+        let foreign_checkpoint = observe_turn(ObserveStep::Checkpoint {
+            retained: Some(CheckpointEvidence { matches_agent: false, ..checkpoint }), terminal: true,
+        });
+        let assembling = observe_turn(ObserveStep::Checkpoint { retained: Some(checkpoint), terminal: false });
+        let gap = observe_turn(ObserveStep::History(Err("history_unavailable")));
+        let age = observe_turn(ObserveStep::History(Ok(900)));
+        let quiet = observe_turn(ObserveStep::Quiet {
+            age: 900, stop_requested: false, terminal: false, awaiting_input: true, operation: None, retained: None,
+        });
+        let progressing = observe_turn(ObserveStep::Quiet {
+            age: 899, stop_requested: false, terminal: false, awaiting_input: true, operation: None, retained: None,
+        });
+        assert(reading is ReadCommand && foreign is InvalidReading); // checks observe_turn_rule with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read
+        assert(missing_command matches ObserveAction::Hold(name) && name@ == "command_unavailable"@); // checks observe_turn_rule as observe_turn_missing_command with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(missing_agent matches ObserveAction::Hold(name) && name@ == "agent_unavailable"@); // checks observe_turn_rule as observe_turn_missing_agent with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(missing_parent matches ObserveAction::Hold(name) && name@ == "parent_unavailable"@); // checks observe_turn_rule as observe_turn_missing_parent with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(completed_response matches ObserveAction::Hold(name) && name@ == "canonical_result"@); // checks observe_turn_rule as observe_turn_completed_response with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(undispatched_response matches ObserveAction::Hold(name) && name@ == "delivery_uncertain"@); // checks observe_turn_rule as observe_turn_undispatched_response with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(wrong_dispatch matches ObserveAction::Hold(name) && name@ == "identity_changed"@); // checks observe_turn_rule as observe_turn_wrong_dispatch with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(approval_response matches ObserveAction::Hold(name) && name@ == "approval_pending"@); // checks observe_turn_rule as observe_turn_approval_response with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(unacknowledged matches ObserveAction::Hold(name) && name@ == "delivery_uncertain"@); // checks observe_turn_rule as observe_turn_unacknowledged with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(changed matches ObserveAction::Hold(name) && name@ == "identity_changed"@); // checks observe_turn_rule as observe_turn_changed with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(approval_agent matches ObserveAction::Hold(name) && name@ == "approval_pending"@); // checks observe_turn_rule as observe_turn_approval_agent with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(busy matches ObserveAction::Hold(name) && name@ == "agent_control_pending"@); // checks observe_turn_rule as observe_turn_busy with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(busy_parent matches ObserveAction::Hold(name) && name@ == "parent_control_pending"@); // checks observe_turn_rule as observe_turn_busy_parent with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(unknown_boot matches ObserveAction::Hold(name) && name@ == "runtime_identity_unavailable"@); // checks observe_turn_rule as observe_turn_unknown_boot with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(foreign_checkpoint matches ObserveAction::Hold(name) && name@ == "output_uncommitted"@); // checks observe_turn_rule as observe_turn_foreign_checkpoint with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(assembling matches ObserveAction::Hold(name) && name@ == "output_uncommitted"@); // checks observe_turn_rule as observe_turn_assembling with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(unsealed_stop matches ObserveAction::Hold(name) && name@ == "agent_control_pending"@); // checks observe_turn_rule as observe_turn_unsealed_stop with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(missing_stop matches ObserveAction::Hold(name) && name@ == "identity_changed"@); // checks observe_turn_rule as observe_turn_missing_stop with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(wrong_stop matches ObserveAction::Hold(name) && name@ == "agent_control_pending"@); // checks observe_turn_rule as observe_turn_wrong_stop with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(pending matches ObserveAction::Hold(name) && name@ == "agent_control_pending"@); // checks observe_turn_rule as observe_turn_pending with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(no_conversation matches ObserveAction::Hold(name) && name@ == "identity_changed"@); // checks observe_turn_rule as observe_turn_no_conversation with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(gap matches ObserveAction::Hold(name) && name@ == "history_unavailable"@); // checks observe_turn_rule as observe_turn_history_gap with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+        assert(progressing is Progressing); // checks observe_turn_rule as observe_turn_still_progressing with stale_turn_evidence_client::observe_snapshot in stale_turn_settlement::an_observation_stops_before_the_next_snapshot_read definition of stale_turns::evidence::rules::observe_turn
+
+        assert(command is DecodeCommand && open_response is ReadAgent && agent is DecodeAgent && current is CheckStop);
+        assert(no_stop is ReadControls && read_stop is ReadStop && exact_stop is ReadControls && conversation is ReadParent);
+        assert(parent is DecodeParent && ready_parent is ReadCheckpoint && retained is ReadHistory);
+        assert(age matches ObserveAction::DecideQuiet(value) && value == 900);
+        assert(quiet matches ObserveAction::Quiet { prewrite_only: false });
+    }
+
 }

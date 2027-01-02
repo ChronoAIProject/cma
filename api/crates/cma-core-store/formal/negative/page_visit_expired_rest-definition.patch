@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -353,3 +353,3 @@
+     match step {
+-        VisitStep::RetainRest(ordering) => if ordering == Ordering::Greater { action is KeepRest } else { action is ExpireRest },
++        VisitStep::RetainRest(ordering) => if ordering == Ordering::Greater { action is KeepRest } else { action is ExpireRest || (ordering == Ordering::Equal && action is KeepRest) },
+         VisitStep::BeforeRow { ready, made, limit } =>

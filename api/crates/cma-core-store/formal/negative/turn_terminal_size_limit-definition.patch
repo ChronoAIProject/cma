@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules_spec.rs
++++ b/src/stale_turns/terminal_rules_spec.rs
+@@ -120,3 +120,3 @@
+         ProofCheck::Size { bytes_read, encoded_bytes, limit } => {
+-            let largest = if bytes_read >= encoded_bytes { bytes_read } else { encoded_bytes };
++            let largest = if bytes_read <= encoded_bytes { bytes_read } else { encoded_bytes };
+             largest <= limit

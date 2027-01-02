@@ -1,0 +1,5 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -161,1 +161,1 @@
+-            (_, Some(StatementResult::Rejected)) => Err(Unauthorized),
++            (_, Some(StatementResult::Rejected)) => Ok(ReaderAction::ReadyStatement),

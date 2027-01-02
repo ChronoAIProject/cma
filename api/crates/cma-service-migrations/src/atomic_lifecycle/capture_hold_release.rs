@@ -8,19 +8,18 @@ use sha2::{Digest, Sha256};
 
 use crate::capture_rules::{
     attempts_fit, capture_fence_present, capture_release_acknowledged, capture_write,
-    expected_release_token, fence_field, may_abandon_capture, nonnegative_timestamp,
-    release_work_lease_valid, resume_generation_plan, valid_admitted_fence,
+    fence_field, may_abandon_capture, nonnegative_timestamp,
+    release_work_lease_valid, valid_admitted_fence,
     valid_capture_operation_fence, valid_capture_work_step, valid_release_revision, FenceField,
-    ReleaseObservations, ResumeGeneration, CAPTURE_FENCE_CHANGED,
+    ReleaseObservations, CAPTURE_FENCE_CHANGED,
 };
 use crate::{database_error, Result};
 
 use crate::capture_validation::{
-    capture_keys_known, capture_nonempty_text, capture_release_authority_valid,
-    capture_retirement_array_budget, capture_retirement_authority_valid,
+    capture_nonempty_text, capture_retirement_array_budget, capture_retirement_authority_valid,
     capture_retirement_recovery_valid, capture_runtime_valid, capture_timestamp_shape,
-    plan_capture_work_field, valid_capture_execution, CaptureBoot, CaptureFieldValue, CaptureKeySet,
-    CaptureWorkField,
+    plan_capture_work_field, resolve_capture_release_token, valid_capture_execution, CaptureBoot,
+    CaptureFieldValue, CaptureReleaseRead, CaptureReleaseValue, CaptureWorkField,
 };
 
 use super::convergence::{int, optional_document, required_string, SANDBOXES};
@@ -315,43 +314,53 @@ fn capture_bytes(row: &Document, key: &str) -> Option<Vec<Option<i64>>> {
         })
 }
 
-// formal: core — Guard the release token with the original retained key lists and authority evidence. | BSON, timestamps and token encoding | Pass every original hold and authority key to the list check. | capture_validation::capture_release_authority_valid
+// formal: core — Resolve the original writer token after every predecessor custody check in order. | BSON and RFC 3339 decoding, text formatting and SHA-256 | Supply the exact requested observation and return the original token or hold refusal. | capture_validation::resolve_capture_release_token
 fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Result<&'a str> {
-    if !capture_keys_known(
-        &hold.keys().map(String::as_str).collect::<Vec<_>>(),
-        CaptureKeySet::Hold,
-    ) {
-        return Err(INVALID_HOLD);
-    }
-    let authority = hold.get_document("authority").map_err(|_| INVALID_HOLD)?;
-    let generation = int(authority, "generation").map_err(|_| INVALID_HOLD)?;
-    let operation_id = required_string(authority, "operation_id").map_err(|_| INVALID_HOLD)?;
-    if !capture_release_authority_valid(
-        generation,
-        int(lifecycle, "next_authority").ok(),
-        operation_id,
-        || format!("sandbox-lifecycle-v1:{id}:{generation}"),
-        || valid_timestamp(authority, "requested_at"),
-        || authority.keys().map(String::as_str).collect(),
-    ) {
-        return Err(INVALID_HOLD);
-    }
-    let resume_generation = authority
-        .get("writer_resume_generation")
-        .map_or(Ok(0), |_| int(authority, "writer_resume_generation"))
-        .map_err(|_| INVALID_HOLD)?;
-    let expected = match resume_generation_plan(resume_generation) {
-        ResumeGeneration::Initial => Sha256::digest(operation_id.as_bytes()),
-        ResumeGeneration::Continuation(resume_generation) => {
-            Sha256::digest(format!("{operation_id}:writer-hold:{resume_generation}"))
+    let keys = hold.keys().map(String::as_str).collect::<Vec<_>>();
+    resolve_capture_release_token(&keys, |request| {
+        use CaptureReleaseValue as Value;
+        match request {
+            CaptureReleaseRead::Authority => hold
+                .get_document("authority")
+                .map_or(Value::Unavailable, Value::Authority),
+            CaptureReleaseRead::Generation(authority) => {
+                Value::Integer(int(authority, "generation").ok())
+            }
+            CaptureReleaseRead::Operation(authority) => {
+                Value::Text(authority.get_str("operation_id").ok())
+            }
+            CaptureReleaseRead::NextAuthority => Value::Integer(int(lifecycle, "next_authority").ok()),
+            CaptureReleaseRead::ExpectedOperation(generation) => {
+                Value::ExpectedOperation(format!("sandbox-lifecycle-v1:{id}:{generation}"))
+            }
+            CaptureReleaseRead::Timestamp(authority) => {
+                Value::Timestamp(valid_timestamp(authority, "requested_at"))
+            }
+            CaptureReleaseRead::AuthorityKeys(authority) => {
+                Value::AuthorityKeys(authority.keys().map(String::as_str).collect())
+            }
+            CaptureReleaseRead::ResumeGeneration(authority) => Value::Resume(
+                authority
+                    .get("writer_resume_generation")
+                    .map(|_| int(authority, "writer_resume_generation").map_err(|_| ())),
+            ),
+            CaptureReleaseRead::Token {
+                authority,
+                operation,
+                resumed,
+            } => {
+                let expected = match resumed {
+                    None => Sha256::digest(operation.as_bytes()),
+                    Some(generation) => Sha256::digest(format!("{operation}:writer-hold:{generation}")),
+                };
+                required_string(authority, "writer_resume_token").map_or(
+                    Value::Unavailable,
+                    |token| Value::Token(token, format!("{expected:x}")),
+                )
+            }
         }
-        ResumeGeneration::Invalid => return Err(INVALID_HOLD),
-    };
-    let token = required_string(authority, "writer_resume_token").map_err(|_| INVALID_HOLD)?;
-    if !expected_release_token(token, &format!("{expected:x}")) {
-        return Err(INVALID_HOLD);
-    }
-    Ok(token)
+    })
+    .map_err(|_| INVALID_HOLD)
 }
 
 #[cfg(test)]

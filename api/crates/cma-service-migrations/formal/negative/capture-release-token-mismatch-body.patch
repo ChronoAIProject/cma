@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -602,3 +602,3 @@
+     };
+-    if !expected_release_token(actual, &expected) {
++    if actual.is_empty() {
+         return Err(Refusal::TokenMismatch);

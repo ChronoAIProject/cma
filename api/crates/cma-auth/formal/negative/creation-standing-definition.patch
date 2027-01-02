@@ -1,0 +1,5 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -300,1 +300,1 @@
+-    if !(input.initial is None || (input.initial matches Some(Some(nanos)) && nanos > 0)) {
++    if false {

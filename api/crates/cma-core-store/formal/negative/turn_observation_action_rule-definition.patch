@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules_spec.rs
++++ b/src/stale_turns/terminal_rules_spec.rs
+@@ -37,3 +37,3 @@
+         TurnObservation::Hold(reason) => action matches ObservationAction::Hold(held) && {
+-            if purpose == ObservationUse::ConfirmStop {
++            if purpose == ObservationUse::Investigate {
+                 held@ == "identity_changed"@

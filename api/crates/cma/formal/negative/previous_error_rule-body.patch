@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules.rs
+@@ -102,3 +102,3 @@
+     if typed_limit {
+-        "sandbox_limit_reached"
++        "unclassified"
+     } else if legacy_error {

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -279,3 +279,3 @@
+             exists|reason: Option<HoldReason>| #[trigger] parent_hold_rule(parent, reason)
+-                && observation_hold_or(action, ObserveAction::ReadCheckpoint, reason),
++                && (observation_hold_or(action, ObserveAction::ReadCheckpoint, reason) || (reason == Some(HoldReason::RuntimeIdentityUnavailable) && action is ReadCheckpoint)),
+         ObserveStep::Checkpoint { retained, terminal } =>

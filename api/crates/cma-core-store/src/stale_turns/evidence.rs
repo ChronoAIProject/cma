@@ -9,7 +9,7 @@ use layer2_core::{
             open_send_rules::SendState, AgentMessageSnapshot, SandboxStoreError,
             StaleTurnSettlement,
         },
-        Agent, AgentOperationDelivery, AgentOperationKind, Sandbox,
+        Agent, AgentOperationDelivery, Sandbox,
     },
     seconds_from_rfc3339, AgentId,
 };
@@ -31,10 +31,9 @@ use crate::{agent_commands::records, conversation_checkpoint_storage as checkpoi
 pub mod rules;
 
 use rules::{
-    agent_hold, checkpoint_hold, hold_name, key_is_usable, newest_delivery, other_control_hold,
-    other_controls_plan, parent_hold, probe_selection, quiet_turn, response_hold, stop_check,
-    unconfirmed_turn, AgentEvidence, CheckpointEvidence, HoldReason, OpenSend, ParentEvidence,
-    ProbeRow, ProbeSelection, ResponseEvidence, StopCheck, StopRow, TurnIdentity, TurnQuiet,
+    hold_name, key_is_usable, newest_delivery, observe_turn, other_controls_plan, probe_selection,
+    unconfirmed_turn, AgentEvidence, CheckpointEvidence, ObserveAction, ObserveStep, OpenSend,
+    ParentEvidence, ProbeRow, ProbeSelection, ResponseEvidence, StopRow, TurnIdentity,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -187,13 +186,6 @@ fn delivery(work: &Document) -> Option<&str> {
     newest_delivery(stored("observation"), stored("dispatch"))
 }
 
-impl<Target> Observation<Target> {
-    // formal: core — Report the reason of a hold. | Observation payload | Wrap only the name of the decided reason. | stale_turns::evidence::rules::hold_name
-    fn held(reason: HoldReason) -> Self {
-        Self::Hold(hold_name(reason))
-    }
-}
-
 /// Read one whole row in the snapshot of this check.
 // formal: no decision — Ask for the row by its key under the query deadline, and count it.
 async fn point(
@@ -228,7 +220,7 @@ pub struct EvidenceStore<'a, Target> {
 
 impl<Target> EvidenceStore<'_, Target> {
     /// Observe the turn through the caller's snapshot session.
-    // formal: core — Read the response, the Agent, its controls, the parent and the rest of the turn's log in one snapshot, and stop at the first hold. | MongoDB driver, domain aggregates | StaleTurnSettlement decides the delivery, the owner, the blocking operation and the unacknowledged input. Each row is streamed under the query deadline. Also decided by stale_turns::evidence::rules::stop_check, stale_turns::evidence::rules::other_control_hold, stale_turns::evidence::rules::agent_hold, stale_turns::evidence::rules::parent_hold, stale_turns::evidence::rules::checkpoint_hold, stale_turns::rules::same_turn, stale_turns::rules::history_page, stale_turns::evidence::rules::quiet_turn, stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::response_hold
+    // formal: core — Follow the snapshot through the matching reading, response, Agent, controls, parent, checkpoint and history, and stop at the first hold. | MongoDB snapshot, BSON and row decoders, Layer 2 StaleTurnSettlement and requested-Stop reader | Read only what the next action needs under the existing deadline. The history reader retains exact progress and translates its own failure. Also decided by stale_turns::rules::same_turn, stale_turns::rules::history_page, stale_turns::rules::progress_quiet, stale_turns::evidence::rules::unconfirmed_turn. | stale_turns::evidence::rules::observe_turn
     pub async fn observe(
         &self,
         candidate: &Candidate,
@@ -237,37 +229,58 @@ impl<Target> EvidenceStore<'_, Target> {
         read_existing_seal: bool,
         snapshot: &mut ClientSession,
     ) -> Result<Observation<Target>, ScanError> {
+        // Each step either supplies the next action or ends this observation before another read.
+        macro_rules! next {
+            ($step:expr => $advance:ident) => {
+                let ObserveAction::$advance = next!($step) else {
+                    unreachable!("the rule returned an action for another step")
+                };
+            };
+            ($step:expr) => {
+                match observe_turn($step) {
+                    ObserveAction::InvalidReading => return Err(ScanError::Invalid),
+                    ObserveAction::Hold(reason) => return Ok(Observation::Hold(reason)),
+                    action => action,
+                }
+            };
+        }
+
         let turn = TurnKey {
             agent: candidate.agent.as_str(),
             command: candidate.command.as_str(),
             turn: candidate.turn,
         };
-        if !reading.is_of(turn) {
-            return Err(ScanError::Invalid);
-        }
-        let command = candidate.command.as_str();
-        let Some(command) = point(self.agent_commands, command, reading, snapshot).await? else {
-            return Ok(Observation::Hold("command_unavailable"));
-        };
+        next!(ObserveStep::Reading(reading.is_of(turn)) => ReadCommand);
+        let command = point(
+            self.agent_commands,
+            candidate.command.as_str(),
+            reading,
+            snapshot,
+        )
+        .await?;
+        next!(ObserveStep::CommandRow(command.is_some()) => DecodeCommand);
+        let command = command.expect("the observation rule selected a command row");
         let command = records::read(&command).map_err(|_| ScanError::Invalid)?;
         let envelope = &command.receipt.envelope;
         let response = ResponseEvidence {
             status: command.status,
             command: envelope.command_id.as_str(),
             agent: envelope.agent_id.as_str(),
-            is_message: envelope.command.kind() == AgentOperationKind::SendMessage,
+            kind: envelope.command.kind().wire_tag(),
             dispatch: command.work.dispatch.as_ref().map(dispatch_identity),
         };
-        if let Some(reason) = response_hold(candidate.identity(), response) {
-            return Ok(Observation::held(reason));
-        }
-        let Some(dispatch) = command.work.dispatch.as_ref() else {
-            return Ok(Observation::held(HoldReason::DeliveryUncertain));
-        };
-        let Some(row) = point(self.agents, candidate.agent.as_str(), reading, snapshot).await?
-        else {
-            return Ok(Observation::Hold("agent_unavailable"));
-        };
+        next!(ObserveStep::Response {
+            candidate: candidate.identity(),
+            evidence: response
+        } => ReadAgent);
+        let dispatch = command
+            .work
+            .dispatch
+            .as_ref()
+            .expect("the observation rule accepted a dispatch");
+        let row = point(self.agents, candidate.agent.as_str(), reading, snapshot).await?;
+        next!(ObserveStep::AgentRow(row.is_some()) => DecodeAgent);
+        let row = row.expect("the observation rule selected an Agent row");
         let agent = (self.read_agent)(&row)?;
         let conversation = &agent.conversation;
         let working = AgentEvidence {
@@ -288,24 +301,28 @@ impl<Target> EvidenceStore<'_, Target> {
                 )
             }),
         };
-        if let Some(reason) = agent_hold(candidate.turn, candidate.generation, working) {
-            return Ok(Observation::held(reason));
-        }
-        let stop = |row| stop_check(candidate.interrupt.is_some(), read_existing_seal, row);
-        let mut next = stop(StopRow::Unread);
-        if let (StopCheck::ReadControl, Some(id)) = (next, &candidate.interrupt) {
+        next!(ObserveStep::Agent {
+            turn: candidate.turn,
+            generation: candidate.generation,
+            evidence: working
+        } => CheckStop);
+        let stop = |row| ObserveStep::Stop {
+            requested: candidate.interrupt.is_some(),
+            seal: read_existing_seal,
+            row,
+        };
+        if let (ObserveAction::ReadStop, Some(id)) =
+            (next!(stop(StopRow::Unread)), &candidate.interrupt)
+        {
             let control = point(self.agent_commands, id.as_str(), reading, snapshot).await?;
-            next = stop(match control {
+            next!(stop(match control {
                 Some(control) => StopRow::Read {
                     is_requested_stop: (self.matches_requested_stop)(
-                        &control, &agent, &command, id,
+                        &control, &agent, &command, id
                     ),
                 },
                 None => StopRow::Missing,
-            });
-        }
-        if let StopCheck::Hold(reason) = next {
-            return Ok(Observation::held(reason));
+            }) => ReadControls);
         }
         // An owner's Stop can wait for this send. It has not reached the runtime
         // and must not hold back the question that can end the turn.
@@ -322,28 +339,28 @@ impl<Target> EvidenceStore<'_, Target> {
             .session(&mut *snapshot)
             .max_time(QUERY_DEADLINE)
             .await?;
-        if let Some(reason) = other_control_hold(pending_control.is_some()) {
-            return Ok(Observation::held(reason));
-        }
-        let Some(conversation_id) = &conversation.conversation_id else {
-            return Ok(Observation::held(HoldReason::IdentityChanged));
-        };
+        next!(ObserveStep::OtherControls {
+            found: pending_control.is_some(),
+            conversation_present: conversation.conversation_id.is_some(),
+        } => ReadParent);
+        let conversation_id = conversation
+            .conversation_id
+            .as_ref()
+            .expect("the observation rule accepted a conversation");
         let sandbox = agent.sandbox_id.as_str();
-        let Some(parent) = point(self.sandboxes, sandbox, reading, snapshot).await? else {
-            return Ok(Observation::Hold("parent_unavailable"));
-        };
+        let parent = point(self.sandboxes, sandbox, reading, snapshot).await?;
+        next!(ObserveStep::ParentRow(parent.is_some()) => DecodeParent);
+        let parent = parent.expect("the observation rule selected a parent row");
         let parent = (self.read_sandbox)(&parent)?;
         let runtime = parent.runtime.as_ref();
-        if let Some(reason) = parent_hold(ParentEvidence {
+        next!(ObserveStep::Parent(ParentEvidence {
             owner: parent.owner.as_str(),
             agent_owner: agent.owner.as_str(),
             status: parent.status,
             credential_pending: parent.credential.pending.is_some(),
             operation_in_flight: parent.in_flight_operation().is_some(),
             boot_known: runtime.is_some_and(|runtime| runtime.boot_id.is_some()),
-        }) {
-            return Ok(Observation::held(reason));
-        }
+        }) => ReadCheckpoint);
 
         let checkpoint = checkpoint::read(&row)?;
         let retained = checkpoint.as_ref().map(|checkpoint| CheckpointEvidence {
@@ -351,9 +368,10 @@ impl<Target> EvidenceStore<'_, Target> {
             assembling: !checkpoint.assembly.is_empty(),
             sealed: checkpoint.output.is_some(),
         });
-        if let Some(reason) = checkpoint_hold(retained, read_existing_seal) {
-            return Ok(Observation::held(reason));
-        }
+        next!(ObserveStep::Checkpoint {
+            retained,
+            terminal: read_existing_seal
+        } => ReadHistory);
         // Both formats retain the same Agent log rows. These projected fields
         // are diagnostic only and never stand in for the recorder's proof.
         let head = conversation.last_seq;
@@ -382,23 +400,25 @@ impl<Target> EvidenceStore<'_, Target> {
             page = reading.next_page(Some(rows.first), head);
         }
         let stop_requested = candidate.interrupt.is_some();
-        let age = match reading.finish(head, clock_seconds(now), stop_requested) {
-            Ok(age) => age,
-            Err(reason) => return Ok(Observation::Hold(reason)),
+        let ObserveAction::DecideQuiet(age) = next!(ObserveStep::History(reading.finish(
+            head,
+            clock_seconds(now),
+            stop_requested,
+        ))) else {
+            unreachable!("the observation rule accepted the history")
         };
         let operation = conversation
             .operation
             .as_ref()
             .map(|operation| open_send(operation.state.send_state()));
-        let quiet = quiet_turn(
+        let ObserveAction::Quiet { prewrite_only } = next!(ObserveStep::Quiet {
             age,
             stop_requested,
-            read_existing_seal,
+            terminal: read_existing_seal,
             awaiting_input,
             operation,
             retained,
-        );
-        let TurnQuiet::Quiet { prewrite_only } = quiet else {
+        }) else {
             return Ok(Observation::Progressing);
         };
         Ok(Observation::Quiet {

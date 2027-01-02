@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules_spec.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub(super) open spec fn agent_id_rule(id: &[u8], valid: bool) -> bool {
+-    valid == (id@.len() == 32 && forall|j: int| 0 <= j < 32 ==> lower_hex(#[trigger] id@[j]))
++    valid ==> (id@.len() == 32 && forall|j: int| 0 <= j < 32 ==> lower_hex(#[trigger] id@[j]))
+ }

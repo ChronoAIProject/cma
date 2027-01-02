@@ -1,0 +1,13 @@
+--- a/src/stale_turns/terminal_rules_spec.rs
++++ b/src/stale_turns/terminal_rules_spec.rs
+@@ -149,9 +149,3 @@
+         },
+-        TurnFence::Recorder(recording) => {
+-            if recording {
+-                passed is Ok
+-            } else {
+-                passed matches Err(reason) && reason@ == "recorder_unavailable"@
+-            }
+-        },
++        TurnFence::Recorder(_) => passed is Ok,
+     }

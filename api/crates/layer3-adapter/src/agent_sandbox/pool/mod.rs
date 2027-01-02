@@ -13,6 +13,7 @@ mod create_rollback;
 mod discovery;
 mod home;
 mod home_origin;
+pub mod home_origin_rules;
 mod metric_controller;
 mod native_home;
 mod native_home_recovery;

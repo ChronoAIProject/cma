@@ -2,6 +2,7 @@
 
 use crate::agent_log_codec::turn::LogEvent;
 use crate::compared::rules::{same_values, Compared};
+use crate::worktrees::rules::cas_matched_one;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -235,4 +236,209 @@ pub fn command_receipt_terms() -> [SettlementTerm; 4] {
         SettlementTerm::Absent("stale_turn_publication"),
         SettlementTerm::Absent("channel_history_seal"),
     ]
+}
+
+/// The next fact of the stale-turn transaction, after the preceding stage has succeeded.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum SettlementStep {
+    ActiveTurn(Option<u64>),
+    Terminal(bool),
+    History(bool),
+    SourceRow(bool),
+    SourceUnsettled(bool),
+    ParentRow(bool),
+    ParentMatches(bool),
+    ParentFence(u64),
+    StopRequested(bool),
+    StopRow(bool),
+    StopMatches(bool),
+    PendingControls(bool),
+    AgentRow(bool),
+    AgentMatches(bool),
+    CheckpointMatches(bool),
+    LastLogRow(bool),
+    OriginalBudget(bool),
+    Published(bool),
+    SettledBudgetRow(bool),
+    ReceiptRevision(Option<u64>),
+    ReceiptWrite(u64),
+}
+
+/// What the transaction does with that fact before it can advance again.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum SettlementAction {
+    LocateTerminal(u64),
+    ReadHistory,
+    Conflict,
+    ReadSource,
+    DecodeSource,
+    ReadParent,
+    DecodeParent,
+    FenceParent,
+    CheckStop,
+    ReadStop,
+    ReadControls,
+    CheckStopIdentity,
+    ReadAgent,
+    DecodeAgent,
+    CheckCheckpoint,
+    ReadLastLog,
+    ReadBudget,
+    ValidateOriginalBudget,
+    Publish,
+    ReadSettledBudget,
+    EncodeReceipt,
+    ValidateSettledBudget,
+    Complete,
+    WriteReceipt(u64),
+}
+
+// Rule — Refuse the first missing or changed record, and advance only after the matching write at each fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures apply_stale_turn_rule(step, action)))]
+pub fn apply_stale_turn(step: SettlementStep) -> SettlementAction {
+    match step {
+        SettlementStep::ActiveTurn(turn) => match turn {
+            Some(turn) => SettlementAction::LocateTerminal(turn),
+            None => SettlementAction::Conflict,
+        },
+        SettlementStep::Terminal(found) => {
+            if found {
+                SettlementAction::ReadHistory
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::History(found) => {
+            if found {
+                SettlementAction::ReadSource
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::SourceRow(found) => {
+            if found {
+                SettlementAction::DecodeSource
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::SourceUnsettled(found) => {
+            if found {
+                SettlementAction::ReadParent
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::ParentRow(found) => {
+            if found {
+                SettlementAction::DecodeParent
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::ParentMatches(found) => {
+            if found {
+                SettlementAction::FenceParent
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::ParentFence(matched) => {
+            if cas_matched_one(matched) {
+                SettlementAction::CheckStop
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::StopRequested(found) => {
+            if found {
+                SettlementAction::ReadStop
+            } else {
+                SettlementAction::ReadControls
+            }
+        }
+        SettlementStep::StopRow(found) => {
+            if found {
+                SettlementAction::CheckStopIdentity
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::StopMatches(found) => {
+            if found {
+                SettlementAction::ReadControls
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::PendingControls(found) => {
+            if found {
+                SettlementAction::Conflict
+            } else {
+                SettlementAction::ReadAgent
+            }
+        }
+        SettlementStep::AgentRow(found) => {
+            if found {
+                SettlementAction::DecodeAgent
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::AgentMatches(found) => {
+            if found {
+                SettlementAction::CheckCheckpoint
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::CheckpointMatches(found) => {
+            if found {
+                SettlementAction::ReadLastLog
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::LastLogRow(found) => {
+            if found {
+                SettlementAction::ReadBudget
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::OriginalBudget(found) => {
+            if found {
+                SettlementAction::ValidateOriginalBudget
+            } else {
+                SettlementAction::Publish
+            }
+        }
+        SettlementStep::Published(found) => {
+            if found {
+                SettlementAction::ReadSettledBudget
+            } else {
+                SettlementAction::EncodeReceipt
+            }
+        }
+        SettlementStep::SettledBudgetRow(found) => {
+            if found {
+                SettlementAction::ValidateSettledBudget
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::ReceiptRevision(revision) => match revision {
+            Some(revision) => SettlementAction::WriteReceipt(revision),
+            None => SettlementAction::Conflict,
+        },
+        SettlementStep::ReceiptWrite(matched) => {
+            if cas_matched_one(matched) {
+                SettlementAction::Complete
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+    }
 }

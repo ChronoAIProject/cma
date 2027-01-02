@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -250,3 +250,3 @@
+             exists|reason: Option<HoldReason>| #[trigger] agent_hold_rule(turn, generation, evidence, reason)
+-                && observation_hold_or(action, ObserveAction::CheckStop, reason),
++                && (observation_hold_or(action, ObserveAction::CheckStop, reason) || (reason == Some(HoldReason::ApprovalPending) && action is CheckStop)),
+         ObserveStep::Stop { requested, seal, row } =>

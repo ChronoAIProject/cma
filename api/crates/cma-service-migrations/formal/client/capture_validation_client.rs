@@ -1,4 +1,9 @@
 use cma_service_migrations::{
+    capture_keys_known_rule, capture_release_reader_answers, capture_release_token_rule,
+    capture_release_value,
+    resolve_capture_release_token, CaptureReleaseRead, CaptureReleaseRefusal, CaptureReleaseValue,
+};
+use cma_service_migrations::{
     capture_byte_array, capture_nonempty_text, capture_retirement_array_budget, capture_runtime_generation, capture_timestamp_byte,
     capture_timestamp_shape, plan_capture_boot, plan_capture_recovery_field, plan_capture_work_field,
     valid_capture_authority_key, valid_capture_execution, valid_capture_grant_field,
@@ -394,6 +399,129 @@ proof fn capture_release_authority_has_one_answer<'a, Render: FnOnce() -> String
         capture_release_authority_rule(generation, next, operation, render, timestamp, keys, one),
         capture_release_authority_rule(generation, next, operation, render, timestamp, keys, other),
     ensures one == other,
+{}
+
+
+#[verifier::prophetic]
+pub open spec fn release_token_fixture<'a, Read>(hold_keys: &[&str], read: Read, fault: Option<CaptureReleaseRefusal>, missing_resume: bool) -> bool
+    where Read: Fn(CaptureReleaseRead<'a, u64>) -> CaptureReleaseValue<'a, u64>,
+{
+    use CaptureReleaseRead as Request;
+    use CaptureReleaseRefusal as Fault;
+    use CaptureReleaseValue as Value;
+    &&& capture_keys_known_rule(hold_keys@, CaptureKeySet::Hold) == (fault != Some(Fault::HoldKeys))
+    &&& capture_release_value(read, Request::Authority) == if fault == Some(Fault::Authority) {
+        Value::Unavailable
+    } else {
+        Value::Authority(7)
+    }
+    &&& capture_release_value(read, Request::Generation(7)) == Value::Integer(
+        if fault == Some(Fault::GenerationField) { None } else { Some(3) },
+    )
+    &&& capture_release_value(read, Request::Operation(7)) == Value::Text(
+        if fault == Some(Fault::OperationField) { Some("") } else { Some("operation") },
+    )
+    &&& capture_release_value(read, Request::NextAuthority) == Value::Integer(
+        if fault == Some(Fault::AuthorityGeneration) { Some(3) } else { Some(4) },
+    )
+    &&& (capture_release_value(read, Request::ExpectedOperation(3)) matches Value::ExpectedOperation(operation)
+        && operation@ == if fault == Some(Fault::Operation) { "other"@ } else { "operation"@ })
+    &&& capture_release_value(read, Request::Timestamp(7)) == Value::Timestamp(fault != Some(Fault::Timestamp))
+    &&& (capture_release_value(read, Request::AuthorityKeys(7)) matches Value::AuthorityKeys(keys)
+        && capture_keys_known_rule(keys@, CaptureKeySet::Authority) == (fault != Some(Fault::AuthorityKeys)))
+    &&& capture_release_value(read, Request::ResumeGeneration(7)) == Value::Resume(
+        if fault == Some(Fault::ResumeField) { Some(Err(())) }
+        else if fault == Some(Fault::ResumeGeneration) { Some(Ok(-1i64)) }
+        else if missing_resume { None }
+        else { Some(Ok(2)) },
+    )
+    &&& (if fault == Some(Fault::TokenField) {
+        capture_release_value(read, Request::Token { authority: 7, operation: "operation", resumed: if missing_resume { None } else { Some(2) } })
+            == Value::Unavailable
+    } else {
+        capture_release_value(read, Request::Token { authority: 7, operation: "operation", resumed: if missing_resume { None } else { Some(2) } })
+            matches Value::Token(actual, expected)
+            && actual == "token"
+            && expected@ == if fault == Some(Fault::TokenMismatch) { "other"@ } else { "token"@ }
+    })
+}
+
+pub fn check_capture_release_token<'a, Read>(hold_keys: &[&str], read: Read, fault: Option<CaptureReleaseRefusal>)
+    where Read: Fn(CaptureReleaseRead<'a, u64>) -> CaptureReleaseValue<'a, u64>,
+    requires capture_release_reader_answers(read), release_token_fixture(hold_keys, read, fault, false),
+{
+    use CaptureReleaseRefusal as Fault;
+    let result = resolve_capture_release_token(hold_keys, read);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("operation");
+        reveal_strlit("token");
+        reveal_strlit("other");
+    }
+    match fault {
+        None => { assert(result == Ok("token")); }
+        Some(Fault::HoldKeys) => {
+            assert(result == Err(Fault::HoldKeys)); // checks capture_release_token_rule as capture-release-hold-keys with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::Authority) => {
+            assert(result == Err(Fault::Authority)); // checks capture_release_token_rule as capture-release-authority with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::GenerationField) => {
+            assert(result == Err(Fault::GenerationField)); // checks capture_release_token_rule as capture-release-generation-field with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::OperationField) => {
+            assert(result == Err(Fault::OperationField)); // checks capture_release_token_rule as capture-release-operation-field with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::AuthorityGeneration) => {
+            assert(result == Err(Fault::AuthorityGeneration)); // checks capture_release_token_rule as capture-release-authority-generation with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::Operation) => {
+            assert(result == Err(Fault::Operation)); // checks capture_release_token_rule as capture-release-operation with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::Timestamp) => {
+            assert(result == Err(Fault::Timestamp)); // checks capture_release_token_rule as capture-release-timestamp with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::AuthorityKeys) => {
+            assert(result == Err(Fault::AuthorityKeys)); // checks capture_release_token_rule as capture-release-authority-keys with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::ResumeField) => {
+            assert(result == Err(Fault::ResumeField)); // checks capture_release_token_rule as capture-release-resume-field with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::ResumeGeneration) => {
+            assert(result == Err(Fault::ResumeGeneration)); // checks capture_release_token_rule as capture-release-resume-generation with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::TokenField) => {
+            assert(result == Err(Fault::TokenField)); // checks capture_release_token_rule as capture-release-token-field with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+        }
+        Some(Fault::TokenMismatch) => {
+            assert(result == Err(Fault::TokenMismatch)); // checks capture_release_token_rule as capture-release-token-mismatch with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard
+        }
+    }
+}
+
+pub fn check_capture_release_missing_resume<'a, Read>(hold_keys: &[&str], read: Read)
+    where Read: Fn(CaptureReleaseRead<'a, u64>) -> CaptureReleaseValue<'a, u64>,
+    requires capture_release_reader_answers(read), release_token_fixture(hold_keys, read, None, true),
+{
+    let result = resolve_capture_release_token(hold_keys, read);
+    proof {
+        reveal_strlit("operation");
+        reveal_strlit("token");
+    }
+    assert(result == Ok("token")); // checks capture_release_token_rule as capture-release-missing-resume with validation::check_capture_release_missing_resume in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
+}
+
+proof fn capture_release_token_has_one_answer<'a, A, Read>(
+    hold_keys: Seq<&str>, read: Read,
+    first: Result<&'a str, CaptureReleaseRefusal>,
+    second: Result<&'a str, CaptureReleaseRefusal>,
+)
+    where Read: Fn(CaptureReleaseRead<'a, A>) -> CaptureReleaseValue<'a, A>,
+    requires
+        capture_release_reader_answers(read),
+        capture_release_token_rule(hold_keys, read, first),
+        capture_release_token_rule(hold_keys, read, second),
+    ensures first == second,
 {}
 
 }

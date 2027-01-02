@@ -33,12 +33,21 @@ struct OriginalRuntime {
     stops: AtomicUsize,
     /// The Stop and the last output of the turn that it has ended.
     ended: Mutex<Option<(String, RuntimeOutputSource)>>,
+    detach_on_proof: Mutex<Option<(Arc<LiveAgentRegistry>, Arc<Authority>)>>,
 }
 
 impl OriginalRuntime {
     fn calls(&self) -> (usize, usize) {
         let stops = self.reads.load(Ordering::SeqCst) + self.stops.load(Ordering::SeqCst);
         (self.declines.load(Ordering::SeqCst), stops)
+    }
+
+    fn return_proof(&self, evidence: StaleTurnEvidence) -> StaleTurnEvidence {
+        let detach = self.detach_on_proof.lock().unwrap().take();
+        if let Some((registry, owner)) = detach {
+            registry.detach_owner(&owner.token);
+        }
+        evidence
     }
 }
 
@@ -54,7 +63,7 @@ impl StaleTurnProducer for OriginalRuntime {
         if !self.answers.load(Ordering::SeqCst) {
             return Err(StaleTurnHold::Unconfirmed);
         }
-        Ok(StaleTurnEvidence {
+        Ok(self.return_proof(StaleTurnEvidence {
             seal: StaleTurnSeal {
                 version: UNWRITTEN_VERSION,
                 prompt_id: request.target.prompt().as_str().to_owned(),
@@ -65,7 +74,7 @@ impl StaleTurnProducer for OriginalRuntime {
                 },
             },
             bytes_read: 1,
-        })
+        }))
     }
 
     async fn observe_stale_turn_seal(
@@ -76,7 +85,7 @@ impl StaleTurnProducer for OriginalRuntime {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let ended = self.ended.lock().unwrap().clone();
         let (stop_receipt_id, source) = ended.ok_or(StaleTurnHold::Unconfirmed)?;
-        Ok(StaleTurnEvidence {
+        Ok(self.return_proof(StaleTurnEvidence {
             seal: StaleTurnSeal {
                 version: SEAL_VERSION,
                 prompt_id: target.prompt().as_str().to_owned(),
@@ -85,7 +94,7 @@ impl StaleTurnProducer for OriginalRuntime {
                 output: SealedOutput::Through { source },
             },
             bytes_read: 1,
-        })
+        }))
     }
 
     async fn request_stale_turn_stop(&self, _: &StaleTurnStopRequest) -> Result<(), StaleTurnHold> {
@@ -204,6 +213,7 @@ impl UnclearSendCheck {
             reads: 0.into(),
             stops: 0.into(),
             ended: Mutex::default(),
+            detach_on_proof: Mutex::default(),
         });
         Self {
             worker: Worker::new(store, manager, registry, Some(runtime.clone()))
@@ -259,6 +269,10 @@ impl UnclearSendCheck {
 
     pub(crate) fn let_the_runtime_answer(&self) {
         self.runtime.answers.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn detach_recorder_when_the_runtime_answers(&self, owner: Arc<Authority>) {
+        *self.runtime.detach_on_proof.lock().unwrap() = Some((self.registry(), owner));
     }
 
     /// The runtime has ended the turn of this message after this output.

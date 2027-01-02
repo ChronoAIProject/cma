@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -72,3 +72,3 @@
+ ) -> bool {
+-    after =~= before.insert(value)
++    before.subset_of(after)
+ }

@@ -82,7 +82,7 @@ pub struct ResponseEvidence<'a> {
     pub status: AgentResponseStatus,
     pub command: &'a str,
     pub agent: &'a str,
-    pub is_message: bool,
+    pub kind: &'a str,
     pub dispatch: Option<TurnIdentity<'a>>,
 }
 
@@ -223,7 +223,7 @@ pub fn response_hold(
     };
     if response.agent != candidate.agent
         || response.command != candidate.command
-        || !response.is_message
+        || response.kind != "send_message"
         || dispatch.command != candidate.command
         || dispatch.agent != candidate.agent
         || dispatch.turn != candidate.turn
@@ -448,5 +448,171 @@ pub fn other_control_hold(found: bool) -> Option<HoldReason> {
         Some(HoldReason::AgentControlPending)
     } else {
         None
+    }
+}
+
+/// The facts of the snapshot become available in this order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum ObserveStep<'a> {
+    Reading(bool),
+    CommandRow(bool),
+    Response {
+        candidate: TurnIdentity<'a>,
+        evidence: ResponseEvidence<'a>,
+    },
+    AgentRow(bool),
+    Agent {
+        turn: u64,
+        generation: u64,
+        evidence: AgentEvidence,
+    },
+    Stop {
+        requested: bool,
+        seal: bool,
+        row: StopRow,
+    },
+    OtherControls {
+        found: bool,
+        conversation_present: bool,
+    },
+    ParentRow(bool),
+    Parent(ParentEvidence<'a>),
+    Checkpoint {
+        retained: Option<CheckpointEvidence>,
+        terminal: bool,
+    },
+    History(Result<u64, &'static str>),
+    Quiet {
+        age: u64,
+        stop_requested: bool,
+        terminal: bool,
+        awaiting_input: bool,
+        operation: Option<OpenSend>,
+        retained: Option<CheckpointEvidence>,
+    },
+}
+
+/// The first refusal, or the next action on the same snapshot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum ObserveAction {
+    InvalidReading,
+    Hold(&'static str),
+    ReadCommand,
+    DecodeCommand,
+    ReadAgent,
+    DecodeAgent,
+    CheckStop,
+    ReadStop,
+    ReadControls,
+    ReadParent,
+    DecodeParent,
+    ReadCheckpoint,
+    ReadHistory,
+    DecideQuiet(u64),
+    Progressing,
+    Quiet { prewrite_only: bool },
+}
+
+// Rule — Advance from the matching reading through the exact response, Agent, controls, parent and history, stopping at the first refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures observe_turn_rule(step, action)))]
+pub fn observe_turn(step: ObserveStep<'_>) -> ObserveAction {
+    match step {
+        ObserveStep::Reading(matches) => {
+            if matches {
+                ObserveAction::ReadCommand
+            } else {
+                ObserveAction::InvalidReading
+            }
+        }
+        ObserveStep::CommandRow(found) => {
+            if found {
+                ObserveAction::DecodeCommand
+            } else {
+                ObserveAction::Hold("command_unavailable")
+            }
+        }
+        ObserveStep::Response {
+            candidate,
+            evidence,
+        } => match response_hold(candidate, evidence) {
+            Some(reason) => ObserveAction::Hold(hold_name(reason)),
+            None => ObserveAction::ReadAgent,
+        },
+        ObserveStep::AgentRow(found) => {
+            if found {
+                ObserveAction::DecodeAgent
+            } else {
+                ObserveAction::Hold("agent_unavailable")
+            }
+        }
+        ObserveStep::Agent {
+            turn,
+            generation,
+            evidence,
+        } => match agent_hold(turn, generation, evidence) {
+            Some(reason) => ObserveAction::Hold(hold_name(reason)),
+            None => ObserveAction::CheckStop,
+        },
+        ObserveStep::Stop {
+            requested,
+            seal,
+            row,
+        } => match stop_check(requested, seal, row) {
+            StopCheck::Passed => ObserveAction::ReadControls,
+            StopCheck::ReadControl => ObserveAction::ReadStop,
+            StopCheck::Hold(reason) => ObserveAction::Hold(hold_name(reason)),
+        },
+        ObserveStep::OtherControls {
+            found,
+            conversation_present,
+        } => match other_control_hold(found) {
+            Some(reason) => ObserveAction::Hold(hold_name(reason)),
+            None if !conversation_present => {
+                ObserveAction::Hold(hold_name(HoldReason::IdentityChanged))
+            }
+            None => ObserveAction::ReadParent,
+        },
+        ObserveStep::ParentRow(found) => {
+            if found {
+                ObserveAction::DecodeParent
+            } else {
+                ObserveAction::Hold("parent_unavailable")
+            }
+        }
+        ObserveStep::Parent(parent) => match parent_hold(parent) {
+            Some(reason) => ObserveAction::Hold(hold_name(reason)),
+            None => ObserveAction::ReadCheckpoint,
+        },
+        ObserveStep::Checkpoint { retained, terminal } => match checkpoint_hold(retained, terminal)
+        {
+            Some(reason) => ObserveAction::Hold(hold_name(reason)),
+            None => ObserveAction::ReadHistory,
+        },
+        ObserveStep::History(progress) => match progress {
+            Ok(age) => ObserveAction::DecideQuiet(age),
+            Err(reason) => ObserveAction::Hold(reason),
+        },
+        ObserveStep::Quiet {
+            age,
+            stop_requested,
+            terminal,
+            awaiting_input,
+            operation,
+            retained,
+        } => {
+            match quiet_turn(
+                age,
+                stop_requested,
+                terminal,
+                awaiting_input,
+                operation,
+                retained,
+            ) {
+                TurnQuiet::Progressing => ObserveAction::Progressing,
+                TurnQuiet::Quiet { prewrite_only } => ObserveAction::Quiet { prewrite_only },
+            }
+        }
     }
 }

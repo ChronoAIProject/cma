@@ -2,7 +2,7 @@
 use crate::rules::{
     connection_receipts::{
         another_connection_page, connection_census, connection_ready, connection_receipt,
-        connection_setup_url, connection_target_url, connection_text_allowed, SetupUrl,
+        connection_validation, ConnectionIssue, SetupUrl, TargetUrl,
     },
     provider_inventory::insert_inventory_id,
     target_text::connection_reference,
@@ -274,38 +274,55 @@ impl ChannelConnections {
             .await
     }
 
-    // formal: core — Check the setup URL against every configured base with its original URL fields. | URL parsing | Pass all configured prefixes and the parsed attributes to the setup URL rule. | rules::connection_receipts::connection_setup_url
+    // formal: core — Select the first invalid connection field and retain its public refusal. | reqwest Url parsing | Supply the actual optional parse results, original URL fields and all configured prefixes to the whole receipt rule. | rules::connection_receipts::connection_validation
     fn validate(&self, connection: &Connection) -> Result<(), BotError> {
-        reference(&connection.connection_ref)?;
-        if !connection_text_allowed(&connection.status, connection.label.as_deref()) {
-            return Err(BotError::Unavailable);
-        }
-        if let Some(value) = &connection.setup_url {
-            let url = Url::parse(value).map_err(|_| BotError::Unavailable)?;
-            let prefixes: Vec<_> = [&self.public_api, &self.public]
-                .into_iter()
-                .chain(self.public_api_aliases.iter())
-                .map(|base| format!("{}/connect/start/", base.as_str().trim_end_matches('/')))
-                .collect();
-            if !connection_setup_url(SetupUrl {
-                original: value,
+        let setup_url = connection
+            .setup_url
+            .as_deref()
+            .map(|value| (value, Url::parse(value)));
+        let prefixes: Vec<_> = setup_url
+            .iter()
+            .filter(|(_, result)| result.is_ok())
+            .flat_map(|_| {
+                [&self.public_api, &self.public]
+                    .into_iter()
+                    .chain(&self.public_api_aliases)
+            })
+            .map(|base| format!("{}/connect/start/", base.as_str().trim_end_matches('/')))
+            .collect();
+        let setup = setup_url.as_ref().map(|(original, parsed)| {
+            parsed.as_ref().map_err(|_| ()).map(|url| SetupUrl {
+                original,
                 canonical: url.as_str(),
                 prefixes: &prefixes,
                 username: url.username(),
                 has_password: url.password().is_some(),
                 has_query: url.query().is_some(),
                 has_fragment: url.fragment().is_some(),
-            }) {
-                return Err(BotError::Forbidden);
-            }
-        }
-        if let Some(value) = &connection.url {
-            let url = Url::parse(value).map_err(|_| BotError::Unavailable)?;
-            if !connection_target_url(url.scheme(), url.username(), url.password().is_some()) {
-                return Err(BotError::Forbidden);
-            }
-        }
-        Ok(())
+            })
+        });
+        let target_url = connection.url.as_deref().map(Url::parse);
+        let target = target_url.as_ref().map(|parsed| {
+            parsed.as_ref().map_err(|_| ()).map(|url| TargetUrl {
+                scheme: url.scheme(),
+                username: url.username(),
+                has_password: url.password().is_some(),
+            })
+        });
+        connection_validation(
+            &connection.connection_ref,
+            &connection.status,
+            connection.label.as_deref(),
+            setup,
+            target,
+        )
+        .map_err(|reason| match reason {
+            ConnectionIssue::Reference
+            | ConnectionIssue::Text
+            | ConnectionIssue::SetupParse
+            | ConnectionIssue::TargetParse => BotError::Unavailable,
+            ConnectionIssue::SetupPolicy | ConnectionIssue::TargetPolicy => BotError::Forbidden,
+        })
     }
 }
 

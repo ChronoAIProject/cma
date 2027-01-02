@@ -115,7 +115,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "grant_at": "/updated_at"
+      }
     },
     {
       "id": "sandbox-service-access-already-granted",
@@ -172,7 +174,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "grant_at": "/updated_at"
+      }
     },
     {
       "id": "sandbox-service-access-different-body",
@@ -233,7 +237,7 @@
                   "api-github"
                 ],
                 "authorized_by": "owner-a",
-                "authorized_at": "2026-09-05T01:00:00Z",
+                "authorized_at": "$grant_at",
                 "credential_generation_floor": 1
               }
             }
@@ -241,7 +245,9 @@
         ],
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "grant_at": "/0/appended_at"
+      }
     },
     {
       "id": "sandbox-service-access-anonymous",
