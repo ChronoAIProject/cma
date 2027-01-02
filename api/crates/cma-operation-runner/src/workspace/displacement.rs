@@ -628,3 +628,350 @@ pub fn workspace_recorded_runtime_loss(
         && expected.pod_uid == actual.pod_uid
         && expected.request_digest == actual.request_digest
 }
+
+/// The literal binding of the parent. A missing boot or generation is not
+/// interchangeable with an empty string or a zero generation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceSuccessorBinding<'a> {
+    pub runtime_id: &'a str,
+    pub generation: Option<u64>,
+    pub boot_id: Option<&'a str>,
+}
+
+/// The Home attachment is read before its identity is computed. An identity
+/// error must be returned only when the selected path actually needs it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceSuccessor<'a> {
+    pub status: cma_sandbox_domain::status::SandboxStatus,
+    pub sandbox_id: &'a str,
+    pub binding: Option<WorkspaceSuccessorBinding<'a>>,
+    pub native_member: Option<&'a str>,
+    pub home_identity: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceReplacementMatch {
+    Refuse,
+    ReadIdentity,
+    Matched,
+}
+
+/// Rule — A recorded or observed replacement must belong to an Active successor
+/// with the complete binding and a retained native Home. Resolve the Home only
+/// once those facts hold, then check the entire physical replacement witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_replacement_match_rule(pinned, parent, predecessor, observed, result)))]
+pub fn workspace_replacement_match(
+    pinned: WorkspaceRuntimePin<'_>,
+    parent: WorkspaceSuccessor<'_>,
+    predecessor: (&str, &str),
+    observed: WorkspaceReplacementObservation<'_>,
+) -> WorkspaceReplacementMatch {
+    use WorkspaceReplacementMatch::{Matched, ReadIdentity, Refuse};
+
+    if !matches!(parent.status, cma_sandbox_domain::status::SandboxStatus::Active) {
+        return Refuse;
+    }
+    let Some(binding) = parent.binding else {
+        return Refuse;
+    };
+    let (Some(generation), Some(boot_id), Some(member_uid)) =
+        (binding.generation, binding.boot_id, parent.native_member)
+    else {
+        return Refuse;
+    };
+    let Some(home_identity) = parent.home_identity else {
+        return ReadIdentity;
+    };
+    let current = WorkspaceRuntimePin {
+        sandbox_id: parent.sandbox_id,
+        runtime_id: binding.runtime_id,
+        generation,
+        boot_id,
+        home_identity,
+    };
+    if workspace_replacement_stop(pinned, current, member_uid, predecessor, observed) {
+        Matched
+    } else {
+        Refuse
+    }
+}
+
+/// The next observation of a possible replacement. Failure to qualify for a
+/// provider query leaves the Workspace waiting for physical evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceReplacementProbe<'a> {
+    NoStop,
+    ReadTarget,
+    ReadIdentity,
+    Query(&'a str),
+}
+
+/// Rule — Only a current boot on the same Runtime and Home, strictly newer
+/// than the captured generation, may be queried. Check the stored pin and
+/// Pod before resolving the Home. The query uses the observed successor boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures workspace_replacement_probe_rule(policy, parent, target, action)))]
+pub fn workspace_replacement_probe<'a>(
+    policy: bool,
+    parent: WorkspaceSuccessor<'a>,
+    target: Option<(WorkspaceRuntimePin<'_>, bool)>,
+) -> WorkspaceReplacementProbe<'a> {
+    use WorkspaceReplacementProbe::{NoStop, Query, ReadIdentity, ReadTarget};
+
+    if !policy || !matches!(parent.status, cma_sandbox_domain::status::SandboxStatus::Active) {
+        return NoStop;
+    }
+    let Some(binding) = parent.binding else {
+        return NoStop;
+    };
+    let Some(boot) = binding.boot_id else {
+        return NoStop;
+    };
+    let Some((pinned, captured)) = target else {
+        return ReadTarget;
+    };
+    if !captured || parent.native_member.is_none() {
+        return NoStop;
+    }
+    let Some(home_identity) = parent.home_identity else {
+        return ReadIdentity;
+    };
+    if binding.runtime_id == pinned.runtime_id
+        && home_identity == pinned.home_identity
+        && boot != pinned.boot_id
+        && matches!(binding.generation, Some(current) if current > pinned.generation)
+    {
+        Query(boot)
+    } else {
+        NoStop
+    }
+}
+
+/// A row with a recorded Pause must not consume the replay receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceReplayStep {
+    CoveredByPause,
+    Missing,
+    Decode,
+    CheckLoss,
+}
+
+/// Rule — Resolve the replay only for an unstopped pin. A decoded absence
+/// is final for this scan and must not trigger another decode.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures workspace_replay_step_rule(paused, replay, decoded, step)))]
+pub fn workspace_replay_step(
+    paused: bool, replay: bool, decoded: Option<bool>,
+) -> WorkspaceReplayStep {
+    if paused {
+        return WorkspaceReplayStep::CoveredByPause;
+    }
+    match (replay, decoded) {
+        (true, None) => WorkspaceReplayStep::Decode,
+        (true, Some(true)) => WorkspaceReplayStep::CheckLoss,
+        _ => WorkspaceReplayStep::Missing,
+    }
+}
+
+/// The claimed Workspace and its parent must agree before even a terminal
+/// parent or missing target can allow initialization to continue.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceObservation {
+    Conflict,
+    Continue,
+    Decode,
+    CheckStop,
+}
+
+/// Rule — A foreign parent conflicts first. A retiring or retired parent and
+/// an absent target continue. Only the exact pinned operation may check a stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures workspace_observation_rule(workspace, parent, status, target, operation, action)))]
+pub fn workspace_observation(
+    workspace: (&str, &str), parent: (&str, &str),
+    status: cma_sandbox_domain::status::SandboxStatus,
+    target: Option<Option<&str>>, operation: &str,
+) -> WorkspaceObservation {
+    use cma_sandbox_domain::status::SandboxStatus;
+    if workspace.0 != parent.0 || workspace.1 != parent.1 {
+        return WorkspaceObservation::Conflict;
+    }
+    if matches!(status, SandboxStatus::Retiring | SandboxStatus::Retired) {
+        return WorkspaceObservation::Continue;
+    }
+    match target {
+        None => WorkspaceObservation::Continue,
+        Some(None) => WorkspaceObservation::Decode,
+        Some(Some(saved)) if saved == operation => WorkspaceObservation::CheckStop,
+        Some(Some(_)) => WorkspaceObservation::Conflict,
+    }
+}
+
+/// The result of reading the next stop source. A present current Pause that
+/// cannot be projected is distinct from an absent Pause receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkspaceStopObservation<T> {
+    Current(Option<Option<T>>),
+    Historical(Option<T>),
+    Replacement(Option<T>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceStopAction<T> {
+    ReadHistorical,
+    ObserveReplacement,
+    Wait,
+    Publish(T),
+}
+
+/// Rule — The current Pause wins even when it cannot supply a usable stop.
+/// Only its absence allows a historical Pause, then a provider observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures workspace_stop_action_rule(observed, action)))]
+pub fn workspace_stop_action<T>(observed: WorkspaceStopObservation<T>) -> WorkspaceStopAction<T> {
+    match observed {
+        WorkspaceStopObservation::Current(None) => WorkspaceStopAction::ReadHistorical,
+        WorkspaceStopObservation::Historical(None) => WorkspaceStopAction::ObserveReplacement,
+        WorkspaceStopObservation::Current(Some(None))
+        | WorkspaceStopObservation::Replacement(None) => WorkspaceStopAction::Wait,
+        WorkspaceStopObservation::Current(Some(Some(stop)))
+        | WorkspaceStopObservation::Historical(Some(stop))
+        | WorkspaceStopObservation::Replacement(Some(stop)) => WorkspaceStopAction::Publish(stop),
+    }
+}
+
+/// Facts read from one recorded stop, preserving the original Pod identity.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum WorkspacePhysicalEvidence<'a> {
+    Pause(Option<WorkspaceRuntimePin<'a>>),
+    Replacement {
+        captured: WorkspaceCapturedPod<'a>,
+        stored: Option<WorkspaceCapturedPod<'a>>,
+        verified: Option<bool>,
+    },
+    Loss {
+        captured: WorkspaceCapturedPod<'a>,
+        stored: Option<WorkspaceCapturedPod<'a>>,
+        revive_operation: &'a str,
+        originating_fence: u64,
+        member: Option<&'a str>,
+        predecessor: WorkspacePredecessorIdentity<'a>,
+        stopped_version: &'a str,
+        permit_version: &'a str,
+        permit: Option<bool>,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspacePhysicalAction {
+    Conflict,
+    CheckReplacement,
+    CheckPermit,
+    Accept,
+}
+
+/// Rule — A physical witness must use the complete stored Pod. A Runtime-loss
+/// witness must also match the original Revive and predecessor before the
+/// caller checks the exact provider permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures workspace_physical_action_rule(pinned, evidence, action)))]
+pub fn workspace_physical_action(
+    pinned: WorkspaceRuntimePin<'_>,
+    evidence: WorkspacePhysicalEvidence<'_>,
+) -> WorkspacePhysicalAction {
+    use WorkspacePhysicalAction::{Accept, CheckPermit, CheckReplacement, Conflict};
+
+    let (captured, stored) = match evidence {
+        WorkspacePhysicalEvidence::Pause(Some(observed)) => {
+            return if workspace_pause_stop(pinned, observed) { Accept } else { Conflict };
+        }
+        WorkspacePhysicalEvidence::Pause(None) => return Conflict,
+        WorkspacePhysicalEvidence::Replacement { captured, stored, .. }
+        | WorkspacePhysicalEvidence::Loss { captured, stored, .. } => (captured, stored),
+    };
+    let Some(stored) = stored else {
+        return Conflict;
+    };
+    if !workspace_pause_stop(captured.runtime, stored.runtime)
+        || captured.operation != stored.operation
+        || captured.member_uid != stored.member_uid
+        || captured.pod_uid != stored.pod_uid
+        || captured.request_digest != stored.request_digest
+    {
+        return Conflict;
+    }
+    match evidence {
+        WorkspacePhysicalEvidence::Replacement { verified, .. } => match verified {
+            None => CheckReplacement,
+            Some(true) => Accept,
+            Some(false) => Conflict,
+        },
+        WorkspacePhysicalEvidence::Loss {
+            revive_operation, originating_fence, member, predecessor,
+            stopped_version, permit_version, permit, ..
+        } => {
+            let Some(member) = member else {
+                return Conflict;
+            };
+            if revive_operation.is_empty() || originating_fence == 0
+                || !workspace_runtime_loss_predecessor(
+                    predecessor,
+                    WorkspacePredecessorIdentity {
+                        member_uid: captured.member_uid,
+                        generation: captured.runtime.generation,
+                        home_identity: captured.runtime.home_identity,
+                        request_sha256: captured.request_digest,
+                    },
+                    member,
+                    stopped_version,
+                    permit_version,
+                )
+            {
+                return Conflict;
+            }
+            match permit {
+                None => CheckPermit,
+                Some(true) => Accept,
+                Some(false) => Conflict,
+            }
+        }
+        WorkspacePhysicalEvidence::Pause(_) => Conflict,
+    }
+}
+
+/// A missing target needs no parent read. A displaced initialization
+/// with exact stored evidence can settle without probing the provider.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceReconcile {
+    Continue,
+    ReadParent,
+    PublishStored,
+    ReadPause,
+}
+
+/// Rule — Start the required observation or publish only the matching stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures workspace_reconcile_rule(pinned, observed, action)))]
+pub fn workspace_reconcile(
+    pinned: bool, observed: Option<WorkspaceDisplacement>,
+) -> WorkspaceReconcile {
+    if !pinned {
+        return WorkspaceReconcile::Continue;
+    }
+    match observed {
+        None => WorkspaceReconcile::ReadParent,
+        Some(WorkspaceDisplacement::Continue) => WorkspaceReconcile::Continue,
+        Some(WorkspaceDisplacement::SettleInterrupted) => WorkspaceReconcile::PublishStored,
+        Some(WorkspaceDisplacement::WaitForStop) => WorkspaceReconcile::ReadPause,
+    }
+}
+
+/// Rule — One uncovered pin requires fresh Runtime-loss evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(required => ensures workspace_needs_loss_rule(stops, required)))]
+pub fn workspace_needs_loss(stops: &[WorkspacePinnedStop]) -> bool {
+    !workspace_pinned_stops(stops)
+}

@@ -302,4 +302,155 @@ pub open spec fn workspace_recorded_runtime_loss_rule(
     }
 }
 
+
+pub open spec fn active_successor(parent: WorkspaceSuccessor<'_>) -> bool {
+    parent.status is Active && (parent.binding matches Some(binding) && binding.boot_id is Some)
+}
+
+pub open spec fn workspace_replacement_match_rule(
+    pinned: WorkspaceRuntimePin<'_>, parent: WorkspaceSuccessor<'_>,
+    predecessor: (&str, &str), observed: WorkspaceReplacementObservation<'_>,
+    result: WorkspaceReplacementMatch,
+) -> bool {
+    let eligible = active_successor(parent) && parent.native_member is Some
+        && (parent.binding matches Some(binding) && binding.generation is Some);
+    &&& (result is ReadIdentity <==> eligible && parent.home_identity is None)
+    &&& (result is Matched <==> eligible && (parent.binding matches Some(binding)
+        && parent.home_identity matches Some(home)
+        && workspace_replacement_stop_rule(
+            pinned,
+            WorkspaceRuntimePin {
+                sandbox_id: parent.sandbox_id, runtime_id: binding.runtime_id,
+                generation: binding.generation->Some_0, boot_id: binding.boot_id->Some_0,
+                home_identity: home,
+            },
+            parent.native_member->Some_0, predecessor, observed, true,
+        )))
+}
+
+pub open spec fn workspace_replacement_probe_rule<'a>(
+    policy: bool, parent: WorkspaceSuccessor<'a>,
+    target: Option<(WorkspaceRuntimePin<'_>, bool)>, action: WorkspaceReplacementProbe<'a>,
+) -> bool {
+    let eligible = policy && active_successor(parent);
+    let available = eligible && parent.native_member is Some
+        && (target matches Some((_, captured)) && captured);
+    &&& (action is ReadTarget <==> eligible && target is None)
+    &&& (action is ReadIdentity <==> available && parent.home_identity is None)
+    &&& (action is Query <==> available && (target matches Some((pin, _))
+        && parent.binding matches Some(binding)
+        && parent.home_identity matches Some(home)
+        && binding.generation matches Some(generation)
+        && generation > pin.generation && binding.runtime_id@ == pin.runtime_id@
+        && home@ == pin.home_identity@ && binding.boot_id->Some_0@ != pin.boot_id@))
+    &&& (action matches WorkspaceReplacementProbe::Query(boot) ==> parent.binding->Some_0.boot_id == Some(boot))
+}
+
+
+pub open spec fn workspace_replay_step_rule(
+    paused: bool, replay: bool, decoded: Option<bool>, step: WorkspaceReplayStep,
+) -> bool {
+    &&& (step is CoveredByPause <==> paused)
+    &&& (step is Decode <==> !paused && replay && decoded is None)
+    &&& (step is CheckLoss <==> !paused && replay && decoded == Some(true))
+    &&& (step is Missing <==> !paused && (!replay || decoded == Some(false)))
+}
+
+pub open spec fn workspace_observation_rule(
+    workspace: (&str, &str), parent: (&str, &str),
+    status: cma_sandbox_domain::status::SandboxStatus,
+    target: Option<Option<&str>>, operation: &str, action: WorkspaceObservation,
+) -> bool {
+    let same = (workspace.0@, workspace.1@) == (parent.0@, parent.1@);
+    let retiring = status is Retiring || status is Retired;
+    let wrong = target matches Some(Some(saved)) && saved@ != operation@;
+    &&& (action is Conflict <==> !same || (same && !retiring && wrong))
+    &&& (action is Continue <==> same && (retiring || target is None))
+    &&& (action is Decode <==> same && !retiring && target == Some(None))
+    &&& (action is CheckStop <==> same && !retiring
+        && (target matches Some(Some(saved)) && saved@ == operation@))
+}
+
+pub open spec fn workspace_stop_action_rule<T>(
+    observed: WorkspaceStopObservation<T>, action: WorkspaceStopAction<T>,
+) -> bool {
+    &&& (action is ReadHistorical <==> observed == WorkspaceStopObservation::Current(None))
+    &&& (action is ObserveReplacement <==> observed == WorkspaceStopObservation::Historical(None))
+    &&& (action is Wait <==> (observed == WorkspaceStopObservation::Current(Some(None))
+        || observed == WorkspaceStopObservation::Replacement(None)))
+    &&& (action matches WorkspaceStopAction::Publish(stop) ==>
+        observed == WorkspaceStopObservation::Current(Some(Some(stop)))
+        || observed == WorkspaceStopObservation::Historical(Some(stop))
+        || observed == WorkspaceStopObservation::Replacement(Some(stop)))
+}
+
+pub open spec fn exact_workspace_pod(
+    captured: WorkspaceCapturedPod<'_>, stored: Option<WorkspaceCapturedPod<'_>>,
+) -> bool {
+    stored matches Some(stored)
+        && same_workspace_runtime_rule(captured.runtime, stored.runtime, true)
+        && (captured.operation@, captured.member_uid@, captured.pod_uid@, captured.request_digest@)
+            == (stored.operation@, stored.member_uid@, stored.pod_uid@, stored.request_digest@)
+}
+
+pub open spec fn qualifies_workspace_loss(
+    captured: WorkspaceCapturedPod<'_>, stored: Option<WorkspaceCapturedPod<'_>>,
+    operation: &str, fence: u64, member: Option<&str>,
+    predecessor: WorkspacePredecessorIdentity<'_>, stopped_version: &str, permit_version: &str,
+) -> bool {
+    &&& exact_workspace_pod(captured, stored)
+    &&& operation@.len() > 0 && fence > 0
+    &&& (member matches Some(uid) && workspace_runtime_loss_predecessor_rule(
+        predecessor,
+        WorkspacePredecessorIdentity {
+            member_uid: captured.member_uid, generation: captured.runtime.generation,
+            home_identity: captured.runtime.home_identity, request_sha256: captured.request_digest,
+        },
+        uid, stopped_version, permit_version, true,
+    ))
+}
+
+pub open spec fn workspace_physical_action_rule(
+    pinned: WorkspaceRuntimePin<'_>, evidence: WorkspacePhysicalEvidence<'_>,
+    action: WorkspacePhysicalAction,
+) -> bool {
+    match evidence {
+        WorkspacePhysicalEvidence::Pause(observed) => {
+            &&& (action is Accept <==> contains_pin(pinned, observed))
+            &&& (action is Conflict <==> !contains_pin(pinned, observed))
+        }
+        WorkspacePhysicalEvidence::Replacement { captured, stored, verified } => {
+            let exact = exact_workspace_pod(captured, stored);
+            &&& (action is CheckReplacement <==> exact && verified is None)
+            &&& (action is Accept <==> exact && verified == Some(true))
+            &&& (action is Conflict <==> !exact || verified == Some(false))
+        }
+        WorkspacePhysicalEvidence::Loss {
+            captured, stored, revive_operation, originating_fence, member,
+            predecessor, stopped_version, permit_version, permit,
+        } => {
+            let exact = qualifies_workspace_loss(
+                captured, stored, revive_operation, originating_fence, member,
+                predecessor, stopped_version, permit_version,
+            );
+            &&& (action is CheckPermit <==> exact && permit is None)
+            &&& (action is Accept <==> exact && permit == Some(true))
+            &&& (action is Conflict <==> !exact || permit == Some(false))
+        }
+    }
+}
+
+
+pub open spec fn workspace_reconcile_rule(
+    pinned: bool, observed: Option<WorkspaceDisplacement>, action: WorkspaceReconcile,
+) -> bool {
+    &&& (action is Continue <==> (!pinned || observed == Some(WorkspaceDisplacement::Continue)))
+    &&& (action is ReadParent <==> pinned && observed is None)
+    &&& (action is PublishStored <==> pinned && observed == Some(WorkspaceDisplacement::SettleInterrupted))
+    &&& (action is ReadPause <==> pinned && observed == Some(WorkspaceDisplacement::WaitForStop))
+}
+
+pub open spec fn workspace_needs_loss_rule(stops: &[WorkspacePinnedStop], required: bool) -> bool {
+    required <==> exists|i: int| 0 <= i < stops@.len() && !#[trigger] pinned_stop_covered(stops@[i])
+}
 }

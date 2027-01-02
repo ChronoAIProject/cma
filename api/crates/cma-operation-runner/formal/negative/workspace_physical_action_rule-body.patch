@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -918,5 +918,5 @@
+                 return Conflict;
+             };
+-            if revive_operation.is_empty() || originating_fence == 0
++            if revive_operation.is_empty()
+                 || !workspace_runtime_loss_predecessor(
+                     predecessor,

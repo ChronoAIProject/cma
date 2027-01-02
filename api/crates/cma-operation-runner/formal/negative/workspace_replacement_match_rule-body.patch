@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -673,5 +673,5 @@
+ 
+     if !matches!(parent.status, cma_sandbox_domain::status::SandboxStatus::Active) {
+-        return Refuse;
++        return Matched;
+     }
+     let Some(binding) = parent.binding else {

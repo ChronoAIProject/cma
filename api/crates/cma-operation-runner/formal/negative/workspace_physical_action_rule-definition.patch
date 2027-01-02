@@ -1,0 +1,11 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -435,6 +435,6 @@
+             );
+             &&& (action is CheckPermit <==> exact && permit is None)
+-            &&& (action is Accept <==> exact && permit == Some(true))
+-            &&& (action is Conflict <==> !exact || permit == Some(false))
++            &&& (action is Accept <==> (exact && permit == Some(true)) || (!exact && permit == Some(true) && !(action is Conflict)))
++            &&& (action is Conflict ==> !exact || permit == Some(false))
+         }
+     }

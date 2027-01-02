@@ -1,3 +1,4 @@
+use cma_sandbox_domain::status::SandboxStatus;
 use cma_operation_runner::workspace::displacement::*;
 use vstd::prelude::*;
 
@@ -373,6 +374,154 @@ pub fn check_workspace_recorded_runtime_loss() {
     assert(exact && !divergent && !wrong_receipt); // checks workspace_recorded_runtime_loss_rule with workspace_displacement_client::check_workspace_recorded_runtime_loss in workspace_displacement::runtime_loss_replay_requires_the_exact_workspace_and_pod
     let absent = workspace_recorded_runtime_loss(Some(claim), claim, true, true, capture, None);
     assert(!absent);
+}
+
+
+pub fn check_workspace_replacement_match() {
+    proof {
+        reveal_strlit("old"); reveal_strlit("new"); reveal_strlit("member");
+        reveal_strlit("v"); reveal_strlit("p"); reveal_strlit("q");
+    }
+    let pin = WorkspaceRuntimePin { sandbox_id: "s", runtime_id: "r", generation: 4, boot_id: "old", home_identity: "h" };
+    let binding = WorkspaceSuccessorBinding { runtime_id: "r", generation: Some(5), boot_id: Some("new") };
+    let parent = WorkspaceSuccessor {
+        status: SandboxStatus::Active, sandbox_id: "s", binding: Some(binding),
+        native_member: Some("member"), home_identity: Some("h"),
+    };
+    let evidence = WorkspaceReplacementObservation {
+        member_uid: "member", provider_version: "v", pod_uid: "q", generation: 5, boot_id: "new", home_identity: "h",
+    };
+    let predecessor = ("member", "p");
+    let exact = workspace_replacement_match(pin, parent, predecessor, evidence);
+    let identity = workspace_replacement_match(pin, WorkspaceSuccessor { home_identity: None, ..parent }, predecessor, evidence);
+    let inactive = workspace_replacement_match(pin, WorkspaceSuccessor { status: SandboxStatus::Paused, ..parent }, predecessor, evidence);
+    let unbound = workspace_replacement_match(pin, WorkspaceSuccessor { binding: None, ..parent }, predecessor, evidence);
+    let no_boot = workspace_replacement_match(pin, WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { boot_id: None, ..binding }), ..parent }, predecessor, evidence);
+    let no_generation = workspace_replacement_match(pin, WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { generation: None, ..binding }), ..parent }, predecessor, evidence);
+    let no_home = workspace_replacement_match(pin, WorkspaceSuccessor { native_member: None, ..parent }, predecessor, evidence);
+    let foreign = workspace_replacement_match(pin, parent, predecessor, WorkspaceReplacementObservation { boot_id: "old", ..evidence });
+    let ghost all = exact is Matched && identity is ReadIdentity && inactive is Refuse && unbound is Refuse
+        && no_boot is Refuse && no_generation is Refuse && no_home is Refuse && foreign is Refuse;
+    assert(all); // checks workspace_replacement_match_rule with workspace_displacement_client::check_workspace_replacement_match in workspace_displacement::replacement_verification_requires_active_binding_and_the_exact_provider
+}
+
+pub fn check_workspace_replacement_probe() {
+    proof { reveal_strlit("old"); reveal_strlit("new"); reveal_strlit("h"); reveal_strlit("x"); }
+    let pin = WorkspaceRuntimePin { sandbox_id: "s", runtime_id: "r", generation: 4, boot_id: "old", home_identity: "h" };
+    let binding = WorkspaceSuccessorBinding { runtime_id: "r", generation: Some(5), boot_id: Some("new") };
+    let parent = WorkspaceSuccessor {
+        status: SandboxStatus::Active, sandbox_id: "s", binding: Some(binding),
+        native_member: Some("member"), home_identity: None,
+    };
+    let literal = Some((pin, true));
+    let provider_missing = workspace_replacement_probe(false, parent, None);
+    let target = workspace_replacement_probe(true, parent, None);
+    let no_pod = workspace_replacement_probe(true, parent, Some((pin, false)));
+    let home = workspace_replacement_probe(true, parent, literal);
+    let eligible = WorkspaceSuccessor { home_identity: Some("h"), ..parent };
+    let query = workspace_replacement_probe(true, eligible, literal);
+    let same = workspace_replacement_probe(true, WorkspaceSuccessor { binding: Some(WorkspaceSuccessorBinding { generation: Some(4), ..binding }), ..eligible }, literal);
+    let other_home = workspace_replacement_probe(true, WorkspaceSuccessor { home_identity: Some("x"), ..parent }, literal);
+    let ghost all = provider_missing is NoStop && target is ReadTarget && no_pod is NoStop && home is ReadIdentity
+        && query == WorkspaceReplacementProbe::Query("new") && same is NoStop && other_home is NoStop;
+    assert(all); // checks workspace_replacement_probe_rule with workspace_displacement_client::check_workspace_replacement_probe in workspace_displacement::provider_is_queried_only_for_the_current_successor
+}
+
+
+pub fn check_workspace_replay_step() {
+    let paused = workspace_replay_step(true, true, None);
+    let absent = workspace_replay_step(false, false, None);
+    let fresh = workspace_replay_step(false, true, None);
+    let failed = workspace_replay_step(false, true, Some(false));
+    let stored = workspace_replay_step(false, true, Some(true));
+    let outranks = workspace_replay_step(true, true, Some(true));
+    assert(paused is CoveredByPause && absent is Missing && fresh is Decode && failed is Missing && stored is CheckLoss && outranks is CoveredByPause); // checks workspace_replay_step_rule with workspace_displacement_client::check_workspace_replay_step in workspace_displacement::pause_precedes_the_single_replay_decode
+}
+
+pub fn check_workspace_needs_loss() {
+    let pause = WorkspacePinnedStop { recorded_pause: true, recorded_runtime_loss: false };
+    let loss = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: true };
+    let missing = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: false };
+    let complete = workspace_needs_loss(&[pause, loss]);
+    let incomplete = workspace_needs_loss(&[pause, loss, missing]);
+    let empty = workspace_needs_loss(&[]);
+    assert(!complete && incomplete && !empty); // checks workspace_needs_loss_rule with workspace_displacement_client::check_workspace_needs_loss in workspace_displacement::pause_precedes_the_single_replay_decode
+}
+
+pub fn check_workspace_observation() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let own = ("a", "a");
+    let other = ("a", "b");
+    let foreign = workspace_observation(own, other, SandboxStatus::Retired, None, "a");
+    let retired = workspace_observation(own, own, SandboxStatus::Retired, Some(Some("b")), "a");
+    let retiring = workspace_observation(own, own, SandboxStatus::Retiring, Some(None), "a");
+    let absent = workspace_observation(own, own, SandboxStatus::Active, None, "a");
+    let decode = workspace_observation(own, own, SandboxStatus::Active, Some(None), "a");
+    let wrong = workspace_observation(own, own, SandboxStatus::Active, Some(Some("b")), "a");
+    let exact = workspace_observation(own, own, SandboxStatus::Active, Some(Some("a")), "a");
+    let ghost all = foreign is Conflict && retired is Continue && retiring is Continue && absent is Continue
+        && decode is Decode && wrong is Conflict && exact is CheckStop;
+    assert(all); // checks workspace_observation_rule with workspace_displacement_client::check_workspace_observation in workspace_displacement::claim_identity_precedes_retirement_and_target_decoding
+}
+
+pub fn check_workspace_reconcile() {
+    let absent = workspace_reconcile(false, None);
+    let read = workspace_reconcile(true, None);
+    let ordinary = workspace_reconcile(true, Some(WorkspaceDisplacement::Continue));
+    let saved = workspace_reconcile(true, Some(WorkspaceDisplacement::SettleInterrupted));
+    let wait = workspace_reconcile(true, Some(WorkspaceDisplacement::WaitForStop));
+    assert(absent is Continue && read is ReadParent && ordinary is Continue && saved is PublishStored && wait is ReadPause); // checks workspace_reconcile_rule with workspace_displacement_client::check_workspace_reconcile in workspace_displacement::stop_sources_preserve_current_pause_priority
+}
+
+pub fn check_workspace_stop_action() {
+    let absent = workspace_stop_action::<u8>(WorkspaceStopObservation::Current(None));
+    let blocked = workspace_stop_action::<u8>(WorkspaceStopObservation::Current(Some(None)));
+    let current = workspace_stop_action(WorkspaceStopObservation::Current(Some(Some(7u8))));
+    let historical = workspace_stop_action(WorkspaceStopObservation::Historical(Some(8u8)));
+    let probe = workspace_stop_action::<u8>(WorkspaceStopObservation::Historical(None));
+    let replacement = workspace_stop_action(WorkspaceStopObservation::Replacement(Some(9u8)));
+    let none = workspace_stop_action::<u8>(WorkspaceStopObservation::Replacement(None));
+    let ghost all = absent is ReadHistorical && blocked is Wait && current == WorkspaceStopAction::Publish(7u8)
+        && historical == WorkspaceStopAction::Publish(8u8) && probe is ObserveReplacement
+        && replacement == WorkspaceStopAction::Publish(9u8) && none is Wait;
+    assert(all); // checks workspace_stop_action_rule with workspace_displacement_client::check_workspace_stop_action in workspace_displacement::stop_sources_preserve_current_pause_priority
+}
+
+pub fn check_workspace_physical_action() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit(""); }
+    let pin = WorkspaceRuntimePin { sandbox_id: "a", runtime_id: "a", generation: 4, boot_id: "a", home_identity: "a" };
+    let pod = WorkspaceCapturedPod { operation: "a", runtime: pin, member_uid: "a", pod_uid: "a", request_digest: "a" };
+    let predecessor = WorkspacePredecessorIdentity { member_uid: "a", generation: 4, home_identity: "a", request_sha256: "a" };
+    let exact = WorkspacePhysicalEvidence::Loss {
+        captured: pod, stored: Some(pod), revive_operation: "a", originating_fence: 5, member: Some("a"),
+        predecessor, stopped_version: "a", permit_version: "a", permit: None,
+    };
+    let pause = workspace_physical_action(pin, WorkspacePhysicalEvidence::Pause(Some(pin)));
+    let no_pause = workspace_physical_action(pin, WorkspacePhysicalEvidence::Pause(None));
+    let check = workspace_physical_action(pin, WorkspacePhysicalEvidence::Replacement { captured: pod, stored: Some(pod), verified: None });
+    let wrong = workspace_physical_action(pin, WorkspacePhysicalEvidence::Replacement { captured: pod, stored: Some(WorkspaceCapturedPod { pod_uid: "b", ..pod }), verified: Some(true) });
+    let verified = workspace_physical_action(pin, WorkspacePhysicalEvidence::Replacement { captured: pod, stored: Some(pod), verified: Some(true) });
+    let loss = workspace_physical_action(pin, exact);
+    let missing = workspace_physical_action(pin, WorkspacePhysicalEvidence::Loss {
+        captured: pod, stored: Some(pod), revive_operation: "", originating_fence: 5, member: Some("a"),
+        predecessor, stopped_version: "a", permit_version: "a", permit: Some(true),
+    });
+    let zero = workspace_physical_action(pin, WorkspacePhysicalEvidence::Loss {
+        captured: pod, stored: Some(pod), revive_operation: "a", originating_fence: 0, member: Some("a"),
+        predecessor, stopped_version: "a", permit_version: "a", permit: Some(true),
+    });
+    let accepted = workspace_physical_action(pin, WorkspacePhysicalEvidence::Loss {
+        captured: pod, stored: Some(pod), revive_operation: "a", originating_fence: 5, member: Some("a"),
+        predecessor, stopped_version: "a", permit_version: "a", permit: Some(true),
+    });
+    let refused = workspace_physical_action(pin, WorkspacePhysicalEvidence::Loss {
+        captured: pod, stored: Some(pod), revive_operation: "a", originating_fence: 5, member: Some("a"),
+        predecessor, stopped_version: "a", permit_version: "a", permit: Some(false),
+    });
+    let ghost all = pause is Accept && no_pause is Conflict && check is CheckReplacement && wrong is Conflict
+        && verified is Accept && loss is CheckPermit && missing is Conflict && zero is Conflict
+        && accepted is Accept && refused is Conflict;
+    assert(all); // checks workspace_physical_action_rule with workspace_displacement_client::check_workspace_physical_action in workspace_displacement::a_physical_stop_needs_the_original_pod_and_the_exact_resume
 }
 
 }
