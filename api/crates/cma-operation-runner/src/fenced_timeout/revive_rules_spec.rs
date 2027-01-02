@@ -436,6 +436,30 @@ pub open spec fn revive_credential_publication_rule<A>(
     }
 }
 
+pub open spec fn revive_publication_event_prefix<'a, A>(
+    renewed: Option<u64>, agents: Seq<(&'a A, AgentStatus)>, count: int,
+) -> Seq<RevivePublicationEvent<'a, A>>
+    decreases count,
+{
+    if count <= 0 {
+        let base = seq![RevivePublicationEvent::BecameActive, RevivePublicationEvent::Revived];
+        match renewed {
+            Some(generation) => base.push(RevivePublicationEvent::CredentialChanged(generation)),
+            None => base,
+        }
+    } else {
+        let (agent, status) = agents[count - 1];
+        revive_publication_event_prefix(renewed, agents, count - 1)
+            .push(RevivePublicationEvent::AgentStatusChanged(agent, status))
+    }
+}
+
+pub open spec fn revive_publication_events_rule<'a, A>(
+    renewed: Option<u64>, agents: Seq<(&'a A, AgentStatus)>, events: Seq<RevivePublicationEvent<'a, A>>,
+) -> bool {
+    events == revive_publication_event_prefix(renewed, agents, agents.len() as int)
+}
+
 pub open spec fn revive_participant_roster_rule(
     sandbox: &str, paused_count: usize,
     positions: Seq<(ReviveParticipant, Option<(&str, ReviveParticipant)>)>, accepted: bool,

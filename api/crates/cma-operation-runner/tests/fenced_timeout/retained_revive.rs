@@ -1,6 +1,24 @@
 use cma_operation_runner::fenced_timeout::revive_rules::{revive_boot_allowed, ReviveBoot};
 
 #[test]
+fn revive_publication_orders_events_with_and_without_renewal() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_publication_events, RevivePublicationEvent::*,
+    };
+    use cma_sandbox_domain::status::AgentStatus::{Failed, Ready};
+
+    assert_eq!(
+        revive_publication_events(Some(11), &[(&"b", Failed), (&"a", Ready)]),
+        [BecameActive, Revived, CredentialChanged(11), AgentStatusChanged(&"b", Failed), AgentStatusChanged(&"a", Ready)],
+    );
+    assert_eq!(
+        revive_publication_events(None, &[(&"a", Ready)]),
+        [BecameActive, Revived, AgentStatusChanged(&"a", Ready)],
+    );
+    assert_eq!(revive_publication_events::<&str>(None, &[]), [BecameActive, Revived]);
+}
+
+#[test]
 fn revive_dispatch_refuses_missing_or_changed_payload_receiver() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_payload_receiver_matches, ReviveReceiverIdentity,

@@ -447,7 +447,8 @@ impl VerifiedReviveBatch {
         use layer2_core::sandbox::store::{SandboxLifecycleAgentScope, SandboxMutationGuard};
         use layer2_core::sandbox::{RuntimeBinding, SandboxEventKind};
         use cma_operation_runner::fenced_timeout::revive_rules::{
-            revive_active_source, revive_credential_publication, ReviveCredentialPublication,
+            revive_active_source, revive_credential_publication, revive_publication_events,
+            ReviveCredentialPublication, RevivePublicationEvent,
         };
 
         let current = &self.sandbox;
@@ -498,25 +499,30 @@ impl VerifiedReviveBatch {
         next.credential.delivered = true;
         next.publish_same_image_revival(lease, binding, at.to_owned())
             .map_err(model_error)?;
-        let mut events = vec![
-            SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Reviving,
-                to: SandboxStatus::Active,
-            },
-            SandboxEventKind::Revived,
-        ];
-        if let Some(key_generation) = renewed_generation {
-            events.push(SandboxEventKind::CredentialChanged { key_generation });
-        }
-        events.extend(
-            agents
-                .iter()
-                .map(|change| SandboxEventKind::AgentStatusChanged {
-                    agent_id: change.agent.id.clone(),
-                    from: layer2_core::sandbox::AgentStatus::Paused,
-                    to: change.agent.status,
-                }),
-        );
+        let outcomes = agents
+            .iter()
+            .map(|change| (&change.agent.id, change.agent.status))
+            .collect::<Vec<_>>();
+        let events = revive_publication_events(renewed_generation, &outcomes)
+            .into_iter()
+            .map(|event| match event {
+                RevivePublicationEvent::BecameActive => SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Reviving,
+                    to: SandboxStatus::Active,
+                },
+                RevivePublicationEvent::Revived => SandboxEventKind::Revived,
+                RevivePublicationEvent::CredentialChanged(key_generation) => {
+                    SandboxEventKind::CredentialChanged { key_generation }
+                }
+                RevivePublicationEvent::AgentStatusChanged(agent_id, to) => {
+                    SandboxEventKind::AgentStatusChanged {
+                        agent_id: agent_id.clone(),
+                        from: layer2_core::sandbox::AgentStatus::Paused,
+                        to,
+                    }
+                }
+            })
+            .collect();
         Ok(SandboxLifecycleMutation {
             guard: SandboxMutationGuard::capture(current),
             sandbox: next,

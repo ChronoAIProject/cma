@@ -833,6 +833,43 @@ pub fn revive_credential_publication<'a, A>(
     ReviveCredentialPublication::Install { authority, revoke: current }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RevivePublicationEvent<'a, A> {
+    BecameActive,
+    Revived,
+    CredentialChanged(u64),
+    AgentStatusChanged(&'a A, AgentStatus),
+}
+
+/// Rule — Publish the status and Revived events before the optional credential event and every Agent outcome in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(events =>
+    ensures revive_publication_events_rule(renewed, agents@, events@),
+))]
+pub fn revive_publication_events<'a, A>(
+    renewed: Option<u64>,
+    agents: &[(&'a A, AgentStatus)],
+) -> Vec<RevivePublicationEvent<'a, A>> {
+    let mut events = Vec::new();
+    events.push(RevivePublicationEvent::BecameActive);
+    events.push(RevivePublicationEvent::Revived);
+    if let Some(generation) = renewed {
+        events.push(RevivePublicationEvent::CredentialChanged(generation));
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= agents@.len(),
+        events@ == revive_publication_event_prefix(renewed, agents@, index as int),
+        decreases agents@.len() - index,
+    ))]
+    while index < agents.len() {
+        let (agent, status) = agents[index];
+        events.push(RevivePublicationEvent::AgentStatusChanged(agent, status));
+        index += 1;
+    }
+    events
+}
+
 // Rule — The original credential state and the pending renewal must both
 // survive the read that immediately precedes publication.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>

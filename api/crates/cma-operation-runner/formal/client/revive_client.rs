@@ -51,6 +51,33 @@ pub fn revive_publication_installs_exact_renewed_authority(authority: u64) {
     assert(exact); // checks revive_credential_publication_rule with revive_client::revive_publication_installs_exact_renewed_authority in fenced_timeout::retained_revive::revive_active_publication_preserves_credential_revoke_evidence
 }
 
+pub fn revive_publication_preserves_exact_event_order(first: &u64, second: &u64, generation: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_publication_event_prefix, revive_publication_events, RevivePublicationEvent,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+
+    let events = revive_publication_events(
+        Some(generation),
+        &[(second, AgentStatus::Failed), (first, AgentStatus::Ready)],
+    );
+    let without_renewal = revive_publication_events(None, &[(first, AgentStatus::Ready)]);
+    let empty = revive_publication_events::<u64>(None, &[]);
+    reveal_with_fuel(revive_publication_event_prefix, 3);
+    let ghost exact = events@ =~= seq![
+        RevivePublicationEvent::BecameActive,
+        RevivePublicationEvent::Revived,
+        RevivePublicationEvent::CredentialChanged(generation),
+        RevivePublicationEvent::AgentStatusChanged(second, AgentStatus::Failed),
+        RevivePublicationEvent::AgentStatusChanged(first, AgentStatus::Ready),
+    ] && without_renewal@ =~= seq![
+        RevivePublicationEvent::BecameActive,
+        RevivePublicationEvent::Revived,
+        RevivePublicationEvent::AgentStatusChanged(first, AgentStatus::Ready),
+    ] && empty@ =~= seq![RevivePublicationEvent::BecameActive, RevivePublicationEvent::Revived];
+    assert(exact); // checks revive_publication_events_rule with revive_client::revive_publication_preserves_exact_event_order in fenced_timeout::retained_revive::revive_publication_orders_events_with_and_without_renewal
+}
+
 pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, current: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_participant_matches, ReviveParticipant,
