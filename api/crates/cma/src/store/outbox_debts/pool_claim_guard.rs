@@ -26,7 +26,7 @@ use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 mod rollback;
 pub(crate) use rollback::RollbackClaimGuardState;
 
-pub(crate) const POOL_CLAIM_ADOPTED_EVIDENCE: &str = "pool_claim_adopted";
+pub(crate) use cma_pools::POOL_CLAIM_ADOPTED_EVIDENCE;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,42 +198,46 @@ impl OutboxDebtStore {
         tx: &mut ClientSession,
         debt_key: &str,
         now_ms: i64,
-    ) -> Result<GuardOutcome, WriterError> {
+    ) -> Result<PoolClaimCleanupPayload, WriterError> {
         nonempty(debt_key)?;
         let row = self.read(tx, debt_key).await?.ok_or(WriterError::Missing)?;
         if super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
-        match status(&row)? {
-            SETTLED => Ok(GuardOutcome::Existing(SETTLED)),
-            GUARD => {
-                let updated = self
-                    .rows
-                    .update_one(
-                        doc! {
-                            "_id": debt_key,
-                            "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
-                            "status": GUARD.as_str(),
-                        },
-                        doc! {
-                            "$set": {
-                                "status": SETTLED.as_str(),
-                                "settlement": {
-                                    "at_ms": now_ms,
-                                    "evidence_id": POOL_CLAIM_ADOPTED_EVIDENCE,
-                                },
-                            }
-                        },
-                    )
-                    .session(tx)
-                    .await?;
-                if updated.matched_count != 1 {
-                    return Err(WriterError::Superseded);
-                }
-                Ok(GuardOutcome::Applied(SETTLED))
-            }
-            PENDING | OutboxStatus::DeadLetter => Err(WriterError::Superseded),
+        let current = status(&row)?;
+        if matches!(current, PENDING | OutboxStatus::DeadLetter) {
+            return Err(WriterError::Superseded);
         }
+        let payload = decode::<PoolClaimCleanupPayload>(
+            row.get_document("payload")
+                .map_err(|_| WriterError::Invalid("pool claim cleanup payload"))?,
+        )?;
+        if current == GUARD {
+            let updated = self
+                .rows
+                .update_one(
+                    doc! {
+                        "_id": debt_key,
+                        "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
+                        "status": GUARD.as_str(),
+                    },
+                    doc! {
+                        "$set": {
+                            "status": SETTLED.as_str(),
+                            "settlement": {
+                                "at_ms": now_ms,
+                                "evidence_id": POOL_CLAIM_ADOPTED_EVIDENCE,
+                            },
+                        }
+                    },
+                )
+                .session(tx)
+                .await?;
+            if updated.matched_count != 1 {
+                return Err(WriterError::Superseded);
+            }
+        }
+        Ok(payload)
     }
 
     /// Activate `GuardPending -> Pending` when Phase B claim/adopt fails or aborts.
@@ -401,9 +405,10 @@ impl OutboxDebtStore {
         evidence_id: &str,
         now_ms: i64,
     ) -> Result<PoolClaimSettlement, WriterError> {
-        let finality = self
+        let settled_pool = self
             .verify_pool_claim_settlement_finality(session, claim, claim_key, evidence_id, now_ms)
             .await?;
+        let finality = settled_pool.is_some();
         if pool_claim_cleanup_step(finality, PoolClaimFinish::NotAttempted)
             != PoolClaimCleanupStep::Finish
         {
@@ -434,9 +439,11 @@ impl OutboxDebtStore {
                 deferred_for_finality: false,
             });
         }
+        let settled_pool =
+            settled_pool.ok_or(WriterError::Invalid("missing settled pool identity"))?;
         let decremented_pool_id = self
             .pools
-            .detach_cleanup_claim_in_session(session, claim_key, now_ms)
+            .detach_cleanup_claim_in_session(session, claim_key, &settled_pool, now_ms)
             .await
             .map_err(detach_refusal)?;
         Ok(PoolClaimSettlement {
@@ -455,6 +462,9 @@ fn detach_refusal(refusal: PoolClaimDetachError) -> WriterError {
         PoolClaimDetachError::PoolIdType => WriterError::Invalid("stored string"),
         PoolClaimDetachError::PoolIdMalformed => {
             WriterError::Invalid("empty or malformed identity")
+        }
+        PoolClaimDetachError::DifferentPool => {
+            WriterError::Invalid("pool claim cleanup lease does not belong to the settled pool")
         }
         PoolClaimDetachError::TargetUnmatched => {
             WriterError::Invalid("warm pool target missing or active_claims underflow")
@@ -478,6 +488,10 @@ mod tests {
             (
                 PoolClaimDetachError::PoolIdMalformed,
                 "empty or malformed identity",
+            ),
+            (
+                PoolClaimDetachError::DifferentPool,
+                "pool claim cleanup lease does not belong to the settled pool",
             ),
             (
                 PoolClaimDetachError::TargetUnmatched,

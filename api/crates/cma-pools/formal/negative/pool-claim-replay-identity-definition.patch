@@ -1,12 +1,9 @@
 --- a/src/claim_custody_policy_spec.rs
 +++ b/src/claim_custody_policy_spec.rs
-@@ -88,5 +88,6 @@
- ) -> bool {
--    result <==> (stored.pool_id@ == requested.pool_id@
--        && stored.sandbox_id@ == requested.sandbox_id@
--        && canonical_pool_claim_name(stored.claim_name) == requested.claim_name@)
-+    let separate_sandbox = stored.sandbox_id@ != requested.sandbox_id@;
-+    let exact = stored.pool_id@ == requested.pool_id@
-+        && canonical_pool_claim_name(stored.claim_name) == requested.claim_name@;
-+    (result <==> (exact && !separate_sandbox)) || (result && exact && separate_sandbox)
+@@ -102,5 +102,5 @@
+         && stored.owner_id@ == requested.owner_id@
+         && stored.op_id@ == requested.op_id@
+-        && stored.origin_fence == requested.origin_fence
++
+         && canonical_pool_claim_name(stored.claim_name) == requested.claim_name@)
  }

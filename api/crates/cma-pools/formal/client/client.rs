@@ -19,7 +19,7 @@ use cma_pools::{admit_fast_pool_claim, FastPoolClaimInput};
 use cma_pools::armed_wake::{wake_registration, WakeWait};
 use cma_pools::qualification_read::qualified_target_id;
 use cma_pools::{non_retired_pool_statuses, target_scan_should_yield};
-use cma_pools::{plan_predecessor_claim_lease, plan_prepared_pool_claim_lease, PoolClaimLeaseIdentity, PredecessorClaimLeaseLookup};
+use cma_pools::{plan_predecessor_claim_lease, plan_prepared_pool_claim_lease, pool_claim_lease_matches, PoolClaimLeaseIdentity, PoolClaimLeaseLookup, PredecessorClaimLeaseLookup};
 use cma_pools::{mutation_permit_replicas, pending_mutation_permit, plan_mutation_permit_admission};
 use cma_pools::{pool_op_kind_label, pool_op_lease_fences, pool_op_phase_label};
 use cma_pools::{lane_activation_write_matched, plan_lane_activation_selection, plan_lane_bootstrap, LaneActivationSelection};
@@ -39,7 +39,7 @@ use cma_pools::admin_view::{admin_lane_matches, project as project_admin_view, s
 use cma_pools::mutation_permit_bridge::{permit_admission_args, permit_read_target, permit_settlement_args, MutationRequest};
 use cma_pools::warm_pool::PoolMutationPermit;
 use cma_pools::abort_cleanup::{abort_cleanup_action, AbortCleanupAction};
-use cma_pools::claim_cleanup_policy::{cleanup_pool_id_valid, pool_claim_detach_write, PoolClaimDetachKind};
+use cma_pools::claim_cleanup_policy::{authorize_claim_detach_pool, cleanup_pool_id_valid, pool_claim_detach_write, CleanupLeasePoolError, PoolClaimDetachKind};
 use cma_pools::claim_cleanup_policy::{
     pool_claim_cleanup_step, pool_write_matched, PoolClaimCleanupStep, PoolClaimFinish,
 };
@@ -95,7 +95,7 @@ use cma_pools::{
 };
 use cma_pools::{
     normalize_pool_claim_name, plan_claim_target_admission, plan_pool_claim_parent_receipt,
-    pool_claim_replay_matches, ClaimBootstrapLane, ClaimTargetAdmission, PoolClaimFenceReadback,
+    pool_claim_adopted_evidence, pool_claim_replay_matches, ClaimBootstrapLane, ClaimTargetAdmission, PoolClaimFenceReadback,
     PoolClaimIdentity, PoolClaimParentDecision, PoolClaimParentReceipt, PoolClaimParentWrite,
 };
 use cma_pools::{plan_pool_claim_custody, PoolClaimCustodyDecision};
@@ -528,6 +528,23 @@ pub fn check_mutation_permit_replicas(stored: i64) {
     assert(actual matches Some(count) ==> count as int == stored as int);
 }
 
+pub fn check_pool_claim_lease_matches(expected: &PoolClaimLeaseLookup<'_>, observed: &PoolClaimLeaseLookup<'_>) {
+    let matches = pool_claim_lease_matches(expected, observed);
+    let identity = PoolClaimLeaseIdentity { claim_key: "key", pool_id: "p", sandbox_id: "s", owner_id: "owner", claim_name: "claim", op_id: "op" };
+    let first = PoolClaimLeaseLookup { identity, fence: 1 };
+    let changed = PoolClaimLeaseLookup { identity, fence: 2 };
+    let same = pool_claim_lease_matches(&first, &first);
+    let wrong_fence = pool_claim_lease_matches(&first, &changed);
+    let ghost exact = observed.fence == expected.fence && observed.fence > 0
+        && observed.identity.claim_key@ == expected.identity.claim_key@
+        && observed.identity.pool_id@ == expected.identity.pool_id@
+        && observed.identity.sandbox_id@ == expected.identity.sandbox_id@
+        && observed.identity.owner_id@ == expected.identity.owner_id@
+        && observed.identity.claim_name@ == expected.identity.claim_name@
+        && observed.identity.op_id@ == expected.identity.op_id@;
+    assert(same && !wrong_fence && (matches ==> exact)); // checks pool_claim_lease_matches_rule as pool-claim-lease-matches with check_pool_claim_lease_matches in prepared_and_predecessor_leases_require_exact_stored_identity
+}
+
 pub fn check_prepared_pool_claim_lease(claim_key: &str, pool: &str, sandbox: &str, claim: &str, operation: &str) {
     let admitted = plan_prepared_pool_claim_lease(claim_key, pool, sandbox, claim, operation, 7);
     let refused = plan_prepared_pool_claim_lease(claim_key, pool, sandbox, claim, operation, u64::MAX);
@@ -881,6 +898,14 @@ pub fn check_pool_claim_custody(status: Option<OutboxStatus>, lease: bool) {
     let planned = plan_pool_claim_custody(status, lease, None);
     assert(planned is Admit ==> !lease && status is None);
     assert(planned is ReadAdoption ==> !lease && (status matches Some(stored) && stored is Settled));
+}
+
+pub fn check_claim_detach_pool(expected: &str, stored: &str) {
+    let result = authorize_claim_detach_pool(PoolClaimDetachKind::Adoption, expected, stored);
+    let same = authorize_claim_detach_pool(PoolClaimDetachKind::Adoption, "a", "a");
+    let wrong = authorize_claim_detach_pool(PoolClaimDetachKind::Adoption, "a", "b");
+    proof! { reveal_strlit("a"); reveal_strlit("b"); }
+    assert(same is Ok && (wrong matches Err(CleanupLeasePoolError::DifferentPool)) && ((result is Ok) <==> expected@ == stored@)); // checks claim_detach_pool_rule as claim-detach-pool with check_claim_detach_pool in claim_detach_pool_requires_the_settled_pool
 }
 
 pub fn check_cleanup_pool_id(value: &str) {
@@ -2043,18 +2068,35 @@ pub fn check_normalized_pool_claim_name(raw: &str) {
     assert(result@ == raw@ || result@ == "cma-claim-"@ + raw@);
 }
 
-pub fn check_pool_claim_replay_identity() {
+pub fn check_pool_claim_replay_identity(stored: PoolClaimIdentity<'_>, requested: PoolClaimIdentity<'_>) {
+    let ghost same_origin = stored.pool_id@ == requested.pool_id@ && stored.sandbox_id@ == requested.sandbox_id@
+        && stored.owner_id@ == requested.owner_id@ && stored.op_id@ == requested.op_id@
+        && stored.origin_fence == requested.origin_fence;
+    let accepted = pool_claim_replay_matches(stored, requested);
     let valid = pool_claim_replay_matches(
-        PoolClaimIdentity { pool_id: "p", sandbox_id: "a", claim_name: "" },
-        PoolClaimIdentity { pool_id: "p", sandbox_id: "a", claim_name: "cma-claim-" },
+        PoolClaimIdentity { pool_id: "p", sandbox_id: "a", claim_name: "", owner_id: "o", op_id: "op", origin_fence: 1 },
+        PoolClaimIdentity { pool_id: "p", sandbox_id: "a", claim_name: "cma-claim-", owner_id: "o", op_id: "op", origin_fence: 1 },
     );
     let foreign = pool_claim_replay_matches(
-        PoolClaimIdentity { pool_id: "p", sandbox_id: "a", claim_name: "" },
-        PoolClaimIdentity { pool_id: "p", sandbox_id: "b", claim_name: "cma-claim-" },
+        PoolClaimIdentity { pool_id: "p", sandbox_id: "a", claim_name: "", owner_id: "o", op_id: "op", origin_fence: 1 },
+        PoolClaimIdentity { pool_id: "p", sandbox_id: "b", claim_name: "cma-claim-", owner_id: "o", op_id: "op", origin_fence: 1 },
+    );
+    let later = pool_claim_replay_matches(
+        PoolClaimIdentity { pool_id: "p", sandbox_id: "a", claim_name: "", owner_id: "o", op_id: "op", origin_fence: 1 },
+        PoolClaimIdentity { pool_id: "p", sandbox_id: "a", claim_name: "cma-claim-", owner_id: "o", op_id: "op", origin_fence: 2 },
     );
     proof! { reveal_strlit(""); reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("cma-claim-"); }
-    assert(valid);
-    assert(!foreign); // checks pool_claim_replay_identity_rule as pool-claim-replay-identity with check_pool_claim_replay_identity in pool_claim_replay_preserves_the_exact_provider_name
+    assert(valid && !foreign && !later && (accepted ==> same_origin)); // checks pool_claim_replay_identity_rule as pool-claim-replay-identity with check_pool_claim_replay_identity in pool_claim_replay_preserves_the_exact_provider_name
+}
+
+pub fn check_pool_claim_adopted_evidence(key: &str, stored: Option<&str>, status: Option<&str>, evidence: Option<&str>) {
+    let accepted = pool_claim_adopted_evidence(key, stored, status, evidence);
+    let native = pool_claim_adopted_evidence("debt", Some("debt"), Some("settled"), Some("pool_claim_adopted"));
+    let missing = pool_claim_adopted_evidence("debt", Some("debt"), Some("settled"), None);
+    let ghost exact = (stored matches Some(id) && id@ == key@)
+        && (status matches Some(label) && label@ == "settled"@)
+        && (evidence matches Some(id) && id@ == "pool_claim_adopted"@);
+    assert(native && !missing && (accepted ==> exact)); // checks pool_claim_adopted_evidence_rule as pool-claim-adopted-evidence with check_pool_claim_adopted_evidence in claim_adoption_evidence_requires_the_original_settled_debt
 }
 
 pub fn check_pool_claim_parent_receipt() {

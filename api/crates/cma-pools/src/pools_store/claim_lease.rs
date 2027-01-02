@@ -9,8 +9,11 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use super::claim_lease_policy::{PoolClaimLeaseLookup, PredecessorClaimLeaseLookup};
-use super::PoolsStore;
+use super::claim_lease_policy::{
+    pool_claim_lease_matches, PoolClaimLeaseIdentity, PoolClaimLeaseLookup,
+    PredecessorClaimLeaseLookup,
+};
+use super::{pool_bson_fields::bson_field_has_type, PoolsStore};
 use crate::warm_pool::PoolClaimLease;
 
 impl PoolsStore {
@@ -31,18 +34,21 @@ impl PoolsStore {
             .await
     }
 
-    // formal: blocked — Read the prepared lease in the caller session. | mongodb::ClientSession and BSON | plan_prepared_pool_claim_lease supplies the exact lookup. | pools_store::claim_lease::tests::prepared_claim_lookup_retains_bson_order_and_signed_fence
+    // formal: blocked — Read the prepared lease in the caller session. | mongodb::ClientSession and BSON | pool_claim_lease_matches compares each decoded identity field and the signed fence. | prepared_and_predecessor_leases_require_exact_stored_identity
     pub async fn has_prepared_claim_lease_in_session(
         &self,
         plan: &PoolClaimLeaseLookup<'_>,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
-        Ok(self
+        let row = self
             .native_claim_leases()
             .find_one(prepared_claim_lease_filter(plan))
             .session(session)
-            .await?
-            .is_some())
+            .await?;
+        Ok(row
+            .as_ref()
+            .and_then(read_claim_lease_identity)
+            .is_some_and(|identity| pool_claim_lease_matches(plan, &identity)))
     }
 
     // formal: blocked — Execute only the lookup selected by plan_predecessor_claim_lease. | mongodb::ClientSession and BSON | plan_predecessor_claim_lease preserves the complete original identity and selects the lookup frame. | pools_store::claim_lease::tests::predecessor_lookup_preserves_exact_and_key_filters
@@ -54,12 +60,19 @@ impl PoolsStore {
         let Some(filter) = predecessor_claim_lease_filter(lookup) else {
             return Ok(false);
         };
-        Ok(self
+        let row = self
             .native_claim_leases()
             .find_one(filter)
             .session(session)
-            .await?
-            .is_some())
+            .await?;
+        Ok(match lookup {
+            PredecessorClaimLeaseLookup::Exact(plan) => row
+                .as_ref()
+                .and_then(read_claim_lease_identity)
+                .is_some_and(|identity| pool_claim_lease_matches(plan, &identity)),
+            PredecessorClaimLeaseLookup::ClaimKey(_) => row.is_some(),
+            PredecessorClaimLeaseLookup::Skip => false,
+        })
     }
 
     // formal: blocked — Read the presence of a lease for the supplied Sandbox. | mongodb::Collection and BSON | Forward the exact Sandbox text and project only the key. | claim_lease_writes_and_detaches_share_the_callers_transaction
@@ -101,10 +114,29 @@ impl PoolsStore {
     pub fn delete_native_claim_lease_model(&self, claim_key: &str, pool_id: &str) -> WriteModel {
         DeleteOneModel::builder()
             .namespace(self.native_claim_leases().namespace())
-            .filter(doc! {"_id": claim_key, "pool_id": pool_id})
+            .filter(doc! {
+                "_id": claim_key,
+                "pool_id": pool_id,
+                "$expr": bson_field_has_type("$pool_id", "string"),
+            })
             .build()
             .into()
     }
+}
+
+// formal: blocked — Read exactly the six BSON string fields and an integer fence. | mongodb::bson::Document | No query match or conversion from a floating value establishes the identity. | prepared_and_predecessor_leases_require_exact_stored_identity
+fn read_claim_lease_identity(raw: &Document) -> Option<PoolClaimLeaseLookup<'_>> {
+    Some(PoolClaimLeaseLookup {
+        identity: PoolClaimLeaseIdentity {
+            claim_key: raw.get_str("_id").ok()?,
+            pool_id: raw.get_str("pool_id").ok()?,
+            sandbox_id: raw.get_str("sandbox_id").ok()?,
+            owner_id: raw.get_str("owner_id").ok()?,
+            claim_name: raw.get_str("claim_name").ok()?,
+            op_id: raw.get_str("op_id").ok()?,
+        },
+        fence: read_integer(raw, "op_fence").ok()?,
+    })
 }
 
 // formal: blocked — Render the complete claim lease lookup. | mongodb::bson::Document | plan_prepared_pool_claim_lease and plan_predecessor_claim_lease supply the filter fields. | pools_store::claim_lease::tests::prepared_claim_lookup_retains_bson_order_and_signed_fence
@@ -189,7 +221,7 @@ fn read_integer(raw: &Document, field: &'static str) -> Result<i64, ClaimLeaseCo
 mod tests {
     use super::*;
     use crate::pools_store::claim_lease_policy::{
-        plan_predecessor_claim_lease, plan_prepared_pool_claim_lease, PoolClaimLeaseIdentity,
+        plan_predecessor_claim_lease, plan_prepared_pool_claim_lease,
     };
     use crate::predecessor_retirement::PredecessorGuard;
 

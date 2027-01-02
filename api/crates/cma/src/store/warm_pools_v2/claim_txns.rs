@@ -7,8 +7,8 @@ mod claim_txns_fast;
 
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 use cma_pools::{
-    plan_claim_target_admission, pool_claim_replay_matches, ClaimBootstrapLane,
-    ClaimTargetAdmission, PoolClaimDetachError, PoolClaimIdentity, PoolClaimParentWrite,
+    pool_claim_replay_matches, ClaimBootstrapLane, ClaimTargetAdmission, PoolClaimDetachError,
+    PoolClaimIdentity, PoolClaimParentWrite,
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
@@ -204,11 +204,17 @@ impl MongoWarmPoolV2Store {
                     pool_id: &existing.pool_id,
                     sandbox_id: &existing.sandbox_id,
                     claim_name: &existing.claim_name,
+                    owner_id: &existing.owner_id,
+                    op_id: &existing.op_id,
+                    origin_fence: existing.op_fence,
                 },
                 PoolClaimIdentity {
                     pool_id: params.pool_id,
                     sandbox_id: params.origin.sandbox_id.as_str(),
                     claim_name: params.claim_name,
+                    owner_id: params.origin.owner_id.as_str(),
+                    op_id: &params.origin.op_id,
+                    origin_fence: params.origin.op_fence,
                 },
             ) {
                 return Err(WarmPoolV2StoreError::Conflict(
@@ -247,17 +253,7 @@ impl MongoWarmPoolV2Store {
         // Replay above retains original custody. Only enabled defaults and exact-shape
         // cold definitions can grant a new lease, and a cold definition never refills.
         let target = &target_doc.target;
-        let admission = |lane| {
-            plan_claim_target_admission(
-                &target.pool_id,
-                target.mode,
-                target.status,
-                target.target_replicas,
-                params.is_prepared_refill,
-                params.allow_cold_fallback_activation,
-                lane,
-            )
-        };
+        let admission = |lane| params.target_admission(target, lane);
         let mut plan = admission(ClaimBootstrapLane::Unread);
         if plan == ClaimTargetAdmission::ReadBootstrapLane {
             let lane_raw = self
@@ -423,8 +419,14 @@ impl MongoWarmPoolV2Store {
                         adopted,
                     )
                     .await?;
-                    self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, now_ms)
-                        .await
+                    self.detach_lease_and_clear_guard_in_session(
+                        tx,
+                        claim_key,
+                        debt_key,
+                        Some(&authority.pool_id),
+                        now_ms,
+                    )
+                    .await
                 })
             })
             .await?;
@@ -458,15 +460,24 @@ impl MongoWarmPoolV2Store {
         tx: &mut ClientSession,
         claim_key: &str,
         debt_key: &str,
+        authority_pool_id: Option<&str>,
         now_ms: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError> {
         // Cleanup owns a Pending guard. Reject adoption before it can conflict
         // with that cleanup's lease deletion or counter decrement.
-        self.outbox
+        let payload = self
+            .outbox
             .settle_pool_claim_guard_on_adopt(tx, debt_key, now_ms)
             .await?;
+        if payload.claim_key != claim_key
+            || authority_pool_id.is_some_and(|pool_id| pool_id != payload.pool_id)
+        {
+            return Err(WarmPoolV2StoreError::Conflict(
+                "pool_claim_adoption_identity",
+            ));
+        }
         self.pools
-            .detach_adopted_claim_in_session(tx, claim_key, now_ms)
+            .detach_adopted_claim_in_session(tx, claim_key, &payload.pool_id, now_ms)
             .await
             .map_err(detach_refusal)
     }
@@ -477,9 +488,9 @@ impl MongoWarmPoolV2Store {
 fn detach_refusal(refusal: PoolClaimDetachError) -> WarmPoolV2StoreError {
     match refusal {
         PoolClaimDetachError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
-        PoolClaimDetachError::PoolIdType | PoolClaimDetachError::PoolIdMalformed => {
-            WarmPoolV2StoreError::Invalid("pool_id")
-        }
+        PoolClaimDetachError::PoolIdType
+        | PoolClaimDetachError::PoolIdMalformed
+        | PoolClaimDetachError::DifferentPool => WarmPoolV2StoreError::Invalid("pool_id"),
         PoolClaimDetachError::TargetUnmatched => {
             WarmPoolV2StoreError::Conflict("active_claims_underflow")
         }

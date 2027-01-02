@@ -2042,6 +2042,9 @@ fn pool_claim_replay_preserves_the_exact_provider_name() {
         pool_id: "pool",
         sandbox_id: "sandbox",
         claim_name: "cma-claim-x",
+        owner_id: "owner",
+        op_id: "create",
+        origin_fence: 1,
     };
     for (pool_id, sandbox_id, claim_name, accepted) in [
         ("pool", "sandbox", "x", true),
@@ -2055,13 +2058,91 @@ fn pool_claim_replay_preserves_the_exact_provider_name() {
                 PoolClaimIdentity {
                     pool_id,
                     sandbox_id,
-                    claim_name
+                    claim_name,
+                    ..requested()
                 },
                 requested()
             ),
             accepted,
         );
     }
+    for foreign in [
+        PoolClaimIdentity {
+            owner_id: "other-owner",
+            ..requested()
+        },
+        PoolClaimIdentity {
+            op_id: "other-operation",
+            ..requested()
+        },
+        PoolClaimIdentity {
+            origin_fence: 2,
+            ..requested()
+        },
+    ] {
+        assert!(!pool_claim_replay_matches(foreign, requested()));
+    }
+}
+
+#[test]
+fn claim_adoption_evidence_requires_the_original_settled_debt() {
+    use cma_pools::pool_claim_adopted_evidence;
+
+    for (key, status, evidence, accepted) in [
+        (
+            Some("debt"),
+            Some("settled"),
+            Some("pool_claim_adopted"),
+            true,
+        ),
+        (
+            Some("other"),
+            Some("settled"),
+            Some("pool_claim_adopted"),
+            false,
+        ),
+        (
+            Some("debt"),
+            Some("guard_pending"),
+            Some("pool_claim_adopted"),
+            false,
+        ),
+        (
+            Some("debt"),
+            Some("settled"),
+            Some("provider_deleted"),
+            false,
+        ),
+        (None, Some("settled"), Some("pool_claim_adopted"), false),
+        (Some("debt"), None, Some("pool_claim_adopted"), false),
+        (Some("debt"), Some("settled"), None, false),
+    ] {
+        assert_eq!(
+            pool_claim_adopted_evidence("debt", key, status, evidence),
+            accepted
+        );
+    }
+}
+
+#[test]
+fn claim_detach_pool_requires_the_settled_pool() {
+    use cma_pools::claim_cleanup_policy::{
+        authorize_claim_detach_pool, CleanupLeasePoolError, PoolClaimDetachKind::*,
+    };
+
+    assert_eq!(
+        authorize_claim_detach_pool(Cleanup, "pool-a", "pool-a"),
+        Ok(())
+    );
+    assert_eq!(
+        authorize_claim_detach_pool(Adoption, "pool-a", "pool-b"),
+        Err(CleanupLeasePoolError::DifferentPool)
+    );
+    assert_eq!(
+        authorize_claim_detach_pool(Cleanup, "pool-a", " "),
+        Err(CleanupLeasePoolError::Malformed)
+    );
+    assert_eq!(authorize_claim_detach_pool(Adoption, " ", " "), Ok(()));
 }
 
 #[test]

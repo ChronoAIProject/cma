@@ -72,10 +72,10 @@ pub mod writable_shape_scan;
 pub use claim_bulk::{pool_claim_bulk_applied, PoolClaimBulkEffect};
 pub use claim_custody_policy::{
     admit_fast_pool_claim, normalize_pool_claim_name, plan_claim_target_admission,
-    plan_pool_claim_custody, plan_pool_claim_parent_receipt, pool_claim_replay_matches,
-    ClaimBootstrapLane, ClaimTargetAdmission, FastPoolClaimInput, PoolClaimCustodyDecision,
-    PoolClaimFenceReadback, PoolClaimIdentity, PoolClaimParentDecision, PoolClaimParentReceipt,
-    PoolClaimParentWrite,
+    plan_pool_claim_custody, plan_pool_claim_parent_receipt, pool_claim_adopted_evidence,
+    pool_claim_replay_matches, ClaimBootstrapLane, ClaimTargetAdmission, FastPoolClaimInput,
+    PoolClaimCustodyDecision, PoolClaimFenceReadback, PoolClaimIdentity, PoolClaimParentDecision,
+    PoolClaimParentReceipt, PoolClaimParentWrite, POOL_CLAIM_ADOPTED_EVIDENCE,
 };
 pub use lease_fence::{
     plan_pool_lease_cas, pool_lease_successor, pool_lease_write_step, PoolLeaseCasPlan,
@@ -86,7 +86,8 @@ pub use pools_store::claim_lease::{
     decode_pool_claim_lease, encode_pool_claim_lease, ClaimLeaseCodecError,
 };
 pub use pools_store::claim_lease_policy::{
-    plan_predecessor_claim_lease, plan_prepared_pool_claim_lease, PoolClaimLeaseIdentity,
+    plan_predecessor_claim_lease, plan_prepared_pool_claim_lease, pool_claim_lease_matches,
+    PoolClaimLeaseIdentity,
     PoolClaimLeaseLookup, PredecessorClaimLeaseLookup,
 };
 pub use pools_store::mutation_permit_policy::{

@@ -7,9 +7,10 @@ use mongodb::{
     ClientSession,
 };
 
-use super::PoolsStore;
+use super::{pool_bson_fields::bson_field_has_type, PoolsStore};
 use crate::claim_cleanup_policy::{
-    pool_claim_detach_write, pool_write_matched, PoolClaimDetachKind, PoolClaimDetachWrite,
+    authorize_claim_detach_pool, pool_claim_detach_write, pool_write_matched,
+    CleanupLeasePoolError, PoolClaimDetachKind, PoolClaimDetachWrite,
 };
 
 /// Why a claim lease could not be detached. The caller aborts its transaction on every variant.
@@ -21,6 +22,8 @@ pub enum PoolClaimDetachError {
     PoolIdType,
     #[error("empty or malformed identity")]
     PoolIdMalformed,
+    #[error("pool claim cleanup lease does not belong to the settled pool")]
+    DifferentPool,
     #[error("warm pool target missing or active_claims underflow")]
     TargetUnmatched,
 }
@@ -31,15 +34,22 @@ impl PoolsStore {
     /// The caller has settled the cleanup debt in the same session before. `None` means that the
     /// lease was already gone, and then the pool counter stays as it is.
     /// The caller must abort the transaction when this step returns an error.
-    // formal: blocked — Detach the lease of a cleaned-up claim. | mongodb::ClientSession | pool_claim_detach_write plans the write from the stored pool, and pool_write_matched accepts its receipt. | claim_lease_writes_and_detaches_share_the_callers_transaction
+    // formal: blocked — Detach only a lease of the settled pool. | mongodb::ClientSession | authorize_claim_detach_pool binds the stored pool before the counter write. | cleanup_detach_refuses_the_lease_of_another_pool
     pub async fn detach_cleanup_claim_in_session(
         &self,
         session: &mut ClientSession,
         claim_key: &str,
+        settled_pool_id: &str,
         now_ms: i64,
     ) -> Result<Option<String>, PoolClaimDetachError> {
-        self.detach_claim(session, claim_key, PoolClaimDetachKind::Cleanup, now_ms)
-            .await
+        self.detach_claim(
+            session,
+            claim_key,
+            PoolClaimDetachKind::Cleanup,
+            settled_pool_id,
+            now_ms,
+        )
+        .await
     }
 
     /// Delete the lease of an adopted claim and give its place back to the pool.
@@ -52,10 +62,17 @@ impl PoolsStore {
         &self,
         session: &mut ClientSession,
         claim_key: &str,
+        settled_pool_id: &str,
         now_ms: i64,
     ) -> Result<Option<String>, PoolClaimDetachError> {
-        self.detach_claim(session, claim_key, PoolClaimDetachKind::Adoption, now_ms)
-            .await
+        self.detach_claim(
+            session,
+            claim_key,
+            PoolClaimDetachKind::Adoption,
+            settled_pool_id,
+            now_ms,
+        )
+        .await
     }
 
     // formal: blocked — Delete the lease and apply the planned counter write in one session. | mongodb::ClientSession | pool_claim_detach_write plans the write for this kind, and pool_write_matched accepts its receipt. | claim_lease_writes_and_detaches_share_the_callers_transaction
@@ -64,18 +81,36 @@ impl PoolsStore {
         session: &mut ClientSession,
         claim_key: &str,
         kind: PoolClaimDetachKind,
+        settled_pool_id: &str,
         now_ms: i64,
     ) -> Result<Option<String>, PoolClaimDetachError> {
-        let deleted = self.native_claim_leases()
-            .find_one_and_delete(doc! { "_id": claim_key })
-            .session(&mut *session)
-            .await?;
-        let Some(lease) = deleted else {
+        let Some(lease) = self
+            .native_claim_lease_in_session(claim_key, session)
+            .await?
+        else {
             return Ok(None);
         };
         let pool_id = lease
             .get_str("pool_id")
             .map_err(|_| PoolClaimDetachError::PoolIdType)?;
+        authorize_claim_detach_pool(kind, settled_pool_id, pool_id).map_err(
+            |error| match error {
+                CleanupLeasePoolError::Malformed => PoolClaimDetachError::PoolIdMalformed,
+                CleanupLeasePoolError::DifferentPool => PoolClaimDetachError::DifferentPool,
+            },
+        )?;
+        let deleted = self
+            .native_claim_leases()
+            .delete_one(doc! {
+                "_id": claim_key,
+                "pool_id": pool_id,
+                "$expr": bson_field_has_type("$pool_id", "string"),
+            })
+            .session(&mut *session)
+            .await?;
+        if !pool_write_matched(deleted.deleted_count) {
+            return Err(PoolClaimDetachError::DifferentPool);
+        }
         let write = pool_claim_detach_write(kind, pool_id, now_ms)
             .ok_or(PoolClaimDetachError::PoolIdMalformed)?;
         let (filter, update) = detach_documents(&write);

@@ -1,5 +1,15 @@
 verus! {
 
+pub open spec fn claim_detach_pool_rule(
+    kind: PoolClaimDetachKind, expected: &str, stored: &str, result: Result<(), CleanupLeasePoolError>,
+) -> bool {
+    let valid = kind is Adoption || cleanup_pool_id_rule(stored, true);
+    let same = expected@ == stored@;
+    &&& (result is Ok) <==> (valid && same)
+    &&& (result matches Err(CleanupLeasePoolError::Malformed)) <==> !valid
+    &&& (result matches Err(CleanupLeasePoolError::DifferentPool)) <==> (valid && !same)
+}
+
 pub open spec fn pool_write_matched_rule(matched: u64, result: bool) -> bool {
     result <==> matched == 1
 }

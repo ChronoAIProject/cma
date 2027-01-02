@@ -3,6 +3,17 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn pool_claim_adopted_evidence_rule(
+    debt_key: &str, observed_key: Option<&str>, status: Option<&str>,
+    evidence: Option<&str>, adopted: bool,
+) -> bool {
+    adopted <==> {
+        &&& observed_key matches Some(observed) && observed@ == debt_key@
+        &&& status matches Some(status) && status@ == "settled"@
+        &&& evidence matches Some(evidence) && evidence@ == "pool_claim_adopted"@
+    }
+}
+
 pub open spec fn pool_claim_custody_rule(
     existing_guard: Option<OutboxStatus>,
     lease_held: bool,
@@ -88,6 +99,9 @@ pub open spec fn pool_claim_replay_identity_rule(
 ) -> bool {
     result <==> (stored.pool_id@ == requested.pool_id@
         && stored.sandbox_id@ == requested.sandbox_id@
+        && stored.owner_id@ == requested.owner_id@
+        && stored.op_id@ == requested.op_id@
+        && stored.origin_fence == requested.origin_fence
         && canonical_pool_claim_name(stored.claim_name) == requested.claim_name@)
 }
 

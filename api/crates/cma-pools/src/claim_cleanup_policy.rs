@@ -24,6 +24,32 @@ pub fn cleanup_pool_id_valid(value: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CleanupLeasePoolError {
+    Malformed,
+    DifferentPool,
+}
+
+/// The settled debt can release capacity only for its own pool.
+/// Rule — Require the settled pool for detach and preserve the cleanup pool ID validity check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures claim_detach_pool_rule(kind, expected, stored, result),
+))]
+pub fn authorize_claim_detach_pool(
+    kind: PoolClaimDetachKind,
+    expected: &str,
+    stored: &str,
+) -> Result<(), CleanupLeasePoolError> {
+    if matches!(kind, PoolClaimDetachKind::Cleanup) && !cleanup_pool_id_valid(stored) {
+        return Err(CleanupLeasePoolError::Malformed);
+    }
+    if expected != stored {
+        return Err(CleanupLeasePoolError::DifferentPool);
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum PoolClaimDetachKind {
     Adoption,

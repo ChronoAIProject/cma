@@ -37,6 +37,25 @@ pub enum PredecessorClaimLeaseLookup<'a> {
     Skip,
 }
 
+/// A qualified stored lease must carry every field of the requested identity.
+/// Rule — Require the same claim, pool, Sandbox, owner, provider name, operation and positive integer fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures pool_claim_lease_matches_rule(expected, observed, matches),
+))]
+pub fn pool_claim_lease_matches(
+    expected: &PoolClaimLeaseLookup<'_>,
+    observed: &PoolClaimLeaseLookup<'_>,
+) -> bool {
+    observed.fence > 0
+        && expected.identity.claim_key == observed.identity.claim_key
+        && expected.identity.pool_id == observed.identity.pool_id
+        && expected.identity.sandbox_id == observed.identity.sandbox_id
+        && expected.identity.owner_id == observed.identity.owner_id
+        && expected.identity.claim_name == observed.identity.claim_name
+        && expected.identity.op_id == observed.identity.op_id
+        && expected.fence == observed.fence
+}
+
 /// Rule — Keep every prepared-refill identity, use the system owner, and refuse fences outside the BSON signed range.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures prepared_pool_claim_lease_rule(claim_key, pool_id, sandbox_id, claim_name, op_id, fence, result),

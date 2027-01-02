@@ -39,11 +39,11 @@ pub struct PendingAdminSettlement {
 
 /// Durable representation of a `warm_pool_targets_v2` row with reconciler observation fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WarmPoolTargetDoc<Configuration, Binding> {
+pub struct WarmPoolTargetDoc<ProviderConfiguration, ProviderBinding> {
     pub target: WarmPoolTarget,
     pub image: String,
-    pub configuration: Option<Configuration>,
-    pub binding: Option<Binding>,
+    pub configuration: Option<ProviderConfiguration>,
+    pub binding: Option<ProviderBinding>,
     pub revision: u64,
     pub last_op_fence: u64,
     #[serde(default)]

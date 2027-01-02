@@ -1,6 +1,8 @@
 --- a/src/claim_custody_policy.rs
 +++ b/src/claim_custody_policy.rs
-@@ -218,3 +218,2 @@
-     stored.pool_id == requested.pool_id
--        && stored.sandbox_id == requested.sandbox_id
-         && normalize_pool_claim_name(stored.claim_name).as_str() == requested.claim_name
+@@ -243,4 +243,4 @@
+         && stored.owner_id == requested.owner_id
+         && stored.op_id == requested.op_id
+-        && stored.origin_fence == requested.origin_fence
++
+ }

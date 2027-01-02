@@ -1,0 +1,8 @@
+--- a/src/claim_custody_policy.rs
++++ b/src/claim_custody_policy.rs
+@@ -69,4 +69,4 @@
+     matches!(observed_key, Some(key) if key == debt_key)
+         && matches!(status, Some(status) if status == "settled")
+-        && matches!(evidence, Some(evidence) if evidence == POOL_CLAIM_ADOPTED_EVIDENCE)
++
+ }

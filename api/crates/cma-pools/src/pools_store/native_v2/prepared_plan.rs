@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::warm_pool::WarmPoolLane;
 
-use crate::pools_store::pool_bson_fields::{bson_field_has_type, bson_field_is_integer};
+use crate::pools_store::pool_bson_fields::read_i64;
 use crate::prepared_target_document_id;
 
 /// The exact fields compared on the fast read and stored by a fenced write.
@@ -43,22 +43,19 @@ impl PreparedTargetSnapshot {
         &self,
         reservations: &Collection<Document>,
     ) -> mongodb::error::Result<bool> {
-        let mut matched = self.fields.clone();
-        matched.remove("plan");
-        matched.insert("_id", self.id);
-        // Compare the whole plan, with explicit presence even when it is null.
-        matched.insert(
-            "$expr",
-            doc! { "$and": [
-                bson_field_has_type("$_id", "string"),
-                bson_field_has_type("$kind", "string"),
-                bson_field_is_integer("$target"),
-                bson_field_is_integer("$document_schema_version"),
-                { "$ne": [{ "$type": "$plan" }, "missing"] },
-                { "$eq": ["$plan", { "$literal": &self.fields["plan"] }] },
-            ] },
-        );
-        Ok(reservations.find_one(matched).await?.is_some())
+        let observed = reservations.find_one(doc! { "_id": self.id }).await?;
+        Ok(observed.is_some_and(|row| {
+            row.get_str("_id").ok() == Some(self.id)
+                && row.get_str("kind").ok() == Some("target")
+                && read_i64(&self.fields, "target")
+                    .is_ok_and(|target| read_i64(&row, "target") == Ok(target))
+                && read_i64(&self.fields, "document_schema_version")
+                    .is_ok_and(|schema| read_i64(&row, "document_schema_version") == Ok(schema))
+                && self
+                    .fields
+                    .get("plan")
+                    .is_some_and(|plan| row.get("plan") == Some(plan))
+        }))
     }
 
     /// Publish after the caller has fenced its captured release and selected lane.

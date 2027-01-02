@@ -352,6 +352,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                             session,
                             &claim.claim_key,
                             &claim.debt_key,
+                            Some(&claim.pool_id),
                             slot.now_ms,
                         )
                         .await

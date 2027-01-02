@@ -1,0 +1,10 @@
+--- a/src/claim_cleanup_policy.rs
++++ b/src/claim_cleanup_policy.rs
+@@ -43,7 +43,4 @@
+     if matches!(kind, PoolClaimDetachKind::Cleanup) && !cleanup_pool_id_valid(stored) {
+         return Err(CleanupLeasePoolError::Malformed);
+-    }
+-    if expected != stored {
+-        return Err(CleanupLeasePoolError::DifferentPool);
+     }
+     Ok(())

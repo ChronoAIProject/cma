@@ -22,7 +22,7 @@ use mongodb::{
 
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::{
-    outbox_debts::{GuardOutcome, InsertOutcome, POOL_CLAIM_ADOPTED_EVIDENCE},
+    outbox_debts::{GuardOutcome, InsertOutcome},
     sandbox_admission::atomic_create::cold_allocation_dispatch_forms,
     warm_pools_v2::{
         detached_home::{V2ClaimGuardRecord, V2_CLAIM_GUARD},
@@ -196,23 +196,29 @@ impl MongoWarmPoolV2Store {
         }
     }
 
+    // formal: blocked — Read the same debt in the caller session and qualify the stored key, status and settlement evidence. | k1_rollback_after_adoption_keeps_settled_custody_without_readmitting_the_claim
     async fn claim_adopted(
         &self,
         tx: &mut ClientSession,
         debt_key: &str,
     ) -> Result<bool, WarmPoolV2StoreError> {
         let database = self.client.database(&self.targets.namespace().db);
-        Ok(database
+        let row = database
             .collection::<Document>(OUTBOX_DEBTS)
-            .find_one(doc! {
-                "_id": debt_key,
-                "status": OutboxStatus::Settled.as_str(),
-                "settlement.evidence_id": POOL_CLAIM_ADOPTED_EVIDENCE,
-            })
-            .projection(doc! { "_id": 1 })
+            .find_one(doc! { "_id": debt_key })
+            .projection(doc! { "_id": 1, "status": 1, "settlement": 1 })
             .session(&mut *tx)
-            .await?
-            .is_some())
+            .await?;
+        Ok(row.as_ref().is_some_and(|row| {
+            cma_pools::pool_claim_adopted_evidence(
+                debt_key,
+                row.get_str("_id").ok(),
+                row.get_str("status").ok(),
+                row.get_document("settlement")
+                    .and_then(|settlement| settlement.get_str("evidence_id"))
+                    .ok(),
+            )
+        }))
     }
 
     #[cfg(test)]
@@ -227,7 +233,7 @@ impl MongoWarmPoolV2Store {
         }
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
-                self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, now_ms)
+                self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, None, now_ms)
                     .await
             })
         })

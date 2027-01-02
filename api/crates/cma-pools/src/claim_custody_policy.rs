@@ -52,6 +52,25 @@ pub fn plan_pool_claim_custody(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const POOL_CLAIM_ADOPTED_EVIDENCE: &str = "pool_claim_adopted";
+
+/// Only the same settled debt with the original adoption evidence grants replay.
+/// Rule — Require the same debt, settled status and exact adoption evidence for replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(adopted =>
+    ensures pool_claim_adopted_evidence_rule(debt_key, observed_key, status, evidence, adopted),
+))]
+pub fn pool_claim_adopted_evidence(
+    debt_key: &str,
+    observed_key: Option<&str>,
+    status: Option<&str>,
+    evidence: Option<&str>,
+) -> bool {
+    matches!(observed_key, Some(key) if key == debt_key)
+        && matches!(status, Some(status) if status == "settled")
+        && matches!(evidence, Some(evidence) if evidence == POOL_CLAIM_ADOPTED_EVIDENCE)
+}
+
 /// Plain request and origin facts for a speculative pool claim transaction.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FastPoolClaimInput<'a> {
@@ -204,10 +223,13 @@ pub struct PoolClaimIdentity<'a> {
     pub pool_id: &'a str,
     pub sandbox_id: &'a str,
     pub claim_name: &'a str,
+    pub owner_id: &'a str,
+    pub op_id: &'a str,
+    pub origin_fence: u64,
 }
 
-/// Replay a claim lease only for its original pool, Sandbox and provider name.
-/// Rule — Require the original pool, Sandbox and normalized provider name for replay.
+/// Replay a claim lease only for the original identity and operation fence.
+/// Rule — Require the original pool, Sandbox, normalized provider name, owner and operation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures pool_claim_replay_identity_rule(stored, requested, result),
 ))]
@@ -218,6 +240,9 @@ pub fn pool_claim_replay_matches(
     stored.pool_id == requested.pool_id
         && stored.sandbox_id == requested.sandbox_id
         && normalize_pool_claim_name(stored.claim_name).as_str() == requested.claim_name
+        && stored.owner_id == requested.owner_id
+        && stored.op_id == requested.op_id
+        && stored.origin_fence == requested.origin_fence
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

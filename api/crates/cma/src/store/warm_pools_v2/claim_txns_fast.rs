@@ -1,13 +1,14 @@
-//! Single-`bulk_write` 2-RTT fast paths for Warm Pool v2 Txn-1 and Txn-2.
+//! Single-`bulk_write` fast paths for Warm Pool v2 Txn-1 and Txn-2.
 //! Any mismatch aborts with zero partial state so the sequential path handles it.
 
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use cma_pools::{
-    admit_fast_pool_claim, pool_claim_bulk_applied, FastPoolClaimInput, PoolClaimBulkEffect,
+    admit_fast_pool_claim, plan_claim_target_admission, pool_claim_bulk_applied,
+    ClaimBootstrapLane, ClaimTargetAdmission, FastPoolClaimInput, PoolClaimBulkEffect,
 };
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::{
-    warm_pool::{PoolClaimLease, WarmPoolStatus},
+    warm_pool::{PoolClaimLease, WarmPoolStatus, WarmPoolTarget},
     CompensationDebtKind, OutboxStatus, SubjectId,
 };
 use mongodb::{
@@ -21,7 +22,7 @@ use super::{
     super::{
         adapter_contract::DetachedHomeAuthority,
         detached_home::{V2ClaimGuardRecord, DETACHED_AUTHORITY},
-        documents::encode_claim_lease,
+        documents::{decode_target, encode_claim_lease},
         ClaimGuardReceipt, MongoWarmPoolV2Store, WarmPoolV2StoreError,
     },
     claim_custody::claim_guard_sandbox_predicate_and_update,
@@ -45,18 +46,40 @@ pub(super) struct GuardClaimParams<'a> {
     pub(super) now_ms: i64,
 }
 
-fn fresh_claim_filter(params: &GuardClaimParams<'_>) -> Document {
-    let mut filter = doc! {"_id":params.pool_id, "status":WarmPoolStatus::Active.as_str()};
-    let enabled = doc! {"mode":"lane_default", "target_replicas":{"$gt":0_i64}};
-    if params.is_prepared_refill {
-        filter.extend(enabled);
-    } else {
-        filter.insert("$or", vec![enabled, doc! {"mode":"on_demand_cold"}]);
+// formal: blocked — Fence the decoded admission fields in the bulk update. | BSON | Exact BSON types and values retain the target that plan_claim_target_admission accepted. | fast_claim_and_adoption_reject_malformed_storage_atomically
+fn fresh_claim_filter(target: &WarmPoolTarget) -> Document {
+    doc! {
+        "_id": &target.pool_id,
+        "status": target.status.as_str(),
+        "mode": target.mode.as_str(),
+        "target_replicas": i64::from(target.target_replicas),
+        "$expr": { "$and": [
+            { "$eq": [{ "$type": "$status" }, "string"] },
+            { "$eq": [{ "$type": "$mode" }, "string"] },
+            { "$in": [{ "$type": "$target_replicas" }, ["int", "long"]] },
+            { "$in": [{ "$type": "$active_claims" }, ["int", "long"]] },
+        ] },
     }
-    filter
 }
 
 impl GuardClaimParams<'_> {
+    // formal: core — Use the decoded target and original policy choices for either claim path. | cma_pools::plan_claim_target_admission
+    pub(super) fn target_admission(
+        &self,
+        target: &WarmPoolTarget,
+        lane: ClaimBootstrapLane<'_>,
+    ) -> ClaimTargetAdmission {
+        plan_claim_target_admission(
+            &target.pool_id,
+            target.mode,
+            target.status,
+            target.target_replicas,
+            self.is_prepared_refill,
+            self.allow_cold_fallback_activation,
+            lane,
+        )
+    }
+
     pub(super) fn receipt(
         &self,
         debt_key: String,
@@ -77,7 +100,7 @@ impl GuardClaimParams<'_> {
 }
 
 impl MongoWarmPoolV2Store {
-    /// Speculative 2-RTT Txn-1 for Op 1B fresh active claims.
+    /// Speculative Txn-1 for Op 1B fresh active claims.
     pub(super) async fn try_fast_select_pool_and_guard_claim(
         &self,
         ctx: &OperationContext,
@@ -107,7 +130,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    /// Speculative 2-RTT Txn-1 for fresh active claims (Op 1B or prepared refill).
+    /// Speculative Txn-1 for fresh active claims (Op 1B or prepared refill).
     pub(super) async fn try_fast_guard_claim(
         &self,
         sandbox_write: Option<WriteModel>,
@@ -143,19 +166,6 @@ impl MongoWarmPoolV2Store {
                 let sandbox = build_sandbox()?;
                 let outbox_ns = Namespace::new(self.targets.namespace().db, OUTBOX_DEBTS);
                 let mut models = Vec::with_capacity(if sandbox.is_some() { 4 } else { 3 });
-                // Mutate the shared warm_pool_targets_v2 doc first so any cross-replica
-                // WriteConflict fails fast before writing/rolling back sandboxes/outbox/leases.
-                models.push(
-                    UpdateOneModel::builder()
-                        .namespace(self.targets.namespace())
-                        .filter(fresh_claim_filter(params))
-                        .update(doc! {
-                            "$inc": { "active_claims": 1_i64 },
-                            "$set": { "updated_at_ms": params.now_ms },
-                        })
-                        .build()
-                        .into(),
-                );
                 let (parent_write, folded_work_fence) = match sandbox {
                     Some((write, folded)) => {
                         models.push(write);
@@ -185,9 +195,39 @@ impl MongoWarmPoolV2Store {
                 None => build().map(|built| built.map(|(_, models, _, _)| models)),
             };
             Box::pin(async move {
-                let Some(models) = models? else {
+                let Some(mut models) = models? else {
                     return Ok(None);
                 };
+                let row = self
+                    .targets
+                    .find_one(doc! { "_id": params.pool_id })
+                    .session(&mut *tx)
+                    .await?;
+                let Some(target) = row
+                    .as_ref()
+                    .and_then(|row| decode_target(row).ok())
+                    .map(|row| row.target)
+                else {
+                    return Ok(None);
+                };
+                if params.target_admission(&target, ClaimBootstrapLane::Unread)
+                    != ClaimTargetAdmission::IncrementActive
+                {
+                    return Ok(None);
+                }
+                // Put the target write first so a conflicting snapshot aborts before other writes.
+                models.insert(
+                    0,
+                    UpdateOneModel::builder()
+                        .namespace(self.targets.namespace())
+                        .filter(fresh_claim_filter(&target))
+                        .update(doc! {
+                            "$inc": { "active_claims": 1_i64 },
+                            "$set": { "updated_at_ms": params.now_ms },
+                        })
+                        .build()
+                        .into(),
+                );
                 match self
                     .client
                     .bulk_write(models)
@@ -259,6 +299,12 @@ impl MongoWarmPoolV2Store {
                         "target_replicas": { "$gt": 0_i64 },
                         "idle_ttl_ms": Bson::Null,
                         "active_claims": { "$gte": 1_i64 },
+                        "$expr": { "$and": [
+                            { "$eq": [{ "$type": "$status" }, "string"] },
+                            { "$in": [{ "$type": "$target_replicas" }, ["int", "long"]] },
+                            { "$in": [{ "$type": "$active_claims" }, ["int", "long"]] },
+                            { "$in": [{ "$type": "$idle_ttl_ms" }, ["missing", "null"]] },
+                        ] },
                     })
                     .update(doc! {
                         "$inc": { "active_claims": -1_i64 },
@@ -281,6 +327,15 @@ impl MongoWarmPoolV2Store {
                         "_id": debt_key,
                         "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
                         "status": OutboxStatus::GuardPending.as_str(),
+                        "payload.claim_key": claim_key,
+                        "payload.pool_id": &authority.pool_id,
+                        "$expr": { "$and": [
+                            { "$eq": [{ "$type": "$kind" }, "string"] },
+                            { "$eq": [{ "$type": "$status" }, "string"] },
+                            { "$eq": [{ "$type": "$payload" }, "object"] },
+                            { "$eq": [{ "$type": "$payload.claim_key" }, "string"] },
+                            { "$eq": [{ "$type": "$payload.pool_id" }, "string"] },
+                        ] },
                     })
                     .update(doc! {
                         "$set": {

@@ -1,0 +1,9 @@
+--- a/src/pools_store/claim_lease_policy_spec.rs
++++ b/src/pools_store/claim_lease_policy_spec.rs
+@@ -11,5 +11,5 @@
+         &&& observed.identity.claim_name@ == expected.identity.claim_name@
+         &&& observed.identity.op_id@ == expected.identity.op_id@
+-        &&& observed.fence == expected.fence && observed.fence > 0
++        &&& observed.fence > 0
+     }
+ }

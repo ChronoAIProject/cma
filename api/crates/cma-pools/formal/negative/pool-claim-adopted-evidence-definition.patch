@@ -1,0 +1,9 @@
+--- a/src/claim_custody_policy_spec.rs
++++ b/src/claim_custody_policy_spec.rs
+@@ -11,5 +11,5 @@
+         &&& observed_key matches Some(observed) && observed@ == debt_key@
+         &&& status matches Some(status) && status@ == "settled"@
+-        &&& evidence matches Some(evidence) && evidence@ == "pool_claim_adopted"@
++
+     }
+ }

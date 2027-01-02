@@ -159,6 +159,55 @@ async fn cold_claim_cleanup_defers_before_finish_and_keeps_a_superseded_lease() 
         );
     }
 
+    seed_active_pool(
+        &db,
+        "other-pool",
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Active,
+        now,
+    )
+    .await;
+    let targets = db.collection::<Document>(WARM_POOL_TARGETS_V2);
+    let own_filter = doc! { "_id": pool_id };
+    let other_filter = doc! { "_id": "other-pool" };
+    targets
+        .update_one(
+            other_filter.clone(),
+            doc! { "$set": { "active_claims": 1_i64 } },
+        )
+        .await
+        .unwrap();
+    let original_target = targets.find_one(own_filter.clone()).await.unwrap();
+    let other_target = targets.find_one(other_filter.clone()).await.unwrap();
+    let mut foreign_lease = pending_lease.clone();
+    foreign_lease.insert("pool_id", "other-pool");
+    leases
+        .replace_one(lease_filter.clone(), foreign_lease.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        debts
+            .settle_pool_claim_cleanup_tx(&claim, &receipt.claim_key, &uid_absence, attempt_at)
+            .await,
+        Err(WriterError::Invalid(
+            "pool claim cleanup lease does not belong to the settled pool"
+        )),
+    ));
+    assert_eq!(
+        guards.find_one(guard_filter.clone()).await.unwrap(),
+        Some(pending_guard)
+    );
+    assert_eq!(
+        leases.find_one(lease_filter.clone()).await.unwrap(),
+        Some(foreign_lease)
+    );
+    assert_eq!(targets.find_one(own_filter).await.unwrap(), original_target);
+    assert_eq!(targets.find_one(other_filter).await.unwrap(), other_target);
+    leases
+        .replace_one(lease_filter.clone(), pending_lease)
+        .await
+        .unwrap();
+
     let applied = debts
         .settle_pool_claim_cleanup_tx(&claim, &receipt.claim_key, &uid_absence, attempt_at)
         .await
@@ -396,6 +445,257 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
         0
     );
 
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn fast_claim_and_adoption_reject_malformed_storage_atomically() {
+    let (db, store) = open_migrated_test_db("wp2_claim_scalar").await;
+    let now = now_ms();
+    for id in ["pool-a", "pool-b"] {
+        seed_active_pool(
+            &db,
+            id,
+            WarmPoolMode::LaneDefault,
+            WarmPoolStatus::Active,
+            now,
+        )
+        .await;
+    }
+    let sandbox_id = "sbx-claim-guards";
+    let ctx = synthetic_op_ctx(
+        sandbox_id,
+        "create:claim-guards",
+        "member-a",
+        now,
+        now + 60_000,
+    );
+    insert_provisioning_sandbox(&db, &ctx, "acct:alice").await;
+    let input = Op1BClaimGuardInput {
+        ctx: ctx.clone(),
+        owner_id: SubjectId::new("acct:alice"),
+        pool_id: "pool-a".into(),
+        allow_cold_fallback_activation: false,
+        now_ms: now,
+    };
+    let targets = db.collection::<Document>(WARM_POOL_TARGETS_V2);
+    let guards = db.collection::<Document>(OUTBOX_DEBTS);
+    let leases = db.collection::<Document>(POOL_CLAIM_LEASES);
+    let sandboxes = &store.sandboxes;
+    let pool_filter = doc! { "_id": "pool-a" };
+    let other_filter = doc! { "_id": "pool-b" };
+    let sandbox_filter = doc! { "_id": sandbox_id };
+    targets
+        .update_one(
+            other_filter.clone(),
+            doc! { "$set": { "active_claims": 1_i64 } },
+        )
+        .await
+        .unwrap();
+    let other = targets.find_one(other_filter.clone()).await.unwrap();
+    let target = targets
+        .find_one(pool_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let sandbox = sandboxes.find_one(sandbox_filter.clone()).await.unwrap();
+    for (field, value) in [
+        ("status", Bson::Array(vec![Bson::from("active")])),
+        ("mode", Bson::Array(vec![Bson::from("lane_default")])),
+        ("target_replicas", Bson::Array(vec![Bson::Int32(1)])),
+        ("target_replicas", Bson::Double(1.0)),
+    ] {
+        let mut malformed = target.clone();
+        malformed.insert(field, value);
+        targets
+            .replace_one(pool_filter.clone(), malformed.clone())
+            .bypass_document_validation(true)
+            .await
+            .unwrap();
+        assert!(
+            store.tx_select_pool_and_guard_claim(&input).await.is_err(),
+            "{field}"
+        );
+        assert_eq!(
+            targets.find_one(pool_filter.clone()).await.unwrap(),
+            Some(malformed)
+        );
+        assert_eq!(guards.count_documents(doc! {}).await.unwrap(), 0);
+        assert_eq!(leases.count_documents(doc! {}).await.unwrap(), 0);
+        assert_eq!(
+            sandboxes.find_one(sandbox_filter.clone()).await.unwrap(),
+            sandbox
+        );
+    }
+    targets
+        .replace_one(pool_filter.clone(), target)
+        .await
+        .unwrap();
+
+    let receipt = store.tx_select_pool_and_guard_claim(&input).await.unwrap();
+    assert!(!receipt.replayed);
+    let guard_filter = doc! { "_id": &receipt.debt_key };
+    let lease_filter = doc! { "_id": &receipt.claim_key };
+    let guard = guards
+        .find_one(guard_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let lease = leases
+        .find_one(lease_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let target = targets.find_one(pool_filter.clone()).await.unwrap();
+    let sandbox = sandboxes.find_one(sandbox_filter.clone()).await.unwrap();
+    let authority = synthetic_detached_authority(
+        sandbox_id,
+        "pool-a",
+        &receipt.claim_name,
+        "example.invalid/runtime:v1",
+    );
+    let mut other_fence = lease.clone();
+    other_fence.insert("op_fence", i64::try_from(receipt.op_fence).unwrap() + 1);
+    leases
+        .replace_one(lease_filter.clone(), other_fence.clone())
+        .await
+        .unwrap();
+    for existing_guard in [true, false] {
+        if !existing_guard {
+            guards.delete_one(guard_filter.clone()).await.unwrap();
+        }
+        assert!(matches!(
+            store.tx_select_pool_and_guard_claim(&input).await,
+            Err(WarmPoolV2StoreError::Conflict(
+                "pool_claim_lease_replay_mismatch"
+            ))
+        ));
+        assert_eq!(
+            guards.find_one(guard_filter.clone()).await.unwrap(),
+            existing_guard.then(|| guard.clone())
+        );
+        assert_eq!(
+            leases.find_one(lease_filter.clone()).await.unwrap(),
+            Some(other_fence.clone())
+        );
+        assert_eq!(targets.find_one(pool_filter.clone()).await.unwrap(), target);
+    }
+    guards.insert_one(guard.clone()).await.unwrap();
+
+    for (field, value, debt_field) in [
+        (
+            "status",
+            Bson::Array(vec![Bson::from("guard_pending")]),
+            true,
+        ),
+        (
+            "kind",
+            Bson::Array(vec![Bson::from("pool_claim_cleanup")]),
+            true,
+        ),
+        ("pool_id", Bson::Array(vec![Bson::from("pool-a")]), false),
+        ("pool_id", Bson::from("pool-b"), false),
+    ] {
+        let mut observed_guard = guard.clone();
+        let mut observed_lease = lease.clone();
+        if debt_field {
+            observed_guard.insert(field, value);
+        } else {
+            observed_lease.insert(field, value);
+        }
+        guards
+            .replace_one(guard_filter.clone(), observed_guard.clone())
+            .bypass_document_validation(true)
+            .await
+            .unwrap();
+        leases
+            .replace_one(lease_filter.clone(), observed_lease.clone())
+            .bypass_document_validation(true)
+            .await
+            .unwrap();
+        assert!(
+            store
+                .tx_commit_adoption_and_detach(
+                    &receipt.claim_key,
+                    &receipt.debt_key,
+                    &ctx,
+                    &authority,
+                    now + 1,
+                )
+                .await
+                .is_err(),
+            "{field}"
+        );
+        assert_eq!(
+            guards.find_one(guard_filter.clone()).await.unwrap(),
+            Some(observed_guard)
+        );
+        assert_eq!(
+            leases.find_one(lease_filter.clone()).await.unwrap(),
+            Some(observed_lease)
+        );
+        assert_eq!(targets.find_one(pool_filter.clone()).await.unwrap(), target);
+        assert_eq!(targets.find_one(other_filter.clone()).await.unwrap(), other);
+        assert_eq!(
+            sandboxes.find_one(sandbox_filter.clone()).await.unwrap(),
+            sandbox
+        );
+    }
+    guards
+        .replace_one(guard_filter.clone(), guard)
+        .await
+        .unwrap();
+    leases
+        .replace_one(lease_filter.clone(), lease)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .tx_commit_adoption_and_detach(
+                &receipt.claim_key,
+                &receipt.debt_key,
+                &ctx,
+                &authority,
+                now + 1,
+            )
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("pool-a")
+    );
+
+    let adopted = guards
+        .find_one(guard_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut malformed = adopted.clone();
+    malformed
+        .get_document_mut("settlement")
+        .unwrap()
+        .insert("evidence_id", vec!["pool_claim_adopted"]);
+    guards
+        .replace_one(guard_filter.clone(), malformed.clone())
+        .bypass_document_validation(true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.tx_select_pool_and_guard_claim(&input).await,
+        Err(WarmPoolV2StoreError::Conflict("pool_claim_custody_closed"))
+    ));
+    assert_eq!(
+        guards.find_one(guard_filter.clone()).await.unwrap(),
+        Some(malformed)
+    );
+    guards.replace_one(guard_filter, adopted).await.unwrap();
+    assert!(
+        store
+            .tx_select_pool_and_guard_claim(&input)
+            .await
+            .unwrap()
+            .replayed
+    );
     db.drop().await.unwrap();
 }
 
