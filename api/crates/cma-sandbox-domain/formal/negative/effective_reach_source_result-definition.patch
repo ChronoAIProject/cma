@@ -1,0 +1,5 @@
+--- a/src/credential_reaches_spec.rs
++++ b/src/credential_reaches_spec.rs
+@@ -11,1 +11,1 @@
+-        Some(services) => result matches EffectiveReachSource::Scope(observed) && observed == services,
++        Some(services) => (result matches EffectiveReachSource::Scope(observed) && observed == services) || result is CanonicalUnion,

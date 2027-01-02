@@ -26,6 +26,19 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select the retained credential scope or the canonical union of the admitted service identifiers."
+items = [
+    "credential_reaches",
+    "credential_reaches::EffectiveReachSource",
+    "credential_reaches::EffectiveReachSource::Scope",
+    "credential_reaches::EffectiveReachSource::Scope::0",
+    "credential_reaches::EffectiveReachSource::CanonicalUnion",
+    "credential_reaches::effective_reach_source",
+    "credential_reaches::canonical_reach_union",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own the retained Ready receipt for opening the original Agent and Worktree."
 items = [
     "agent_startup_ready",
