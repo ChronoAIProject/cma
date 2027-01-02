@@ -456,3 +456,243 @@ pub(super) fn closed_target_launch_matches(
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
+
+#[cfg(test)]
+mod permit_tests {
+    use super::{
+        validate_permit, ApplyError, ImageUpdateEffect, ImageUpdatePermit, ImageUpdateTarget,
+        SandboxStoreError,
+    };
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use crate::store::sandbox_mongo_integration_tests::{
+        native_home_fixture::native_home, sandbox,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::{RuntimeBinding, Sandbox};
+    use layer3_adapter::{
+        RetainedStartupPolicyPredecessor, RuntimeHandle, RuntimeTransitionAction,
+        RuntimeTransitionPermit,
+    };
+
+    fn saved() -> Sandbox {
+        let mut value = sandbox("sbx-permit");
+        value.lifecycle.home = Some(Box::new(native_home(&value.id)));
+        value
+    }
+
+    fn context(value: &Sandbox) -> OperationContext {
+        OperationContext {
+            sandbox_id: value.id.clone(),
+            resource: OperationResource::Sandbox,
+            lease: ActiveOpLease::successor(
+                None,
+                "op_permit".into(),
+                MajorOpKind::UpdateSandboxImage,
+                "member-a".into(),
+                1_700_000_000_000,
+            )
+            .expect("image update admission accepts a nonempty operation"),
+            owner_epoch: 1,
+            runtime_generation: 7,
+            attempt: 0,
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: "allocation-permit".into(),
+                claim: None,
+                controller: None,
+            },
+        }
+    }
+
+    fn target() -> ImageUpdateTarget {
+        ImageUpdateTarget {
+            request_id: "req-permit".into(),
+            operation_id: "op_permit".into(),
+            origin_fence: 1,
+            target_image: "image-target".into(),
+            original: RuntimeBinding {
+                boot_id: None,
+                runtime_id: "runtime-a".into(),
+                runtime_version: "image-original".into(),
+                provision_generation: Some(4),
+                bound_at: "2026-09-05T00:00:00Z".into(),
+            },
+            generation: 7,
+        }
+    }
+
+    fn operation_id(ctx: &OperationContext, effect: ImageUpdateEffect) -> String {
+        ctx.keys()
+            .supervisor_operation_key(effect.key())
+            .to_string()
+    }
+
+    fn permit(
+        ctx: &OperationContext,
+        effect: ImageUpdateEffect,
+        generation: u64,
+        action: RuntimeTransitionAction,
+        predecessor: Option<RetainedStartupPolicyPredecessor>,
+    ) -> ImageUpdatePermit {
+        ImageUpdatePermit {
+            transition: RuntimeTransitionPermit {
+                runtime: RuntimeHandle::new("runtime-a"),
+                generation,
+                controller_uid: "sandbox-uid".into(),
+                resource_version: "rv-1".into(),
+                operation_id: operation_id(ctx, effect),
+                action,
+            },
+            predecessor,
+        }
+    }
+
+    fn predecessor(
+        identity: &str,
+        image: &str,
+        generation: u64,
+    ) -> RetainedStartupPolicyPredecessor {
+        RetainedStartupPolicyPredecessor {
+            uid: "sandbox-uid".into(),
+            resource_version: "rv-1".into(),
+            request_sha256: "a".repeat(64),
+            home_identity: identity.into(),
+            image: image.into(),
+            generation,
+            journal_recovery: false,
+        }
+    }
+
+    fn conflict(result: Result<(), ApplyError>) -> bool {
+        matches!(result, Err(ApplyError::Domain(SandboxStoreError::Conflict)))
+    }
+
+    #[test]
+    fn validate_permit_accepts_only_the_admitted_home_generation_and_permit() {
+        let current = saved();
+        let ctx = context(&current);
+        let admitted = target();
+        let identity = current
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap()
+            .identity()
+            .expect("bound native home has an identity");
+
+        let check = |sandbox: &Sandbox, effect, permit: Option<&ImageUpdatePermit>| {
+            validate_permit(&ctx, sandbox, &admitted, None, effect, permit)
+        };
+        assert!(check(&current, ImageUpdateEffect::SuspendTarget, None).is_ok());
+
+        let mut missing_uid = current.clone();
+        missing_uid
+            .lifecycle
+            .home
+            .as_mut()
+            .unwrap()
+            .receipt
+            .as_mut()
+            .unwrap()
+            .native_authority = None;
+        assert!(conflict(check(
+            &missing_uid,
+            ImageUpdateEffect::SuspendTarget,
+            None
+        )));
+
+        let suspend = permit(
+            &ctx,
+            ImageUpdateEffect::SuspendTarget,
+            7,
+            RuntimeTransitionAction::Suspend,
+            None,
+        );
+        assert!(check(&current, ImageUpdateEffect::SuspendTarget, Some(&suspend)).is_ok());
+
+        let mut original_generation = suspend.clone();
+        original_generation.transition.generation = 4;
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::SuspendTarget,
+            Some(&original_generation)
+        )));
+
+        let mut raw_key = suspend.clone();
+        raw_key.transition.operation_id = ImageUpdateEffect::SuspendTarget.key().into();
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::SuspendTarget,
+            Some(&raw_key)
+        )));
+
+        let mut other_runtime = suspend.clone();
+        other_runtime.transition.runtime = RuntimeHandle::new("runtime-b");
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::SuspendTarget,
+            Some(&other_runtime)
+        )));
+
+        let mut other_uid = suspend.clone();
+        other_uid.transition.controller_uid = "other-uid".into();
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::SuspendTarget,
+            Some(&other_uid)
+        )));
+
+        let mut blank_version = suspend.clone();
+        blank_version.transition.resource_version.clear();
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::SuspendTarget,
+            Some(&blank_version)
+        )));
+
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::StartAnchor,
+            None
+        )));
+
+        let start = permit(
+            &ctx,
+            ImageUpdateEffect::StartTarget,
+            4,
+            RuntimeTransitionAction::Resume,
+            Some(predecessor(&identity, "image-original", 4)),
+        );
+        assert!(check(&current, ImageUpdateEffect::StartTarget, Some(&start)).is_ok());
+
+        let mut target_generation = start.clone();
+        target_generation.transition.generation = 7;
+        let launched = target_generation.predecessor.as_mut().unwrap();
+        launched.generation = 7;
+        launched.image = "image-target".into();
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::StartTarget,
+            Some(&target_generation)
+        )));
+
+        let mut target_image = start.clone();
+        target_image.predecessor.as_mut().unwrap().image = "image-target".into();
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::StartTarget,
+            Some(&target_image)
+        )));
+
+        let mut other_home = start.clone();
+        other_home.predecessor.as_mut().unwrap().home_identity = format!("{identity}-other");
+        assert!(conflict(check(
+            &current,
+            ImageUpdateEffect::StartTarget,
+            Some(&other_home)
+        )));
+    }
+}
