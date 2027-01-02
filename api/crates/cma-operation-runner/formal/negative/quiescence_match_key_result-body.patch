@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -41,1 +41,1 @@
+-    if rollback_phase(ctx.lease.observe().phase) {
++    if !rollback_phase(ctx.lease.observe().phase) {

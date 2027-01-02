@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -90,1 +90,1 @@
+-                action: "open_agent_complete",
++                action: "rollback.fence_agent_slot",

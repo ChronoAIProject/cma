@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -222,1 +222,1 @@
+-    class
++    None

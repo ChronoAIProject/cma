@@ -3,6 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, QuiescenceProof, RollbackConfirmation,
 };
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_operation_runner::fenced_timeout::RollbackObservation;
 use cma_core_store::startup_open;
 pub(crate) use cma_core_store::startup_open::{
     record_skills, startup_command_operation, startup_open_provenance, StartupSkillFailure,
@@ -20,10 +21,15 @@ pub(crate) enum StartupRollbackProof {
 }
 
 impl RollbackConfirmation for StartupRollbackProof {
-    fn matches(&self, context: &OperationContext) -> bool {
+    // formal: no decision — Forward the original proof fields with their existing variant.
+    fn observation(&self) -> RollbackObservation<'_> {
         match self {
-            Self::Purged(proof) => proof.matches(context),
-            Self::Worktree(refusal) => matches_worktree_refusal(refusal, context),
+            Self::Purged(proof) => RollbackObservation::Quiescence(proof.observation()),
+            Self::Worktree(refusal) => RollbackObservation::StartupWorktree {
+                effect_key: &refusal.effect_key,
+                request_digest: refusal.request_sha256.as_bytes(),
+                detail: &refusal.detail,
+            },
         }
     }
 }
