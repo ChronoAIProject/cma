@@ -175,25 +175,31 @@ fn historical_skill() -> ResolvedAgentSkill {
 
 #[test]
 fn startup_skill_pin_reads_only_the_nested_non_null_bson_value() {
-    assert_eq!(record_skills(&doc! {}), None);
+    assert_eq!(record_skills(&doc! {}).unwrap(), None);
+    for malformed in [
+        doc! {"record": "wrong shape"},
+        doc! {"record": {"work": "wrong shape"}},
+        doc! {"record": {"work": Bson::Null}},
+    ] {
+        assert!(matches!(
+            record_skills(&malformed),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
     assert_eq!(
-        record_skills(&doc! {"record": {"work": "wrong shape"}}),
+        record_skills(&doc! {"record": {"work": {"resolved_skills": Bson::Null}}}).unwrap(),
         None
     );
     assert_eq!(
-        record_skills(&doc! {"record": {"work": {"resolved_skills": Bson::Null}}}),
+        record_skills(&doc! {"record": {"resolved_skills": [1_i64]}}).unwrap(),
         None
     );
     assert_eq!(
-        record_skills(&doc! {"record": {"resolved_skills": [1_i64]}}),
-        None
-    );
-    assert_eq!(
-        record_skills(&doc! {"record": {"work": {"resolved_skills": 7_i64}}}),
+        record_skills(&doc! {"record": {"work": {"resolved_skills": 7_i64}}}).unwrap(),
         Some(&Bson::Int64(7))
     );
     assert_eq!(
-        record_skills(&doc! {"record": {"work": {"resolved_skills": []}}}),
+        record_skills(&doc! {"record": {"work": {"resolved_skills": []}}}).unwrap(),
         Some(&Bson::Array(vec![]))
     );
 }
@@ -219,7 +225,7 @@ fn startup_current_command_uses_the_live_admission_identity() {
 #[test]
 fn startup_provenance_requires_retained_runtime_boot_and_home() {
     let mut claim = claim();
-    let runtime = startup_open_provenance(&claim).unwrap();
+    let runtime = startup_open_provenance(&claim).unwrap().unwrap();
     assert_eq!(runtime.originating_fence, 1);
     assert_eq!(runtime.workspace_id.as_deref(), Some("wks_fixture"));
     assert_eq!(runtime.runtime.sandbox_id, "sbx_lifecycle");
@@ -231,15 +237,20 @@ fn startup_provenance_requires_retained_runtime_boot_and_home() {
     );
     let home = claim.sandbox.lifecycle.home.as_mut().unwrap();
     home.receipt.as_mut().unwrap().volume_id = "different-volume".into();
-    assert!(startup_open_provenance(&claim).is_none());
+    assert!(matches!(
+        startup_open_provenance(&claim),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    claim.sandbox.lifecycle.home = None;
+    assert!(startup_open_provenance(&claim).unwrap().is_none());
     claim.sandbox.runtime = None;
-    assert!(startup_open_provenance(&claim).is_none());
+    assert!(startup_open_provenance(&claim).unwrap().is_none());
 }
 
 #[test]
 fn startup_attachment_preserves_the_order_and_signed_bson_types() {
     let mut claim = claim();
-    let mut provenance = startup_open_provenance(&claim).unwrap();
+    let mut provenance = startup_open_provenance(&claim).unwrap().unwrap();
     let mut proof = AgentStartupReady {
         agent_id: claim.agent.id.clone(),
         effect_key: "open-1".into(),
@@ -339,7 +350,7 @@ fn startup_legacy_skill_replay_preserves_source_and_rejects_pin_disagreement() {
 fn startup_skill_replay_rejects_changed_payload_before_selection() {
     let mut claim = claim();
     claim.agent.work.resolved_skills = Some(vec![historical_skill()]);
-    let provenance = startup_open_provenance(&claim).unwrap();
+    let provenance = startup_open_provenance(&claim).unwrap().unwrap();
     let mut payload = payload(&claim);
     let mut row: Document = doc! {
         (RESOLVED_SKILLS): [serialize_to_bson(&historical_skill()).unwrap()],
