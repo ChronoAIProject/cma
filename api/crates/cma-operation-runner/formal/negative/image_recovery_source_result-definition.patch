@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -160,3 +160,3 @@
+         ImageRecoveryStep::ReadHome => qualified && read is Pending,
+-        ImageRecoveryStep::Admit => qualified && exact_home,
++        ImageRecoveryStep::Admit => qualified,
+         ImageRecoveryStep::Refuse => !qualified || !(read is Pending || exact_home),

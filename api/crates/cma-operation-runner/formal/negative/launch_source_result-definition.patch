@@ -1,8 +1,7 @@
 --- a/src/fenced_timeout/image_update_rules_spec.rs
 +++ b/src/fenced_timeout/image_update_rules_spec.rs
-@@ -205,4 +205,3 @@
-         && source.home@ == home@
--        && (source.generation == target_generation ==> source.image@ == target_image@)
--        && (source.generation != target_generation ==> source.image@ == original_image@)
-+        && (source.image@ == target_image@ || source.image@ == original_image@)
-     )
+@@ -200,3 +200,3 @@
+ ) -> bool {
+-    accepted <==> (
++    accepted ==> (
+         source.generation == transition.generation

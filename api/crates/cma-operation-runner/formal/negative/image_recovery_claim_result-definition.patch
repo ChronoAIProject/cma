@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -138,3 +138,3 @@
+         && kind is UpdateSandboxImage && id@ == sandbox@ && original is Some && controller is None;
+-    &&& (claim is Some <==> eligible)
++    &&& (claim is Some ==> eligible)
+     &&& (claim is Some ==> (target matches ReceiverQuiescence::Allocation { claim: original, .. }

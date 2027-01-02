@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/image_update_rules_spec.rs
 +++ b/src/fenced_timeout/image_update_rules_spec.rs
-@@ -231,3 +231,3 @@
-     retained <==> (observed matches Some(current)
--        && held.deadline == current.deadline && held.generation == current.generation
-+        && held.generation == current.generation
-         && held.suspended_generation == current.suspended_generation
+@@ -237,3 +237,3 @@
+         && held.target.target_generation == current.target.target_generation;
+-    &&& (retained ==> same_leg)
++    &&& (retained ==> observed is Some)
+     &&& match observed {

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -326,3 +326,3 @@
+         && matches!(phase, OpExecPhase::Executing)
+-        && observed == Some(origin)
++        && observed.is_some()
+ }

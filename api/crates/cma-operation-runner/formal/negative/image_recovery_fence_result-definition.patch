@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -169,3 +169,3 @@
+ ) -> bool {
+-    allowed <==> sandbox@ == parent@ && kind is UpdateSandboxImage && phase is Executing
++    allowed ==> sandbox@ == parent@ && kind is UpdateSandboxImage && phase is Executing
+         && observed == Some(origin)

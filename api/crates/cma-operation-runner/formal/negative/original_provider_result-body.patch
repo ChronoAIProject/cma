@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -748,3 +748,2 @@
+         || suspended.image != original.image
+-        || suspended.bound_at != original.bound_at
+     {

@@ -1,7 +1,10 @@
 --- a/src/fenced_timeout/image_update_rules_spec.rs
 +++ b/src/fenced_timeout/image_update_rules_spec.rs
-@@ -264,3 +264,3 @@
- ) -> bool {
--    let eligible = !evidence.resume_pause && !evidence.needs_credential && evidence.quiescent
-+    let eligible = !evidence.resume_pause && evidence.quiescent
-         && !evidence.unpublished && evidence.valid_binding && evidence.rollback_image is Some
+@@ -281,5 +281,5 @@
+     &&& (plan is Retain <==> eligible && retained && binding.generation == Some(evidence.high_water))
+-    &&& (plan is Bind <==> eligible && next)
++    &&& (plan is Bind ==> next)
+     &&& (plan matches MemoryImageWrite::Bind(generation) ==> binding.generation == Some(generation))
+-    &&& (plan is Refuse <==> !eligible || !(next || (retained && binding.generation == Some(evidence.high_water))))
++    &&& (plan is Refuse ==> !eligible || !(next || (retained && binding.generation == Some(evidence.high_water))))
+ }

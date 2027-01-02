@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -461,3 +461,3 @@
+         && original.image@ == suspended.image@ && (suspended.generation == Some(anchor) || original_binding);
+-    &&& (generation is Some <==> eligible)
++    &&& (generation is Some ==> eligible)
+     &&& (generation is Some ==> generation == suspended.generation)

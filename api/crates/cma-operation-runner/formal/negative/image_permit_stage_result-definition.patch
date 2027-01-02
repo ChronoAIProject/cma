@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -445,3 +445,3 @@
+         ImagePermitStage::Commit(value) => staged == Ok(Confirmed::Applied(Some(value))),
+-        ImagePermitStage::Abort(kept) => staged == kept && !(staged matches Ok(Confirmed::Applied(Some(_)))),
++        ImagePermitStage::Abort(kept) => staged == kept,
+     }

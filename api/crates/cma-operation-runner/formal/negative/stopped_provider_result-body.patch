@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -448,3 +448,3 @@
+     };
+-    if provider.generation != generation || !matches!(image, Some(image) if image == provider.image)
++    if !matches!(image, Some(image) if image == provider.image)
+     {

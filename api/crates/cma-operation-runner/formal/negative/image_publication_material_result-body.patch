@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1783,3 +1783,3 @@
+         ImageCredentialRead::Connection(true)
+-            if current.unchanged && current.current && !current.pending =>
++            if current.unchanged && current.current =>
+         {

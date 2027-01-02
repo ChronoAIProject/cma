@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -115,3 +115,3 @@
+ pub open spec fn image_reopen_receipt_result(leg: Option<ImageLeg>, rollback: bool, allowed: bool) -> bool {
+-    allowed <==> (leg matches Some(ImageLeg::Target) && !rollback)
++    allowed ==> (leg matches Some(ImageLeg::Target) && !rollback)
+         || (leg matches Some(ImageLeg::Anchor) && rollback)

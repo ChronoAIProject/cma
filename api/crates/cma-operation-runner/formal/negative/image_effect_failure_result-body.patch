@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -549,3 +549,3 @@
+         | ImageEffectFailure::NotFound => ImageEffectDecision::CustodyLost,
+-        ImageEffectFailure::Unavailable => ImageEffectDecision::RetryAfterSeconds(1),
++        ImageEffectFailure::Unavailable => ImageEffectDecision::Fatal,
+         ImageEffectFailure::Refused if unpublished => ImageEffectDecision::RetryAfterSeconds(1),

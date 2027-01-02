@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -472,3 +472,3 @@
+ ) -> bool {
+-    allowed <==> kind is UpdateSandboxImage
++    allowed ==> kind is UpdateSandboxImage
+         && (phase is FencingRollback && rollback || phase is Executing && !rollback)

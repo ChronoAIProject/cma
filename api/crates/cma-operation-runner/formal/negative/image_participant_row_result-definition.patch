@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -653,3 +653,3 @@
+ ) -> bool {
+-    &&& (row is None <==> count == maximum)
++    &&& (row is None ==> count == maximum)
+     &&& (row is Some ==> row == Some(read))

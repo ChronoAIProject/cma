@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1815,3 +1815,3 @@
+ ) -> ImageChildWrite {
+-    if attached != matches!(status, AgentStatus::Ready) {
++    if !attached && matches!(status, AgentStatus::Ready) {
+         return ImageChildWrite::Refuse;

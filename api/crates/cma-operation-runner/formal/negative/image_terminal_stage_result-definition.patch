@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -583,4 +583,4 @@
+     match stage {
+         ImageTerminalStage::Commit(write) =>
+-            staged matches Ok((Confirmed::Applied(_), Some(held))) && held == write,
++            staged matches Ok((_, Some(held))) && held == write,
+         ImageTerminalStage::Abort(result) => match staged {
