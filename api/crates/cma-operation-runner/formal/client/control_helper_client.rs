@@ -63,8 +63,13 @@ pub fn check_renewed_agent(held: &ActiveOpLease) {
     let missing = renewed_control_agent(None, held, None, &4u8, &4u8, |one: &u8, other: &u8|
         -> (same: bool) ensures same == (*one == *other) { *one == *other });
     assert(!missing); // checks renewed_control_agent_rule with control_helper_client::check_renewed_agent in fenced_timeout::control_helper::lease_watch_and_normalized_agent_preserve_custody_order
-    let exact = renewed_control_agent(Some(held), held, Some(held), &4u8, &4u8, |one: &u8, other: &u8|
-        -> (same: bool) ensures same == (*one == *other) { *one == *other });
+    let record = &4u8;
+    let same = |one: &u8, other: &u8| -> (same: bool)
+        ensures same == (*one == *other)
+    { *one == *other };
+    assert(same.ensures((record, record), true));
+    assert(comparison_equal((record, record), same));
+    let exact = renewed_control_agent(Some(held), held, Some(held), record, record, same);
     assert(exact);
     let changed = renewed_control_agent(Some(held), held, None, &4u8, &5u8, |one: &u8, other: &u8|
         -> (same: bool) ensures same == (*one == *other) { *one == *other });
