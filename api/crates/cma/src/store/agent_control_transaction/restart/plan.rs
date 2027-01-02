@@ -56,7 +56,7 @@ impl PinnedRestartDispatch {
         )
     }
 
-    // formal: blocked — Compare the original pin identity using the retained attachment seal and payload digest. | SHA-256 | Observe the exact retained payload and attachment, then pass the identities to the Core Store rule. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::pin_tests::restart_pin_lost_commit_requires_raw_current_fence_and_no_predecessor_stream
+    // formal: no decision — Forward the retained attachment seal, original effect key and payload digest to cma_core_store::operation_rules::restart_pin_rules::pin_identity. The case restart_pin_checks_cached_credit_before_fresh_identity_and_skips_replay checks digest refusal.
     pub(super) fn matches(&self, agent: &Agent, lease: &ActiveOpLease) -> bool {
         let effect = lease
             .effect_keys(agent.id.as_str())
