@@ -1,0 +1,9 @@
+--- a/src/retained_native_identity.rs
++++ b/src/retained_native_identity.rs
+@@ -24,5 +24,5 @@
+ ) {
+     fields.push(Text(name));
+-    fields.push(Text(uid));
++    fields.push(Text(name));
+     fields.push(Text(version));
+     match sandbox {

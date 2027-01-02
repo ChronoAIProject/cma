@@ -1,8 +1,17 @@
 //! Read the exact retained request fields from provider-owned records.
 use std::collections::BTreeMap;
 
-use cma_sandbox_contract::native_authority::ClaimField::{
-    self, Absent, Count, Flag, Number, Present, Signed, Text,
+use cma_sandbox_adapter::retained_native_identity::{
+    append_claim_metadata, same_retained_cleanup, RetainedCleanupObservation,
+};
+use cma_sandbox_adapter::retained_native_request::{
+    append_native_field_count, append_native_field_presence, append_native_label_pair,
+    append_native_port, encode_native_request, NativeRequestHeader, NativeRequestParts,
+    RetainedPort,
+};
+use cma_sandbox_contract::native_authority::{
+    same_claim_fields,
+    ClaimField::{self, Text},
 };
 use k8s_openapi::{
     api::networking::v1::{IPBlock, NetworkPolicyPeer, NetworkPolicyPort},
@@ -13,148 +22,178 @@ use k8s_openapi::{
 };
 
 use super::{
-    NativeFsGroupChangePolicy, NativePoolBinding, NativePoolClaimRequest, NativePoolPodPolicy,
-    NativePoolSpec,
+    NativeFsGroupChangePolicy, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
+    NativePoolCleanup, NativePoolPodPolicy, NativePoolSpec,
 };
 use crate::agent_sandbox::NativeTemplateNetworkPolicy;
-use crate::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, RuntimeImage};
+use crate::RuntimeImage;
 
-pub(super) fn request_fields(request: &NativePoolClaimRequest) -> Vec<ClaimField<'_>> {
-    let mut fields = ClaimFields(Vec::new());
-    fields.claim_request(request);
-    fields.0
+/// Borrow all authority fields of the original native request.
+pub use request_fields as retained_native_request_fields;
+
+// formal: blocked — Borrow the complete ordered request, including typed network rules and image labels. | k8s-openapi and BTreeMap traversal | Walk both original typed collections in their existing order and use the checked field encoders. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
+pub fn request_fields(request: &NativePoolClaimRequest) -> Vec<ClaimField<'_>> {
+    let NativePoolClaimRequest {
+        pool,
+        home,
+        runtime_generation,
+    } = request;
+    let NativePoolBinding {
+        spec,
+        pod_policy,
+        name,
+        uid,
+        template_name,
+        template_uid,
+        config_sha256,
+    } = pool;
+    let NativePoolSpec {
+        cold_canary,
+        generation,
+        image,
+        cpu_millis,
+        memory_mib,
+        home: template_home,
+    } = spec;
+    let NativePoolPodPolicy {
+        runtime_class,
+        service_account,
+        image_pull_secrets,
+        template_network_policy,
+        fs_group_change_policy,
+    } = pod_policy;
+    let RuntimeImage { uri, labels } = image;
+    let header = NativeRequestHeader {
+        runtime_generation: *runtime_generation,
+        name,
+        uid,
+        template_name,
+        template_uid,
+        config_sha256,
+        cold_canary: *cold_canary,
+        generation: *generation,
+        uri,
+        cpu_millis: *cpu_millis,
+        memory_mib: *memory_mib,
+    };
+    let mut image_labels = ClaimFields(Vec::new());
+    image_labels.string_map(labels);
+    let network = template_network_policy.as_ref().map(|policy| {
+        let mut fields = ClaimFields(Vec::new());
+        fields.network_policy(policy);
+        fields.0
+    });
+    encode_native_request(
+        NativeRequestParts {
+            header,
+            template_home,
+            service_account,
+            runtime_class: runtime_class.as_deref(),
+            image_pull_secrets,
+            fs_group: fs_group_change_policy.map(|NativeFsGroupChangePolicy::OnRootMismatch| ()),
+            home,
+        },
+        image_labels.0,
+        network,
+    )
+}
+
+/// Borrow the exact recorded Claim, including its own complete request.
+// formal: blocked — Append the original Claim metadata to its nested request. | cross-crate forwarding | Project the original nested request and append every retained metadata field. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
+pub fn retained_native_claim_fields(claim: &NativePoolClaim) -> Vec<ClaimField<'_>> {
+    let NativePoolClaim {
+        request,
+        name,
+        uid,
+        resource_version,
+        sandbox_name,
+    } = claim;
+    let mut fields = request_fields(request);
+    append_claim_metadata(
+        &mut fields,
+        name,
+        uid,
+        resource_version,
+        sandbox_name.as_deref(),
+    );
+    fields
+}
+
+/// Compare both complete original native requests.
+// formal: blocked — Compare the full ordered authority streams of both original requests. | cross-crate forwarding | Project each original independently. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
+pub fn retained_native_request_matches(
+    left: &NativePoolClaimRequest,
+    right: &NativePoolClaimRequest,
+) -> bool {
+    same_claim_fields(&request_fields(left), &request_fields(right))
+}
+
+/// Compare both recorded Claims and their own original native requests.
+// formal: blocked — Compare both full recorded Claims in order. | cross-crate forwarding | Include the original nested request and every Claim metadata field. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
+pub fn retained_native_claim_matches(left: &NativePoolClaim, right: &NativePoolClaim) -> bool {
+    same_claim_fields(
+        &retained_native_claim_fields(left),
+        &retained_native_claim_fields(right),
+    )
+}
+
+/// Compare both original cleanup checkpoints, including the ordered member roster.
+// formal: blocked — Compare the current requests, optional recorded Claims and ordered members. | cross-crate forwarding | Use both original cleanup records and their original ordered members. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
+pub fn retained_native_cleanup_matches(
+    left: &NativePoolCleanup,
+    right: &NativePoolCleanup,
+) -> bool {
+    same_retained_cleanup(
+        retained_native_cleanup_observation(left).as_view(),
+        retained_native_cleanup_observation(right).as_view(),
+    )
+}
+
+/// Capture each original provider field stream once and borrow the ordered members.
+// formal: blocked — Capture the exact current request and optional full Claim. | cross-crate forwarding | Pass the original observations and the original ordered member slice. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
+pub fn retained_native_cleanup_observation(
+    cleanup: &NativePoolCleanup,
+) -> RetainedCleanupObservation<'_> {
+    let NativePoolCleanup {
+        request,
+        claim,
+        members,
+    } = cleanup;
+    RetainedCleanupObservation {
+        request: request_fields(request),
+        recorded: claim.as_ref().map(retained_native_claim_fields),
+        members,
+    }
 }
 
 struct ClaimFields<'a>(Vec<ClaimField<'a>>);
 
 impl<'a> ClaimFields<'a> {
+    // formal: blocked — Record exact presence before encoding the original library child. | cross-crate forwarding | Forward the tag to the checked encoder and traverse the original optional value. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
     fn option<T>(&mut self, value: Option<T>, project: impl FnOnce(&mut Self, T)) {
-        match value {
-            Some(value) => {
-                self.0.push(Present);
-                project(self, value);
-            }
-            None => self.0.push(Absent),
+        append_native_field_presence(&mut self.0, value.is_some());
+        if let Some(value) = value {
+            project(self, value);
         }
     }
 
+    // formal: blocked — Record the count and visit every original child in order. | collection traversal | Record the slice length and encode all children in order. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
     fn sequence<T>(&mut self, values: &'a [T], project: impl Fn(&mut Self, &'a T)) {
-        self.0.push(Count(values.len()));
+        append_native_field_count(&mut self.0, values.len());
         for value in values {
             project(self, value);
         }
     }
 
+    // formal: blocked — Borrow all map entries through the standard ordered iterator. | std::collections::BTreeMap | Encode the exact entry count and every ordered original key and value. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
     fn string_map(&mut self, values: &'a BTreeMap<String, String>) {
-        self.0.push(Count(values.len()));
+        append_native_field_count(&mut self.0, values.len());
         for (key, value) in values {
-            self.0.extend([Text(key), Text(value)]);
+            append_native_label_pair(&mut self.0, key, value);
         }
     }
 
-    fn home_policy(&mut self, policy: &'a HomeVolumePolicy) {
-        let HomeVolumePolicy {
-            mode,
-            storage_class,
-            capacity_gib,
-            template_name,
-            template_generation,
-        } = policy;
-        let mode = match mode {
-            HomeVolumeMode::LegacySnapshot => 0,
-            HomeVolumeMode::NativeVctEmptyV1 => 1,
-            HomeVolumeMode::NativeVctFullHomeV2 => 2,
-        };
-        self.0.extend([
-            Number(mode),
-            Text(storage_class),
-            Number(u64::from(*capacity_gib)),
-            Text(template_name),
-            Text(template_generation),
-        ]);
-    }
-
-    fn home_request(&mut self, request: &'a HomeVolumeRequest) {
-        let HomeVolumeRequest {
-            volume_id,
-            sandbox_id,
-            policy,
-            scope,
-        } = request;
-        self.0.extend([Text(volume_id), Text(sandbox_id)]);
-        self.home_policy(policy);
-        self.option(scope.as_ref(), |fields, scope| {
-            fields.0.push(Text(scope.as_str()))
-        });
-    }
-
-    fn claim_request(&mut self, request: &'a NativePoolClaimRequest) {
-        let NativePoolClaimRequest {
-            pool,
-            home,
-            runtime_generation,
-        } = request;
-        let NativePoolBinding {
-            spec,
-            pod_policy,
-            name,
-            uid,
-            template_name,
-            template_uid,
-            config_sha256,
-        } = pool;
-        let NativePoolSpec {
-            cold_canary,
-            generation,
-            image,
-            cpu_millis,
-            memory_mib,
-            home: template_home,
-        } = spec;
-        let RuntimeImage { uri, labels } = image;
-        self.0.extend([
-            Number(*runtime_generation),
-            Text(name),
-            Text(uid),
-            Text(template_name),
-            Text(template_uid),
-            Text(config_sha256),
-            Flag(*cold_canary),
-            Number(*generation),
-            Text(uri),
-            Number(u64::from(*cpu_millis)),
-            Number(u64::from(*memory_mib)),
-        ]);
-        self.string_map(labels);
-        self.home_policy(template_home);
-        self.pod_policy(pod_policy);
-        self.home_request(home);
-    }
-
-    fn pod_policy(&mut self, policy: &'a NativePoolPodPolicy) {
-        let NativePoolPodPolicy {
-            runtime_class,
-            service_account,
-            image_pull_secrets,
-            template_network_policy,
-            fs_group_change_policy,
-        } = policy;
-        self.0.push(Text(service_account));
-        self.option(runtime_class.as_deref(), |fields, class| {
-            fields.0.push(Text(class))
-        });
-        self.sequence(image_pull_secrets, |fields, secret| {
-            fields.0.push(Text(secret))
-        });
-        self.option(template_network_policy.as_ref(), Self::network_policy);
-        self.option(
-            *fs_group_change_policy,
-            |fields, NativeFsGroupChangePolicy::OnRootMismatch| {
-                fields.0.push(Number(0));
-            },
-        );
-    }
-
+    // formal: blocked — Borrow both typed network policy lists in order. | k8s-openapi | Borrow the original direction, peers and ports with their presence and exact count. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
     fn network_policy(&mut self, policy: &'a NativeTemplateNetworkPolicy) {
         use k8s_openapi::api::networking::v1::{NetworkPolicyEgressRule, NetworkPolicyIngressRule};
 
@@ -178,6 +217,7 @@ impl<'a> ClaimFields<'a> {
         });
     }
 
+    // formal: blocked — Borrow every original peer field. | k8s-openapi | Keep the exact IP block and both independently optional selectors. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
     fn network_peer(&mut self, peer: &'a NetworkPolicyPeer) {
         let NetworkPolicyPeer {
             ip_block,
@@ -195,6 +235,7 @@ impl<'a> ClaimFields<'a> {
         self.option(pod_selector.as_ref(), Self::label_selector);
     }
 
+    // formal: blocked — Borrow the original selector requirements and labels. | k8s-openapi and BTreeMap | Keep every ordered expression and its optional values, and all original label pairs. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
     fn label_selector(&mut self, selector: &'a LabelSelector) {
         let LabelSelector {
             match_expressions,
@@ -216,21 +257,17 @@ impl<'a> ClaimFields<'a> {
         });
     }
 
+    // formal: blocked — Borrow the original typed port fields. | k8s-openapi | Send the actual integer or named port variant, exact end port and protocol to the checked encoder. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
     fn network_port(&mut self, port: &'a NetworkPolicyPort) {
         let NetworkPolicyPort {
             end_port,
             port,
             protocol,
         } = port;
-        self.option(*end_port, |fields, port| fields.0.push(Signed(port)));
-        self.option(port.as_ref(), |fields, port| {
-            fields.0.push(match port {
-                IntOrString::Int(port) => Signed(*port),
-                IntOrString::String(port) => Text(port),
-            });
+        let start = port.as_ref().map(|port| match port {
+            IntOrString::Int(port) => RetainedPort::Number(*port),
+            IntOrString::String(port) => RetainedPort::Name(port),
         });
-        self.option(protocol.as_deref(), |fields, protocol| {
-            fields.0.push(Text(protocol))
-        });
+        append_native_port(&mut self.0, *end_port, start, protocol.as_deref());
     }
 }

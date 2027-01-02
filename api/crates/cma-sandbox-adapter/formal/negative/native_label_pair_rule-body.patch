@@ -1,0 +1,7 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -25,3 +25,3 @@
+     fields.push(Text(key));
+-    fields.push(Text(value));
++    fields.push(Text(key));
+ }
