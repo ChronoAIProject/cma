@@ -142,11 +142,13 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             Some(native_approval),
         )
         .await
-        .map_err(|error| match error {
-            crate::AdapterError::OperationIdentityConflict(_) => {
-                crate::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict
-            }
-            _ => crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable,
+        .map_err(|error| {
+            use crate::agent_capacity_recovery::CapacityRecoveryError;
+            super::super::retained_output_identity::retained_recovery_error(
+                matches!(error, crate::AdapterError::OperationIdentityConflict(_)),
+                CapacityRecoveryError::IdentityConflict,
+                CapacityRecoveryError::Unavailable,
+            )
         })?;
         let recovered_prompt = match &proof.confirmation.native_state {
             crate::agent_capacity_recovery::ConfirmedAgentState::Idle => None,

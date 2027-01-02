@@ -104,3 +104,19 @@ pub fn retained_ready_matches(
             valid_digest
         }
 }
+
+/// Rule — Only an operation identity conflict survives a failed retained-output check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_recovery_error_rule(operation_identity_conflict, identity_conflict, unavailable, result)
+))]
+pub fn retained_recovery_error<E>(
+    operation_identity_conflict: bool,
+    identity_conflict: E,
+    unavailable: E,
+) -> E {
+    if operation_identity_conflict {
+        identity_conflict
+    } else {
+        unavailable
+    }
+}

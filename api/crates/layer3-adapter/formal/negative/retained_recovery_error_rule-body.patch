@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_output_identity.rs
++++ b/src/hosted/retained_output_identity.rs
+@@ -117,3 +117,3 @@
+     if operation_identity_conflict {
+-        identity_conflict
++        unavailable
+     } else {

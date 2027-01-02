@@ -49,4 +49,11 @@ pub open spec fn retained_ready_rule(
     valid == (nonzero_stream && same_stream && acknowledged + 1 == retained && acknowledged <= observed
         && (if acknowledged == 0 { !has_digest } else { valid_digest }))
 }
+
+pub open spec fn retained_recovery_error_rule<E>(
+    operation_identity_conflict: bool, identity_conflict: E, unavailable: E, result: E,
+) -> bool {
+    &&& (operation_identity_conflict ==> result == identity_conflict)
+    &&& (!operation_identity_conflict ==> result == unavailable)
+}
 }
