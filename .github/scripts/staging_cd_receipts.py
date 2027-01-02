@@ -29,6 +29,7 @@ SUPPORTED_SCANS = frozenset({
     ("1.0.4", "a3eb9041f1b920bda1f8b2bd63241ea5ed0c890f60841a7303670b35dbb384c3"),
     ("1.0.4", "4ad252394ac8d144da7b316f138c71f90ebf9578bce9f3d118b77bee7b8da11c"),
     ("1.0.4", "1c0e7fd8b3cc61e69ea8c0e192c94748471475bed944fc711328b6d40caf996a"),
+    ("1.0.4", "04428132866b137bd4278c0fdc8e093142fd278f6d779f33a0fea236ce44fa2b"),
 })
 IDENTITY_FIELDS = {"schema", "component", "version", "previous", "source", "tree", "pr", "bump",
                    "run_id", "run_attempt", "build"}

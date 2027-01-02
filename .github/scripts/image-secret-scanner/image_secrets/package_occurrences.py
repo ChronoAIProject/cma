@@ -20,6 +20,7 @@ from . import (
     native_json_key_view,
     nested_certificates,
     reviewed_literals,
+    signed_key_range,
     wheel_record,
 )
 from .archive import ImageArchive
@@ -72,7 +73,8 @@ def stream_digest(stream, size):
 class Members:
     timeout = DECODER_TIMEOUT
 
-    def __init__(self, workspace, budget, requested, certificate_locator=None, literal_proofs=None):
+    def __init__(self, workspace, budget, requested, certificate_locator=None, literal_proofs=None, *,
+                 signed_ranges=None, outer_metadata=b""):
         self.workspace = workspace
         self.budget = budget
         self.requested = requested
@@ -85,16 +87,22 @@ class Members:
         self.literal_proofs = literal_proofs or {}
         self.literal_metadata = defaultdict(set)
         self.checked_literals = {}
+        self.signed_ranges = signed_ranges or {}
+        self.outer_metadata = outer_metadata
+        self.member_metadata = {}
+        self.checked_ranges = {}
 
     def add(self, data, location):
         self.budget.reserve(len(data))
         locator = location.get("member")
         if locator is None:
             return
-        if (self.certificate_locator is not None or self.literal_proofs) and locator.isdigit():
+        if (self.certificate_locator is not None or self.literal_proofs or self.signed_ranges) and locator.isdigit():
             path = location["path"]
             self.duplicate |= path in self.names
             self.names.add(path)
+        if locator in self.signed_ranges:
+            self.member_metadata[locator] = data
         if locator in self.literal_proofs:
             proof = self.literal_proofs[locator]
             self.literal_metadata[locator].update(
@@ -128,6 +136,11 @@ class Members:
                 if locator in self.literal_proofs:
                     self.checked_literals[locator] = reviewed_literals.verify(
                         stored, b"", self.literal_proofs[locator], class_member=location["path"].endswith(".class"))
+                if locator in self.signed_ranges:
+                    row = self.signed_ranges[locator]
+                    if location["path"] == "!".join([row["path"], *row["member"]["path"]]):
+                        metadata = self.outer_metadata + self.member_metadata[locator]
+                        self.checked_ranges[locator] = signed_key_range.verify(stored, metadata, row)
                 if locator == self.certificate_locator and location["path"] == nested_certificates.PATH:
                     self.certificate = nested_certificates.inspect_bundle(stored, lambda _der: None)
             if has_child:
@@ -174,7 +187,7 @@ def read_entry(layer, member, requested, workspace, budget, reviewed_payloads, d
                 if "debian_control" in expected:
                     return read_control_candidate(stream, member, path, expected)
                 if ({"distribution_config", "digest_frames", "reviewed_literals", "derived_payload",
-                     "key_marker_view", "native_json_key_view", "elf_nul_key_view"}.intersection(expected)
+                     "key_marker_view", "native_json_key_view", "elf_nul_key_view", signed_key_range.FIELD}.intersection(expected)
                         or "executable" in expected.get("self_test", {})):
                     return read_payload_candidate(stream, member, path, workspace, *reviewed_payload)
             vectors = (reviewed_payload if reviewed_payload is not None and "self_test" in reviewed_payload[0]
@@ -222,7 +235,10 @@ def read_entry(layer, member, requested, workspace, budget, reviewed_payloads, d
                     certificate_locator = locator
                 if "reviewed_literals" in expected:
                     literal_proofs[locator] = expected["reviewed_literals"]
-            stage = Members(workspace, budget, nested, certificate_locator, literal_proofs)
+            signed_ranges = {locator: row for locator, row in proofs.items()
+                             if container == "ar" and signed_key_range.FIELD in row}
+            stage = Members(workspace, budget, nested, certificate_locator, literal_proofs,
+                            signed_ranges=signed_ranges, outer_metadata=tar_metadata(path, member) if signed_ranges else b"")
             inspect_nested(stage, physical, {"path": path}, 0)
             verified = ({CERTIFICATE_ADVISORY: stage.certificate}
                         if stage.certificate and not stage.duplicate else {})
@@ -234,6 +250,8 @@ def read_entry(layer, member, requested, workspace, budget, reviewed_payloads, d
                 verified["nested_literals"] = {
                     locator: {rule: claim for rule, claim in checks.items() if rule not in stage.literal_metadata[locator]}
                     for locator, checks in stage.checked_literals.items()}
+            if stage.checked_ranges and not stage.duplicate:
+                verified["nested_signed_ranges"] = stage.checked_ranges
             if derived:
                 verified["nested_derived"] = derived
             return (path, checksum, stage.matched), verified, set()
@@ -279,6 +297,8 @@ def read_payload_candidate(stream, member, path, workspace, expected, reviews):
                 if checked:
                     verified["go_cli_strings"] = checked
                     verified["derived_payload"] = True
+            if signed_key_range.FIELD in expected:
+                verified[signed_key_range.FIELD] = signed_key_range.verify(payload, metadata, expected)
             vector = expected.get("self_test")
             eligible = vector is not None and (member.mode & 0o111 if "executable" in vector
                                                else member.size <= library_vectors.MAX_LIBRARY_BYTES)

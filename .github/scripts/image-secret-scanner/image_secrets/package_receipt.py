@@ -4,7 +4,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import arch_trust, nested_certificates, npm_help_template, reviewed_literals
+from . import arch_trust, nested_certificates, npm_help_template, reviewed_literals, signed_key_range
 from .common import digest_bytes, digest_file
 from .gate import (
     ADVISORY_RULES,
@@ -20,6 +20,7 @@ from .gate import (
     GO_CLI_RULES,
     KEY_MARKER_VIEW_ADVISORY,
     SELF_TEST_RULES,
+    SIGNED_KEY_RANGE_ADVISORY,
     TEST_VECTOR_ADVISORIES,
 )
 from .package_evidence import PUBLIC_RULES, SCOPES, require
@@ -195,6 +196,14 @@ def exact_match(report, finding, component, evidence, occurrence, database_check
         classification = explanation
         extra[key] = {**claim, **{field: value for field, value in proof.items() if field != "matches"},
                       **image_identity, "finding_id": finding_id}
+    if explanation == SIGNED_KEY_RANGE_ADVISORY:
+        checked = (verified.get(signed_key_range.FIELD, {}) if member_id is None
+                   else verified.get("nested_signed_ranges", {}).get(member_id, {}))
+        claim = checked.get(finding.get("candidate_sha256"))
+        if not portable or claim is None:
+            return None
+        classification = explanation
+        extra[signed_key_range.FIELD] = dict(claim, public_path=outer_path, **image_identity, finding_id=finding_id)
     if explanation == GO_CLI_ADVISORY:
         claim = verified.get("go_cli_strings", {}).get((finding["rule"], finding.get("candidate_sha256")))
         if claim is None or not portable and claim["finding_id"] != finding_id:

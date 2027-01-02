@@ -6,10 +6,12 @@ import re
 import subprocess
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from image_scanner_policy import (
-    MANIFEST_SHA256, PolicyRefusal, load_classifications, load_content_policy, load_package_evidence, verify_bundle,
+    MANIFEST_SHA256, PolicyRefusal, load_classifications, load_content_policy, load_package_evidence,
+    package_catalog_bundle, verify_bundle,
 )
 from image_scan_evidence import read as failure_evidence
 from image_detector_cache import scanner_options
@@ -157,13 +159,14 @@ def validate_receipt(report, archive_digest, mode, packet, *, component=None, pa
     else:
         from image_secrets import (
             elf_nul_key_view, mime_sources, native_json_key_view, nested_certificates, package_receipt,
-            portable_ownership, reviewed_literals,
+            portable_ownership, reviewed_literals, signed_key_range,
         )
         from image_secrets.gate import (
             ARCH_CERTIFICATE_ADVISORY, CERTIFICATE_ADVISORY, DEBIAN_CONTROL_ADVISORY,
             DIGEST_FRAME_ADVISORY, DISTRIBUTION_ADVISORY,
             KEY_MARKER_VIEW_ADVISORY, PACKAGE_ADVISORY_RULES,
-            EXECUTABLE_TEST_ADVISORY, SELF_TEST_ADVISORY, package_advisory_allowed, valid_digest,
+            EXECUTABLE_TEST_ADVISORY, SELF_TEST_ADVISORY, SIGNED_KEY_RANGE_ADVISORY,
+            package_advisory_allowed, valid_digest,
         )
 
         require(packet is None and expected_runtime is not None
@@ -257,6 +260,8 @@ def validate_receipt(report, archive_digest, mode, packet, *, component=None, pa
                             and evidence["package"]["authority_type"] == "arch-signature"
                             and evidence["package_member"]["type"] == "regular"
                             and evidence["package_member"]["sha256"] == member_sha256)
+                elif classification == SIGNED_KEY_RANGE_ADVISORY:
+                    require(origin is None and signed_key_range.receipt_valid(evidence, archive_digest))
                 elif classification == DISTRIBUTION_ADVISORY:
                     distribution = evidence["distribution_config"]
                     require(distribution["archive_sha256"] == archive_digest
@@ -438,8 +443,11 @@ def resolve_package_scan(archive, output, component, evidence, bundle, *, source
     report = json_bytes(report_path.read_bytes())
     validate_detection(report, archive, SCANNER.parent)
     raw, manifest, review = evidence
+    catalog_bundle = package_catalog_bundle(component, manifest, review, bundle)
     policy = PackageEvidence.load(raw, manifest_sha256=manifest, review_sha256=review,
-                                  scanner_manifest_sha256=bundle)
+                                  scanner_manifest_sha256=catalog_bundle)
+    if catalog_bundle != bundle:
+        policy = replace(policy, scanner_manifest_sha256=bundle)
     require(policy.portable_component in (None, component), "Package evidence belongs to a different component")
     section = package_receipt.build(archive, output, report, component, policy, source=source)
     assess(report, "credential", verified_package_decisions=package_receipt.decisions(section))
