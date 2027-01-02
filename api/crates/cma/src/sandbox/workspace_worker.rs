@@ -19,10 +19,10 @@ use layer3_adapter::{
     WorkspaceSource as RuntimeWorkspaceSource,
 };
 
-use cma_operation_runner::workspace::parent::{
-    workspace_parent_operation_matches, workspace_parent_witness, WorkspaceParentComparison,
-    WorkspaceParentWitness, WorkspaceRuntimeWitness,
+use cma_operation_runner::fenced_timeout::create_workspace_rules::{
+    workspace_parent_authority_changed, workspace_parent_authority_fold, WorkspaceParentAuthority,
 };
+use cma_operation_runner::workspace::parent::{WorkspaceParentWitness, WorkspaceRuntimeWitness};
 
 use self::support::{
     claimed_fence, failure, valid_prepare_receipt, valid_setup_receipt, WorkerFailure,
@@ -73,16 +73,17 @@ fn parent_witness(parent: &Sandbox) -> WorkspaceParentWitness<'_> {
     }
 }
 
-// formal: core — Apply the Runner snapshot and numbered operation checks to both parent records. | parent_operation_requires_exact_custody_and_ignores_expiry
-fn parent_authority_changed(original: &Sandbox, current: &Sandbox) -> bool {
-    match workspace_parent_witness(parent_witness(original), parent_witness(current)) {
-        WorkspaceParentComparison::Unrelated => false,
-        WorkspaceParentComparison::Changed => true,
-        WorkspaceParentComparison::CheckOperation => !workspace_parent_operation_matches(
-            original.operation_lease(),
-            current.operation_lease(),
-        ),
+// formal: no decision — Borrow the parent snapshot and numbered custody from the same Sandbox.
+fn parent_authority(parent: &Sandbox) -> WorkspaceParentAuthority<'_> {
+    WorkspaceParentAuthority {
+        witness: parent_witness(parent),
+        lease: parent.operation_lease(),
     }
+}
+
+// formal: core — Apply the whole parent authority decision to both observed Sandbox records. | create_workspace::parent_authority_preserves_snapshot_and_numbered_custody
+fn parent_authority_changed(original: &Sandbox, current: &Sandbox) -> bool {
+    workspace_parent_authority_changed(parent_authority(original), parent_authority(current))
 }
 
 pub(crate) struct WorkspaceWorker {
@@ -209,11 +210,11 @@ impl WorkspaceWorker {
             .ok_or_else(|| WorkerFailure::retryable("sandbox runtime is not ready"))?;
         let authorities = layer2_core::sandbox::store::WorkAuthority::current()
             .map_err(|_| WorkerFailure::retryable("Workspace work authority expired"))?;
-        if authorities
+        let parents: Vec<_> = authorities
             .iter()
-            .filter_map(|authority| authority.parent())
-            .any(|original| parent_authority_changed(original, &sandbox))
-        {
+            .map(|authority| authority.parent().map(parent_authority))
+            .collect();
+        if workspace_parent_authority_fold(&parents, parent_authority(&sandbox)) {
             return Err(WorkerFailure::retryable(
                 "Workspace parent runtime authority changed",
             ));
