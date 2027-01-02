@@ -1,6 +1,17 @@
-use super::input_rule::{can_reuse_recording, retained_repeat_open, InputOwner, InputRequest};
+use super::input_rule::{retained_repeat_open, InputOwner, InputRequest};
 use super::*;
 use crate::store::agent_runtime_attachment::RuntimeAttachmentWitness;
+use cma_operation_runner::{
+    fenced_timeout::start_agent_publication::{
+        registry_verified_placement, RegistryVerifiedPlacement,
+    },
+    fenced_timeout::start_agent_registry::{
+        registry_recording_action, registry_replacement, registry_watermark_admits,
+        RegistryAttachmentTarget, RegistryRecording, RegistryRecordingAction, RegistryReplacement,
+        RegistryWatermark,
+    },
+    ownership::OwnerIdentity,
+};
 use layer2_core::agent_ownership::{Authority, OwnershipToken};
 
 #[derive(Debug, Default)]
@@ -22,11 +33,14 @@ struct RetainedPublication {
 }
 
 impl AuthorityWatermark {
-    fn lost_recording_matches(&self, target: &LiveAgentTarget, fence: u64) -> bool {
-        self.fenced
-            && self.runtime_generation == target.runtime_generation
-            && self.authority_fence == fence
-            && self.lost_conversation.as_deref() == Some(target.conversation_id.as_str())
+    // formal: no decision — Borrow the registry's retained loss coordinates.
+    fn lost_recording(&self) -> (Option<&str>, u64, u64, bool) {
+        (
+            self.lost_conversation.as_deref(),
+            self.runtime_generation,
+            self.authority_fence,
+            self.fenced,
+        )
     }
 }
 
@@ -44,18 +58,17 @@ pub(super) fn validate_authority(
     runtime_generation: u64,
     authority_fence: u64,
 ) -> Result<(), LiveAgentRegistryError> {
-    if runtime_generation == 0 || authority_fence == 0 {
-        return Err(LiveAgentRegistryError::StaleGeneration);
-    }
-    if state.watermarks.get(agent_id).is_some_and(|watermark| {
-        runtime_generation < watermark.runtime_generation
-            || (runtime_generation == watermark.runtime_generation
-                && (authority_fence < watermark.authority_fence
-                    || (watermark.fenced && authority_fence == watermark.authority_fence)))
-    }) {
-        return Err(LiveAgentRegistryError::StaleGeneration);
-    }
-    Ok(())
+    let observed = state
+        .watermarks
+        .get(agent_id)
+        .map(|mark| RegistryWatermark {
+            generation: mark.runtime_generation,
+            fence: mark.authority_fence,
+            fenced: mark.fenced,
+        });
+    registry_watermark_admits(runtime_generation, authority_fence, observed)
+        .then_some(())
+        .ok_or(LiveAgentRegistryError::StaleGeneration)
 }
 
 fn accept_authority(
@@ -150,7 +163,7 @@ impl LiveAgentRegistry {
         )
     }
 
-    // formal: blocked — Astra, local registry clock. Pass the actual requested and previously installed witnesses and elapsed time to sandbox::live_agents::input_rule::retained_repeat_open. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
+    // formal: no decision — Read the prior retained publication and exact elapsed time for crate::sandbox::live_agents::input_rule::retained_repeat_open. | sandbox::live_agents::authority::tests::retained_repeat_pacing_uses_the_indexed_original_publication
     pub(crate) fn retained_repeat_delay_ms(
         &self,
         target: &LiveAgentTarget,
@@ -180,7 +193,7 @@ impl LiveAgentRegistry {
     }
 
     /// Install the exact receiver confirmed by a fresh retained-attachment readback.
-    // formal: blocked — Astra, verified Runtime publication. Remember a retained repair under the same lock that publishes its exact witness. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
+    // formal: core — Check verified placement and the exact lost receiver with cma_operation_runner::fenced_timeout::start_agent_publication::registry_verified_placement before staging and publication. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
     pub(crate) fn attach_verified_runtime(
         self: &Arc<Self>,
         witness: &RuntimeAttachmentWitness,
@@ -197,21 +210,29 @@ impl LiveAgentRegistry {
         let mut state = self.lock();
         let manager_authority = self
             .attachment_owner(&target.agent_id)?
-            .filter(|owner| {
-                owner.placement_target().is_some_and(|placement| {
-                    placement.agent_id == target.agent_id
-                        && placement.sandbox_id == witness.sandbox.id
-                })
-            })
             .ok_or(LiveAgentRegistryError::StaleGeneration)?;
+        let placement = manager_authority
+            .placement_target()
+            .map(|placement| (placement.agent_id.as_str(), placement.sandbox_id.as_str()));
         let fence = witness.attachment.authority_fence;
-        let recovering = state
-            .watermarks
-            .get(&target.agent_id)
-            .is_some_and(|watermark| watermark.lost_recording_matches(&target, fence));
-        if !recovering {
-            validate_authority(&state, &target.agent_id, target.runtime_generation, fence)?;
-        }
+        let recovering = match registry_verified_placement(
+            (target.agent_id.as_str(), witness.sandbox.id.as_str()),
+            placement,
+            (&target.conversation_id, target.runtime_generation, fence),
+            state
+                .watermarks
+                .get(&target.agent_id)
+                .map(AuthorityWatermark::lost_recording),
+        ) {
+            RegistryVerifiedPlacement::Refuse => {
+                return Err(LiveAgentRegistryError::StaleGeneration)
+            }
+            RegistryVerifiedPlacement::Recover => true,
+            RegistryVerifiedPlacement::CheckWatermark => {
+                validate_authority(&state, &target.agent_id, target.runtime_generation, fence)?;
+                false
+            }
+        };
         let owner = manager_authority.token.clone();
         let attachment = self.stage_connection(
             &mut state,
@@ -248,7 +269,7 @@ impl LiveAgentRegistry {
         Ok(attachment)
     }
 
-    // formal: blocked — Astra, local ownership and staging. Pass actual recorded liveness to sandbox::live_agents::input_rule::can_reuse_recording after exact target, fence and owner checks. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
+    // formal: core — Apply registry_replacement and registry_recording_action from cma_operation_runner::fenced_timeout::start_agent_registry to exact staged and published entries. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     fn stage_connection(
         self: &Arc<Self>,
         state: &mut RegistryState,
@@ -266,42 +287,58 @@ impl LiveAgentRegistry {
             .into_iter()
             .filter_map(|entries| entries.get(&agent_id))
         {
-            validate_replacement(
-                existing,
-                &conversation_id,
-                runtime_generation,
-                authority_fence,
-            )?;
-            if !exact_authority(existing, runtime_generation, authority_fence) {
-                continue;
+            match registry_replacement(
+                RegistryAttachmentTarget {
+                    conversation: &existing.conversation_id,
+                    generation: existing.runtime_generation,
+                    fence: existing.authority_fence,
+                },
+                RegistryAttachmentTarget {
+                    conversation: &conversation_id,
+                    generation: runtime_generation,
+                    fence: authority_fence,
+                },
+            ) {
+                RegistryReplacement::Stale => return Err(LiveAgentRegistryError::StaleGeneration),
+                RegistryReplacement::DifferentConversation => {
+                    return Err(LiveAgentRegistryError::ConversationMismatch)
+                }
+                RegistryReplacement::Earlier => continue,
+                RegistryReplacement::Exact => {}
             }
-            match (&existing.manager_authority, &manager_authority) {
-                (Some(old), Some(new)) if new.is_current() => {
-                    let same_owner = Arc::ptr_eq(old, new);
-                    if can_reuse_recording(
-                        connection.reuse_existing,
-                        same_owner,
-                        !existing.task.is_finished(),
-                        !existing.input.input.is_closed(),
-                    ) {
-                        return Ok(attachment(&agent_id, existing, false));
+            let old = existing.manager_authority.as_ref();
+            let new = manager_authority.as_ref();
+            let mut observed = RegistryRecording {
+                existing: old.map(|owner| registry_owner_identity(&owner.token)),
+                incoming: new.map(|owner| registry_owner_identity(&owner.token)),
+                incoming_current: None,
+                existing_current: None,
+                same_instance: old.zip(new).is_some_and(|(old, new)| Arc::ptr_eq(old, new)),
+                reuse_allowed: connection.reuse_existing,
+                recording: None,
+            };
+            loop {
+                match registry_recording_action(observed) {
+                    RegistryRecordingAction::ReadIncoming => {
+                        observed.incoming_current = new.map(|owner| owner.is_current());
                     }
-                    if !same_owner && (old.is_current() || old.token == new.token) {
-                        return Err(LiveAgentRegistryError::StaleGeneration);
+                    RegistryRecordingAction::ReadRecording => {
+                        observed.recording = Some((
+                            !existing.task.is_finished(),
+                            !existing.input.input.is_closed(),
+                        ));
+                    }
+                    RegistryRecordingAction::ReadExisting => {
+                        observed.existing_current = old.map(|owner| owner.is_current());
+                    }
+                    RegistryRecordingAction::Reuse => {
+                        return Ok(attachment(&agent_id, existing, false))
+                    }
+                    RegistryRecordingAction::Continue => break,
+                    RegistryRecordingAction::Stale => {
+                        return Err(LiveAgentRegistryError::StaleGeneration)
                     }
                 }
-                (None, Some(new)) if new.is_current() => {}
-                (None, None) if connection.reuse_existing => {
-                    if can_reuse_recording(
-                        connection.reuse_existing,
-                        true,
-                        !existing.task.is_finished(),
-                        !existing.input.input.is_closed(),
-                    ) {
-                        return Ok(attachment(&agent_id, existing, false));
-                    }
-                }
-                _ => return Err(LiveAgentRegistryError::StaleGeneration),
             }
         }
         accept_authority(state, &agent_id, runtime_generation, authority_fence);
@@ -339,6 +376,16 @@ impl LiveAgentRegistry {
             nonce,
             inserted: true,
         })
+    }
+}
+
+// formal: no decision — Borrow the exact task owner token for the recording rule.
+pub(super) fn registry_owner_identity(token: &OwnershipToken) -> OwnerIdentity<'_> {
+    OwnerIdentity {
+        agent_id: token.agent_id.as_str(),
+        instance_id: &token.instance_id,
+        epoch: token.epoch,
+        protocol: token.protocol,
     }
 }
 
@@ -536,26 +583,83 @@ mod tests {
         };
         accept_authority(&mut state, &target.agent_id, 3, 7);
         fence_lost_recording(&mut state, &ended);
-        assert!(state.watermarks[&target.agent_id].lost_recording_matches(&target, 7));
-        assert!(!state.watermarks[&target.agent_id].lost_recording_matches(&target, 6));
+        let may_recover = |state: &RegistryState, target: &LiveAgentTarget, fence| {
+            registry_verified_placement(
+                (target.agent_id.as_str(), "sandbox"),
+                Some((target.agent_id.as_str(), "sandbox")),
+                (&target.conversation_id, target.runtime_generation, fence),
+                state
+                    .watermarks
+                    .get(&target.agent_id)
+                    .map(AuthorityWatermark::lost_recording),
+            ) == RegistryVerifiedPlacement::Recover
+        };
+        assert!(may_recover(&state, &target, 7));
+        assert!(!may_recover(&state, &target, 6));
         assert_eq!(
             validate_authority(&state, &target.agent_id, 3, 7),
             Err(LiveAgentRegistryError::StaleGeneration)
         );
         target.runtime_generation = 2;
-        assert!(!state.watermarks[&target.agent_id].lost_recording_matches(&target, 7));
+        assert!(!may_recover(&state, &target, 7));
         target.runtime_generation = 3;
         target.conversation_id = "different-conversation".into();
-        assert!(!state.watermarks[&target.agent_id].lost_recording_matches(&target, 7));
+        assert!(!may_recover(&state, &target, 7));
         target.conversation_id = ended.conversation_id.clone();
 
         assert!(fence_authority(&mut state, &target.agent_id, 3, 7));
         fence_lost_recording(&mut state, &ended);
-        assert!(!state.watermarks[&target.agent_id].lost_recording_matches(&target, 7));
+        assert!(!may_recover(&state, &target, 7));
         assert_eq!(
             validate_authority(&state, &target.agent_id, 3, 7),
             Err(LiveAgentRegistryError::StaleGeneration)
         );
         assert_eq!(validate_authority(&state, &target.agent_id, 3, 8), Ok(()));
+    }
+
+    #[test]
+    fn retained_repeat_pacing_uses_the_indexed_original_publication() {
+        let registry = LiveAgentRegistry::default();
+        let target = LiveAgentTarget {
+            agent_id: AgentId::generate(),
+            conversation_id: "retained-conversation".into(),
+            runtime_generation: 3,
+        };
+        let owner = OwnershipToken {
+            agent_id: target.agent_id.clone(),
+            instance_id: "member".into(),
+            epoch: 1,
+            protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,
+        };
+        let pace = |target, owner, fence, active| {
+            registry.retained_repeat_delay_ms(target, owner, fence, active)
+        };
+        assert_eq!(pace(&target, &owner, 7, None), None);
+        registry.lock().watermarks.insert(
+            target.agent_id.clone(),
+            AuthorityWatermark {
+                recent_retained_publication: Some(RetainedPublication {
+                    owner: owner.clone(),
+                    conversation_id: target.conversation_id.clone(),
+                    runtime_generation: target.runtime_generation,
+                    authority_fence: 7,
+                    at: tokio::time::Instant::now(),
+                }),
+                ..AuthorityWatermark::default()
+            },
+        );
+        assert!(matches!(pace(&target, &owner, 7, None), Some(1..=5000)));
+        assert_eq!(pace(&target, &owner, 8, None), None);
+        assert_eq!(pace(&target, &owner, 7, Some(9)), None);
+        let wrong = OwnershipToken {
+            epoch: 2,
+            ..owner.clone()
+        };
+        assert_eq!(pace(&target, &wrong, 7, None), None);
+        let wrong = LiveAgentTarget {
+            runtime_generation: 4,
+            ..target.clone()
+        };
+        assert_eq!(pace(&wrong, &owner, 7, None), None);
     }
 }

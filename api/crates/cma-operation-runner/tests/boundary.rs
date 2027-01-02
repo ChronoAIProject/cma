@@ -371,3 +371,8 @@ mod agent_worktree_recovery;
 mod remove_workspace_identity;
 mod remove_workspace_offline;
 mod start_agent_memory;
+mod start_agent_registry;
+
+mod start_agent_staged;
+
+mod start_agent_publication;

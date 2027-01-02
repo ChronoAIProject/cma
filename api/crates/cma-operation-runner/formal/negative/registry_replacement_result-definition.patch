@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_registry_spec.rs
++++ b/src/fenced_timeout/start_agent_registry_spec.rs
+@@ -34,2 +34,2 @@
+-    &&& (step is Exact <==> equal && !conversation_changed)
+-    &&& (step is Earlier <==> !stale && !conversation_changed && !equal)
++    &&& (step is Exact ==> equal && !conversation_changed)
++    &&& (!stale && !conversation_changed && !equal ==> step is Earlier)

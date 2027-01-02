@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/start_agent_publication_spec.rs
++++ b/src/fenced_timeout/start_agent_publication_spec.rs
+@@ -27,4 +27,6 @@
+     &&& (action is SendActivation <==> sender_open && running && waiting)
+-    &&& (action is Install <==> sender_open && running && (no_channel || applied))
+-    &&& (action is Abort <==> !sender_open || stopped || (running && rejected))
++    &&& (sender_open && running && (no_channel || applied) ==> action is Install)
++    &&& (action is Install ==> sender_open && running && (no_channel || applied || rejected))
++    &&& (!sender_open || stopped ==> action is Abort)
++    &&& (action is Abort ==> !sender_open || stopped || (running && rejected))
+ }

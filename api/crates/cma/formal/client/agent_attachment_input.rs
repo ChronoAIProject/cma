@@ -174,3 +174,6 @@ fn empty_journal_needs_the_exact_retained_attachment() {
     assert(exact && !foreign && !wrong_generation && !absent); // checks initial_control_attachment_rule with empty_journal_needs_the_exact_retained_attachment in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
 }
 }
+
+#[path = "live_input_decisions.rs"]
+mod live_input_decisions;

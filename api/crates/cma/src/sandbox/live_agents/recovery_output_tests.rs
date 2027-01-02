@@ -303,3 +303,48 @@ async fn manager_revocation_cancels_the_current_output_owner() {
     assert!(!registry.target_is_attached(&target));
     assert!(registry.publish_and_activate(&attachment).is_err());
 }
+
+#[tokio::test]
+async fn lost_activation_reply_discards_only_the_staged_receiver() {
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let target = target();
+    let (original_updates, original_receiver) = mpsc::channel(1);
+    let original = stage(
+        &registry,
+        &target,
+        9,
+        original_receiver,
+        Arc::new(Recorder::default()),
+    );
+    registry.publish_and_activate(&original).unwrap();
+    let (next_updates, next_receiver) = mpsc::channel(1);
+    let next = stage(
+        &registry,
+        &target,
+        10,
+        next_receiver,
+        Arc::new(Recorder::default()),
+    );
+    let (signal, reply) = oneshot::channel();
+    drop(reply);
+    registry
+        .lock()
+        .staged
+        .get_mut(&target.agent_id)
+        .unwrap()
+        .input
+        .activation = Some(signal);
+    assert_eq!(
+        registry.publish_and_activate(&next),
+        Err(LiveAgentRegistryError::NotAttached)
+    );
+    assert!(!registry.target_is_staged(&target));
+    assert_eq!(
+        registry.published_attachment(&target).unwrap().identity(),
+        original.identity()
+    );
+    assert!(!original_updates.is_closed());
+    tokio::time::timeout(std::time::Duration::from_secs(1), next_updates.closed())
+        .await
+        .expect("discarded staged updates close");
+}

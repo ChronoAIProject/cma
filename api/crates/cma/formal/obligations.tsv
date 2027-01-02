@@ -69,3 +69,8 @@ sandbox::live_agents::input_rule::scoped_owner_applies	deciding	statement	Apply 
 sandbox::live_agents::input_rule::control_command_eligible	deciding	statement	Only an eligible, undispatched command under the same personal owner can open input.		verus	control_command_eligibility_rule
 sandbox::live_agents::input_rule::retained_control_progress	deciding	statement	A new durable read may advance the journal of the same control and prompt.		verus	retained_control_progress_rule
 sandbox::live_agents::input_rule::initial_control_attachment_matches	deciding	statement	An empty journal can start from the current attachment only.		verus	initial_control_attachment_rule
+sandbox::live_agents::input_rule::resolve_live_input	deciding	statement	Return the original usable entry, or the exact stale or missing result.		verus	live_input_resolution_rule
+sandbox::live_agents::input_rule::live_owner_observation	deciding	statement	Read the original manager only for an unresolved owner check.		verus	live_owner_observation_rule
+sandbox::live_agents::input_rule::live_input_observation	deciding	statement	Carry the original input status and nonce, with distinct staged and absent results.		verus	live_input_observation_rule
+sandbox::live_agents::input_rule::unresolved_live_input	deciding	statement	Render the exact recovery reason of the observed input status.		verus	unresolved_live_input_rule
+sandbox::live_agents::input_rule::published_live_input_available	deciding	statement	Only a usable published entry is available.		verus	published_live_input_available_rule

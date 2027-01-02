@@ -242,3 +242,30 @@ async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_err
     assert!(registry.recovery_attachment_is_active(&live_target, 1));
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
 }
+
+#[tokio::test]
+async fn unresolved_reason_preserves_staging_and_exact_target() {
+    let store = Arc::new(InMemorySandboxStore::default());
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let (agent, target) = working_agent(&store).await;
+    assert_eq!(registry.unresolved_reason(&target), Some("missing_receiver"));
+
+    let (_updates, receiver) = mpsc::channel(1);
+    let attached = registry
+        .attach(
+            target.agent_id.clone(),
+            target.conversation_id.clone(),
+            target.runtime_generation,
+            1,
+            agent.capabilities,
+            ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+            receiver,
+            DurableAgentUpdateRecorder::new(store),
+        )
+        .unwrap();
+    assert_eq!(registry.unresolved_reason(&target), Some("unpublished"));
+    registry.publish_and_activate(&attached).unwrap();
+    assert_eq!(registry.unresolved_reason(&target), None);
+    let foreign = AgentRuntimeTarget { conversation_id: "foreign-conversation".into(), ..target };
+    assert_eq!(registry.unresolved_reason(&foreign), Some("stale_target"));
+}

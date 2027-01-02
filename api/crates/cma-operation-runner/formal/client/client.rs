@@ -1043,3 +1043,11 @@ mod start_agent_memory_order_client;
 
 #[path = "start_agent_memory_records_client.rs"]
 mod start_agent_memory_records_client;
+#[path = "start_agent_registry_client.rs"]
+mod start_agent_registry_client;
+
+#[path = "start_agent_staged_client.rs"]
+mod start_agent_staged_client;
+
+#[path = "start_agent_publication_client.rs"]
+mod start_agent_publication_client;

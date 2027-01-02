@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_publication.rs
++++ b/src/fenced_timeout/start_agent_publication.rs
+@@ -31,3 +31,3 @@
+         (None, Some(true)) => RemoveStaged,
+-        (None, Some(false)) => NotAttached,
++        (None, Some(false)) => RemoveStaged,
+     }

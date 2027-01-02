@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/start_agent_publication_spec.rs
++++ b/src/fenced_timeout/start_agent_publication_spec.rs
+@@ -10,4 +10,6 @@
+     &&& (action is ReadStaged <==> published is None && staged is None)
+-    &&& (action is RemoveStaged <==> published is None && ready)
+-    &&& (action is NotAttached <==> (published is Some && !live) || (published is None && different))
++    &&& (published is None && ready ==> action is RemoveStaged)
++    &&& (action is RemoveStaged ==> published is None && staged is Some)
++    &&& (published is Some && !live ==> action is NotAttached)
++    &&& (action is NotAttached ==> (published is Some && !live) || (published is None && different))
+ }

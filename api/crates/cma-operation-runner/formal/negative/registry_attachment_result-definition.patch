@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_registry_spec.rs
++++ b/src/fenced_timeout/start_agent_registry_spec.rs
+@@ -88,1 +88,1 @@
+-    matches <==> (expected.conversation@, expected.generation, expected.fence, expected_nonce)
++    matches ==> (expected.conversation@, expected.generation, expected.fence, expected_nonce)

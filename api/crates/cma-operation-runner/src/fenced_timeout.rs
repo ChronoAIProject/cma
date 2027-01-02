@@ -484,3 +484,6 @@ pub mod remove_workspace_offline;
 
 pub mod turn_timeout_validation_rules;
 pub mod start_agent_memory;
+pub mod start_agent_registry;
+
+pub mod start_agent_publication;

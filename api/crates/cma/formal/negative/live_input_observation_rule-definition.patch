@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_decisions_spec.rs
++++ b/src/sandbox/live_agents/input_decisions_spec.rs
+@@ -42,3 +42,3 @@
+         LiveInputObservation::Published { status, nonce } =>
+-            result.0 == status && result.1 == Some(nonce),
++            result.1 == Some(nonce),
+         LiveInputObservation::NoEntry { staged } =>

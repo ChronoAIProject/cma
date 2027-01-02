@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_decisions.rs
++++ b/src/sandbox/live_agents/input_decisions.rs
+@@ -98,3 +98,3 @@
+ pub fn published_live_input_available(status: Option<InputStatus>) -> bool {
+-    matches!(status, Some(InputStatus::Usable))
++    status.is_some()
+ }

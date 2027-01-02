@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/start_agent_publication_spec.rs
++++ b/src/fenced_timeout/start_agent_publication_spec.rs
+@@ -41,4 +41,6 @@
+     &&& (action is ReadOwner <==> exact && owned && current is None)
+-    &&& (action is Accept <==> exact && (!owned || live))
+-    &&& (action is Refuse <==> !exact || (owned && expired))
++    &&& (exact && (!owned || live) ==> action is Accept)
++    &&& (action is Accept ==> exact && (!owned || live || expired))
++    &&& (!exact ==> action is Refuse)
++    &&& (action is Refuse ==> !exact || (owned && expired))
+ }
