@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation_spec.rs
++++ b/src/operation_rules/purge_confirmation_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn purge_runtime_result(observed: &str, expected: &str, generation: u64, valid: bool) -> bool {
+-    valid <==> observed@ == expected@ && generation > 0
++    valid ==> observed@ == expected@ && generation > 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation_spec.rs
++++ b/src/operation_rules/purge_confirmation_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn purge_origin_result(origin: &PurgeOrigin<'_>, valid: bool) -> bool {
+-    valid <==> origin.stored_fence == origin.signed_fence
++    valid ==> origin.stored_fence == origin.signed_fence
+         && origin.receiver_sandbox@ == origin.agent_sandbox@

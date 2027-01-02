@@ -1692,3 +1692,5 @@ mod restart_observation_rules;
 
 #[path = "boundary/lifecycle_renewal_rules.rs"]
 mod lifecycle_renewal_rules;
+#[path = "boundary/purge_confirmation.rs"]
+mod purge_confirmation;

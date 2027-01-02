@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation.rs
++++ b/src/operation_rules/purge_confirmation.rs
+@@ -152,3 +152,3 @@
+         && log.sequence > 0
+-        && log.sequence <= log.last_sequence
++        && log.sequence < log.last_sequence
+         && same(log.kind, log.expected_kind)

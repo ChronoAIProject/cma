@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation.rs
++++ b/src/operation_rules/purge_confirmation.rs
+@@ -177,3 +177,3 @@
+     event.sandbox == event.expected_sandbox
+-        && event.sequence > 0
++        && event.sequence == 0
+         && matches_kind(event.kind, event.agent)

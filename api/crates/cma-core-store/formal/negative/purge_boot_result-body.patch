@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation.rs
++++ b/src/operation_rules/purge_confirmation.rs
+@@ -72,3 +72,3 @@
+ pub fn purge_boot_matches(observed: &str, expected: &str, runtime: &str) -> bool {
+-    observed == expected && !runtime.is_empty()
++    observed != expected && !runtime.is_empty()
+ }
