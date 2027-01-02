@@ -915,3 +915,20 @@ mod provision_cold_entry_client;
 mod provision_pre_post_client;
 
 mod provision_provider_handover_client;
+
+#[path = "create_workspace_memory_target_client.rs"]
+mod create_workspace_memory_target_client;
+#[path = "create_workspace_process_client.rs"]
+mod create_workspace_process_client;
+#[path = "create_workspace_prepared_admission_client.rs"]
+mod create_workspace_prepared_admission_client;
+#[path = "create_workspace_target_continuation_client.rs"]
+mod create_workspace_target_continuation_client;
+#[path = "create_workspace_claim_creation_client.rs"]
+mod create_workspace_claim_creation_client;
+#[path = "create_workspace_claim_entry_client.rs"]
+mod create_workspace_claim_entry_client;
+#[path = "create_workspace_memory_terminal_client.rs"]
+mod create_workspace_memory_terminal_client;
+#[path = "create_workspace_memory_creation_client.rs"]
+mod create_workspace_memory_creation_client;

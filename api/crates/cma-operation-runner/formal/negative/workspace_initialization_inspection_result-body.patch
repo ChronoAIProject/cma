@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation.rs
+@@ -44,3 +44,3 @@
+             failure,
+-            retryable: inspection_retry(class, retryable),
++            retryable,
+         },

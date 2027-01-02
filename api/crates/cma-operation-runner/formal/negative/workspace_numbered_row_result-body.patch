@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_entry.rs
++++ b/src/fenced_timeout/create_workspace_claim_entry.rs
+@@ -70,3 +70,3 @@
+     match observed {
+-        Err(error) => Err(WorkspaceNumberedReadError::Driver(error)),
++        Err(_) => Err(WorkspaceNumberedReadError::Missing),
+         Ok(None) => Err(WorkspaceNumberedReadError::Missing),

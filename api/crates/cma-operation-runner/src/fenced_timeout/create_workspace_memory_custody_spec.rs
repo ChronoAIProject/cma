@@ -23,6 +23,8 @@ pub open spec fn memory_workspace_content_comparison_bound<W,F: FnOnce(W,W) -> b
 #[verifier::prophetic]
 pub open spec fn memory_workspace_expiry_read_result<W,F: FnOnce(W,W) -> bool>(observed: MemoryWorkspaceContent<'_,W>, same: F, next: Option<MemoryWorkspaceExpiry<'_>>) -> bool {
     let matches = observed matches MemoryWorkspaceContent::Compare { current, claimed, .. } && (exists|answer: bool| #[trigger] same.ensures((current,claimed),answer) && answer);
+    &&& (observed matches MemoryWorkspaceContent::Compare { current, claimed, .. } ==>
+        (exists|answer: bool| #[trigger] same.ensures((current, claimed), answer)))
     &&& (next is Some <==> matches)
     &&& (next matches Some(expiry) ==> observed matches MemoryWorkspaceContent::Compare { expiry: actual, .. }
         && expiry.stamp@ == actual.stamp@ && expiry.holder@ == actual.holder@)

@@ -26,9 +26,11 @@ pub open spec fn workspace_locked_publication_parent_result<H,F: FnOnce(H,H) -> 
     expected: WorkspacePublicationParent<'_>, observed: WorkspacePublicationParent<'_>, expected_home: H, observed_home: H, same_home: F, allowed: bool,
 ) -> bool {
     let home_equal = exists|answer: bool| #[trigger] same_home.ensures((expected_home,observed_home),answer) && answer;
-    allowed <==> workspace_publication_parent_identity(expected,observed)
+    &&& (workspace_publication_parent_identity(expected, observed) ==>
+        (exists|answer: bool| #[trigger] same_home.ensures((expected_home, observed_home), answer)))
+    &&& (allowed <==> workspace_publication_parent_identity(expected,observed)
         && home_equal && expected.runtime_high_water == observed.runtime_high_water
-        && !observed.capturing && !observed.archive_pending
+        && !observed.capturing && !observed.archive_pending)
 }
 
 pub open spec fn workspace_rollback_fence_result(status: WorkspaceStatus, lease: &ActiveOpLease, plan: Option<WorkspaceRollbackFence<'_>>) -> bool {

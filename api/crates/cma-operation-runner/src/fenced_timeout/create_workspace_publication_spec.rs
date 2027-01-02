@@ -74,7 +74,10 @@ pub open spec fn workspace_commit_comparison_bound<T,F: FnOnce(T,T) -> bool>(int
 #[verifier::prophetic]
 pub open spec fn workspace_commit_confirmation_result<T,E,F: FnOnce(T,T) -> bool>(intended: T, observed: Option<T>, same: F, error: E, result: Result<(),E>) -> bool {
     let agrees = observed matches Some(actual) && (exists|answer: bool| #[trigger] same.ensures((intended,actual),answer) && answer);
-    (result == Ok(()) <==> agrees) && (result == Err(error) <==> !agrees)
+    &&& (observed matches Some(actual) ==>
+        (exists|answer: bool| #[trigger] same.ensures((intended, actual), answer)))
+    &&& (result == Ok(()) <==> agrees)
+    &&& (result == Err(error) <==> !agrees)
 }
 
 }

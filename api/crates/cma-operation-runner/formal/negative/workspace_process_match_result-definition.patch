@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_process_spec.rs
++++ b/src/fenced_timeout/create_workspace_process_spec.rs
+@@ -24,3 +24,2 @@
+     &&& (result is None <==> validation is Err)
+-    &&& (result matches Some(same) ==> validation is Ok && same == matches)
+     &&& (result is Some <==> validation is Ok)

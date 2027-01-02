@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/create_workspace_process.rs
++++ b/src/fenced_timeout/create_workspace_process.rs
+@@ -23,4 +23,4 @@
+ ) -> Result<B, WorkspaceProcessError<E>> {
+-    if let Err(error) = model {
+-        return Err(WorkspaceProcessError::Model(error));
++    if let Err(_) = model {
++        return Err(WorkspaceProcessError::Invalid);
+     }

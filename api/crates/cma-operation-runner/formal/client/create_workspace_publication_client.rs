@@ -63,7 +63,9 @@ pub fn check_workspace_commit_confirmation() {
     let exact = workspace_commit_confirmation(7u64, Some(7), |expected: u64, observed: u64| -> (equal: bool) ensures equal == (expected == observed), { expected == observed }, 17u64);
     let different = workspace_commit_confirmation(7u64, Some(8), |expected: u64, observed: u64| -> (equal: bool) ensures equal == (expected == observed), { expected == observed }, 17u64);
     let absent = workspace_commit_confirmation(7u64, None, |expected: u64, observed: u64| -> (equal: bool) ensures equal == (expected == observed), { expected == observed }, 17u64);
-    assert(exact == Ok(()) && different == Err(17) && absent == Err(17)); // checks workspace_commit_confirmation_result with create_workspace_publication_client::check_workspace_commit_confirmation in create_workspace_publication::unknown_commit_confirms_exact_readback_only
+    assert(exact == Ok(())); // checks workspace_commit_confirmation_result with create_workspace_publication_client::check_workspace_commit_confirmation in create_workspace_publication::unknown_commit_confirms_exact_readback_only
+    assert(different == Err(17));
+    assert(absent == Err(17));
 }
 
 proof fn workspace_commit_confirmation_has_one_answer<T, E, F: FnOnce(T, T) -> bool>(
