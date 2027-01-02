@@ -15,6 +15,9 @@ include!("receiver_client.rs");
 #[path = "pause_client.rs"]
 mod pause_client;
 
+#[path = "retire_sandbox_client.rs"]
+mod retire_sandbox_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");
