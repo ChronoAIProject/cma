@@ -1,7 +1,75 @@
+use cma_core_store::delete_publication::terminal::{
+    delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalFrame,
+    DeleteTerminalTarget, DeleteTerminalWrite,
+};
 use cma_core_store::delete_publication::{
     delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
     PurgeProvenance, PurgeReceipt, PurgeRequest,
 };
+use cma_sandbox_domain::status::AgentStatus;
+
+#[test]
+fn terminal_frame_binds_the_exact_successor_and_receipt() {
+    let at = "2027-01-02T06:00:00Z";
+    let key = "numbered-delete";
+    let finality = ("purge receipt", 11);
+    let frame = DeleteTerminalFrame {
+        status: AgentStatus::Deleted,
+        revision: 8,
+        sequence: 10,
+        settled_at: at,
+        agent_fence: 11,
+        write_fence: 11,
+        operation_id: key,
+        finality,
+    };
+    assert_eq!(
+        delete_terminal_frame(7, 9, at, 8, 11, key, finality),
+        DeleteTerminalWrite::Publish(frame)
+    );
+    assert!(matches!(
+        delete_terminal_frame(7, 9, at, 11, 8, key, finality),
+        DeleteTerminalWrite::Publish(DeleteTerminalFrame {
+            agent_fence: 11,
+            write_fence: 8,
+            ..
+        }),
+    ));
+    assert_eq!(
+        delete_terminal_frame(u64::MAX, u64::MAX, at, 8, 11, key, finality),
+        DeleteTerminalWrite::RevisionExhausted,
+    );
+    assert_eq!(
+        delete_terminal_frame(7, u64::MAX, at, 8, 11, key, finality),
+        DeleteTerminalWrite::SequenceExhausted,
+    );
+}
+
+#[test]
+fn terminal_guard_binds_the_row_and_requires_live_custody_only_for_numbered_delete() {
+    let target = DeleteTerminalTarget {
+        agent: "agent-a",
+        owner: "owner-a",
+        sandbox: "sandbox-a",
+        workspace: "workspace-a",
+        worktree: "worktree-a",
+        revision: 9,
+        sequence: 7,
+    };
+    let lease = ("delete-a", 46000, 12);
+    for (source, requires_live) in [
+        (DeleteFinalitySource::Purged, true),
+        (DeleteFinalitySource::Undispatched, true),
+        (DeleteFinalitySource::Offline, false),
+    ] {
+        let guard = delete_terminal_guard(source, target, &lease, 12);
+        assert_eq!(guard.target, target);
+        assert!(std::ptr::eq(guard.lease, &lease));
+        assert_eq!(guard.write_fence, 12);
+        assert_eq!(guard.status, AgentStatus::Deleting);
+        assert_eq!(guard.require_live_custody, requires_live);
+    }
+}
 
 #[test]
 fn delete_predecessor_requires_the_current_unencumbered_worktree_slot() {
