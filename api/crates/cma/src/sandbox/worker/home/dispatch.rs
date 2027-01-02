@@ -1,7 +1,15 @@
+use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+    provision_home_ack_requires_verify, provision_home_send, provision_progress_timestamp,
+    ProvisionHomeGrant, ProvisionHomeReceipt, ProvisionHomeSend,
+};
+use cma_operation_runner::writer::next_revision;
+use layer3_adapter::{HomePreparation, HomeVolumeReceipt};
+
 use super::*;
 use crate::store::HomeDispatch;
 
 impl SandboxWorker {
+    // formal: blocked — Carry out the Home grant and verify its retained acknowledgement when required. | MongoDB and provider calls | provision_home_send gates the POST. provision_home_ack_requires_verify compares the scoped read to the retained receipt once before binding and saving the next revision. | sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
     pub(super) async fn prepare_original_home(
         &self,
         store: &MongoSandboxStore,
@@ -25,20 +33,29 @@ impl SandboxWorker {
         let dispatch = store
             .dispatch_cold_home(ctx, &home.request)
             .await
-            .map_err(|_| retry(ctx))?
-            .ok_or(PhaseBError::CustodyLost)?;
-        let (receipt, ack) = match (dispatch, preparation) {
-            (HomeDispatch::First, preparation) => preparation.finish().await.map_err(failure)?,
-            (HomeDispatch::Observe, preparation) => {
+            .map_err(|_| retry(ctx))
+            .map(|grant| {
+                grant.map(|grant| match grant {
+                    HomeDispatch::First => ProvisionHomeGrant::First,
+                    HomeDispatch::Observe => ProvisionHomeGrant::Observe,
+                    HomeDispatch::Accepted(ack) => ProvisionHomeGrant::Accepted(ack),
+                })
+            });
+        let (receipt, ack) = match provision_home_send(preparation, dispatch) {
+            ProvisionHomeSend::CustodyLost => return Err(PhaseBError::CustodyLost),
+            ProvisionHomeSend::Refuse(error) => return Err(error),
+            ProvisionHomeSend::Finish(preparation) => {
+                preparation.finish().await.map_err(failure)?
+            }
+            ProvisionHomeSend::Observe(preparation) => {
                 (preparation.observed().map_err(failure)?, None)
             }
-            (HomeDispatch::Accepted(ack), preparation) => {
-                match preparation {
-                    layer3_adapter::HomePreparation::Existing(current)
-                        if current == ack.home().receipt => {}
-                    _ => storage.verify(ack.home()).await.map_err(failure)?,
-                }
-                (ack.home().receipt.clone(), Some(*ack))
+            ProvisionHomeSend::ReadAcknowledged(preparation, ack) => {
+                let acknowledged = &ack.home().receipt;
+                verify_acknowledged_home(preparation, acknowledged, || storage.verify(ack.home()))
+                    .await
+                    .map_err(failure)?;
+                (acknowledged.clone(), Some(*ack))
             }
         };
         parent
@@ -58,9 +75,93 @@ impl SandboxWorker {
     }
 }
 
+// formal: blocked — Execute one verification of the acknowledged attachment when the original observation differs or is absent. | provider future | provision_home_ack_requires_verify selects the only effect. Dropping a Create preparation leaves its POST unpolled. | sandbox::worker::home::dispatch::accepted_home_verifies_only_when_the_existing_receipt_differs
+async fn verify_acknowledged_home<F>(
+    preparation: HomePreparation<'_>,
+    acknowledged: &HomeVolumeReceipt,
+    verify: impl FnOnce() -> F,
+) -> layer3_adapter::Result<()>
+where
+    F: std::future::Future<Output = layer3_adapter::Result<()>>,
+{
+    let needs_verification = match preparation {
+        HomePreparation::Existing(current) => provision_home_ack_requires_verify(
+            Some(home_receipt(&current)),
+            home_receipt(acknowledged),
+            current.native_authority == acknowledged.native_authority,
+        ),
+        HomePreparation::Create(_) => {
+            provision_home_ack_requires_verify(None, home_receipt(acknowledged), false)
+        }
+    };
+    if needs_verification {
+        verify().await?;
+    }
+    Ok(())
+}
+
+// formal: no decision — Borrow the four plain receipt coordinates. The native authority is read from the same typed receipt.
+fn home_receipt(receipt: &HomeVolumeReceipt) -> ProvisionHomeReceipt<'_> {
+    ProvisionHomeReceipt {
+        volume: &receipt.volume_id,
+        request_digest: &receipt.request_sha256,
+        storage_reference: &receipt.storage_reference,
+        storage_generation: &receipt.storage_generation,
+    }
+}
+
+// formal: blocked — Save the representable successor and stamp the latest update time. | local clock | Read time only after next_revision accepts the old parent. | sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
 pub(super) fn advance_revision(parent: &mut Sandbox) -> Result<u64, PhaseBError> {
     let revision = parent.revision;
-    parent.revision = revision.checked_add(1).ok_or(PhaseBError::Fatal)?;
-    parent.updated_at = parent.updated_at.clone().max(layer2_core::now_rfc3339());
+    parent.revision = next_revision(revision).ok_or(PhaseBError::Fatal)?;
+    let now = layer2_core::now_rfc3339();
+    parent.updated_at = provision_progress_timestamp(&parent.updated_at, &now).to_owned();
     Ok(revision)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn accepted_home_verifies_only_when_the_existing_receipt_differs() {
+    use std::cell::Cell;
+
+    let acknowledged = HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: "original-volume".into(),
+        request_sha256: "original-digest".into(),
+        storage_reference: "original-reference".into(),
+        storage_generation: "original-generation".into(),
+    };
+    let calls = Cell::new(0);
+    let verify = || {
+        calls.set(calls.get() + 1);
+        std::future::ready(Err(layer3_adapter::AdapterError::Unavailable(
+            "fixture verification".into(),
+        )))
+    };
+    verify_acknowledged_home(
+        HomePreparation::Existing(acknowledged.clone()),
+        &acknowledged,
+        verify,
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.get(), 0);
+
+    let mismatched = HomeVolumeReceipt {
+        storage_generation: "another-generation".into(),
+        ..acknowledged.clone()
+    };
+    for preparation in [
+        HomePreparation::Existing(mismatched),
+        HomePreparation::Create(Box::pin(async { panic!("the retained grant cannot POST") })),
+    ] {
+        let before = calls.get();
+        let result = verify_acknowledged_home(preparation, &acknowledged, verify).await;
+        assert!(matches!(
+            result,
+            Err(layer3_adapter::AdapterError::Unavailable(detail))
+                if detail == "fixture verification"
+        ));
+        assert_eq!(calls.get(), before + 1);
+    }
 }

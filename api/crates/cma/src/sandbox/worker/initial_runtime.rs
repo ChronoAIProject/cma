@@ -1,15 +1,22 @@
 //! Transfer an exact installation proof while adopting the initial runtime.
 use std::time::SystemTime;
 
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus, SandboxStoreError};
+use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+    provision_bootstrap_receipt, provision_bootstrap_request_action, provision_runtime_boot,
+    provision_sandbox_executes, ProvisionBootstrapAuthority, ProvisionBootstrapPlan,
+    ProvisionBootstrapReadback, ProvisionBootstrapRefusal, ProvisionBootstrapRequestAction,
+    ProvisionBootstrapRequestObservation,
+};
+#[cfg(test)]
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStoreError};
 use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeRequest, BootstrapRuntimeResponse, CommandPlan,
     CredentialPlan, MutationProvenance, RuntimeIdentity, WorkspacePlan,
 };
-use layer3_adapter::{
-    AdapterError, ReleasedRuntimeImage, RuntimeCredential, RuntimeStatusRequest, WorkspaceSource,
-};
+use layer3_adapter::{AdapterError, ReleasedRuntimeImage, RuntimeCredential, RuntimeStatusRequest};
+#[cfg(test)]
+use layer3_adapter::WorkspaceSource;
 
 use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
 use super::{
@@ -58,103 +65,133 @@ impl Drop for ColdBootstrapAttempt {
     }
 }
 
+// formal: blocked — Build the original bootstrap request through the admitted boot, Home and execution sequence. | owned Home encoding, exact key formatting and Wire construction | provision_bootstrap_request_action keeps the validation order and original values. The already-bound Home supplies the same attachment and receiver identity. | sandbox::worker::initial_runtime::tests::cold_bootstrap_preserves_admitted_operation_across_takeover
 fn cold_bootstrap_request(
     sandbox: &Sandbox,
     ctx: &OperationContext,
     credential: CredentialPlan,
     workspace: WorkspacePlan,
 ) -> layer3_adapter::Result<BootstrapRuntimeRequest> {
+    use ProvisionBootstrapRequestAction as Action;
+    use ProvisionBootstrapRequestObservation as Observation;
+
     let invalid =
         || AdapterError::Rejected("cold bootstrap requires exact create authority".into());
     let lease = &ctx.lease;
-    if sandbox.status != SandboxStatus::Provisioning
-        || ctx.sandbox_id != sandbox.id
-        || ctx.resource != OperationResource::Sandbox
-        || lease.op_kind != MajorOpKind::ProvisionSandbox
-        || lease.phase != OpExecPhase::Executing
-        || lease.originating_fence() == 0
-        || lease.originating_fence() > lease.op_fence
-        || lease.op_id.is_empty()
-        || credential.custody_generation != Some(1)
-    {
-        return Err(invalid());
-    }
-
-    let binding = sandbox.runtime.as_ref().ok_or_else(invalid)?;
-    let boot_id = binding
-        .boot_id
-        .as_ref()
-        .filter(|_| binding.valid_boot_id())
-        .ok_or_else(invalid)?;
     let generation = ctx.runtime_generation;
-    if binding.provision_generation != Some(generation) {
-        return Err(invalid());
-    }
-    let home = sandbox.lifecycle.home.as_ref().ok_or_else(invalid)?;
-    home.validate(&sandbox.id).map_err(|_| invalid())?;
-    let target = RuntimeStatusRequest {
-        sandbox_id: sandbox.id.to_string(),
-        generation,
-        home_identity: home.attachment().ok_or_else(invalid)?.identity()?,
-    };
-    target.validate()?;
-    let receiver = RuntimeIdentity {
-        sandbox_id: target.sandbox_id,
-        generation: target.generation,
-        home_identity: target.home_identity,
-        boot_id: boot_id.clone(),
-    };
-    let execution = sandbox.work.execution.ok_or_else(invalid)?;
-    execution.validate().map_err(|_| invalid())?;
-    if workspace.clone_depth != execution.clone_depth {
-        return Err(invalid());
-    }
-    Ok(BootstrapRuntimeRequest::new_v4(
-        lease.op_fence,
-        BootstrapRuntimePayload {
-            rt_op_id: ctx.keys().supervisor_operation_key("bootstrap").to_string(),
-            credential,
-            install: CommandPlan {
-                commands: sandbox.profile.content.software_install_commands.clone(),
-                timeout_seconds: execution.command_timeout_seconds,
-                total_timeout_seconds: execution.total_timeout_seconds,
-                output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+    let mut observed = Observation::Entry(ProvisionBootstrapAuthority {
+        status: sandbox.status,
+        parent_sandbox: sandbox.id.as_str(),
+        claimed_sandbox: ctx.sandbox_id.as_str(),
+        sandbox_resource: matches!(ctx.resource, OperationResource::Sandbox),
+        kind: lease.op_kind,
+        phase: lease.phase,
+        operation_id: &lease.op_id,
+        origin_fence: lease.originating_fence(),
+        write_fence: lease.op_fence,
+        credential_generation: credential.custody_generation,
+    });
+    loop {
+        observed = match provision_bootstrap_request_action(observed) {
+            Action::ReadBoot => {
+                Observation::Boot(provision_runtime_boot(sandbox.runtime.as_ref(), generation))
+            }
+            Action::ReadHome(boot_id) => {
+                let target = (|| {
+                    let home = sandbox.lifecycle.home.as_ref().ok_or_else(invalid)?;
+                    home.validate(&sandbox.id).map_err(|_| invalid())?;
+                    let target = RuntimeStatusRequest {
+                        sandbox_id: sandbox.id.to_string(),
+                        generation,
+                        home_identity: home.attachment().ok_or_else(invalid)?.identity()?,
+                    };
+                    target.validate()?;
+                    Ok(target)
+                })();
+                Observation::Home(boot_id, target)
+            }
+            Action::ReadExecution(target, boot) => Observation::Execution {
+                target,
+                boot,
+                admitted: sandbox
+                    .work
+                    .execution
+                    .filter(|execution| execution.validate().is_ok())
+                    .map(|execution| {
+                        (
+                            execution.command_timeout_seconds,
+                            execution.total_timeout_seconds,
+                            execution.clone_depth,
+                        )
+                    }),
+                planned_depth: workspace.clone_depth,
             },
-            default_workspace: workspace,
-        },
-        MutationProvenance {
-            originating_fence: lease.originating_fence(),
-            runtime: receiver,
-            workspace_id: None,
-        },
-    ))
+            Action::Build(target, boot_id, timeout_seconds, total_timeout_seconds) => {
+                return Ok(BootstrapRuntimeRequest::new_v4(
+                    lease.op_fence,
+                    BootstrapRuntimePayload {
+                        rt_op_id: ctx.keys().supervisor_operation_key("bootstrap").to_string(),
+                        credential,
+                        install: CommandPlan {
+                            commands: sandbox.profile.content.software_install_commands.clone(),
+                            timeout_seconds,
+                            total_timeout_seconds,
+                            output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+                        },
+                        default_workspace: workspace,
+                    },
+                    MutationProvenance {
+                        originating_fence: lease.originating_fence(),
+                        runtime: RuntimeIdentity {
+                            sandbox_id: target.sandbox_id,
+                            generation: target.generation,
+                            home_identity: target.home_identity,
+                            boot_id: boot_id.to_owned(),
+                        },
+                        workspace_id: None,
+                    },
+                ));
+            }
+            Action::InvalidAuthority => return Err(invalid()),
+            Action::Refuse(error) => return Err(error),
+        };
+    }
 }
 
+// formal: blocked — Compare the exact request and returned Bootstrap receipt. | fixed runtime path formatting | The admitted name supplies the absolute /home/cma path. provision_bootstrap_receipt decides authority, source and command qualification and the order of both refusals. | sandbox::worker::initial_runtime::tests::cold_bootstrap_preserves_admitted_operation_across_takeover
 fn require_cold_bootstrap_receipt(
     request: &BootstrapRuntimeRequest,
     response: &BootstrapRuntimeResponse,
 ) -> layer3_adapter::Result<()> {
-    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt(request, response)?;
     let plan = &request.request.default_workspace;
-    let workspace = &response.receipt.default_workspace;
-    let source_matches = match &plan.source {
-        WorkspaceSource::RepositorySnapshot { reference, .. } => {
-            workspace.source_commit.as_deref().is_some_and(|commit| {
-                reference
-                    .as_deref()
-                    .filter(|reference| valid_commit(reference))
-                    .is_none_or(|pinned| commit.eq_ignore_ascii_case(pinned))
-            })
-        }
-        WorkspaceSource::PublicRepositorySnapshot { .. } => true,
-        WorkspaceSource::Init | WorkspaceSource::Clone { .. } => workspace.source_commit.is_none(),
-    };
-    if workspace.path != format!("/home/cma/{}", plan.name) || !source_matches {
-        return Err(AdapterError::Rejected(
-            "Bootstrap receipt does not prove the admitted Sandbox startup".into(),
-        ));
-    }
-    Ok(())
+    provision_bootstrap_receipt(
+        ProvisionBootstrapPlan {
+            fence: request.authority_fence,
+            operation: &request.request.rt_op_id,
+            workspace: plan,
+            path: &format!("/home/cma/{}", plan.name),
+            command_count: request.request.install.commands.len(),
+        },
+        ProvisionBootstrapReadback {
+            fence: response.authority_fence,
+            operation: &response.receipt.rt_op_id,
+            workspace: &response.receipt.default_workspace,
+            commands: &response.receipt.install_commands,
+        },
+    )
+    .map_err(|refusal| {
+        AdapterError::Rejected(
+            match refusal {
+                ProvisionBootstrapRefusal::Wire => {
+                    "runtime bootstrap receipt does not match the admitted operation"
+                }
+                ProvisionBootstrapRefusal::Startup => {
+                    "Bootstrap receipt does not prove the admitted Sandbox startup"
+                }
+            }
+            .into(),
+        )
+    })
 }
 
 pub(super) fn valid_commit(commit: &str) -> bool {
@@ -276,9 +313,7 @@ impl SandboxWorker {
             op_fence: ctx.lease.op_fence,
             stage: "operation_claim",
         };
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !provision_sandbox_executes(ctx.lease.op_kind, ctx.lease.phase) {
             return Err(PhaseBError::CustodyLost);
         }
         progress.stage = "read_executing_create";

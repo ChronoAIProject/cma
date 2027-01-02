@@ -3,6 +3,11 @@
 use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+    provision_allocation_action, provision_progress_write, ProvisionAllocationAction,
+    ProvisionAllocationObservation, ProvisionJournalWrite, ProvisionProgressAction,
+    ProvisionProgressWrite,
+};
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
 use layer3_adapter::RuntimeProvisionRequest;
@@ -21,70 +26,88 @@ use crate::sandbox::provision_pool_v2::ProvisionPoolV2Error;
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
+    // formal: blocked — Execute the guarded cold allocation route. | MongoDB and provider effects | provision_allocation_action carries the original release preview. A preview error stops before the support read. A journal transport error retries before any plain dispatch. | sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover
     pub(in crate::sandbox) async fn bind_cold_runtime(
         &self,
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         parent: Sandbox,
     ) -> Result<Option<Sandbox>, PhaseBError> {
-        if parent.runtime.is_some() {
-            return Ok(None);
-        }
-        require_sandbox_provider_placement(ctx)?;
-        let use_journal = store
-            .has_journaled_cold_allocation(ctx)
-            .await
-            .map_err(|_| retry(ctx))?;
-        // Home progress is saved only after this operation records its dispatch,
-        // so a Home without the journaled marker has already chosen the plain one.
-        let mut reservation = None;
-        let try_journal = if use_journal {
-            true
-        } else if parent.lifecycle.home.is_some() {
-            false
-        } else {
-            // Preview the exact Home reservation request and reuse it, so one
-            // attempt observes the released image once.
-            let selected = self
-                .cold_runtime_request(ctx, &parent, InitialRuntimePurpose::HomeReservation)
-                .await?;
-            let supported = self
-                .dependencies
-                .adapter
-                .supports_journaled_create(&selected.0)
-                .await
-                .map_err(|error| provider_failure(ctx, error))?;
-            reservation = Some(selected);
-            supported
-        };
-        let journaled = if try_journal {
-            match store.begin_journaled_cold_create_allocation(ctx).await {
-                Ok(TransitionOutcome::Applied) => true,
-                Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => {
-                    confirm_allocation_dispatch(store, ctx).await?;
-                    false
+        use ProvisionAllocationAction as Action;
+        use ProvisionAllocationObservation as Observation;
+
+        let mut observed = Observation::RuntimeBound(parent.runtime.is_some());
+        loop {
+            observed = match provision_allocation_action(observed) {
+                Action::ReuseBound => return Ok(None),
+                Action::CheckPlacement => {
+                    Observation::Placement(require_sandbox_provider_placement(ctx))
                 }
-                Err(_) => return Err(retry(ctx)),
-            }
-        } else {
-            confirm_allocation_dispatch(store, ctx).await?;
-            false
-        };
-        if journaled {
-            let (allocation, journal) = store
-                .create_allocation_journal(ctx)
-                .map_err(|error| provider_failure(ctx, error))?;
-            return layer3_adapter::create_allocation::with_allocation_dispatch(
-                allocation,
-                journal,
-                Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, true, reservation)),
-            )
-            .await
-            .map(Some);
+                Action::ReadJournal => Observation::Journal(
+                    store
+                        .has_journaled_cold_allocation(ctx)
+                        .await
+                        .map_err(|_| retry(ctx)),
+                    parent.lifecycle.home.is_some(),
+                ),
+                Action::Preview => {
+                    let preview = self
+                        .cold_runtime_request(ctx, &parent, InitialRuntimePurpose::HomeReservation)
+                        .await?;
+                    let supported = self
+                        .dependencies
+                        .adapter
+                        .supports_journaled_create(&preview.0)
+                        .await
+                        .map_err(|error| provider_failure(ctx, error));
+                    Observation::Preview(supported.map(|supported| (preview, supported)))
+                }
+                Action::BeginJournal(reservation) => {
+                    let outcome = match store.begin_journaled_cold_create_allocation(ctx).await {
+                        Ok(TransitionOutcome::Applied) => ProvisionJournalWrite::Applied,
+                        Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => {
+                            ProvisionJournalWrite::Refused
+                        }
+                        Err(_) => ProvisionJournalWrite::Unavailable(retry(ctx)),
+                    };
+                    Observation::JournalWrite(reservation, outcome)
+                }
+                Action::ConfirmPlain(reservation) => Observation::PlainWrite(
+                    reservation,
+                    confirm_allocation_dispatch(store, ctx).await,
+                ),
+                Action::BindJournaled(reservation) => {
+                    let (allocation, journal) = store
+                        .create_allocation_journal(ctx)
+                        .map_err(|error| provider_failure(ctx, error))?;
+                    return layer3_adapter::create_allocation::with_allocation_dispatch(
+                        allocation,
+                        journal,
+                        Box::pin(self.bind_dispatched_cold_runtime(
+                            store,
+                            ctx,
+                            parent,
+                            true,
+                            reservation,
+                        )),
+                    )
+                    .await
+                    .map(Some);
+                }
+                Action::BindPlain(reservation) => {
+                    return Box::pin(self.bind_dispatched_cold_runtime(
+                        store,
+                        ctx,
+                        parent,
+                        false,
+                        reservation,
+                    ))
+                    .await
+                    .map(Some);
+                }
+                Action::Refuse(error) => return Err(error),
+            };
         }
-        Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, false, reservation))
-            .await
-            .map(Some)
     }
 
     async fn bind_dispatched_cold_runtime(
@@ -498,14 +521,21 @@ async fn confirm_allocation_dispatch(
     confirmed_dispatch(ctx, store.begin_cold_create_allocation(ctx).await)
 }
 
+// formal: blocked — Map actual Store outcomes onto the three numbered progress decisions. | MongoDB result type | provision_progress_write keeps applied, stale fence, superseded and transport observations distinct before choosing the worker response. | sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover
 fn confirmed_dispatch(
     ctx: &OperationContext,
     outcome: Result<TransitionOutcome, SandboxStoreError>,
 ) -> Result<(), PhaseBError> {
-    match outcome.map_err(|_| retry(ctx))? {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
-        TransitionOutcome::Superseded => Err(retry(ctx)),
+    let observed = match outcome {
+        Ok(TransitionOutcome::Applied) => ProvisionProgressWrite::Applied,
+        Ok(TransitionOutcome::StaleFence) => ProvisionProgressWrite::StaleFence,
+        Ok(TransitionOutcome::Superseded) => ProvisionProgressWrite::Superseded,
+        Err(_) => ProvisionProgressWrite::Unavailable,
+    };
+    match provision_progress_write(observed) {
+        ProvisionProgressAction::Continue => Ok(()),
+        ProvisionProgressAction::LoseCustody => Err(PhaseBError::CustodyLost),
+        ProvisionProgressAction::Retry => Err(retry(ctx)),
     }
 }
 
@@ -524,9 +554,5 @@ async fn save_progress(
         }
         None => store.save_cold_create_progress(ctx, revision, parent).await,
     };
-    match outcome.map_err(|_| retry(ctx))? {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::StaleFence => Err(PhaseBError::CustodyLost),
-        TransitionOutcome::Superseded => Err(retry(ctx)),
-    }
+    confirmed_dispatch(ctx, outcome)
 }

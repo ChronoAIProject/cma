@@ -75,6 +75,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub native_create_retry_enabled: bool,
     pub prepared_create_engine_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
+    pub provision_engine_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
@@ -366,6 +367,7 @@ impl SandboxLifecycleComposition {
         .with_home_policy(config.home_policy);
         sandbox_config.native_home_readiness_recheck_enabled =
             config.native_home_readiness_recheck_enabled;
+        sandbox_config.provision_engine_enabled = config.provision_engine_enabled;
         sandbox_config.reopen_output_refusal_enabled = config.reopen_output_refusal_enabled;
         sandbox_config.park_runtime_update_sandbox = config.park_runtime_update_sandbox;
         let sandbox_worker = SandboxWorker::new_with_funding(

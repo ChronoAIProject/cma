@@ -366,11 +366,8 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
                     .capture_prepared_rollback(&self.store, ctx, proof, confirmed)
                     .await?
             } else {
-                let Some(proof) = worker.fence_create_allocation(&self.store, ctx).await? else {
-                    return Ok(None);
-                };
                 worker
-                    .capture_create_rollback(&self.store, ctx, proof)
+                    .fence_and_capture_create_rollback(&self.store, ctx)
                     .await?
             };
             return Ok(captured.map(|(proof, receipt)| {

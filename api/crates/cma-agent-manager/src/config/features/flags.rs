@@ -131,6 +131,7 @@ pub struct FeatureFlags {
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
     pub prepared_create_engine_enabled: bool,
+    pub provision_engine_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
     pub native_install_fallback_enabled: bool,
     pub native_prepared_guidance_alignment_enabled: bool,

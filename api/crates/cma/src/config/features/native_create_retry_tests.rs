@@ -36,6 +36,25 @@ fn native_create_retry_is_strict_independent_and_default_off() {
 }
 
 #[test]
+fn provision_engine_is_strict_independent_and_default_off() {
+    const KEY: &str = "CHRONO_SANDBOX_PROVISION_ENGINE_ENABLED";
+    for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok((key == KEY).then(|| value.map(str::to_owned)).flatten())
+        })
+        .unwrap();
+        assert_eq!(flags.provision_engine_enabled, expected);
+        assert!(!flags.native_create_retry_enabled);
+    }
+    for value in ["", "1", "TRUE", " true ", "False"] {
+        assert!(
+            FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| value.to_owned())))
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn runtime_update_reopen_output_refusal_is_strict_and_default_off() {
     const KEY: &str = "CHRONO_RUNTIME_UPDATE_REOPEN_OUTPUT_REFUSAL_ENABLED";
     for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
