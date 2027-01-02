@@ -78,7 +78,9 @@ pub(crate) async fn deliver_with_schedule(
     current: &(dyn Fn() -> bool + Send + Sync),
     schedule: QuiescenceSchedule,
 ) -> Result<AttemptResult, CredentialFailure> {
-    use cma_auth::access_retirement::{retirement, Action, Observation, OwnerAttempt, Scope};
+    use cma_auth::access_retirement::{
+        retirement, Action, Observation, OwnerAttempt, Recovery, Scope,
+    };
     let original = deliver_with_owner(effects, store, row, targets, current, schedule).await;
     let owner = match &original {
         Ok(AttemptResult::Hold { error }) => OwnerAttempt::Hold {
@@ -135,7 +137,11 @@ pub(crate) async fn deliver_with_schedule(
             sandbox: parent.id.as_str(),
             issuer,
         },
-        retiring: parent.allows_retirement_credential_recovery(),
+        recovery: Recovery {
+            retiring: parent.status == layer2_core::sandbox::SandboxStatus::Retiring,
+            owns_work: parent.in_flight_operation().is_some(),
+            managed: parent.credential.source.is_managed(),
+        },
         id,
         access,
         claim: current(),

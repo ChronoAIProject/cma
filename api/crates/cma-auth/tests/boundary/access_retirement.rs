@@ -8,6 +8,14 @@ const SCOPE: Scope<'static> = Scope {
     issuer: "issuer",
 };
 
+fn parent(retiring: bool, managed: bool) -> Recovery {
+    Recovery {
+        retiring,
+        managed,
+        owns_work: true,
+    }
+}
+
 #[test]
 fn claim_loss_wins_before_and_after_delete() {
     for claim in [false, true] {
@@ -71,7 +79,7 @@ fn claim_loss_wins_before_and_after_delete() {
                         },
                         expected: SCOPE,
                         actual,
-                        retiring,
+                        recovery: parent(retiring, true),
                         id,
                         access,
                         claim
@@ -160,7 +168,7 @@ fn displaced_keys_require_an_exact_debt_and_no_contrary_issuance() {
                 current,
                 pending,
                 debt,
-                retiring,
+                recovery: parent(retiring, true),
             })
         };
         assert_eq!(
@@ -218,8 +226,7 @@ fn displaced_keys_require_an_exact_debt_and_no_contrary_issuance() {
                 },
                 expected: SCOPE,
                 issuance,
-                managed,
-                retiring: false,
+                recovery: parent(false, managed),
                 displaced: true,
                 named: true,
                 access: Some(UsedUp),
@@ -438,7 +445,7 @@ fn both_final_checks_require_the_same_owner_answer_even_without_begin() {
                         owner,
                         expected: SCOPE,
                         actual: SCOPE,
-                        retiring: true,
+                        recovery: parent(true, true),
                         id: "key",
                         access,
                         claim,
@@ -450,8 +457,7 @@ fn both_final_checks_require_the_same_owner_answer_even_without_begin() {
                         owner,
                         expected: SCOPE,
                         issuance: None,
-                        managed: true,
-                        retiring: false,
+                        recovery: parent(false, true),
                         displaced: true,
                         named: true,
                         access,

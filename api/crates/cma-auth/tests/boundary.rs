@@ -7,6 +7,9 @@ mod account_access;
 #[path = "boundary/access_gap.rs"]
 mod access_gap;
 
+#[path = "boundary/access_recovery.rs"]
+mod access_recovery;
+
 #[path = "boundary/access_retirement.rs"]
 mod access_retirement;
 

@@ -1,6 +1,6 @@
 //! The application path for managed keys, entered after the owner attempt.
 use super::*;
-use cma_auth::access_retirement::{retirement, Action, Observation, OwnerAttempt, Scope};
+use cma_auth::access_retirement::{retirement, Action, Observation, OwnerAttempt, Recovery, Scope};
 
 impl ManagedSandboxCredentials {
     // Order before DELETE: the_application_only_ends_displaced_managed_keys_after_owner_absence.
@@ -21,8 +21,12 @@ impl ManagedSandboxCredentials {
             Action::Keep => return Ok(false),
             _ => return Err(CredentialError::RenewalAuthorityUnavailable),
         }
-        let retiring = sandbox.allows_retirement_credential_recovery();
         let keys = &sandbox.credential;
+        let recovery = Recovery {
+            retiring: sandbox.status == layer2_core::sandbox::SandboxStatus::Retiring,
+            owns_work: sandbox.in_flight_operation().is_some(),
+            managed: keys.source.is_managed(),
+        };
         let (displaced, named) = match retirement(Observation::Locate {
             id,
             current: keys.current.iter().any(|key| key.provider_key_id == id),
@@ -31,7 +35,7 @@ impl ManagedSandboxCredentials {
                 .revoke_debt
                 .iter()
                 .any(|debt| debt.provider_key_id == id),
-            retiring,
+            recovery,
         }) {
             Action::Located { displaced, named } => (displaced, named),
             Action::InspectCustody => (false, self.proves_retirement_key(sandbox, id).await?),
@@ -62,8 +66,7 @@ impl ManagedSandboxCredentials {
                 issuer: &issuer,
             },
             issuance,
-            managed: keys.source.is_managed(),
-            retiring,
+            recovery,
             displaced,
             named,
             access,

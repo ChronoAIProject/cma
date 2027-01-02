@@ -9,6 +9,14 @@ include!("access_retirement_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
+pub struct Recovery {
+    pub retiring: bool,
+    pub owns_work: bool,
+    pub managed: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct Scope<'a> {
     pub owner: &'a str,
     pub sandbox: &'a str,
@@ -72,13 +80,13 @@ pub enum Observation<'a> {
         current: bool,
         pending: bool,
         debt: bool,
-        retiring: bool,
+        recovery: Recovery,
     },
     Debt {
         owner: OwnerAttempt,
         expected: Scope<'a>,
         actual: Scope<'a>,
-        retiring: bool,
+        recovery: Recovery,
         id: &'a str,
         access: Option<StoredAccess>,
         claim: bool,
@@ -88,8 +96,7 @@ pub enum Observation<'a> {
         expected: Scope<'a>,
         /// No issuance, an unprepared issuance, or a prepared issuance.
         issuance: Option<Option<Scope<'a>>>,
-        managed: bool,
-        retiring: bool,
+        recovery: Recovery,
         displaced: bool,
         named: bool,
         access: Option<StoredAccess>,
@@ -144,6 +151,14 @@ pub enum Action {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_rule(observation, result)))]
 pub fn retirement(observation: Observation<'_>) -> Action {
     use Action::*;
+    let recoverable = match observation {
+        Observation::Locate { recovery, .. }
+        | Observation::Debt { recovery, .. }
+        | Observation::Managed { recovery, .. } => {
+            recovery.retiring && recovery.owns_work && recovery.managed
+        }
+        _ => false,
+    };
     let (approval_needed, named, issuer, parent, claim, access) = match observation {
         Observation::Begin { owner, configured } => {
             if !configured {
@@ -225,11 +240,11 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             current,
             pending,
             debt,
-            retiring,
+            ..
         } => {
             let displaced = debt && !current && !pending;
             let valid = valid_provider_key_id(id);
-            return if valid && !displaced && retiring {
+            return if valid && !displaced && recoverable {
                 InspectCustody
             } else {
                 Located {
@@ -242,7 +257,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             owner,
             expected,
             actual,
-            retiring,
+            recovery: _,
             id,
             access,
             claim,
@@ -257,7 +272,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             ),
             valid_provider_key_id(id),
             actual.issuer == expected.issuer,
-            retiring && actual.owner == expected.owner && actual.sandbox == expected.sandbox,
+            recoverable && actual.owner == expected.owner && actual.sandbox == expected.sandbox,
             claim,
             access,
         ),
@@ -265,8 +280,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             owner,
             expected,
             issuance,
-            managed,
-            retiring,
+            recovery,
             displaced,
             named,
             access,
@@ -279,7 +293,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
                         && record.issuer == expected.issuer
                 }
                 Some(None) => false,
-                None => managed,
+                None => recovery.managed,
             };
             (
                 matches!(
@@ -290,7 +304,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
                 ),
                 named,
                 issuer,
-                managed && (retiring || displaced),
+                recoverable || (recovery.managed && displaced),
                 claim,
                 access,
             )
