@@ -252,3 +252,28 @@ fn denial_is_a_durable_decision_that_another_pending_receipt_cannot_delay() {
         TurnTimeoutCause::ApprovalDenied
     );
 }
+
+#[test]
+fn persisted_timeout_terminal_and_identifier_grammar_keep_exact_bounds() {
+    let mut identity = binding();
+    identity.creation_key = " é".into();
+    identity.creation_fingerprint = "Af".repeat(32);
+    assert_eq!(identity.validate(), Ok(()));
+    identity.creation_key = "key\u{85}".into();
+    assert_eq!(identity.validate(), Err(TurnTimeoutError::Invalid));
+
+    let mut timeout = obligation();
+    timeout.revision = 9_007_199_254_740_991;
+    timeout.observed_at_ms = timeout.deadline_at_ms;
+    timeout.disposition = TimeoutDisposition::Terminal {
+        committed_at_ms: timeout.deadline_at_ms,
+        effect: TimeoutEffectState::Unknown,
+    };
+    assert_eq!(timeout.validate(), Ok(()));
+    assert!(!timeout.is_armed());
+    timeout.observed_at_ms += 1;
+    assert_eq!(timeout.validate(), Err(TurnTimeoutError::Invalid));
+    timeout.observed_at_ms -= 1;
+    timeout.revision += 1;
+    assert_eq!(timeout.validate(), Err(TurnTimeoutError::Invalid));
+}

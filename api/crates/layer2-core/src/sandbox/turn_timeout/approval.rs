@@ -1,5 +1,12 @@
 //! Accounting for authenticated, pre-bound approval operations in one turn.
 use cma_operation_runner::fenced_timeout::turn_rules::{turn_approval_wait, ApprovalWait};
+use cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::{
+    approval_budget_exhaustion, approval_episode_deadline, approval_interval_union,
+    approval_waiting_since, earliest_approval_limit, ordered_approval_intervals,
+    retained_approval_binding_valid, retained_approval_budget_valid, retained_approval_header_valid,
+    RetainedApprovalHeader,
+    RetainedApprovalOperation, RetainedApprovalRow, RetainedApprovalTiming,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -113,68 +120,41 @@ impl ApprovalBudget {
         Ok(value)
     }
 
+    // formal: no decision — Project the original bounded policy and each persisted operation into cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::retained_approval_budget_valid.
     pub fn validate(&self) -> Result<(), TurnTimeoutError> {
-        if self.admitted_at_ms < 0
-            || self.observed_at_ms < self.admitted_at_ms
-            || self.limits.episode_ms <= 0
-            || self.limits.total_ms <= 0
-            || self.limits.episode_ms > DEFAULT_APPROVAL_BUDGET_MS
-            || self.limits.total_ms > DEFAULT_APPROVAL_BUDGET_MS
-            || self.clock.valid_until_ms < self.admitted_at_ms
-            || self
-                .clock
-                .offset_max_ms
-                .checked_sub(self.clock.offset_min_ms)
-                .is_none_or(|width| !(0..=4_000).contains(&width))
-            || self.operations.len() > MAX_OPERATIONS
-        {
+        let header = RetainedApprovalHeader {
+            admitted: self.admitted_at_ms,
+            observed: self.observed_at_ms,
+            episode_limit: self.limits.episode_ms,
+            cumulative_limit: self.limits.total_ms,
+            clock_valid_until: self.clock.valid_until_ms,
+            offset_min: self.clock.offset_min_ms,
+            offset_max: self.clock.offset_max_ms,
+            operations: self.operations.len(),
+        };
+        if !retained_approval_header_valid(&header) {
             return Err(TurnTimeoutError::Invalid);
         }
-        for (index, operation) in self.operations.iter().enumerate() {
-            validate_binding(&operation.binding)?;
-            if operation.registered_at_ms < self.admitted_at_ms
-                || operation.registered_at_ms > self.observed_at_ms
-                || operation.revision > (1_u64 << 53) - 1
-                || self.operations[..index]
-                    .iter()
-                    .any(|old| old.binding.operation_id == operation.binding.operation_id)
-                || (operation.started_at_ms.is_some() != operation.expires_at_ms.is_some())
-                || (operation.started_at_ms.is_some() != operation.review_id.is_some())
-                || (operation.started_at_ms.is_some() != operation.receipt_sha256.is_some())
-                || (operation.resolution.is_some() != operation.ended_at_ms.is_some())
-                || (operation.started_at_ms.is_none() && operation.resolution.is_some())
-                || operation.ended_at_ms.is_some_and(|end| end < 0)
-                || (operation.started_at_ms.is_none() && operation.revision != 0)
-                || (operation.started_at_ms.is_some() && operation.revision == 0)
-                || operation.started_at_ms.is_some_and(|start| {
-                    start < operation.registered_at_ms || start > self.observed_at_ms
-                })
-                || operation
-                    .expires_at_ms
-                    .zip(operation.started_at_ms)
-                    .is_some_and(|(end, start)| end < start)
-                || operation
-                    .ended_at_ms
-                    .zip(operation.started_at_ms)
-                    .is_some_and(|(end, start)| end < start || end > self.observed_at_ms)
-                || operation
-                    .review_id
-                    .as_ref()
-                    .is_some_and(|id| !identifier(id, 256))
-                || operation
-                    .receipt_sha256
-                    .as_ref()
-                    .is_some_and(|value| !super::hex(value, 64))
-                || (operation.resolution == Some(ApprovalResolution::Approved)
-                    && operation
-                        .ended_at_ms
-                        .zip(operation.expires_at_ms)
-                        .is_some_and(|(end, expiry)| end > expiry))
-            {
-                return Err(TurnTimeoutError::Invalid);
-            }
-        }
-        Ok(())
+        let operations: Vec<_> = self.operations.iter().map(|operation| RetainedApprovalOperation {
+            attempt: &operation.binding.model_attempt_id,
+            provider: &operation.binding.provider,
+            authority: &operation.binding.authority_digest,
+            row: RetainedApprovalRow {
+                operation: &operation.binding.operation_id,
+                registered: operation.registered_at_ms,
+                revision: operation.revision,
+                receipt: operation.receipt_sha256.as_deref(),
+                review: operation.review_id.as_deref(),
+                started: operation.started_at_ms,
+                expires: operation.expires_at_ms,
+                ended: operation.ended_at_ms,
+                resolved: operation.resolution.is_some(),
+                approved: operation.resolution == Some(ApprovalResolution::Approved),
+            },
+        }).collect();
+        retained_approval_budget_valid(&header, &operations)
+            .then_some(())
+            .ok_or(TurnTimeoutError::Invalid)
     }
 
     /// Reserve bounded custody before forwarding. A full budget cannot evict an
@@ -334,41 +314,34 @@ impl ApprovalBudget {
         if !open {
             return turn_approval_wait(open, &[]);
         }
-        let rows: Vec<_> = self.operations.iter().map(|operation| ApprovalWait {
-            started_at_ms: operation.started_at_ms,
-            resolved: operation.resolution.is_some(),
-        }).collect();
-        turn_approval_wait(open, &rows)
+        turn_approval_wait(open, &self.waiting_rows())
+    }
+
+    // formal: no decision — Project the original start time and resolution presence in stored order.
+    fn waiting_rows(&self) -> Vec<ApprovalWait> {
+        self.operations
+            .iter()
+            .map(|operation| ApprovalWait {
+                started_at_ms: operation.started_at_ms,
+                resolved: operation.resolution.is_some(),
+            })
+            .collect()
     }
 
     pub(super) fn has_operations(&self) -> bool {
         !self.operations.is_empty()
     }
 
+    // formal: no decision — Fold the original approval times via cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::approval_waiting_since.
     pub fn waiting_since_ms(&self) -> Option<i64> {
-        self.operations
-            .iter()
-            .filter(|operation| operation.resolution.is_none())
-            .filter_map(|operation| operation.started_at_ms)
-            .min()
+        approval_waiting_since(&self.timing_rows())
     }
 
+    // formal: no decision — Fold original episode and budget minima using cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::{approval_episode_deadline, earliest_approval_limit}.
     pub fn deadline_at_ms(&self) -> Option<i64> {
-        let episodes = self
-            .operations
-            .iter()
-            .filter_map(|operation| {
-                let start = operation.started_at_ms?;
-                let deadline = start
-                    .saturating_add(self.limits.episode_ms)
-                    .min(operation.expires_at_ms.unwrap());
-                (operation.ended_at_ms.is_none_or(|end| end > deadline)).then_some(deadline)
-            })
-            .min();
-        episodes
-            .into_iter()
-            .chain(self.budget_exhaustion_at())
-            .min()
+        let episodes = approval_episode_deadline(&self.timing_rows(), self.limits.episode_ms)
+            .expect("started approval has an expiry");
+        earliest_approval_limit(episodes, self.budget_exhaustion_at())
     }
 
     pub fn consumed_ms(&self, now_ms: i64) -> i64 {
@@ -379,38 +352,24 @@ impl ApprovalBudget {
             .fold(0, i64::saturating_add)
     }
 
+    // formal: no decision — Charge the original merged intervals via cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::approval_budget_exhaustion after ordered episode validation.
     fn budget_exhaustion_at(&self) -> Option<i64> {
-        let mut remaining = self.limits.total_ms;
-        for (start, end) in self.intervals() {
-            let duration = end.saturating_sub(start);
-            if duration >= remaining {
-                return Some(start.saturating_add(remaining));
-            }
-            remaining -= duration;
-        }
-        None
+        approval_budget_exhaustion(&self.intervals(), self.limits.total_ms)
     }
 
+    // formal: no decision — Preserve order and interval union via cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::{ordered_approval_intervals, approval_interval_union}.
     fn intervals(&self) -> Vec<(i64, i64)> {
-        let mut intervals: Vec<_> = self
-            .operations
-            .iter()
-            .filter_map(|operation| {
-                operation
-                    .started_at_ms
-                    .map(|start| (start, operation.ended_at_ms.unwrap_or(i64::MAX)))
-            })
-            .collect();
-        intervals.sort_unstable();
-        let mut union: Vec<(i64, i64)> = Vec::with_capacity(intervals.len());
-        for (start, end) in intervals {
-            if let Some(previous) = union.last_mut().filter(|previous| start <= previous.1) {
-                previous.1 = previous.1.max(end);
-            } else {
-                union.push((start, end));
-            }
-        }
-        union
+        approval_interval_union(&ordered_approval_intervals(&self.timing_rows()))
+    }
+
+    // formal: no decision — Borrow each original approval timestamp and resolution bit in order.
+    fn timing_rows(&self) -> Vec<RetainedApprovalTiming> {
+        self.operations.iter().map(|operation| RetainedApprovalTiming {
+            started: operation.started_at_ms,
+            expires: operation.expires_at_ms,
+            ended: operation.ended_at_ms,
+            resolved: operation.resolution.is_some(),
+        }).collect()
     }
 
     fn operation(&self, binding: &ApprovalOperationBinding) -> Result<usize, TurnTimeoutError> {
@@ -434,15 +393,16 @@ impl ApprovalBudget {
     }
 }
 
+// formal: no decision — Qualify exact approval identity fields via cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::retained_approval_binding_valid.
 fn validate_binding(binding: &ApprovalOperationBinding) -> Result<(), TurnTimeoutError> {
-    if !identifier(&binding.operation_id, 256)
-        || !identifier(&binding.model_attempt_id, 256)
-        || !identifier(&binding.provider, 64)
-        || !super::hex(&binding.authority_digest, 64)
-    {
-        return Err(TurnTimeoutError::Invalid);
-    }
-    Ok(())
+    retained_approval_binding_valid(
+        &binding.operation_id,
+        &binding.model_attempt_id,
+        &binding.provider,
+        &binding.authority_digest,
+    )
+    .then_some(())
+    .ok_or(TurnTimeoutError::Invalid)
 }
 
 fn fingerprint(value: &impl Serialize) -> Result<String, TurnTimeoutError> {
