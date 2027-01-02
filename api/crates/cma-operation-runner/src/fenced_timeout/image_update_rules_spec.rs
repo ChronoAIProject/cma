@@ -212,33 +212,40 @@ pub open spec fn permit_write_result(
     stored: Option<PermitPin<'_>>, prior: Option<PermitPin<'_>>,
     proposed: Option<PermitPin<'_>>, plan: PermitWrite,
 ) -> bool {
-    let matching = stored matches Some(pin) && prior matches Some(previous)
-        && same_pin(pin, previous);
-    let replay = prior is None && (proposed is None ||
-        (stored matches Some(pin) && proposed matches Some(candidate)
-            && same_pin(pin, candidate)));
-    let insert = stored is None && prior is None && proposed is Some;
-    &&& (plan is Replay <==> replay)
-    &&& (plan is Insert <==> insert)
-    &&& (plan is CheckReplacement <==> matching && proposed is Some)
-    &&& (plan is MissingProposal <==> matching && proposed is None)
-    &&& (plan is Superseded <==> !(replay || insert || matching))
+    let replacement = plan is CheckReplacement || plan is MissingProposal;
+    &&& (plan is Insert <==> stored is None && prior is None && proposed is Some)
+    &&& (plan is CheckReplacement <==> replacement && proposed is Some)
+    &&& (plan is Replay ==> prior is None)
+    &&& (replacement ==> prior is Some && stored is Some)
+    &&& (prior is None && proposed is None ==> plan is Replay)
+    &&& (prior is Some && stored is None ==> plan is Superseded)
+    &&& match (stored, prior, proposed) {
+        (Some(pin), Some(previous), _) => exact_permit_result(pin, previous, replacement),
+        (Some(pin), None, Some(candidate)) => exact_permit_result(pin, candidate, plan is Replay),
+        _ => !replacement,
+    }
 }
 
 pub open spec fn anchor_reservation_result(
     held: AnchorReservation<'_>, observed: Option<AnchorReservation<'_>>, retained: bool,
 ) -> bool {
-    retained <==> (observed matches Some(current)
+    let same_leg = observed matches Some(current)
         && held.deadline == current.deadline && held.generation == current.generation
         && held.suspended_generation == current.suspended_generation
         && held.target.operation@ == current.target.operation@
         && held.target.origin == current.target.origin
         && held.target.runtime@ == current.target.runtime@
-        && held.target.target_generation == current.target.target_generation
-        && ((held.closed_launch is None && current.closed_launch is None)
-            || (held.closed_launch matches Some(a) && current.closed_launch matches Some(b)
-                && same_pin(PermitPin { transition: a, predecessor: None },
-                    PermitPin { transition: b, predecessor: None }))))
+        && held.target.target_generation == current.target.target_generation;
+    &&& (retained ==> same_leg)
+    &&& match observed {
+        None => !retained,
+        Some(current) => same_leg ==> match (held.closed_launch, current.closed_launch) {
+            (None, None) => retained,
+            (Some(a), Some(b)) => exact_permit_result(PermitPin { transition: a, predecessor: None },
+                PermitPin { transition: b, predecessor: None }, retained),
+            _ => !retained,
+        },
+    }
 }
 
 pub open spec fn image_publication_result(rollback: bool, status: SandboxStatus, result: Option<ImagePublication>) -> bool {

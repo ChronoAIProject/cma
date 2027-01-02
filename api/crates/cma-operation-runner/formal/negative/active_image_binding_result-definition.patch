@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/image_update_rules_spec.rs
 +++ b/src/fenced_timeout/image_update_rules_spec.rs
-@@ -256,3 +256,3 @@
+@@ -257,3 +257,3 @@
+ ) -> bool {
+-    accepted <==> (binding matches Some(runtime)
++    accepted ==> (binding matches Some(runtime)
          && runtime.image@ == image@ && runtime.runtime@ == dispatch.runtime@
--        && runtime.generation == Some(dispatch.generation) && dispatch.generation == generation
-+        && runtime.generation == Some(dispatch.generation)
-         && (runtime.boot matches Some(boot) && boot@ == dispatch.boot@))
