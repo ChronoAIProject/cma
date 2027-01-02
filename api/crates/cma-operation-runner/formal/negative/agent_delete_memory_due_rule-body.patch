@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_settlement_rules.rs
++++ b/src/fenced_timeout/delete_settlement_rules.rs
+@@ -77,3 +77,3 @@
+         } else {
+-            lease.until_ms <= now_ms
++            lease.until_ms < now_ms
+         }

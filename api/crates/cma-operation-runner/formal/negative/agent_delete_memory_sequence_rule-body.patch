@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_settlement_rules.rs
++++ b/src/fenced_timeout/delete_settlement_rules.rs
+@@ -166,3 +166,3 @@
+ pub fn delete_memory_sequence(last: u64) -> Option<u64> {
+-    last.checked_add(1)
++    last.checked_add(2)
+ }

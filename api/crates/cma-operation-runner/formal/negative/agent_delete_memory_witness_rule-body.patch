@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/delete_settlement_rules.rs
++++ b/src/fenced_timeout/delete_settlement_rules.rs
+@@ -81,5 +81,5 @@
+     matches!(
+         (current, next),
+-        (AgentStatus::Deleting, AgentStatus::Deleted)
++        (_, AgentStatus::Deleted)
+     )
+ }
