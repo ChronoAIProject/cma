@@ -400,4 +400,21 @@ pub open spec fn turn_bind_input_result(input: BindInput, step: BindInputStep) -
         BindInput::Text { converted } => (step is Text && converted) || (step is NotAdmissible && !converted),
     }
 }
+
+pub open spec fn turn_memory_work_result(work: MemoryWork, step: MemoryWorkStep) -> bool {
+    match work {
+        MemoryWork::Lane { live } => (step is Scan && live == Some(false))
+            || (step is Skip && (live is None || live == Some(true))),
+        MemoryWork::Mutation { same_lease } => (step is Update && same_lease)
+            || (step is Corrupt && !same_lease),
+        MemoryWork::Release { revision } => (step matches MemoryWorkStep::Release(next)
+            && next as int == revision as int + 1) || (step is Corrupt && revision == u64::MAX),
+        MemoryWork::Refuse { startup } => (step is Stale && startup) || (step is Refuse && !startup),
+        MemoryWork::Readback { dispatched, terminal } => (step is Fold && dispatched && !terminal)
+            || (step is Return && (terminal || !dispatched)),
+        MemoryWork::RetryAuthority { deferred } => (step is VerifyRetry && deferred)
+            || (step is Apply && !deferred),
+        MemoryWork::Evidence { changed } => (step is Publish && changed) || (step is Return && !changed),
+    }
+}
 }

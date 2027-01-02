@@ -1181,3 +1181,87 @@ pub fn turn_bind_input(input: BindInput) -> BindInputStep {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MemoryWork {
+    Lane { live: Option<bool> },
+    Mutation { same_lease: bool },
+    Release { revision: u64 },
+    Refuse { startup: bool },
+    Readback { dispatched: bool, terminal: bool },
+    RetryAuthority { deferred: bool },
+    Evidence { changed: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryWorkStep {
+    Skip,
+    Scan,
+    Corrupt,
+    Update,
+    Release(u64),
+    Stale,
+    Refuse,
+    Return,
+    Fold,
+    VerifyRetry,
+    Apply,
+    Publish,
+}
+
+// Rule — Fold only bound nonterminal work. Publish changes only under the observed custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_memory_work_result(work, step),
+))]
+pub fn turn_memory_work(work: MemoryWork) -> MemoryWorkStep {
+    match work {
+        MemoryWork::Lane { live } => {
+            if live == Some(false) {
+                MemoryWorkStep::Scan
+            } else {
+                MemoryWorkStep::Skip
+            }
+        }
+        MemoryWork::Mutation { same_lease } => {
+            if same_lease {
+                MemoryWorkStep::Update
+            } else {
+                MemoryWorkStep::Corrupt
+            }
+        }
+        MemoryWork::Release { revision } => match revision.checked_add(1) {
+            Some(next) => MemoryWorkStep::Release(next),
+            None => MemoryWorkStep::Corrupt,
+        },
+        MemoryWork::Refuse { startup } => {
+            if startup {
+                MemoryWorkStep::Stale
+            } else {
+                MemoryWorkStep::Refuse
+            }
+        }
+        MemoryWork::Readback { dispatched, terminal } => {
+            if !dispatched || terminal {
+                MemoryWorkStep::Return
+            } else {
+                MemoryWorkStep::Fold
+            }
+        }
+        MemoryWork::RetryAuthority { deferred } => {
+            if deferred {
+                MemoryWorkStep::VerifyRetry
+            } else {
+                MemoryWorkStep::Apply
+            }
+        }
+        MemoryWork::Evidence { changed } => {
+            if changed {
+                MemoryWorkStep::Publish
+            } else {
+                MemoryWorkStep::Return
+            }
+        }
+    }
+}

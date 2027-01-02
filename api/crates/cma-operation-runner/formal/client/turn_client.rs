@@ -429,4 +429,21 @@ pub fn check_turn_bind_input(input: BindInput) {
         && busy is Conflict && stale is Conflict && missing is Conflict && bad is NotAdmissible;
     assert(exact); // checks turn_bind_input_result with turn_client::check_turn_bind_input in fenced_timeout::turn::binding_requires_a_vacant_turn_and_the_expected_log
 }
+
+pub fn check_turn_memory_work(work: MemoryWork) {
+    let step = turn_memory_work(work);
+    let busy = turn_memory_work(MemoryWork::Lane { live: Some(true) });
+    let stale = turn_memory_work(MemoryWork::Mutation { same_lease: false });
+    let overflow = turn_memory_work(MemoryWork::Release { revision: u64::MAX });
+    let startup = turn_memory_work(MemoryWork::Refuse { startup: true });
+    let terminal = turn_memory_work(MemoryWork::Readback { dispatched: true, terminal: true });
+    let retry = turn_memory_work(MemoryWork::RetryAuthority { deferred: true });
+    let unchanged = turn_memory_work(MemoryWork::Evidence { changed: false });
+    let ghost exact = (step is Publish ==> work matches MemoryWork::Evidence { changed } && changed)
+        && (step is Fold ==> work matches MemoryWork::Readback { dispatched, terminal }
+            && dispatched && !terminal)
+        && busy is Skip && stale is Corrupt && overflow is Corrupt && startup is Stale
+        && terminal is Return && retry is VerifyRetry && unchanged is Return;
+    assert(exact); // checks turn_memory_work_result with turn_client::check_turn_memory_work in fenced_timeout::turn::memory_reconciles_only_retained_work_and_publishes_changes_once
+}
 }

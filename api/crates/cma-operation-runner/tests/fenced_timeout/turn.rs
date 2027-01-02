@@ -1126,3 +1126,30 @@ fn binding_requires_a_vacant_turn_and_the_expected_log() {
     assert_eq!(turn_bind_input(BindInput::Text { converted: false }), NotAdmissible);
     assert_eq!(turn_bind_input(BindInput::Text { converted: true }), Text);
 }
+
+#[test]
+fn memory_reconciles_only_retained_work_and_publishes_changes_once() {
+    use MemoryWork::*;
+    use MemoryWorkStep as Step;
+    assert_eq!(turn_memory_work(Lane { live: None }), Step::Skip);
+    assert_eq!(turn_memory_work(Lane { live: Some(true) }), Step::Skip);
+    assert_eq!(turn_memory_work(Lane { live: Some(false) }), Step::Scan);
+    assert_eq!(turn_memory_work(Mutation { same_lease: false }), Step::Corrupt);
+    assert_eq!(turn_memory_work(Mutation { same_lease: true }), Step::Update);
+    assert_eq!(turn_memory_work(Release { revision: u64::MAX }), Step::Corrupt);
+    assert_eq!(turn_memory_work(Release { revision: 8 }), Step::Release(9));
+    assert_eq!(turn_memory_work(Refuse { startup: true }), Step::Stale);
+    assert_eq!(turn_memory_work(Refuse { startup: false }), Step::Refuse);
+    for (dispatched, terminal, expected) in [
+        (false, false, Step::Return),
+        (false, true, Step::Return),
+        (true, true, Step::Return),
+        (true, false, Step::Fold),
+    ] {
+        assert_eq!(turn_memory_work(Readback { dispatched, terminal }), expected);
+    }
+    assert_eq!(turn_memory_work(RetryAuthority { deferred: true }), Step::VerifyRetry);
+    assert_eq!(turn_memory_work(RetryAuthority { deferred: false }), Step::Apply);
+    assert_eq!(turn_memory_work(Evidence { changed: true }), Step::Publish);
+    assert_eq!(turn_memory_work(Evidence { changed: false }), Step::Return);
+}
