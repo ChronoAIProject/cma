@@ -534,6 +534,7 @@ items = [
     "agent_output_index::AgentOutputStep::message_ordinal",
     "agent_output_index::AgentOutputStep::next",
     "agent_output_index::AgentOutputStep::tool",
+    "agent_output_index::supplied_tool",
     "agent_output_index::AgentOutputTool",
     "agent_output_index::AgentOutputTool::Absent",
     "agent_output_index::AgentOutputTool::None",
