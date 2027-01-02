@@ -16,7 +16,7 @@ impl KeyIssuer {
     }
 
     /// Only a positive answer for the named key settles the retirement.
-    // formal: blocked — Check client and key before DELETE, then read the HTTP status. | async, HTTP | Decided by access_retirement::retirement. | exact_application_key_accepts_only_200_for_live_and_already_ended_keys
+    // formal: blocked — Check client and key before DELETE, then read the HTTP status. | async, HTTP | Decided by access_retirement::retirement. | auth::keys::client_retirement::tests::exact_application_key_accepts_only_200_for_live_and_already_ended_keys
     pub async fn end_client_key(&self, id: &str) -> bool {
         let credentials = self.retirement_client.as_ref();
         let lengths = credentials.map(|(client, secret)| (client.len(), secret.expose().len()));

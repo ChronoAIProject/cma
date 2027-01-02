@@ -264,7 +264,7 @@ impl AccessCall {
             .await)
     }
 
-    // formal: blocked — Check waiting, mark and standing before reading the offer. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle never queues renewal. See request_order_tests::only_the_complete_published_handle_queues_renewal. | async, MongoDB and HTTP | Decided by access_request::request_step, person_access::stored_access, person_access::access_step, person_access::after_fetch and access_offer::offer_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
+    // formal: blocked — Check waiting, mark and standing before reading the offer. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle never queues renewal. See auth::person_access::tests::request_order_tests::only_the_complete_published_handle_queues_renewal. | async, MongoDB and HTTP | Decided by access_request::request_step, person_access::stored_access, person_access::access_step, person_access::after_fetch and access_offer::offer_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
     pub(super) async fn acquire(
         &mut self,
         auth: &AuthState,

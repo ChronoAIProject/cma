@@ -141,7 +141,7 @@ pub(in crate::store) fn outcome(
 }
 
 impl MongoSandboxStore {
-    // formal: blocked — Select the receipt before attempting its fenced write. | async, MongoDB | Decided by access_gap::key_access. | missing_consent_retries_a_failed_write_and_never_overrides_a_lost_claim
+    // formal: blocked — Select the receipt before attempting its fenced write. | async, MongoDB | Decided by access_gap::key_access. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::missing_consent_retries_a_failed_write_and_never_overrides_a_lost_claim
     pub(crate) async fn note_key_access(
         &self,
         ctx: &OperationContext,
@@ -150,7 +150,7 @@ impl MongoSandboxStore {
         record(&self.sandboxes, ctx, false, missing).await
     }
 
-    // formal: blocked — Read the active receipt before reporting a timeout on rollback. | async, MongoDB | Decided by access_gap::key_access and access_gap::access_end. | access_gap_create_deadline_releases_the_only_place_and_a_new_creation_works
+    // formal: blocked — Read the active receipt before reporting a timeout on rollback. | async, MongoDB | Decided by access_gap::key_access and access_gap::access_end. | sandbox::worker_tests::native_pool_tests::admission_conflict::access_gap_create_deadline_releases_the_only_place_and_a_new_creation_works
     pub(in crate::store) async fn create_access_timeout(
         &self,
         ctx: &OperationContext,
@@ -160,7 +160,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — Check the active operation before interpreting its receipt. | async, MongoDB | Decided by access_gap::key_access. | waiting_survives_a_late_offer_but_never_another_active_operation
+// formal: blocked — Check the active operation before interpreting its receipt. | async, MongoDB | Decided by access_gap::key_access. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::waiting_survives_a_late_offer_but_never_another_active_operation
 pub(in crate::store) async fn confirmed(
     sandboxes: &mongodb::Collection<Document>,
     ctx: &OperationContext,
@@ -190,7 +190,7 @@ async fn read(
         .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))
 }
 
-// formal: blocked — Persist the probe under the live attempt before confirming it. | async, MongoDB | Decided by access_gap::key_access. | a_positive_probe_cannot_park_create_when_the_offer_write_fails
+// formal: blocked — Persist the probe under the live attempt before confirming it. | async, MongoDB | Decided by access_gap::key_access. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::a_positive_probe_cannot_park_create_when_the_offer_write_fails
 pub(in crate::store) async fn remember_offer(
     sandboxes: &mongodb::Collection<Document>,
     ctx: &OperationContext,
@@ -198,7 +198,7 @@ pub(in crate::store) async fn remember_offer(
     record(sandboxes, ctx, true, None).await
 }
 
-// formal: blocked — Apply the live executing attempt, database deadline and receipt guards together before checking the match count. | async, MongoDB | Decided by access_gap::key_access and work_schema::numbered_phase::rules::plan and cma-sandbox-domain lease::ActiveOpLease::originating_fence. | access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
+// formal: blocked — Apply the live executing attempt, database deadline and receipt guards together before checking the match count. | async, MongoDB | Decided by access_gap::key_access and work_schema::numbered_phase::rules::plan and cma-sandbox-domain lease::ActiveOpLease::originating_fence. | sandbox::worker_tests::native_pool_tests::admission_conflict::access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
 async fn record(
     sandboxes: &mongodb::Collection<Document>,
     ctx: &OperationContext,

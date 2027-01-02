@@ -5,7 +5,7 @@ use cma_auth::retirement_custody::Local;
 
 impl ManagedSandboxCredentials {
     // Order before DELETE: the_application_only_ends_displaced_managed_keys_after_owner_absence.
-    // formal: blocked — Read custody and owner access before checking the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement and retirement_custody::custody and cma-sandbox-domain sandbox_operation::operation_owns_work. | displaced_debt_rechecks_the_claim_after_delete
+    // formal: blocked — Read custody and owner access before checking the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement and retirement_custody::custody and cma-sandbox-domain sandbox_operation::operation_owns_work. | sandbox::credential::tests::retirement_reauthorization_tests::retirement_claim_tests::displaced_debt_rechecks_the_claim_after_delete
     pub(in crate::sandbox::credential) async fn end_retired_key(
         &self,
         sandbox: &Sandbox,

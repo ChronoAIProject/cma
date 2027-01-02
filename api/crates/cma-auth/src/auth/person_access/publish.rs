@@ -32,7 +32,7 @@ fn unavailable() -> StoreError {
 
 impl AuthState {
     /// A running lease or unreadable row leaves retirement with the owner.
-    // formal: blocked — Read once, check the row before the lease clock and call stored only after the lease clears. | async, MongoDB | Decided by access_retirement::retirement and person_access::stored_access. | a_reader_adopts_a_due_handle_between_renewals_and_finishes_the_handover
+    // formal: blocked — Read once, check the row before the lease clock and call stored only after the lease clears. | async, MongoDB | Decided by access_retirement::retirement and person_access::stored_access. | auth::person_access::tests::a_reader_adopts_a_due_handle_between_renewals_and_finishes_the_handover
     pub async fn retirement_access(&self, owner: &SubjectId) -> Option<StoredAccess> {
         use crate::access_retirement::{retirement, Action, Observation};
         let read = self.store.subject(owner).await;

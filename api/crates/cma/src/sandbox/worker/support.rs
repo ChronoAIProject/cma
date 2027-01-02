@@ -300,7 +300,7 @@ pub(crate) async fn settle_create_credential<T>(
     }
 }
 
-// formal: blocked — Await the receipt before returning a terminal Revive refusal. | async, MongoDB | Decided by access_gap::key_access. | missing_consent_retries_a_failed_write_and_never_overrides_a_lost_claim
+// formal: blocked — Await the receipt before returning a terminal Revive refusal. | async, MongoDB | Decided by access_gap::key_access. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::missing_consent_retries_a_failed_write_and_never_overrides_a_lost_claim
 pub(in crate::sandbox) async fn settle_revive_credential(
     store: &crate::store::MongoSandboxStore,
     ctx: &OperationContext,

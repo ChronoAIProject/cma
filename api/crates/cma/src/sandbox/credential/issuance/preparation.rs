@@ -40,7 +40,7 @@ fn unavailable() -> CredentialError {
     CredentialError::Unavailable("owner access check unavailable".into())
 }
 
-// formal: blocked — Read the switch before the receipt, then probe only on a miss and persist a positive answer before waiting. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_offer::offer_step. | a_positive_probe_cannot_park_create_when_the_offer_write_fails
+// formal: blocked — Read the switch before the receipt, then probe only on a miss and persist a positive answer before waiting. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_offer::offer_step. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::a_positive_probe_cannot_park_create_when_the_offer_write_fails
 async fn confirmed_offer(
     grant: &IssuanceGrant<'_>,
     auth: Option<&crate::auth::AuthState>,
@@ -86,7 +86,7 @@ async fn confirmed_offer(
 }
 
 impl ManagedSandboxCredentials {
-    // formal: blocked — Read owner authority and consent before issuer preparation, renew once on refusal and check expired approval before reservation. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_gap::key_step and maintenance_rules::issuer_http_refusal and access_offer::offer_step and access_renewal::renewal_step and access_consent::review_services and access_consent::missing_names and auth::owner_renewal_rules::approval_bearer_route. | access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
+    // formal: blocked — Read owner authority and consent before issuer preparation, renew once on refusal and check expired approval before reservation. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_gap::key_step and maintenance_rules::issuer_http_refusal and access_offer::offer_step and access_renewal::renewal_step and access_consent::review_services and access_consent::missing_names and auth::owner_renewal_rules::approval_bearer_route. | sandbox::worker_tests::native_pool_tests::admission_conflict::access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
     pub(super) async fn prepare_credential(
         &self,
         sandbox: &Sandbox,
@@ -295,7 +295,7 @@ impl ManagedSandboxCredentials {
         ))
     }
 
-    // formal: blocked — Verify the selected connection before issuer preparation and check the route before and after adding repository scope. | async, HTTP | Decided by access_gap::key_access and runtime::GithubCredentialRoute::is_valid. | a_refused_selected_connection_stops_before_scope_preparation_and_dispatch
+    // formal: blocked — Verify the selected connection before issuer preparation and check the route before and after adding repository scope. | async, HTTP | Decided by access_gap::key_access and runtime::GithubCredentialRoute::is_valid. | sandbox::credential::tests::legacy_admission_tests::a_refused_selected_connection_stops_before_scope_preparation_and_dispatch
     async fn prepare_once(
         &self,
         sandbox: &Sandbox,

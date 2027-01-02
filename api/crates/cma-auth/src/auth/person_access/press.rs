@@ -108,7 +108,7 @@ fn token_fields(row: &SubjectAuthState) -> Option<(bool, bool)> {
     })
 }
 
-// formal: blocked — Check headers and mode before the offer, forward the row checked by SubjectAuthState::validate to renewal and recheck standing after the mark. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle wakes only for a live token. See request_order_tests::only_the_complete_published_handle_queues_renewal. | async, HTTP and MongoDB | Decided by access_request::press_action, access_offer::offer_step, person_access::complete_row, fencing::SubjectFencing::validate, person_access::renewal and access_gap::press_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
+// formal: blocked — Check headers and mode before the offer, forward the row checked by SubjectAuthState::validate to renewal and recheck standing after the mark. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle wakes only for a live token. See auth::person_access::tests::request_order_tests::only_the_complete_published_handle_queues_renewal. | async, HTTP and MongoDB | Decided by access_request::press_action, access_offer::offer_step, person_access::complete_row, fencing::SubjectFencing::validate, person_access::renewal and access_gap::press_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
 async fn reconcile(
     auth: &Arc<AuthState>,
     headers: &axum::http::HeaderMap,

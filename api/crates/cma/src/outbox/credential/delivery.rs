@@ -69,7 +69,7 @@ async fn deliver_with_owner(
 }
 
 // Order before DELETE: sealed_debt_waits_between_renewals_on_unreadable_access_and_on_claim_loss.
-// formal: blocked — Try the owner first, read the sealed parent and access, then check the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement and cma-sandbox-domain sandbox_operation::operation_owns_work and covered_retirement_key_rule. | sealed_debt_rechecks_the_claim_after_delete
+// formal: blocked — Try the owner first, read the sealed parent and access, then check the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement and cma-sandbox-domain sandbox_operation::operation_owns_work and covered_retirement_key_rule. | composition::outbox::retirement_tests::readmission::sealed_debt_rechecks_the_claim_after_delete
 pub(crate) async fn deliver_with_schedule(
     effects: Option<&crate::outbox::worker::CredentialEffects>,
     store: &crate::store::outbox_debts::OutboxDebtStore,
