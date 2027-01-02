@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -103,3 +103,3 @@
+         StopReply::Accepted(reply) => RollbackStopAction::Validate(reply),
+-        StopReply::StaleFence => RollbackStopAction::Stale,
++        StopReply::StaleFence => RollbackStopAction::Pending,
+         StopReply::Failed(error) => RollbackStopAction::WarnFailure(error),

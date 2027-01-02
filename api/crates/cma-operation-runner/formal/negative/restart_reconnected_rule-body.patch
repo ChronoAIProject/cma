@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -24,3 +24,3 @@
+ pub fn restart_reconnected(expected: &str, observed: Option<&str>) -> bool {
+-    matches!(observed, Some(conversation) if conversation == expected)
++    matches!(observed, Some(conversation) if conversation != expected)
+ }

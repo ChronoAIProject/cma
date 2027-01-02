@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_receiver_rules_spec.rs
++++ b/src/fenced_timeout/restart_receiver_rules_spec.rs
+@@ -66,4 +66,4 @@
+ pub open spec fn relay_predecessor_rule(next: u64, step: RelayPredecessor) -> bool {
+-    &&& (step is Refuse <==> next < 2)
+-    &&& (step is Original <==> next == 2)
++    &&& (step is Refuse ==> next < 2)
++    &&& (step is Original ==> next == 1 || next == 2)
+     &&& (step is Numbered <==> next > 2)

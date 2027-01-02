@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -305,3 +305,3 @@
+     match (coordinator, observed) {
+-        (None, _) => ControlTracking::Untracked,
++        (None, _) => ControlTracking::Refused,
+         (Some(coordinator), None) => ControlTracking::Track(coordinator),

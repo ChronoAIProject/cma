@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -322,3 +322,3 @@
+         && matches!(phase, OpExecPhase::Executing)
+-        && original > 0
++        && original != writer
+         && original <= writer

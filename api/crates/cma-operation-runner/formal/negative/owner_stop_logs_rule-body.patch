@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -256,3 +256,3 @@
+             logs.push(first);
+-            OwnerStopLogs::Publish(logs)
++            OwnerStopLogs::Empty
+         }

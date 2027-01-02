@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -142,6 +142,6 @@
+     &&& (step is ReadConversation <==> answered && conversation is None)
+-    &&& (step is Retain <==> answered && nonblank)
++    &&& (step is Retain ==> answered && conversation is Some)
+     &&& (step matches StopAcknowledgementStep::Retain(id)
+         ==> (conversation matches Some(Some((original, _))) && id@ == original@))
+-    &&& (step is Refuse <==> stop is None || (kept matches Some(answer) && !answer)
++    &&& (step is Refuse ==> stop is None || (kept matches Some(answer) && !answer)
+         || answered && conversation is Some && !nonblank)

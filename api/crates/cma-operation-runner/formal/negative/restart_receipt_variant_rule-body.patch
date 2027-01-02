@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -16,3 +16,3 @@
+     match observed {
+-        Ok(receipt) => Some(receipt),
++        Ok(_) => None,
+         Err(_) => None,

@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -178,4 +178,4 @@
+     &&& (step is CheckPredecessor <==> eligible && predecessor is None)
+-    &&& (step is Confirmed <==> eligible && (predecessor matches Some(matches) && matches))
+-    &&& (step is Refuse <==> !active
++    &&& (step is Confirmed ==> accepted && (predecessor matches Some(matches) && matches))
++    &&& (step is Refuse ==> !active
+         || (identity matches Some(matches) && !matches)
