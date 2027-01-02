@@ -3,10 +3,13 @@ verus! {
         result == ((terminal, dispatched, marked) == (false, true, true))
     }
 
-    pub open spec fn review_operation_rule(parked: Option<i64>, dispatched: Option<u64>, result: bool) -> bool {
-        let same = parked.is_some() && dispatched.is_some()
-            && parked.unwrap() as int == dispatched.unwrap() as int;
-        result == same
+    pub open spec fn review_operation_rule(
+        parked: StoredValue<i64>, dispatched: Option<u64>, result: Result<bool, ()>,
+    ) -> bool {
+        let same = parked matches StoredValue::Present(saved)
+            && dispatched matches Some(live) && saved as int == live as int;
+        (parked is Malformed && result == Err(()))
+            || (!(parked is Malformed) && result == Ok(same))
     }
 
     pub open spec fn review_resume_rule(scanned: usize, limit: usize, last: Option<u64>, result: Option<u64>) -> bool {

@@ -426,7 +426,7 @@ async fn execute(
 ) -> Result<TargetedControlInspection, CommandLedgerError> {
     request.validate()?;
     let credit = if mode == Mode::Reserve {
-        super::retry::credit_preflight(store, &request.command).await
+        super::retry::credit_preflight(store, &request.command).await?
     } else {
         None
     };

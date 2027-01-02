@@ -395,3 +395,112 @@ async fn retained_message_skips_credit_refresh_and_still_rejects_a_conflicting_r
     );
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn failed_credit_preflight_does_not_fall_back_to_cached_admission() {
+    use cma_core_store::credit_standing::{
+        CreditAdmission, CreditObservation, CreditPreflight, CreditRead, CreditStart,
+        CreditStopTarget, OwnerCreditStanding,
+    };
+    use layer2_core::SubjectId;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Standing {
+        fail: AtomicBool,
+        preflights: AtomicUsize,
+        session_reads: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl OwnerCreditStanding for Standing {
+        async fn preflight(
+            &self,
+            payer: &SubjectId,
+            start: CreditStart,
+        ) -> mongodb::error::Result<CreditPreflight> {
+            assert_eq!(start, CreditStart::Ordinary);
+            self.preflights.fetch_add(1, Ordering::SeqCst);
+            if self.fail.load(Ordering::SeqCst) {
+                return Err(mongodb::error::Error::custom("fixture credit preflight failed"));
+            }
+            Ok(CreditPreflight {
+                payer: payer.clone(),
+                start,
+                read: CreditRead::Cached,
+            })
+        }
+
+        async fn read_admission_in_session(
+            &self,
+            _: &mut mongodb::ClientSession,
+            payer: &SubjectId,
+            preflight: &CreditPreflight,
+            _: u64,
+        ) -> mongodb::error::Result<CreditAdmission> {
+            assert_eq!(&preflight.payer, payer);
+            self.session_reads.fetch_add(1, Ordering::SeqCst);
+            Ok(CreditAdmission::Allowed)
+        }
+
+        async fn refresh_restriction(
+            &self,
+            _: &SubjectId,
+        ) -> mongodb::error::Result<Option<CreditObservation>> {
+            panic!("command admission cannot request stop authority");
+        }
+
+        async fn fence_credit_stop_in_session(
+            &self,
+            _: &mut mongodb::ClientSession,
+            _: &SubjectId,
+            _: CreditObservation,
+            _: &CreditStopTarget,
+            _: u64,
+        ) -> mongodb::error::Result<bool> {
+            panic!("command admission cannot write credit stop authority");
+        }
+    }
+
+    let (client, name) = database("command_credit_preflight_failure").await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let standing = Arc::new(Standing::default());
+    store.install_credit_standing(standing.clone()).unwrap();
+    let original_request = request(&agent, &parent, "credit-retained");
+    let original = record(store.reserve_command(original_request.clone()).await.unwrap());
+    assert_eq!(standing.preflights.load(Ordering::SeqCst), 1);
+    assert_eq!(standing.session_reads.load(Ordering::SeqCst), 1);
+
+    standing.fail.store(true, Ordering::SeqCst);
+    assert_eq!(
+        store.reserve_command(original_request).await,
+        Ok(CommandReservationResult::Existing(Box::new(original)))
+    );
+    assert_eq!(standing.preflights.load(Ordering::SeqCst), 1);
+    assert_eq!(standing.session_reads.load(Ordering::SeqCst), 1);
+
+    let fresh = request(&agent, &parent, "credit-read-failed");
+    assert_eq!(
+        store.reserve_command(fresh.clone()).await,
+        Err(CommandLedgerError::Unavailable)
+    );
+    assert_eq!(standing.preflights.load(Ordering::SeqCst), 2);
+    assert_eq!(standing.session_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        1
+    );
+    assert!(store
+        .get_admitted_command(&fresh.scope(), &fresh.key_sha256)
+        .await
+        .unwrap()
+        .is_none());
+
+    standing.fail.store(false, Ordering::SeqCst);
+    let retried = record(store.reserve_command(fresh).await.unwrap());
+    assert_eq!(retried.receipt.agent_order, 2);
+    assert_eq!(standing.preflights.load(Ordering::SeqCst), 3);
+    assert_eq!(standing.session_reads.load(Ordering::SeqCst), 2);
+    client.database(&name).drop().await.unwrap();
+}

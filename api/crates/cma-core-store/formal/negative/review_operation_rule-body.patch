@@ -1,7 +1,7 @@
 --- a/src/agent_commands/command_review/rules.rs
 +++ b/src/agent_commands/command_review/rules.rs
-@@ -26,3 +26,3 @@
+@@ -18,3 +18,3 @@
      match (parked, dispatched) {
--        (Some(parked), Some(dispatched)) => parked >= 0 && parked as u64 == dispatched,
-+        (Some(parked), Some(dispatched)) => parked >= 0 && parked as u64 <= dispatched,
-         _ => false,
+-        (StoredValue::Malformed, _) => Err(()),
++        (StoredValue::Malformed, _) => Ok(false),
+         (StoredValue::Present(parked), Some(dispatched)) => Ok(parked >= 0 && parked as u64 == dispatched),

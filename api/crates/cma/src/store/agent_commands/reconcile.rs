@@ -249,7 +249,7 @@ async fn reconcile_record(
             let block = reconcile_park::block(
                 store,
                 &document,
-                if lane_records::invalid_counters(&lane_row) {
+                if lane_records::invalid_counters(&lane_row)? {
                     Reason::InvalidLane
                 } else {
                     Reason::LaneRead

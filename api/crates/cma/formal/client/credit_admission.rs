@@ -17,6 +17,19 @@ fn check_command_credit_preflight(kind: AgentOperationKind, receipt: Option<Resu
     assert(!known && !interrupt && absent && failed); // checks command_credit_preflight_rule with check_command_credit_preflight in command_preflight_skips_interrupts_and_known_receipts
 }
 
+fn check_command_credit_preflight_read(observed: Result<Option<u32>, u32>) {
+    let ghost original = observed;
+    let outcome = command_credit_preflight_read(observed);
+    let exact = command_credit_preflight_read::<u32, u32>(Ok(Some(7)));
+    let absent = command_credit_preflight_read::<u32, u32>(Ok(None));
+    let failed = command_credit_preflight_read::<u32, u32>(Err(11));
+    let ghost relation = match original {
+        Ok(preflight) => outcome == Ok(preflight),
+        Err(_) => outcome == Err(()),
+    };
+    assert(relation && exact == Ok(Some(7)) && absent == Ok(None) && failed == Err(())); // checks command_credit_preflight_read_rule with check_command_credit_preflight_read in store::sandbox_mongo_integration_tests::command_ledger_tests::admission_tests::failed_credit_preflight_does_not_fall_back_to_cached_admission
+}
+
 fn check_command_credit_dispatch() {
     let approval = command_credit_dispatch(AgentOperationKind::AnswerApproval, true);
     let message = command_credit_dispatch(AgentOperationKind::SendMessage, true);
