@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_retry_policy_rules_spec.rs
++++ b/src/fenced_timeout/agent_retry_policy_rules_spec.rs
+@@ -53,3 +53,3 @@
+     &&& decision.parked == (enabled && should_park_retry(maintenance, external, attempts))
+-    &&& decision.delay_ns as int == if enabled && policy > minimum { policy } else { minimum }
++    &&& decision.delay_ns as int <= if enabled && policy > minimum { policy } else { minimum }
+ }

@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/agent_retry_policy_rules_spec.rs
++++ b/src/fenced_timeout/agent_retry_policy_rules_spec.rs
+@@ -66,4 +66,4 @@
+     &&& (action is LedgerHold <==> observed is LedgerHold)
+-    &&& (action is ExternalRetry <==> replacement)
+-    &&& (action is Retry <==> (observed is Unavailable || observed is Other) && !replacement)
++    &&& (action is ExternalRetry ==> observed is Unavailable)
++    &&& (action is Retry ==> observed is Unavailable || observed is Other)
+ }

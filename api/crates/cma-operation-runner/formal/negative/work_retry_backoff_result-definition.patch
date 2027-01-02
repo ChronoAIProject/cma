@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_retry_policy_rules_spec.rs
++++ b/src/fenced_timeout/agent_retry_policy_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn work_retry_backoff_result(base_ns: u128, attempts: u32, delay: u128) -> bool {
+-    delay as int == retry_backoff_delay(base_ns, attempts)
++    delay as int <= retry_backoff_delay(base_ns, attempts)
+ }

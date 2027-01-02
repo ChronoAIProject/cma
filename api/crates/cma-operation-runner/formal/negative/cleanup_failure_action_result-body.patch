@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/agent_retry_policy_rules.rs
++++ b/src/fenced_timeout/agent_retry_policy_rules.rs
+@@ -153,4 +153,3 @@
+         CleanupFailureObservation::Unavailable(detail)
+-            if detail == "bound runtime process was replaced; durable recovery is pending"
+-                || detail == "retiring native runtime process was replaced" =>
++            if detail == "bound runtime process was replaced; durable recovery is pending" =>
+         {

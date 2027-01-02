@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_retry_policy_rules.rs
++++ b/src/fenced_timeout/agent_retry_policy_rules.rs
+@@ -96,3 +96,3 @@
+ ) -> WorkRetryPacing {
+-    let minimum = if failure == hold_classes[0] || failure == hold_classes[1] {
++    let minimum = if failure == hold_classes[1] {
+         let floor = 30 * RETRY_SECOND_NS;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_retry_policy_rules.rs
++++ b/src/fenced_timeout/agent_retry_policy_rules.rs
+@@ -33,3 +33,3 @@
+     };
+-    let five_minutes = 300 * RETRY_SECOND_NS;
++    let five_minutes = 299 * RETRY_SECOND_NS;
+     let cap = if base_ns > five_minutes {

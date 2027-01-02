@@ -4531,3 +4531,32 @@ items = [
     "fenced_timeout::delete_agent_rules::delete_receiver_action",
     "fenced_timeout::delete_agent_rules::delete_receiver_budget_ms",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the Agent cleanup failure class and durable work retry pacing."
+items = [
+    "fenced_timeout::agent_retry_policy_rules",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureAction",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureAction::ExternalRetry",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureAction::LedgerHold",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureAction::Retry",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureAction::StaleFence",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureAction::StartupHold",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureObservation",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureObservation::LedgerHold",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureObservation::Other",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureObservation::StaleFence",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureObservation::StartupHold",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureObservation::Unavailable",
+    "fenced_timeout::agent_retry_policy_rules::CleanupFailureObservation::Unavailable::0",
+    "fenced_timeout::agent_retry_policy_rules::RETRY_PROBE_NS",
+    "fenced_timeout::agent_retry_policy_rules::RETRY_SECOND_NS",
+    "fenced_timeout::agent_retry_policy_rules::WorkRetryPacing",
+    "fenced_timeout::agent_retry_policy_rules::WorkRetryPacing::delay_ns",
+    "fenced_timeout::agent_retry_policy_rules::WorkRetryPacing::parked",
+    "fenced_timeout::agent_retry_policy_rules::agent_retry_pacing",
+    "fenced_timeout::agent_retry_policy_rules::cleanup_failure_action",
+    "fenced_timeout::agent_retry_policy_rules::work_retry_backoff",
+    "fenced_timeout::agent_retry_policy_rules::work_retry_pacing",
+]

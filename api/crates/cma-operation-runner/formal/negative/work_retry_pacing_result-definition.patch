@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_retry_policy_rules_spec.rs
++++ b/src/fenced_timeout/agent_retry_policy_rules_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    &&& decision.parked == should_park_retry(maintenance, external, attempts)
++    &&& (decision.parked ==> should_park_retry(maintenance, external, attempts))
+     &&& decision.delay_ns as int == retry_policy_delay(maintenance, external, attempts, base_ns)
