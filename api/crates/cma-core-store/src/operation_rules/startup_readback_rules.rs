@@ -40,6 +40,43 @@ pub enum ReadyLogRead {
     Different,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadyReadFence {
+    Current,
+    Stale,
+    Superseded,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadyReconcileStep<'a, Row> {
+    CheckFence,
+    ReadRow,
+    ReadReceipt(&'a Row),
+    StaleFence,
+    Superseded,
+    Unresolved,
+}
+
+// Rule — Reconciliation reads the receipt only after the current fence and the exact Agent row are present.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_ready_reconcile_rule(fence, row, step)))]
+pub fn startup_ready_reconcile_step<Row>(
+    fence: Option<ReadyReadFence>,
+    row: Option<Option<&Row>>,
+) -> ReadyReconcileStep<'_, Row> {
+    match fence {
+        None => ReadyReconcileStep::CheckFence,
+        Some(ReadyReadFence::Stale) => ReadyReconcileStep::StaleFence,
+        Some(ReadyReadFence::Superseded) => ReadyReconcileStep::Superseded,
+        Some(ReadyReadFence::Current) => match row {
+            None => ReadyReconcileStep::ReadRow,
+            Some(None) => ReadyReconcileStep::Unresolved,
+            Some(Some(row)) => ReadyReconcileStep::ReadReceipt(row),
+        },
+    }
+}
+
 /// Keep a missing receipt field distinct from a present value of the wrong type.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

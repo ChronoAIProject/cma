@@ -1,0 +1,8 @@
+--- a/src/operation_rules/startup_readback_rules_spec.rs
++++ b/src/operation_rules/startup_readback_rules_spec.rs
+@@ -10,4 +10,4 @@
+     &&& (step is ReadRow <==> current && row is None)
+     &&& (step is Unresolved <==> current && row == Some(None))
+-    &&& (step matches ReadyReconcileStep::ReadReceipt(value) ==> current && row == Some(Some(value)))
++    &&& (step is ReadReceipt ==> current && row matches Some(Some(_)))
+ }

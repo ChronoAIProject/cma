@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn startup_ready_reconcile_rule<Row>(
+    fence: Option<ReadyReadFence>, row: Option<Option<&Row>>, step: ReadyReconcileStep<'_, Row>,
+) -> bool {
+    let current = fence == Some(ReadyReadFence::Current);
+    &&& (step is CheckFence <==> fence is None)
+    &&& (step is StaleFence <==> fence == Some(ReadyReadFence::Stale))
+    &&& (step is Superseded <==> fence == Some(ReadyReadFence::Superseded))
+    &&& (step is ReadRow <==> current && row is None)
+    &&& (step is Unresolved <==> current && row == Some(None))
+    &&& (step matches ReadyReconcileStep::ReadReceipt(value) ==> current && row == Some(Some(value)))
+}
+
 pub open spec fn startup_ready_log_head_rule(
     claim: u64, recorded_claim: ReadyLogHead, source: ReadyLogHead, head: Option<u64>,
 ) -> bool {

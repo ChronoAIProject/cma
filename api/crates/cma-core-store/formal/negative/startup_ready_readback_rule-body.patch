@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_readback_rules.rs
 +++ b/src/operation_rules/startup_readback_rules.rs
-@@ -125,5 +125,5 @@
+@@ -162,5 +162,5 @@
      }
      match facts.event {
 -        None => return ReadyReadbackStep::ReadEvent,

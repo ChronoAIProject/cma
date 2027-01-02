@@ -1,6 +1,27 @@
 use cma_core_store::operation_rules::startup_readback_rules::*;
 
 #[test]
+fn ready_reconciliation_reads_only_under_the_current_fence() {
+    use ReadyReadFence as Fence;
+    use ReadyReconcileStep as Step;
+    let row = "persisted Agent";
+    for (fence, observation, step) in [
+        (None, Some(Some(&row)), Step::CheckFence),
+        (Some(Fence::Stale), Some(Some(&row)), Step::StaleFence),
+        (Some(Fence::Superseded), Some(Some(&row)), Step::Superseded),
+        (Some(Fence::Current), None, Step::ReadRow),
+        (Some(Fence::Current), Some(None), Step::Unresolved),
+        (
+            Some(Fence::Current),
+            Some(Some(&row)),
+            Step::ReadReceipt(&row),
+        ),
+    ] {
+        assert_eq!(startup_ready_reconcile_step(fence, observation), step);
+    }
+}
+
+#[test]
 fn ready_readback_requires_every_effect_in_order() {
     use ReadyReadbackStep as Step;
     let command = "first";

@@ -3,6 +3,16 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn reconcile_entry() {
+    let row = 84u32;
+    let stale = startup_ready_reconcile_step(Some(ReadyReadFence::Stale), Some(Some(&row)));
+    let read = startup_ready_reconcile_step(Some(ReadyReadFence::Current), Some(Some(&row)));
+    assert(stale is StaleFence && read == ReadyReconcileStep::ReadReceipt(&row)); // checks startup_ready_reconcile_rule with startup_readback_rules_client::reconcile_entry in startup_readback_rules::ready_reconciliation_reads_only_under_the_current_fence
+    let absent = startup_ready_reconcile_step::<u32>(Some(ReadyReadFence::Current), Some(None));
+    let unasked = startup_ready_reconcile_step(None, Some(Some(&row)));
+    assert(absent is Unresolved && unasked is CheckFence);
+}
+
 pub fn log_head(claim: u64) {
     let legacy = startup_ready_log_head(claim, ReadyLogHead::Missing, ReadyLogHead::Missing);
     let exact = startup_ready_log_head(8, ReadyLogHead::Recorded(8), ReadyLogHead::Recorded(8));
