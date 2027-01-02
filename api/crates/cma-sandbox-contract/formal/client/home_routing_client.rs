@@ -49,22 +49,17 @@ pub fn check_scoped_home_provider() {
 }
 
 pub fn check_home_reservation() {
-    let conflicting = classify_home_reservation(
-        Some("fixture"), true,
-        || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) },
-    );
+    let legacy = || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) };
+    let failed = || -> (result: Result<bool, u8>) ensures result == Err(7u8) { Err(7) };
+    assert(legacy.ensures((), Ok(false)));
+    assert(failed.ensures((), Err(7u8)));
+    let conflicting = classify_home_reservation(Some("fixture"), true, legacy);
     assert(conflicting == Ok(HomeReservation::ConflictingProvider)); // checks home_reservation_rule with check_home_reservation in boundary::decisions::home_reservation_keeps_scope_and_propagates_recorded_provider_errors
 
-    let retained = classify_home_reservation(
-        Some("fixture"), false,
-        || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) },
-    );
+    let retained = classify_home_reservation(Some("fixture"), false, legacy);
     assert(retained == Ok(HomeReservation::KeepScope));
 
-    let unresolved = classify_home_reservation(
-        Some("fixture"), false,
-        || -> (result: Result<bool, u8>) ensures result == Err(7u8) { Err(7) },
-    );
+    let unresolved = classify_home_reservation(Some("fixture"), false, failed);
     assert(unresolved == Err(7u8));
 
     let unscoped = classify_home_reservation(
@@ -189,9 +184,10 @@ pub fn check_native_home_receipt_authority() {
         || -> (result: Result<bool, u8>) ensures result == Err(9u8) { Err(9) },
     );
     assert(wrong_request == Ok(false)); // checks native_home_receipt_rule with check_native_home_receipt_authority in boundary::decisions::native_home_receipt_reads_reference_only_after_request_and_uid
+    let unavailable = || -> (result: Result<bool, u8>) ensures result == Err(9u8) { Err(9) };
+    assert(unavailable.ensures((), Err(9u8)));
     let failed_reference = native_home_receipt_matches(
-        "pvc-a", "pvc-a", || -> (same: bool) ensures same { true },
-        || -> (result: Result<bool, u8>) ensures result == Err(9u8) { Err(9) },
+        "pvc-a", "pvc-a", || -> (same: bool) ensures same { true }, unavailable,
     );
     assert(failed_reference == Err(9u8));
 }
