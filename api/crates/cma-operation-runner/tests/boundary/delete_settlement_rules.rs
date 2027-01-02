@@ -3,7 +3,7 @@ use cma_operation_runner::fenced_timeout::{
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
-    status::AgentStatus,
+    status::{AgentStatus, WorktreeStatus},
 };
 
 #[test]
@@ -238,6 +238,144 @@ fn memory_delete_publication_requires_whole_record_equality_and_valid_conversati
         &expected,
         PartialEq::eq,
         |target| target.0 == 2
+    ));
+}
+
+#[test]
+fn memory_delete_witness_requires_exact_claim_log_and_removed_worktree() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "delete".into(),
+        MajorOpKind::DeleteAgent,
+        "worker".into(),
+        100,
+    )
+    .unwrap();
+    let later_lease = lease.renew(101).unwrap();
+    let parents = DeleteWitnessParents {
+        workspace: "workspace",
+        sandbox: "sandbox",
+        owner: "owner",
+    };
+    let previous = DeleteWitnessAgent {
+        status: AgentStatus::Deleting,
+        revision: 7,
+        worktree: "tree",
+        parents,
+        lease: Some(&lease),
+    };
+    let terminal = DeleteWitnessAgent {
+        status: AgentStatus::Deleted,
+        revision: 8,
+        worktree: "tree",
+        parents,
+        lease: None,
+    };
+    assert!(delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous,
+        terminal,
+        claim: &lease,
+        terminal_fence: lease.op_fence,
+    }));
+    assert!(!delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous,
+        terminal,
+        claim: &later_lease,
+        terminal_fence: lease.op_fence,
+    }));
+    for rejected in [
+        DeleteWitnessAgent {
+            status: AgentStatus::Deleting,
+            ..terminal
+        },
+        DeleteWitnessAgent {
+            revision: 7,
+            ..terminal
+        },
+        DeleteWitnessAgent {
+            worktree: "other",
+            ..terminal
+        },
+        DeleteWitnessAgent {
+            lease: Some(&lease),
+            ..terminal
+        },
+        DeleteWitnessAgent {
+            parents: DeleteWitnessParents {
+                owner: "other",
+                ..parents
+            },
+            ..terminal
+        },
+    ] {
+        assert!(!delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+            previous,
+            terminal: rejected,
+            claim: &lease,
+            terminal_fence: lease.op_fence,
+        }));
+    }
+    let log = DeleteWitnessLog {
+        agent: "agent",
+        sequence: 5,
+        appended_at: "published",
+        deleted: true,
+    };
+    assert!(delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed: Some(log),
+        agent: "agent",
+        sequence: 5,
+        deleted_at: Some("published"),
+    }));
+    for rejected in [
+        None,
+        Some(DeleteWitnessLog {
+            agent: "other",
+            ..log
+        }),
+        Some(DeleteWitnessLog {
+            appended_at: "other",
+            ..log
+        }),
+        Some(DeleteWitnessLog { sequence: 6, ..log }),
+        Some(DeleteWitnessLog {
+            deleted: false,
+            ..log
+        }),
+    ] {
+        assert!(!delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+            observed: rejected,
+            agent: "agent",
+            sequence: 5,
+            deleted_at: Some("published"),
+        }));
+    }
+    assert!(delete_memory_witness_evidence(
+        DeleteWitnessCheck::Worktree {
+            status: WorktreeStatus::Removed,
+            agent: Some("agent"),
+            expected_agent: "agent",
+            parents,
+            expected_parents: parents,
+        }
+    ));
+    assert!(!delete_memory_witness_evidence(
+        DeleteWitnessCheck::Worktree {
+            status: WorktreeStatus::Removed,
+            agent: Some("other"),
+            expected_agent: "agent",
+            parents,
+            expected_parents: parents,
+        }
+    ));
+    assert!(!delete_memory_witness_evidence(
+        DeleteWitnessCheck::Worktree {
+            status: WorktreeStatus::Ready,
+            agent: Some("agent"),
+            expected_agent: "agent",
+            parents,
+            expected_parents: parents,
+        }
     ));
 }
 

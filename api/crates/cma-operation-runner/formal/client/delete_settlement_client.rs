@@ -4,7 +4,7 @@ use cma_operation_runner::fenced_timeout::{
 };
 use cma_sandbox_domain::{
     lease::{lease_facts, ActiveOpLease, MajorOpKind},
-    status::AgentStatus,
+    status::{AgentStatus, WorktreeStatus},
 };
 use vstd::prelude::*;
 
@@ -86,6 +86,42 @@ pub fn memory_delete_publication_requires_whole_record_equality_and_valid_conver
             ensures answer == (target.0 == 2) { target.0 == 2 },
     );
     assert(exact && !different && !corrupt); // checks agent_delete_memory_projection_rule with delete_settlement_client::memory_delete_publication_requires_whole_record_equality_and_valid_conversation in delete_settlement_rules::memory_delete_publication_requires_whole_record_equality_and_valid_conversation
+}
+
+pub fn memory_delete_witness_requires_exact_claim_log_and_removed_worktree(
+    lease: &ActiveOpLease, later_lease: &ActiveOpLease,
+)
+    requires
+        lease_facts(lease) == ("delete"@, MajorOpKind::DeleteAgent, 6u64, None,
+            "worker"@, 5_000i64, 45_000i64, cma_sandbox_domain::OpExecPhase::Executing),
+        lease_facts(later_lease) == ("delete"@, MajorOpKind::DeleteAgent, 6u64, None,
+            "worker"@, 6_000i64, 45_000i64, cma_sandbox_domain::OpExecPhase::Executing),
+{
+    let parents = DeleteWitnessParents { workspace: "workspace", sandbox: "sandbox", owner: "owner" };
+    let previous = DeleteWitnessAgent { status: AgentStatus::Deleting, revision: 7, worktree: "tree", parents, lease: Some(lease) };
+    let terminal = DeleteWitnessAgent { status: AgentStatus::Deleted, revision: 8, worktree: "tree", parents, lease: None };
+    let exact = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous, terminal, claim: lease, terminal_fence: 6,
+    });
+    let renewed = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous, terminal, claim: later_lease, terminal_fence: 6,
+    });
+    let log = DeleteWitnessLog { agent: "agent", sequence: 5, appended_at: "published", deleted: true };
+    let exact_log = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed: Some(log), agent: "agent", sequence: 5, deleted_at: Some("published"),
+    });
+    let wrong_time = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed: Some(log), agent: "agent", sequence: 5, deleted_at: Some("other"),
+    });
+    let removed = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
+        status: WorktreeStatus::Removed, agent: Some("agent"), expected_agent: "agent",
+        parents, expected_parents: parents,
+    });
+    let live = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
+        status: WorktreeStatus::Ready, agent: Some("agent"), expected_agent: "agent",
+        parents, expected_parents: parents,
+    });
+    assert(exact && !renewed && exact_log && !wrong_time && removed && !live); // checks agent_delete_memory_witness_evidence_rule with delete_settlement_client::memory_delete_witness_requires_exact_claim_log_and_removed_worktree in delete_settlement_rules::memory_delete_witness_requires_exact_claim_log_and_removed_worktree
 }
 
 pub fn memory_records_only_the_deleting_to_deleted_witness() {

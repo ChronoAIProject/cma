@@ -111,4 +111,36 @@ pub open spec fn agent_delete_memory_witness_rule(current: AgentStatus, next: Ag
     record == (current is Deleting && next is Deleted)
 }
 
+pub open spec fn agent_delete_memory_witness_evidence_rule(
+    observed: DeleteWitnessCheck<'_>, exact: bool,
+) -> bool {
+    match observed {
+        DeleteWitnessCheck::Agent { previous, terminal, claim, terminal_fence } => {
+            let record = lease_facts(claim);
+            exact == (
+                previous.status is Deleting && terminal.status is Deleted
+                && (previous.lease matches Some(stored)
+                    && lease_facts(stored) == lease_facts(claim))
+                && terminal.lease is None
+                && terminal.revision as int == previous.revision as int + 1
+                && (terminal.worktree@, terminal.parents.workspace@, terminal.parents.sandbox@,
+                    terminal.parents.owner@) == (previous.worktree@, previous.parents.workspace@,
+                    previous.parents.sandbox@, previous.parents.owner@)
+                && record.1 is DeleteAgent && record.7 is Executing
+                && record.2 > 0 && record.0.len() > 0 && record.2 == terminal_fence
+            )
+        },
+        DeleteWitnessCheck::Log { observed, agent, sequence, deleted_at } => {
+            exact == (observed matches Some(log)
+                && (log.agent@, log.sequence) == (agent@, sequence)
+                && log.deleted && (deleted_at matches Some(at) && at@ == log.appended_at@))
+        },
+        DeleteWitnessCheck::Worktree { status, agent, expected_agent, parents, expected_parents } => {
+            exact == (status is Removed && (agent matches Some(agent) && agent@ == expected_agent@)
+                && (parents.workspace@, parents.sandbox@, parents.owner@)
+                    == (expected_parents.workspace@, expected_parents.sandbox@, expected_parents.owner@))
+        },
+    }
+}
+
 } // verus!

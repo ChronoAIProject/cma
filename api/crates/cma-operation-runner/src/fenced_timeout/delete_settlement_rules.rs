@@ -1,8 +1,8 @@
 //! Apply the Delete claim to its original lease and validate memory publication.
 
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    status::AgentStatus,
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase, startup_custody::same_lease},
+    status::{AgentStatus, WorktreeStatus},
 };
 
 use super::delete_agent_rules::{DeleteClaimStore, DeleteCustodyAction, delete_claim_custody};
@@ -193,4 +193,109 @@ pub fn delete_memory_witness(current: AgentStatus, next: AgentStatus) -> bool {
         (current, next),
         (AgentStatus::Deleting, AgentStatus::Deleted)
     )
+}
+
+/// Lineage values compared for the witness under the same store lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DeleteWitnessParents<'a> {
+    pub workspace: &'a str,
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+}
+
+/// The Agent before its save and the terminal Agent to publish.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DeleteWitnessAgent<'a> {
+    pub status: AgentStatus,
+    pub revision: u64,
+    pub worktree: &'a str,
+    pub parents: DeleteWitnessParents<'a>,
+    pub lease: Option<&'a ActiveOpLease>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DeleteWitnessLog<'a> {
+    pub agent: &'a str,
+    pub sequence: u64,
+    pub appended_at: &'a str,
+    pub deleted: bool,
+}
+
+/// The existing witness guard observes the Agent, appended log, and removed Worktree in order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DeleteWitnessCheck<'a> {
+    Agent {
+        previous: DeleteWitnessAgent<'a>,
+        terminal: DeleteWitnessAgent<'a>,
+        claim: &'a ActiveOpLease,
+        terminal_fence: u64,
+    },
+    Log {
+        observed: Option<DeleteWitnessLog<'a>>,
+        agent: &'a str,
+        sequence: u64,
+        deleted_at: Option<&'a str>,
+    },
+    Worktree {
+        status: WorktreeStatus,
+        agent: Option<&'a str>,
+        expected_agent: &'a str,
+        parents: DeleteWitnessParents<'a>,
+        expected_parents: DeleteWitnessParents<'a>,
+    },
+}
+
+// Rule — Record a witness only for the exact executing Delete and its next terminal Agent, Deleted log, and linked removed Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures agent_delete_memory_witness_evidence_rule(observed, exact)))]
+pub fn delete_memory_witness_evidence(observed: DeleteWitnessCheck<'_>) -> bool {
+    match observed {
+        DeleteWitnessCheck::Agent {
+            previous,
+            terminal,
+            claim,
+            terminal_fence,
+        } => {
+            let held = claim.observe();
+            matches!(previous.status, AgentStatus::Deleting)
+                && matches!(previous.lease, Some(previous) if same_lease(previous, claim))
+                && previous.revision.checked_add(1) == Some(terminal.revision)
+                && previous.worktree == terminal.worktree
+                && previous.parents.workspace == terminal.parents.workspace
+                && previous.parents.sandbox == terminal.parents.sandbox
+                && previous.parents.owner == terminal.parents.owner
+                && matches!(held.kind, MajorOpKind::DeleteAgent)
+                && matches!(held.phase, OpExecPhase::Executing)
+                && held.fence > 0
+                && !held.id.is_empty()
+                && held.fence == terminal_fence
+                && matches!(terminal.status, AgentStatus::Deleted)
+                && terminal.lease.is_none()
+        }
+        DeleteWitnessCheck::Log {
+            observed,
+            agent,
+            sequence,
+            deleted_at,
+        } => {
+            matches!(observed, Some(log)
+                if log.agent == agent && log.sequence == sequence && log.deleted
+                    && matches!(deleted_at, Some(at) if at == log.appended_at))
+        }
+        DeleteWitnessCheck::Worktree {
+            status,
+            agent,
+            expected_agent,
+            parents,
+            expected_parents,
+        } => {
+            matches!(status, WorktreeStatus::Removed)
+                && matches!(agent, Some(agent) if agent == expected_agent)
+                && parents.workspace == expected_parents.workspace
+                && parents.sandbox == expected_parents.sandbox
+                && parents.owner == expected_parents.owner
+        }
+    }
 }
