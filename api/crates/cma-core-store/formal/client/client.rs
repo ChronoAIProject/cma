@@ -1,4 +1,5 @@
 mod rules_answers_client;
+mod lost_create_rules_client;
 mod current_publication_client;
 mod segment_readback_client;
 mod stale_turn_client;
@@ -1183,3 +1184,9 @@ mod create_rollback_parent_client;
 mod create_terminal_home_client;
 
 mod delete_settlement_rules_client;
+mod candidate_owner_client;
+mod operation_claim_client;
+mod operation_phase_client;
+mod operation_step_rules_client;
+mod phase_write_client;
+mod receiver_incarnation_client;

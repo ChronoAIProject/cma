@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_create_rules_spec.rs
++++ b/src/sandbox_transactions/lost_create_rules_spec.rs
+@@ -52,5 +52,5 @@
+ 
+ pub open spec fn lost_create_unissued_rule(stored: bool, rolls_back: bool) -> bool {
+-    rolls_back <==> !stored
++    rolls_back ==> !stored
+ }
+ 

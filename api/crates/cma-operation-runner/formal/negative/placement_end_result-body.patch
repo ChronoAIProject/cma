@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -175,5 +175,5 @@
+         Some(held) => {
+             if held {
+-                "placement deadline passed or its watch closed"
++                "placement expired or withdrawn"
+             } else {
+                 "shard left the lease member"

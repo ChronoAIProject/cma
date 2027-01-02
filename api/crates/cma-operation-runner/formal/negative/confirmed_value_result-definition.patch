@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -16,5 +16,5 @@
+ pub open spec fn confirmed_value_result<T>(observed: Confirmed<T>, result: Option<T>) -> bool {
+     match observed {
+-        Confirmed::Applied(value) => result == Some(value),
++        Confirmed::Applied(value) => result is Some,
+         Confirmed::Replayed(value) => result == Some(value),
+         Confirmed::StaleFence => result is None,

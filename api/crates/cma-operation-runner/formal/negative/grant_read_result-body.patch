@@ -1,0 +1,13 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -272,7 +272,7 @@
+         GrantRead::ObserveOperation
+     } else if renew {
+-        GrantRead::RenewActive
+-    } else {
+-        GrantRead::ReadActive
++        GrantRead::ReadActive
++    } else {
++        GrantRead::RenewActive
+     }
+ }

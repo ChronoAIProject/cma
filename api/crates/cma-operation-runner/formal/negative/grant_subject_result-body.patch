@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -58,5 +58,5 @@
+             } => {
+                 if matches!(kind, MajorOpKind::ReviveSandbox) {
+-                    observed == generation && replacement
++                    replacement
+                 } else {
+                     recorded

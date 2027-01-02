@@ -18,8 +18,9 @@ use layer3_adapter::{
     RuntimeImage, SandboxCapacity, SandboxSpec,
 };
 
-use crate::runtime_authority_rules::AuthorityField::{
-    self, Absent, Count, Flag, Number, Present, Signed, Text,
+use crate::runtime_authority_rules::{
+    runtime_authority_fields_match,
+    AuthorityField::{self, Absent, Count, Flag, Number, Present, Signed, Text},
 };
 
 // Keep option presence and sequence length in the projection so that none,
@@ -302,6 +303,17 @@ impl<'a> AuthorityFields<'a> {
             fields.0.push(Text(protocol))
         });
     }
+}
+
+// formal: core — Project both optional policies with their presence and order. | Kubernetes policy records | Every field of a policy is named in its projection. | runtime_authority_rules::runtime_authority_fields_match
+pub fn same_network_policy(
+    left: Option<&NativeTemplateNetworkPolicy>,
+    right: Option<&NativeTemplateNetworkPolicy>,
+) -> bool {
+    let (mut before, mut after) = (AuthorityFields(Vec::new()), AuthorityFields(Vec::new()));
+    before.option(left, AuthorityFields::network_policy);
+    after.option(right, AuthorityFields::network_policy);
+    runtime_authority_fields_match(&before.0, &after.0)
 }
 
 // formal: blocked — Project the complete optional Layer 2 Home, retaining released, native, claim and cleanup data | runtime_authority_fields_rule

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules.rs
++++ b/src/sandbox_transactions/operation_claim_rules.rs
+@@ -51,5 +51,5 @@
+         epoch == held_epoch
+     } else {
+-        epoch > held_epoch
++        epoch >= held_epoch
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules_spec.rs
++++ b/src/sandbox_transactions/operation_step_rules_spec.rs
+@@ -66,5 +66,5 @@
+ pub open spec fn claimable_lease_rule(policy: ClaimPolicy, lease_until_ms: i64, now_ms: i64, claimable: ClaimableLease) -> bool {
+     &&& claimable.until_ms == lease_until_ms && claim_cutoff_rule(policy, now_ms, claimable.ended_by_ms)
+-    &&& claimable.retry_at@ == "op_retry_at_ms"@ && claimable.retry_by_ms == now_ms
++    &&& claimable.retry_at@ == "op_retry_at_ms"@
+ }
+ 

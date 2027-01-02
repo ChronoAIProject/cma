@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -252,5 +252,5 @@
+ pub fn renewal_due_at<T>(planned: Option<T>, now: T) -> T {
+     match planned {
+-        Some(planned) => planned,
++        Some(_) => now,
+         None => now,
+     }

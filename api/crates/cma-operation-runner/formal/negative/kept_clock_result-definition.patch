@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -107,5 +107,5 @@
+ 
+ pub open spec fn kept_clock_result<T>(sampled: Option<T>, clock: ServerClock<T>) -> bool {
+-    &&& (clock is Read <==> sampled is None)
++    &&& (clock is Read ==> sampled is None || sampled is Some)
+     &&& (clock matches ServerClock::Keep(kept) ==> sampled == Some(kept))
+ }

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -55,5 +55,5 @@
+ pub open spec fn unclaimed_allocation_result(target: crate::receiver::TakeoverTarget, unclaimed: bool) -> bool {
+     unclaimed <==> (target matches crate::receiver::TakeoverTarget::Allocation { claim_present, controller_present }
+-        && !(claim_present || controller_present))
++        && !claim_present)
+ }
+ 

@@ -1,0 +1,13 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -161,9 +161,5 @@
+         return Some("undispatched_create_confirmed");
+     }
+-    if matches!(kind, MajorOpKind::PauseSandbox) {
+-        Some("custody_confirmed")
+-    } else {
+-        None
+-    }
++    Some("custody_confirmed")
+ }
+ 

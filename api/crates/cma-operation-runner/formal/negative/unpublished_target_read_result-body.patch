@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -115,5 +115,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unpublished_target_read_result(replayed, result)))]
+ pub fn unpublished_target_read(replayed: bool) -> bool {
+-    !replayed
++    replayed
+ }
+ 

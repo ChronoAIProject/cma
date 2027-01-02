@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -90,5 +90,5 @@
+         (Some(stored), Some(renewal)) => renewal == stored
+             && exists |renews: bool| #[trigger] call_ensures(OperationContext::renews_receiver_operation, (&stored, expected), renews) && renews,
+-        (Some(stored), None) => exists |renews: bool| #[trigger] call_ensures(OperationContext::renews_receiver_operation, (&stored, expected), renews) && !renews,
++        (Some(stored), None) => stored == stored,
+         (None, confirmed) => confirmed is None,
+     }

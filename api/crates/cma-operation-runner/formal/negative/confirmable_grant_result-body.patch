@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -144,5 +144,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(usable => ensures confirmable_grant_result(member, holder, matched, usable)))]
+ pub fn confirmable_grant(member: &str, holder: &str, matched: bool) -> bool {
+-    member == holder && matched
++    member == holder
+ }
+ 

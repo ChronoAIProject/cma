@@ -1,0 +1,8 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -235,5 +235,4 @@
+         && pinned.sandbox == current.sandbox
+         && pinned.generation == current.generation
+-        && pinned.boot == current.boot
+         && pinned.home == current.home
+         && pinned.member == current.member

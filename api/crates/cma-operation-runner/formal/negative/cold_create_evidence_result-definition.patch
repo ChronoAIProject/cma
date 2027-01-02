@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -162,5 +162,5 @@
+ pub open spec fn cold_create_evidence_result<P>(parent: Option<P>, result: ColdCreateEvidence<P>) -> bool {
+     match parent {
+-        Some(native) => result == ColdCreateEvidence::BoundNative(native),
++        Some(native) => result is BoundNative,
+         None => result is AllocatedRow,
+     }

@@ -112,6 +112,26 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Outcomes of the session-bound writes for lifecycle documents."
+items = [
+    "guarded",
+    "guarded::FenceCheck",
+    "guarded::FenceCheck::Current",
+    "guarded::FenceCheck::StaleFence",
+    "guarded::FenceCheck::Superseded",
+    "guarded::PreemptionOutcome",
+    "guarded::PreemptionOutcome::Applied",
+    "guarded::PreemptionOutcome::Applied::fence",
+    "guarded::PreemptionOutcome::StaleFence",
+    "guarded::PreemptionOutcome::Superseded",
+    "guarded::TransitionOutcome",
+    "guarded::TransitionOutcome::Applied",
+    "guarded::TransitionOutcome::StaleFence",
+    "guarded::TransitionOutcome::Superseded",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Schedule bounded jittered delays for callers retrying MongoDB operations."
 items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry::transient_retry_delay"]
 

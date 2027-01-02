@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -150,5 +150,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(challenged => ensures challenge_covered_result(prepared, covered, challenged)))]
+ pub fn challenge_covered(prepared: bool, covered: bool) -> bool {
+-    !prepared || covered
++    !prepared
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -206,5 +206,5 @@
+         i64::MAX
+     } else if value < i64::MIN as i128 {
+-        i64::MIN
++        i64::MAX
+     } else {
+         value as i64

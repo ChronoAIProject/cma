@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_create_rules_spec.rs
++++ b/src/sandbox_transactions/lost_create_rules_spec.rs
+@@ -15,5 +15,5 @@
+         && (stored.sandbox@, stored.owner@, stored.request_key@) == (create.sandbox@, create.owner@, create.request_key@)
+         && stored.generation == 1 && stored.fence == create.origin_fence
+-        && stored.holder@.len() > 0 && stored.unknown && stored.request is Some
++        && stored.holder@.len() > 0 && stored.request is Some
+         && (create.lost is Predecessor ==> stored.fence < create.fence && stored.holder@ != create.member@)))
+     &&& (request is Some ==> (intent matches Some(stored) && request->0.holder == stored.holder

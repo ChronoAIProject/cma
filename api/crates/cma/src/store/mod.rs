@@ -539,8 +539,8 @@ mod managed_machine_origin;
 pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
-mod notification_reads;
 pub(crate) mod native_retirement_action;
+mod notification_reads;
 pub mod operation;
 mod operator_profiles;
 mod operator_sandboxes;
@@ -566,16 +566,16 @@ mod sandbox_admission;
 pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 mod credit_admission_rules;
 pub(crate) mod credit_stop;
+mod retained_delete_stops;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
 pub(crate) mod sandbox_color_schema;
 mod sandbox_controls;
-mod sandbox_credit_admission_rules;
 mod sandbox_credentials;
+mod sandbox_credit_admission_rules;
 mod sandbox_events;
 pub(crate) mod sandbox_maintenance;
-mod retained_delete_stops;
 mod sandbox_mongo;
 #[cfg(test)]
 pub(crate) use sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
@@ -609,9 +609,11 @@ pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
     ImageUpdateReopenChanges, ImageUpdateTargetFinality,
 };
-pub(crate) use sandbox_transactions::cold_allocation_custody::{V2ClaimGuardRollback, V2ExecutingHomeRecovery};
+pub(crate) use sandbox_transactions::cold_allocation_custody::{
+    V2ClaimGuardRollback, V2ExecutingHomeRecovery,
+};
 pub(crate) use sandbox_transactions::receiver_incarnation;
-pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
+pub(crate) use sandbox_transactions::LostIssuance;
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;

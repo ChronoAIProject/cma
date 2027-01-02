@@ -9,23 +9,28 @@ use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
 
 use super::{
-    acquire::renews_operation, persisted_sandbox_status, MajorOpKind, MongoSandboxStore,
-    OpExecPhase, OperationContext, ReceiverScope,
+    persisted_sandbox_status, MajorOpKind, MongoSandboxStore, OpExecPhase, OperationContext,
+    ReceiverScope,
 };
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
-use crate::store::OwnedLeaseRenewal;
+use cma_operation_runner::receiver_claim_rules::renewed_claim;
+use cma_operation_runner::receiver_custody_rules::{
+    kept_clock, late_revive_current, late_revive_times, ServerClock,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 
 const RENEWAL_GRANT_MIN_REMAINING: Duration =
     Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
 
+// formal: blocked — Read the server clock once for one receipt and date it with the local clock before the read. | Async Store and Tokio clock | Decided by cma_operation_runner::receiver_custody_rules::kept_clock. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
 pub(super) async fn resolve_server_clock(
     store: &MongoSandboxStore,
     status: &'static str,
     clock: &mut Option<(i64, Instant)>,
 ) -> Result<(i64, Instant), SandboxStoreError> {
-    if let Some(sampled) = *clock {
-        return Ok(sampled);
+    match kept_clock(*clock) {
+        ServerClock::Keep(sampled) => return Ok(sampled),
+        ServerClock::Read => {}
     }
     let sampled_at = Instant::now();
     let now_ms = store.sandbox_phases(status).server_time_ms().await?;
@@ -91,6 +96,7 @@ impl ReceiverScope {
 
     /// Reobserve the exact operation after both stream checkouts, including
     /// when stopped-source proof or replay bypassed the earlier refresh.
+    // formal: blocked — Read the committed operation again and refresh a short lease or placement once. | Async Store, placement and Tokio clock | Decided by cma_sandbox_ops::revive_acquisition::admits_late_revive_acquisition, cma_operation_runner::receiver_custody_rules::late_revive_current, cma_operation_runner::receiver_custody_rules::late_revive_times, cma_sandbox_ops::revive_acquisition::plan_late_revive_grant and cma_operation_runner::receiver_claim_rules::renewed_claim. | sandbox::worker::scheduling::receiver_authority::tests::late_revive_acquisition_refreshes_the_committed_operation_under_its_hard_stop
     pub(super) async fn refresh_revive_acquisition(
         &self,
         claim: &OperationContext,
@@ -112,32 +118,32 @@ impl ReceiverScope {
                 return Ok(None);
             }
             let sampled = Instant::now();
-            let Some((committed, server_ms, Some(_))) =
+            let Some((committed, server_ms, stored)) =
                 self.store.receiver_operation_observation(claim).await?
             else {
                 return Ok(None);
             };
-            if !renews_operation(&committed, claim) {
-                return Ok(None);
-            }
-            let Some(placement) = self.placement_deadline() else {
+            let Some(placement) = late_revive_current(
+                stored.is_some(),
+                committed.renews_receiver_operation(claim),
+                self.placement_deadline(),
+            ) else {
                 return Ok(None);
             };
-            let elapsed_ms = i64::try_from(sampled.elapsed().as_millis()).unwrap_or(i64::MAX);
-            let clock_ms = server_ms.saturating_add(elapsed_ms);
-            let hard_ms = committed.lease.deadline_at_ms.saturating_sub(clock_ms);
-            let operation_ms = committed.lease.lease_until_ms.saturating_sub(clock_ms);
-            let placement_ms = i64::try_from(
+            let times = late_revive_times(
+                server_ms,
+                sampled.elapsed().as_millis(),
+                committed.lease.deadline_at_ms,
+                committed.lease.lease_until_ms,
                 placement
                     .saturating_duration_since(Instant::now())
                     .as_millis(),
-            )
-            .unwrap_or(i64::MAX);
+            );
             use cma_sandbox_ops::revive_acquisition::{plan_late_revive_grant, ReviveGrantAction};
             match plan_late_revive_grant(
-                hard_ms,
-                operation_ms,
-                placement_ms,
+                times.hard,
+                times.operation,
+                times.placement,
                 receiver_ms,
                 target_ms,
                 may_refresh,
@@ -151,9 +157,9 @@ impl ReceiverScope {
                     if operation {
                         let status = persisted_sandbox_status(committed.lease.op_kind)?;
                         let phases = self.store.sandbox_phases(status.as_str());
-                        match phases.renew_owned_operation_lease(&committed).await? {
-                            OwnedLeaseRenewal::Renewed(_) | OwnedLeaseRenewal::AtDeadline => {}
-                            OwnedLeaseRenewal::Mismatch => return Ok(None),
+                        let renewal = phases.renew_owned_operation_lease(&committed).await?;
+                        if renewed_claim(renewal, Box::new(committed)).is_none() {
+                            return Ok(None);
                         }
                     }
                     if placement {

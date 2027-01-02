@@ -637,6 +637,7 @@ items = [
     "worker::provision_timing::ProvisionTiming",
     "worker::provision_timing::ProvisionTiming::completed",
     "worker::provision_timing::ProvisionTiming::new",
+    "runtime_mapping::same_network_policy",
 ]
 
 [[package.metadata.cma.does]]

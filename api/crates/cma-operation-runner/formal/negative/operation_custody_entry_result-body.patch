@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -212,5 +212,5 @@
+     member: &str,
+ ) -> bool {
+-    sandbox_resource && epoch != 0 && owner == member
++    sandbox_resource && owner == member
+ }
+ 

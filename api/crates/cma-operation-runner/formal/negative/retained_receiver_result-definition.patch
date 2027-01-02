@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -157,5 +157,5 @@
+ 
+ pub open spec fn retained_receiver_result(sandbox_resource: bool, runtime: &str, result: bool) -> bool {
+-    result <==> sandbox_resource && runtime@.len() > 0
++    result ==> sandbox_resource && runtime@.len() > 0
+ }
+ 

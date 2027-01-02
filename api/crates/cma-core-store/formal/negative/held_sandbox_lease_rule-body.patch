@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules.rs
++++ b/src/sandbox_transactions/operation_step_rules.rs
+@@ -168,5 +168,5 @@
+     HeldSandboxLease {
+         shard,
+-        status,
++        status: sandbox,
+         lease: held_lease(sandbox, lease, fence),
+     }

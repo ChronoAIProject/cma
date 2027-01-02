@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules.rs
++++ b/src/sandbox_transactions/operation_step_rules.rs
+@@ -141,5 +141,5 @@
+     }
+     match aborted {
+-        Some(error) if attempts >= CLAIM_ATTEMPTS => ClaimRun::GiveUp(error),
++        Some(error) if attempts > CLAIM_ATTEMPTS => ClaimRun::GiveUp(error),
+         _ => ClaimRun::Attempt {
+             repeated: attempts > 0,

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -120,5 +120,5 @@
+     placed: bool,
+ ) -> bool {
+-    same_owner(acknowledged, pinned) && handle == pinned_handle && placed
++    same_owner(acknowledged, pinned) && handle == pinned_handle
+ }
+ 

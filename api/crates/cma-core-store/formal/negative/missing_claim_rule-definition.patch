@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -15,5 +15,5 @@
+ pub open spec fn missing_claim_rule<T>(fence: FenceCheck, refused: Confirmed<T>) -> bool {
+     &&& (refused is StaleFence) == (fence is StaleFence)
+-    &&& (refused is Superseded) == !(fence is StaleFence)
++    &&& (refused is Superseded) ==> !(fence is StaleFence)
+ }
+ 

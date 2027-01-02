@@ -1,4 +1,4 @@
-use cma_sandbox_ops::runtime_mapping::{environment_spec, sandbox_spec};
+use cma_sandbox_ops::runtime_mapping::{environment_spec, same_network_policy, sandbox_spec};
 use layer2_core::{
     profiles::{EnvironmentVariable, ModelAccess},
     sandbox::{Sandbox, SandboxCredentialSource, SandboxNativePool},
@@ -7,7 +7,7 @@ use layer2_core::{
 use layer3_adapter::{
     agent_sandbox::{
         NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin,
-        NativePoolPodPolicy, NativePoolSpec,
+        NativePoolPodPolicy, NativePoolSpec, NativeTemplateNetworkPolicy,
     },
     HomeVolumeMode, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage, RUNTIME_CONTRACT_LABEL,
     RUNTIME_CONTRACT_VERSION,
@@ -204,5 +204,44 @@ fn environment_uses_the_profile_credential_mode() {
         );
         assert_eq!(spec.reaches, ["first", "second"]);
         assert_eq!(spec.created_by.as_deref(), Some("mapping"));
+    }
+}
+
+#[test]
+fn a_network_policy_agrees_only_with_every_rule_and_its_presence() {
+    let policy = |ingress: &str, port: u16, except: serde_json::Value| {
+        let rules = serde_json::json!({
+            "ingress": [{
+                "from": [{"ipBlock": {"cidr": ingress}}],
+                "ports": [{"protocol": "TCP", "port": port}]
+            }],
+            "egress": [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": except}}]}]
+        });
+        NativeTemplateNetworkPolicy::parse(&rules.to_string()).unwrap()
+    };
+    let private = || serde_json::json!(["10.0.0.0/8", "172.16.0.0/12"]);
+    let first = policy("10.1.0.0/16", 9090, private());
+    assert!(same_network_policy(None, None));
+    assert!(!same_network_policy(Some(&first), None));
+    assert!(!same_network_policy(None, Some(&first)));
+    for (other, same) in [
+        (policy("10.1.0.0/16", 9090, private()), true),
+        (policy("10.2.0.0/16", 9090, private()), false),
+        (policy("10.1.0.0/16", 9091, private()), false),
+        (
+            policy("10.1.0.0/16", 9090, serde_json::json!(["10.0.0.0/8"])),
+            false,
+        ),
+        (
+            policy(
+                "10.1.0.0/16",
+                9090,
+                serde_json::json!(["172.16.0.0/12", "10.0.0.0/8"]),
+            ),
+            false,
+        ),
+    ] {
+        assert_eq!(same_network_policy(Some(&first), Some(&other)), same);
+        assert_eq!(first == other, same);
     }
 }

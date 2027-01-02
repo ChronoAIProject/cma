@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules_spec.rs
++++ b/src/sandbox_transactions/operation_step_rules_spec.rs
+@@ -36,5 +36,5 @@
+ pub open spec fn lost_dispatch_step_rule<K, U>(admitted: bool, written: Option<Result<K, U>>, step: LostDispatchStep<K, U>) -> bool {
+     if !admitted {
+-        step is Superseded
++        true
+     } else {
+         match written {

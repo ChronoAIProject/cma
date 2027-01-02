@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/lost_create_rules.rs
++++ b/src/sandbox_transactions/lost_create_rules.rs
+@@ -45,5 +45,4 @@
+         && parent.next_generation == Some(1)
+         && !parent.current
+-        && !parent.pending
+     {
+         Some(row)

@@ -7,6 +7,8 @@ use layer3_adapter::{
     AdapterCapabilities, AgentSlot, RuntimeOptions, SandboxCapacity, SandboxSpec,
 };
 
+pub use crate::runtime_authority_fields::same_network_policy;
+
 use crate::review_rules::{self, Capabilities, Capability, Effort, LaunchPermission};
 use crate::rules::{retained_journal_policy, retained_pool_image};
 use crate::runtime_mapping_rules::{self as mapping, CredentialSource, ImageSource};

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -229,5 +229,5 @@
+     LateReviveTimes {
+         hard: bounded_time(deadline_at_ms as i128 - clock as i128),
+-        operation: bounded_time(lease_until_ms as i128 - clock as i128),
++        operation: bounded_time(deadline_at_ms as i128 - clock as i128),
+         placement: if placement_ms > i64::MAX as u128 {
+             i64::MAX

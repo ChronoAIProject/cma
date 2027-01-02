@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/candidate_owner_rules.rs
++++ b/src/sandbox_transactions/candidate_owner_rules.rs
+@@ -60,5 +60,5 @@
+         ended_by: "terminated_by_incarnation",
+         text_type: "string",
+-        expired: "expires_at",
++        expired: "updated_at",
+     })
+ }

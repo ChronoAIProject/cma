@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -344,5 +344,5 @@
+     bound: &str,
+ ) -> bool {
+-    created_generation(recorded, admitted) && valid_boot && runtime == bound
++    created_generation(recorded, admitted) && runtime == bound
+ }
+ 

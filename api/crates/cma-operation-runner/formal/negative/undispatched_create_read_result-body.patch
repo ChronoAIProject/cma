@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -303,5 +303,5 @@
+     match phase {
+         OpExecPhase::Executing => UndispatchedCreateRead::Unbound,
+-        OpExecPhase::FencingRollback => UndispatchedCreateRead::Rollback,
++        OpExecPhase::FencingRollback => UndispatchedCreateRead::Unbound,
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -242,5 +242,5 @@
+ pub fn carried_remaining(remaining_ms: u128) -> u64 {
+     if remaining_ms > u64::MAX as u128 {
+-        u64::MAX
++        0
+     } else {
+         remaining_ms as u64

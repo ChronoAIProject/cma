@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules.rs
++++ b/src/sandbox_transactions/operation_step_rules.rs
+@@ -29,5 +29,5 @@
+             ended_by: "terminated_by_incarnation",
+             text_type: "string",
+-            expired: "expires_at",
++            expired: "terminated_by_incarnation",
+         }),
+     }

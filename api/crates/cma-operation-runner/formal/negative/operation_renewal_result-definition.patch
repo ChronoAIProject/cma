@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -50,5 +50,5 @@
+ 
+ pub open spec fn operation_renewal_result(in_scope: bool, valid_owner: bool, handle: &str, admitted: bool) -> bool {
+-    !admitted <==> (!in_scope || !valid_owner || handle@.len() == 0)
++    !admitted <==> (!in_scope || handle@.len() == 0)
+ }
+ 

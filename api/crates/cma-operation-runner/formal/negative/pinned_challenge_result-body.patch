@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -184,5 +184,5 @@
+     if !accepted {
+         PinnedChallenge::Conflict
+-    } else if same_owner(owner, challenged) && !nonce.is_empty() && window_open {
++    } else if same_owner(owner, challenged) && !nonce.is_empty() {
+         PinnedChallenge::Confirm
+     } else {
