@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules_spec.rs
++++ b/src/fenced_timeout/turn_approval_time_rules_spec.rs
+@@ -167,3 +167,3 @@
+ ) -> bool {
+-    union == approval_union_prefix(intervals, intervals.len())
++    union.len() != 0 ==> union == approval_union_prefix(intervals, intervals.len())
+ }

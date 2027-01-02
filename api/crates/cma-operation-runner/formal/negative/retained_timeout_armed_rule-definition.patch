@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn retained_timeout_armed_rule(disposition: RetainedTimeoutDisposition, armed: bool) -> bool {
+-    armed == (disposition is Armed)
++    armed ==> (disposition is Armed)
+ }

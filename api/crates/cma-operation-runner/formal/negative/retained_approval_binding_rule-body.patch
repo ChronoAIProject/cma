@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules.rs
+@@ -51,3 +51,3 @@
+         && timeout_identifier(attempt, 256)
+-        && timeout_identifier(provider, 64)
++        && timeout_identifier(provider, 256)
+         && timeout_hex(authority, 64)

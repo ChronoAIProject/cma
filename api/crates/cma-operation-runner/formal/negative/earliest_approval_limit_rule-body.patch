@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -43,3 +43,3 @@
+     match (left, right) {
+-        (Some(left), Some(right)) => Some(left.min(right)),
++        (Some(left), Some(right)) => Some(left.max(right)),
+         (value, None) | (None, value) => value,

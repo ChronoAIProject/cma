@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules.rs
+@@ -12,3 +12,3 @@
+ pub fn timeout_identifier(value: &str, limit: usize) -> bool {
+-    !value.is_empty()
++    value.is_empty()
+         && value.as_bytes().len() <= limit

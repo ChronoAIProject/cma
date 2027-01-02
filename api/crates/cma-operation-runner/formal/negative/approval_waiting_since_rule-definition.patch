@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules_spec.rs
++++ b/src/fenced_timeout/turn_approval_time_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn approval_waiting_since_rule(rows: Seq<RetainedApprovalTiming>, start: Option<i64>) -> bool {
+-    start == approval_wait_prefix(rows, rows.len())
++    start is Some ==> start == approval_wait_prefix(rows, rows.len())
+ }

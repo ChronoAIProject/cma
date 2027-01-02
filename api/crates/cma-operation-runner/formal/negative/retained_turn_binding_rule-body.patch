@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules.rs
+@@ -74,3 +74,3 @@
+         && binding.operation != 0
+-        && binding.prompt == prompt
++        && binding.prompt != prompt
+ }
