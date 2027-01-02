@@ -9,6 +9,7 @@ pub mod cleanup_record;
 pub mod create_allocation_dispatch;
 pub mod pool_claim_parent;
 pub mod rules;
+pub mod stored_document_custody;
 mod startup;
 pub mod terminal_custody;
 pub mod terminal_receipt;

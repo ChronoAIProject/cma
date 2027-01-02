@@ -1661,3 +1661,6 @@ mod tool_open_helpers;
 
 #[path = "boundary/stored_value.rs"]
 mod stored_value;
+
+#[path = "boundary/stored_document_custody.rs"]
+mod stored_document_custody;

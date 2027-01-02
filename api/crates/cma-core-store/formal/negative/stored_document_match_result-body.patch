@@ -1,0 +1,7 @@
+--- a/src/create_rollback/stored_document_custody.rs
++++ b/src/create_rollback/stored_document_custody.rs
+@@ -20,3 +20,3 @@
+         Some(actual) => same(expected, actual),
+-        None => false,
++        None => true,
+     }

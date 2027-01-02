@@ -1199,3 +1199,5 @@ mod retained_provider_source_client;
 mod stored_value_client;
 
 mod retained_agent_reads_client;
+
+mod stored_document_custody_client;

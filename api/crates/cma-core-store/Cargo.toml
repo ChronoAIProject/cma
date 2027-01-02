@@ -9509,3 +9509,19 @@ items = [
     "retained_agent_reads::observed_retirement_status",
     "retained_agent_reads::observed_turn_coordinates",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the original stored time and double with the shared reader."
+items = [
+    "stored_value::datetime",
+    "stored_value::double",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve definitive rollback custody and match the original retained document."
+items = [
+    "create_rollback::stored_document_custody",
+    "create_rollback::stored_document_custody::stored_document_matches",
+]
