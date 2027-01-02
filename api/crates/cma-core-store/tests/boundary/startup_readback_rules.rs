@@ -120,3 +120,136 @@ fn ready_log_head_accepts_only_exact_numbered_or_legacy_pairs() {
         assert_eq!(startup_ready_log_head(claim, recorded, source), head);
     }
 }
+
+#[test]
+fn ready_receipt_identity_checks_the_original_lineage_before_payloads() {
+    use cma_sandbox_domain::status::AgentStatus;
+    use ReadyReceiptIdentityStep as Step;
+    let agent = ReadyAgentIdentity {
+        created_at: "created",
+        creation_fingerprint: "fingerprint",
+        owner: "owner",
+        sandbox: "sandbox",
+        workspace: "workspace",
+        worktree: "worktree",
+    };
+    let claim = ReadyReceiptIdentity {
+        operation: "operation",
+        origin: Some(5),
+        member: "member",
+        agent,
+        request_digest: "digest",
+        conversation: "conversation",
+        generation: 16,
+    };
+    let stored = ReadyReceiptFields {
+        operation: Some("operation"),
+        origin: Some(5),
+        member: Some("member"),
+        created_at: Some("created"),
+        agent,
+        request_digest: Some("digest"),
+        status: AgentStatus::WaitingApproval,
+        conversation: Some("conversation"),
+        generation: Some(16),
+        worktree_source: Some(true),
+        receiver_epoch: Some(true),
+        proof_matches: true,
+        first_command_matches: true,
+        first_command_hold_matches: true,
+    };
+    for (fields, step) in [
+        (stored, Step::ExactClaim),
+        (
+            ReadyReceiptFields {
+                operation: None,
+                worktree_source: None,
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                worktree_source: None,
+                ..stored
+            },
+            Step::CompareWorktreeSource,
+        ),
+        (
+            ReadyReceiptFields {
+                member: Some("other"),
+                receiver_epoch: None,
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                receiver_epoch: None,
+                ..stored
+            },
+            Step::CompareReceiverEpoch,
+        ),
+        (
+            ReadyReceiptFields {
+                receiver_epoch: Some(false),
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                origin: Some(6),
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                request_digest: Some("other"),
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                status: AgentStatus::Starting,
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                conversation: Some("other"),
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                generation: Some(15),
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                first_command_hold_matches: false,
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+        (
+            ReadyReceiptFields {
+                agent: ReadyAgentIdentity {
+                    worktree: "other",
+                    ..agent
+                },
+                ..stored
+            },
+            Step::ForeignClaim,
+        ),
+    ] {
+        assert_eq!(startup_ready_receipt_identity_step(&claim, &fields), step);
+    }
+}

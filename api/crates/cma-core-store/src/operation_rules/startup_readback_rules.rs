@@ -187,3 +187,104 @@ pub fn startup_ready_readback_step<'a, Command>(
         Some(true) => ReadyReadbackStep::Replayed,
     }
 }
+
+/// Stable Agent identity used by Ready receipt readback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyAgentIdentity<'a> {
+    pub created_at: &'a str,
+    pub creation_fingerprint: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+}
+
+/// The original claim and receipt fields used to identify a published startup.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyReceiptIdentity<'a> {
+    pub operation: &'a str,
+    pub origin: Option<i64>,
+    pub member: &'a str,
+    pub agent: ReadyAgentIdentity<'a>,
+    pub request_digest: &'a str,
+    pub conversation: &'a str,
+    pub generation: u64,
+}
+
+/// Raw fields and the results of exact comparisons at the existing BSON boundary.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyReceiptFields<'a> {
+    pub operation: Option<&'a str>,
+    pub origin: Option<i64>,
+    pub member: Option<&'a str>,
+    pub created_at: Option<&'a str>,
+    pub agent: ReadyAgentIdentity<'a>,
+    pub request_digest: Option<&'a str>,
+    pub status: cma_sandbox_domain::status::AgentStatus,
+    pub conversation: Option<&'a str>,
+    pub generation: Option<u64>,
+    pub worktree_source: Option<bool>,
+    pub receiver_epoch: Option<bool>,
+    pub proof_matches: bool,
+    pub first_command_matches: bool,
+    pub first_command_hold_matches: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadyReceiptIdentityStep {
+    CompareWorktreeSource,
+    CompareReceiverEpoch,
+    ExactClaim,
+    ForeignClaim,
+}
+
+// Rule — Compare operation and origin, then the exact Worktree source, member and receiver epoch before qualifying the Agent, proof and held command as this published Ready.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_ready_receipt_identity_rule(claim, stored, step)))]
+pub fn startup_ready_receipt_identity_step(
+    claim: &ReadyReceiptIdentity<'_>,
+    stored: &ReadyReceiptFields<'_>,
+) -> ReadyReceiptIdentityStep {
+    use cma_sandbox_domain::status::AgentStatus;
+    if stored.operation != Some(claim.operation) || stored.origin != claim.origin {
+        return ReadyReceiptIdentityStep::ForeignClaim;
+    }
+    match stored.worktree_source {
+        None => return ReadyReceiptIdentityStep::CompareWorktreeSource,
+        Some(false) => return ReadyReceiptIdentityStep::ForeignClaim,
+        Some(true) => {}
+    }
+    if stored.member != Some(claim.member) {
+        return ReadyReceiptIdentityStep::ForeignClaim;
+    }
+    match stored.receiver_epoch {
+        None => return ReadyReceiptIdentityStep::CompareReceiverEpoch,
+        Some(false) => return ReadyReceiptIdentityStep::ForeignClaim,
+        Some(true) => {}
+    }
+    if stored.created_at == Some(claim.agent.created_at)
+        && stored.agent.created_at == claim.agent.created_at
+        && stored.agent.creation_fingerprint == claim.agent.creation_fingerprint
+        && stored.agent.owner == claim.agent.owner
+        && stored.agent.sandbox == claim.agent.sandbox
+        && stored.agent.workspace == claim.agent.workspace
+        && stored.agent.worktree == claim.agent.worktree
+        && stored.request_digest == Some(claim.request_digest)
+        && stored.proof_matches
+        && stored.first_command_matches
+        && stored.first_command_hold_matches
+        && matches!(
+            stored.status,
+            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+        )
+        && stored.conversation == Some(claim.conversation)
+        && stored.generation == Some(claim.generation)
+    {
+        ReadyReceiptIdentityStep::ExactClaim
+    } else {
+        ReadyReceiptIdentityStep::ForeignClaim
+    }
+}

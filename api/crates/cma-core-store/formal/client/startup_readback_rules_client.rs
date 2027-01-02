@@ -1,7 +1,39 @@
 use cma_core_store::operation_rules::startup_readback_rules::*;
+use cma_sandbox_domain::status::AgentStatus;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn receipt_identity() {
+    proof { reveal_strlit("operation"); reveal_strlit("foreign"); reveal_strlit("member"); }
+    let agent = ReadyAgentIdentity {
+        created_at: "created", creation_fingerprint: "fingerprint", owner: "owner",
+        sandbox: "sandbox", workspace: "workspace", worktree: "worktree",
+    };
+    let claim = ReadyReceiptIdentity {
+        operation: "operation", origin: Some(5), member: "member", agent,
+        request_digest: "digest", conversation: "conversation", generation: 16,
+    };
+    let stored = ReadyReceiptFields {
+        operation: Some("operation"), origin: Some(5), member: Some("member"),
+        created_at: Some("created"), agent, request_digest: Some("digest"),
+        status: AgentStatus::WaitingApproval, conversation: Some("conversation"), generation: Some(16),
+        worktree_source: Some(true), receiver_epoch: Some(true), proof_matches: true,
+        first_command_matches: true, first_command_hold_matches: true,
+    };
+    let foreign = startup_ready_receipt_identity_step(&claim, &ReadyReceiptFields {
+        operation: Some("foreign"), worktree_source: None, receiver_epoch: None, ..stored
+    });
+    let needs_source = startup_ready_receipt_identity_step(&claim, &ReadyReceiptFields {
+        worktree_source: None, receiver_epoch: None, ..stored
+    });
+    assert(foreign is ForeignClaim && needs_source is CompareWorktreeSource); // checks startup_ready_receipt_identity_rule with startup_readback_rules_client::receipt_identity in startup_readback_rules::ready_receipt_identity_checks_the_original_lineage_before_payloads
+    let needs_receiver = startup_ready_receipt_identity_step(&claim, &ReadyReceiptFields {
+        receiver_epoch: None, ..stored
+    });
+    let ready = startup_ready_receipt_identity_step(&claim, &stored);
+    assert(needs_receiver is CompareReceiverEpoch && ready is ExactClaim);
+}
 
 pub fn reconcile_entry() {
     let row = 84u32;

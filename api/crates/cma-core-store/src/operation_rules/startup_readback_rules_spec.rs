@@ -61,4 +61,33 @@ pub open spec fn startup_ready_readback_rule<Command>(
         || (legacy_first && confirms(facts.legacy_second)))
 }
 
+
+pub open spec fn expected_receipt_text(stored: Option<&str>, wanted: &str) -> bool {
+    stored matches Some(text) && text@ == wanted@
+}
+
+pub open spec fn exact_ready_agent(stored: ReadyAgentIdentity<'_>, wanted: ReadyAgentIdentity<'_>) -> bool {
+    (stored.created_at@, stored.creation_fingerprint@, stored.owner@, stored.sandbox@, stored.workspace@, stored.worktree@)
+        == (wanted.created_at@, wanted.creation_fingerprint@, wanted.owner@, wanted.sandbox@, wanted.workspace@, wanted.worktree@)
+}
+
+pub open spec fn startup_ready_receipt_identity_rule(
+    claim: &ReadyReceiptIdentity<'_>, stored: &ReadyReceiptFields<'_>, step: ReadyReceiptIdentityStep,
+) -> bool {
+    let operation = expected_receipt_text(stored.operation, claim.operation) && stored.origin == claim.origin;
+    let source = operation && (stored.worktree_source matches Some(equal) && equal);
+    let member = source && expected_receipt_text(stored.member, claim.member);
+    let epoch = member && (stored.receiver_epoch matches Some(equal) && equal);
+    let published = stored.status is Ready || stored.status is Working || stored.status is WaitingApproval;
+    let evidence = expected_receipt_text(stored.created_at, claim.agent.created_at)
+        && exact_ready_agent(stored.agent, claim.agent)
+        && expected_receipt_text(stored.request_digest, claim.request_digest)
+        && stored.proof_matches && stored.first_command_matches && stored.first_command_hold_matches
+        && published && expected_receipt_text(stored.conversation, claim.conversation)
+        && stored.generation == Some(claim.generation);
+    &&& (step is CompareWorktreeSource <==> operation && stored.worktree_source is None)
+    &&& (step is CompareReceiverEpoch <==> member && stored.receiver_epoch is None)
+    &&& (step is ExactClaim <==> epoch && evidence)
+}
+
 }

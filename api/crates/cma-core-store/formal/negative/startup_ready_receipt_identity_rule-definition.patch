@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules_spec.rs
++++ b/src/operation_rules/startup_readback_rules_spec.rs
+@@ -86,5 +86,5 @@
+         && published && expected_receipt_text(stored.conversation, claim.conversation)
+         && stored.generation == Some(claim.generation);
+-    &&& (step is CompareWorktreeSource <==> operation && stored.worktree_source is None)
++    &&& (step is CompareWorktreeSource <==> operation && stored.worktree_source is None || !operation && stored.worktree_source is None && step is CompareWorktreeSource)
+     &&& (step is CompareReceiverEpoch <==> member && stored.receiver_epoch is None)
+     &&& (step is ExactClaim <==> epoch && evidence)
