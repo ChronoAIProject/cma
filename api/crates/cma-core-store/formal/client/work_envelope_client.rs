@@ -126,4 +126,12 @@ verus! {
         let phase = names_kind_and_phase(false, true);
         assert(both && !kind && !phase); // checks lease_fields_rule as work-envelope-lease-fields with work_envelope_client::a_lease_without_a_kind_or_phase_is_refused in joined_evidence::a_stored_lease_names_its_kind_and_its_phase
     }
+
+    pub fn a_lifecycle_error_cannot_accept_a_record() {
+        let accepted = checked_envelope_record(Ok(EnvelopeReading::Accepted), 7u64);
+        let malformed = checked_envelope_record(Err("invalid work lifecycle"), 11u64);
+        let origin = checked_envelope_record(Ok(EnvelopeReading::OriginDisagrees), 13u64);
+        let writer = checked_envelope_record(Ok(EnvelopeReading::WriterDisagrees), 17u64);
+        assert(accepted == Ok(7) && (malformed matches Err(error) && error@ == "invalid work lifecycle"@) && (origin matches Err(error) && error@ == "runtime image origin disagrees with ordinary-work envelope"@) && (writer matches Err(error) && error@ == "ordinary-work writer floor disagrees with envelope"@)); // checks checked_envelope_record_result with work_envelope_client::a_lifecycle_error_cannot_accept_a_record in work_envelope::work_envelope_does_not_interpret_malformed_lifecycle_as_missing
+    }
 }

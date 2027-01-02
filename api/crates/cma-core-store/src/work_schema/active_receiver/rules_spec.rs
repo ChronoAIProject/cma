@@ -196,4 +196,17 @@ pub open spec fn delivery_rule(rotation_age_ms: i64, expiry_margin_ms: i64, plan
         )))
     }
 }
+
+pub open spec fn terminated_owner_roster_result<T,E>(observed: Result<Vec<T>, E>, result: Result<Option<Vec<T>>, E>) -> bool {
+    match observed {
+        Ok(owners) => {
+            if owners@.len() == 0 {
+                result == Ok(None)
+            } else {
+                result matches Ok(Some(selected)) && selected@ == owners@
+            }
+        },
+        Err(error) => result == Err(error),
+    }
+}
 }

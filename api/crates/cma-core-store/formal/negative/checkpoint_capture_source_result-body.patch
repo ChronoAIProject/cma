@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules.rs
++++ b/src/work_schema/checkpoint_capture/rules.rs
+@@ -81,3 +81,3 @@
+         }
+-        Some((_, StoredValue::Malformed)) => Err("invalid historical checkpoint capture authority"),
++        Some((_, StoredValue::Malformed)) => Ok(None),
+         Some((_, StoredValue::Absent)) | None => Ok(None),

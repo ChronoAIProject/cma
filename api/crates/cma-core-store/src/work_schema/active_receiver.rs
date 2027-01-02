@@ -42,7 +42,7 @@ pub struct ReceiverSettings {
 }
 
 impl CoreStore {
-    // formal: core — Page the due operations of the owned shards by lease end and identity. | MongoDB cursor and BSON Document | Refuse a wrong page or an outdated cursor, read one extra row and check the shard of every row. Also decided by cma_sandbox_domain::placement::WorkScope::accepts_cursor, worktrees::rules::page_read_limit, worktrees::rules::finish_page, work_schema::active_receiver::rules::row_shard_is_current. | sealed_retirement_discovery::rules::retirement_page_mode
+    // formal: core — Page the due operations of the owned shards by lease end and identity. | MongoDB cursor and BSON Document | Refuse a wrong page or an outdated cursor, require a successful actual terminated-owner read before scanning, read one extra row and check the shard of every row. Also decided by sealed_retirement_discovery::rules::retirement_page_mode, cma_sandbox_domain::placement::WorkScope::accepts_cursor, worktrees::rules::page_read_limit, worktrees::rules::finish_page, work_schema::active_receiver::rules::row_shard_is_current. | work_schema::active_receiver::rules::terminated_owner_roster
     pub async fn due_sandbox_operations(
         &self,
         scope: &WorkScope<'_>,
@@ -74,10 +74,8 @@ impl CoreStore {
             doc! { "op_lease.owner_member": "unclaimed" },
             doc! { "op_lease.lease_until_ms": { "$lte": now_ms } },
         ];
-        if let Ok(dead) = terminated_owners.await {
-            if !dead.is_empty() {
-                ownership.push(doc! { "op_lease.owner_member": { "$in": dead } });
-            }
+        if let Some(dead) = rules::terminated_owner_roster(terminated_owners.await)? {
+            ownership.push(doc! { "op_lease.owner_member": { "$in": dead } });
         }
         let mut predicates = vec![
             doc! { "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() } },

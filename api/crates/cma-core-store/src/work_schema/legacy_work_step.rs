@@ -2,18 +2,28 @@
 //! read boundary so pre-numbered records remain readable before promotion while
 //! keeping persisted MongoDB BSON intact for legacy mint preservation.
 
+use crate::stored_value::{document, readable, StoredNull};
 use mongodb::bson::{Bson, Document};
 
 pub mod rules;
 
-// formal: core — Apply the Sandbox record gate before borrowing work, and remove the temporary field before decoding it. | work_schema::legacy_work_step::rules::has_historical_sandbox_lifecycle
+// formal: core — Apply the Sandbox record gate before borrowing work, and remove the temporary field before decoding it. | BSON Document | Reject malformed lifecycle or work before removing a step. Also decided by stored_value::rules::readable, work_schema::legacy_work_step::rules::has_historical_sandbox_lifecycle and work_schema::legacy_work_step::rules::historical_step_is_valid. | work_schema::legacy_work_step::rules::historical_work_document
 pub fn strip_historical_sandbox_work_step(record: &mut Document) -> Result<(), String> {
-    if !rules::has_historical_sandbox_lifecycle(record.get_document("lifecycle").ok()) {
-        return Ok(());
-    }
-    let Ok(work) = record.get_document_mut("work") else {
+    let lifecycle = readable(
+        document(record.get("lifecycle"), StoredNull::IsMalformed),
+        "invalid historical sandbox work step",
+    )?;
+    let work = if rules::has_historical_sandbox_lifecycle(lifecycle) {
+        Some(document(record.get("work"), StoredNull::IsMalformed))
+    } else {
+        None
+    };
+    let Some(_) = rules::historical_work_document(work)? else {
         return Ok(());
     };
+    let work = record
+        .get_document_mut("work")
+        .map_err(|_| "invalid historical sandbox work step")?;
     let Some(step) = work.remove("step") else {
         return Ok(());
     };

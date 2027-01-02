@@ -74,4 +74,16 @@ verus! {
         let ghost held = StoredRenewal { retry_at: StoredValue::Integer(8), held_generation: StoredValue::Integer(2), generation: StoredValue::WholeNumber(2), held_floor: StoredValue::Integer(0), generation_floor: StoredValue::Missing, grant_floor: StoredValue::Null };
         assert(!renewal_is_due(reasons, held, 7) && renewal_is_due(reasons, held, 8) && renewal_is_due(reasons, StoredRenewal { generation: StoredValue::Integer(3), ..held }, 7) && renewal_is_due(reasons, StoredRenewal { grant_floor: StoredValue::Integer(1), ..held }, 7) && !renewal_is_due(reasons, StoredRenewal { generation_floor: StoredValue::Integer(0), grant_floor: StoredValue::Integer(1), ..held }, 7) && renewal_is_due(reasons, StoredRenewal { retry_at: StoredValue::Missing, ..held }, 0)); // checks renewal_rule as active-receiver-renewal with active_receiver_client::a_held_renewal_waits_for_its_retry_time in active_receiver::takeover_and_due_delivery_keep_their_exact_documents
     }
+
+    pub fn terminated_owner_read_error_cannot_be_absent() {
+        let mut owners = Vec::<u64>::new();
+        owners.push(7);
+        owners.push(13);
+        owners.push(7);
+        let added = terminated_owner_roster::<u64, u64>(Ok(owners));
+        let empty = terminated_owner_roster::<u64, u64>(Ok(Vec::new()));
+        let malformed = terminated_owner_roster::<u64, u64>(Err(19));
+        let unavailable = terminated_owner_roster::<u64, u64>(Err(23));
+        assert((added matches Ok(Some(selected)) && selected@ == seq![7u64,13u64,7u64]) && empty == Ok(None) && malformed == Err(19) && unavailable == Err(23)); // checks terminated_owner_roster_result with active_receiver_client::terminated_owner_read_error_cannot_be_absent in active_receiver::due_operations_require_a_readable_terminated_owner_roster
+    }
 }

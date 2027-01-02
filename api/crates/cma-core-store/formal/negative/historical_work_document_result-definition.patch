@@ -1,0 +1,7 @@
+--- a/src/work_schema/legacy_work_step/rules_spec.rs
++++ b/src/work_schema/legacy_work_step/rules_spec.rs
+@@ -41,3 +41,3 @@
+             Some(StoredValue::Present(work)) => result == Ok(Some(work)),
+-            Some(StoredValue::Malformed) => result matches Err(error) && error@ == "invalid historical sandbox work step"@,
++            Some(StoredValue::Malformed) => (result matches Err(error) && error@ == "invalid historical sandbox work step"@) || result == Ok(None),
+             Some(StoredValue::Absent) | None => result == Ok(None),

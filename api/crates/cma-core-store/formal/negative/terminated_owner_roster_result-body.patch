@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -234,3 +234,3 @@
+         Ok(owners) => Ok(Some(owners)),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+     }

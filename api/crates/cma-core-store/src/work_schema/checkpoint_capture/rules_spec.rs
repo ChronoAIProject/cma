@@ -39,4 +39,13 @@ pub open spec fn checkpoint_suffix_rule(generation: u64, result: bool) -> bool {
     !result <==> generation == 0
 }
 
+
+pub open spec fn checkpoint_capture_source_result<T>(observed: Option<(Option<u64>, StoredValue<T>)>, result: Result<Option<(Option<u64>, T)>, &'static str>) -> bool {
+    match observed {
+        Some((next, StoredValue::Present(capture))) => result == Ok(Some((next, capture))),
+        Some((_, StoredValue::Malformed)) => result matches Err(error) && error@ == "invalid historical checkpoint capture authority"@,
+        Some((_, StoredValue::Absent)) | None => result == Ok(None),
+    }
+}
+
 }

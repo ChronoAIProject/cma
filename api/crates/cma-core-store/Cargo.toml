@@ -5607,6 +5607,7 @@ items = [
     "work_schema::envelope::rules::stored_protocol",
     "work_schema::envelope::rules::stored_origin",
     "work_schema::envelope::rules::envelope_reading",
+    "work_schema::envelope::rules::checked_envelope_record",
     "work_schema::envelope::rules::generation_column",
     "work_schema::envelope::rules::generation_agrees",
     "work_schema::envelope::rules::stored_fence_is_valid",
@@ -6035,6 +6036,7 @@ items = [
     "work_schema::active_receiver::rules::ReceiverEvidence::shard_is_owned",
     "work_schema::active_receiver::rules::ReceiverEvidence::runtime",
     "work_schema::active_receiver::rules::row_shard_is_current",
+    "work_schema::active_receiver::rules::terminated_owner_roster",
     "work_schema::active_receiver::rules::observed_epoch",
     "work_schema::active_receiver::rules::receiver_generation",
     "work_schema::active_receiver::rules::receiver_fence",
@@ -6249,6 +6251,7 @@ items = [
     "work_schema::legacy_work_step::rules",
     "work_schema::legacy_work_step::rules::has_historical_sandbox_lifecycle",
     "work_schema::legacy_work_step::rules::historical_step_is_valid",
+    "work_schema::legacy_work_step::rules::historical_work_document",
     "work_schema::legacy_work_step::strip_historical_sandbox_work_step",
 ]
 
@@ -6266,6 +6269,7 @@ items = [
     "work_schema::checkpoint_capture::rules::checkpoint_resume_generation",
     "work_schema::checkpoint_capture::rules::historical_checkpoint_key",
     "work_schema::checkpoint_capture::rules::retained_checkpoint_generation",
+    "work_schema::checkpoint_capture::rules::checkpoint_capture_source",
 ]
 
 [[package.metadata.cma.does]]

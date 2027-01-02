@@ -225,3 +225,13 @@ pub fn delivery_plan(rotation_age_ms: i64, expiry_margin_ms: i64) -> DeliveryPla
         ],
     }
 }
+
+// Rule — A due operations scan requires a successful terminated-owner read. A nonempty roster becomes an exact additional owner predicate; only an actually empty roster omits that predicate. Keep the original read error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminated_owner_roster_result(observed, result)))]
+pub fn terminated_owner_roster<T, E>(observed: Result<Vec<T>, E>) -> Result<Option<Vec<T>>, E> {
+    match observed {
+        Ok(owners) if owners.is_empty() => Ok(None),
+        Ok(owners) => Ok(Some(owners)),
+        Err(error) => Err(error),
+    }
+}

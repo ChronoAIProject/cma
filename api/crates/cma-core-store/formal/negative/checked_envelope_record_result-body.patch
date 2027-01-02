@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -317,3 +317,3 @@
+         }
+-        Err(error) => Err(error),
++        Err(_) => Ok(record),
+     }

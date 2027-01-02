@@ -291,3 +291,96 @@ fn takeover_and_due_delivery_keep_their_exact_documents() {
     assert_eq!(renewal_due_at(Bson::Int64(7)), hold(Bson::Int64(7)));
     assert!(credential_delivery_due(Duration::MAX, Duration::ZERO).is_err());
 }
+
+#[tokio::test]
+async fn due_operations_require_a_readable_terminated_owner_roster() {
+    use cma_core_store::CoreStore;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
+    use mongodb::bson::{doc, Bson};
+    use std::future;
+
+    let (client, server) = super::played_server::start().await;
+    let store = CoreStore::new(client.database(super::played_server::DATABASE));
+    let scope = WorkScope {
+        member_instance_id: "current-member",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[7],
+        placement_revision: 11,
+    };
+    let never = || {
+        future::poll_fn::<Result<Vec<String>, SandboxStoreError>, _>(|_| {
+            panic!("the owner read must not run on an invalid or empty page")
+        })
+    };
+    for limit in [0, MAX_PAGE_SIZE + 1] {
+        assert_eq!(
+            store
+                .due_sandbox_operations(&scope, 17, None, limit, never())
+                .await
+                .err(),
+            Some(SandboxStoreError::InvalidPage)
+        );
+    }
+    let empty_scope = WorkScope {
+        buckets: &[],
+        ..scope
+    };
+    assert!(store
+        .due_sandbox_operations(&empty_scope, 17, None, 1, never())
+        .await
+        .unwrap()
+        .candidates
+        .is_empty());
+    assert!(super::played_server::take(&server).is_empty());
+    for error in [
+        SandboxStoreError::Corrupt("invalid terminated-owner row".into()),
+        SandboxStoreError::Unavailable("terminated-owner read failed".into()),
+    ] {
+        assert_eq!(
+            store
+                .due_sandbox_operations(&scope, 17, None, 1, future::ready(Err(error.clone())))
+                .await
+                .err(),
+            Some(error)
+        );
+        assert!(super::played_server::take(&server).is_empty());
+    }
+    for dead in [
+        Vec::<String>::new(),
+        vec![
+            "terminated-a".into(),
+            "terminated-b".into(),
+            "terminated-a".into(),
+        ],
+    ] {
+        assert!(store
+            .due_sandbox_operations(&scope, 17, None, 1, future::ready(Ok(dead.clone())))
+            .await
+            .unwrap()
+            .candidates
+            .is_empty());
+        let commands = super::played_server::take(&server);
+        assert_eq!(commands.len(), 1);
+        let command = &commands[0];
+        assert_eq!(command.get_str("find").unwrap(), "sandboxes");
+        let filter = command.get_document("filter").unwrap();
+        let predicates = filter.get_array("$and").unwrap();
+        let ownership = predicates[4]
+            .as_document()
+            .unwrap()
+            .get_array("$or")
+            .unwrap();
+        let mut expected = vec![
+            Bson::Document(doc! {"op_lease.owner_member": "current-member"}),
+            Bson::Document(doc! {"op_lease.owner_member": "unclaimed"}),
+            Bson::Document(doc! {"op_lease.lease_until_ms": {"$lte": 17_i64}}),
+        ];
+        if !dead.is_empty() {
+            expected.push(Bson::Document(
+                doc! {"op_lease.owner_member": {"$in": dead}},
+            ));
+        }
+        assert_eq!(ownership, &expected);
+    }
+}

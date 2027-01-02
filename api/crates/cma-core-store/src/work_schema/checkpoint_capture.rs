@@ -1,25 +1,36 @@
 //! Translate checkpoint authority stored by the predecessor at the database read boundary.
 
+use crate::stored_value::{document, readable, StoredNull};
 use mongodb::bson::{Bson, Document};
 
 pub mod rules;
 
-// formal: core — Check the persisted authority fields in their original read order before updating the temporary BSON record. | work_schema::checkpoint_capture::rules::retained_checkpoint_generation
+// formal: core — Check the persisted authority fields in their original read order before updating the temporary BSON record. | BSON Document | Reject malformed lifecycle or checkpoint documents before obtaining a mutable borrow. Also decided by stored_value::rules::readable and work_schema::checkpoint_capture::rules::retained_checkpoint_generation. | work_schema::checkpoint_capture::rules::checkpoint_capture_source
 pub fn normalize_checkpoint_capture(record: &mut Document) -> Result<(), String> {
     use sha2::{Digest, Sha256};
 
+    let invalid = || "invalid historical checkpoint capture authority".to_owned();
     let sandbox_id = record.get_str("id").map(str::to_owned);
-    let Ok(lifecycle) = record.get_document_mut("lifecycle") else {
+    let lifecycle = readable(
+        document(record.get("lifecycle"), StoredNull::IsMalformed),
+        "invalid historical checkpoint capture authority",
+    )?;
+    let observed = lifecycle.map(|lifecycle| {
+        let next_authority = lifecycle.get("next_authority").and_then(checkpoint_number);
+        let capture = document(lifecycle.get("checkpoint_capture"), StoredNull::IsAbsent);
+        (next_authority, capture)
+    });
+    let Some((next_authority, _)) = rules::checkpoint_capture_source(observed)? else {
         return Ok(());
     };
-    let next_authority = lifecycle.get("next_authority").and_then(checkpoint_number);
-    let Ok(capture) = lifecycle.get_document_mut("checkpoint_capture") else {
-        return Ok(());
-    };
+    let capture = record
+        .get_document_mut("lifecycle")
+        .map_err(|_| invalid())?
+        .get_document_mut("checkpoint_capture")
+        .map_err(|_| invalid())?;
     let Some(authority) = capture.remove("authority") else {
         return Ok(());
     };
-    let invalid = || "invalid historical checkpoint capture authority".to_owned();
     if rules::checkpoint_field_collision(
         capture.contains_key("capture_id"),
         capture.contains_key("started_at"),
