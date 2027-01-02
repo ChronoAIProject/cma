@@ -54,6 +54,35 @@ struct Custody {
 
 struct Application;
 
+// formal: no decision — Forward each original setting and use the configured read-only store.
+fn archive_document_storage(
+    mut read: impl FnMut(&str) -> std::result::Result<String, std::env::VarError>,
+) -> Result<<Application as ArchiveCommandBackend>::Blobs> {
+    crate::config::document_storage_config(&mut |name| document_storage_setting(read(name)))
+        .map_err(|_| REFUSED)?
+        .map(crate::document_storage::StorageDocuments::read_only)
+        .transpose()
+        .map_err(|_| REFUSED)
+        .map(|storage| storage.map(|storage| storage as Arc<dyn DocumentBlobStore>))
+}
+
+// formal: no decision — Project the actual environment outcomes through cma_core_store::stored_value::readable. Only a missing variable is absent.
+fn document_storage_setting(
+    observed: std::result::Result<String, std::env::VarError>,
+) -> std::result::Result<Option<String>, String> {
+    use cma_core_store::stored_value::{readable, StoredValue};
+
+    let value = match observed {
+        Ok(setting) => StoredValue::Present(setting),
+        Err(std::env::VarError::NotPresent) => StoredValue::Absent,
+        Err(std::env::VarError::NotUnicode(_)) => StoredValue::Malformed,
+    };
+    readable(
+        value,
+        "Document storage environment setting is not Unicode".into(),
+    )
+}
+
 #[async_trait::async_trait]
 impl ArchiveCommandBackend for Application {
     type Request = Request;
@@ -124,16 +153,9 @@ impl ArchiveCommandBackend for Application {
         verify::historical_custody(bucket, operation, verify_token_file)
     }
 
-    // formal: no decision — Use the original read-only Document storage settings, including absent configuration.
+    // formal: no decision — Use the original configuration reader and preserve cma_core_store::stored_value::readable's malformed setting refusal.
     fn document_storage(&self) -> Result<Self::Blobs> {
-        Ok(
-            crate::config::document_storage_config(&mut |name| Ok(std::env::var(name).ok()))
-                .map_err(|_| REFUSED)?
-                .map(crate::document_storage::StorageDocuments::read_only)
-                .transpose()
-                .map_err(|_| REFUSED)?
-                .map(|storage| storage as Arc<dyn DocumentBlobStore>),
-        )
+        archive_document_storage(|name| std::env::var(name))
     }
 
     // formal: no decision — Open the original database with its existing transaction barrier.
@@ -332,3 +354,34 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
 #[cfg(test)]
 #[path = "command_adapter_tests.rs"]
 mod boundary_tests;
+
+#[cfg(test)]
+mod storage_configuration_tests {
+    use super::*;
+    use std::env::VarError;
+    use std::ffi::OsString;
+
+    #[test]
+    fn archive_document_storage_refuses_unreadable_settings() {
+        assert!(archive_document_storage(|_| Err(VarError::NotPresent))
+            .unwrap()
+            .is_none());
+        let mut actual = Vec::new();
+        let captured = archive_document_storage(|name| {
+            actual.push(name.to_owned());
+            if name == "CHRONO_DOCUMENT_BUCKET" {
+                Err(VarError::NotUnicode(OsString::new()))
+            } else {
+                Err(VarError::NotPresent)
+            }
+        });
+        assert!(matches!(captured, Err(REFUSED)));
+        assert_eq!(
+            actual,
+            [
+                "CHRONO_DOCUMENT_STORAGE_RESILIENCE_ENABLED",
+                "CHRONO_DOCUMENT_BUCKET",
+            ]
+        );
+    }
+}
