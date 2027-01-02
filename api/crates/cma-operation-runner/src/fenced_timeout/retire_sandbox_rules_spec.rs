@@ -30,17 +30,22 @@ pub open spec fn retirement_sweep_result<Sandbox, Owner, Error>(
 }
 
 pub open spec fn retirement_progress_result<E>(
-    first_error: Option<E>,
-    publication: Result<Option<String>, E>,
-    progress: (usize, Option<E>),
+    page: Result<usize, E>,
+    publication: Result<RetirementPublication, E>,
+    progress: Result<usize, E>,
 ) -> bool {
-    &&& progress.0 <= 1
-    &&& (progress.0 == 1) == (publication matches Ok(Some(_)))
-    &&& (first_error is Some ==> progress.1 == first_error)
-    &&& (first_error is None ==> match publication {
-        Ok(_) => progress.1 is None,
-        Err(error) => progress.1 == Some(error),
-    })
+    match progress {
+        Err(error) => page == Err(error) || (page is Ok && publication == Err(error)),
+        Ok(completed) => {
+            &&& page is Ok && publication is Ok
+            &&& completed as int == if publication matches Ok(RetirementPublication::Retired { .. })
+                    && page->0 < usize::MAX {
+                page->0 as int + 1
+            } else {
+                page->0 as int
+            }
+        },
+    }
 }
 
 pub open spec fn retirement_publication_source_result(
@@ -68,14 +73,18 @@ pub open spec fn retirement_finality_result(
     observed: RetirementFinality,
     step: RetirementFinalityAction,
 ) -> bool {
-    let closed = observed matches RetirementFinality::DebtsClosed(closed) && closed;
-    let pool_clear = observed matches RetirementFinality::PoolCleanupPending(pending) && !pending;
-    let archive_clear = observed matches RetirementFinality::ArchivePending(pending) && !pending;
+    let debts_clear = observed.debts_closed matches Some(closed) && closed;
+    let pool_clear = observed.pool_cleanup_pending matches Some(pending) && !pending;
+    let archive_clear = observed.archive_pending matches Some(pending) && !pending;
     match step {
-        RetirementFinalityAction::ReadPoolCleanup => closed,
-        RetirementFinalityAction::ReadArchive => pool_clear,
-        RetirementFinalityAction::WriteRetired => archive_clear,
-        RetirementFinalityAction::Pending => !(closed || pool_clear || archive_clear),
+        RetirementFinalityAction::ReadDebts => observed.debts_closed is None,
+        RetirementFinalityAction::ReadPoolCleanup => debts_clear && observed.pool_cleanup_pending is None,
+        RetirementFinalityAction::ReadArchive => debts_clear && pool_clear && observed.archive_pending is None,
+        RetirementFinalityAction::WriteRetired => debts_clear && pool_clear && archive_clear,
+        RetirementFinalityAction::Pending =>
+            (observed.debts_closed matches Some(closed) && !closed)
+            || (debts_clear && observed.pool_cleanup_pending matches Some(pending) && pending)
+            || (debts_clear && pool_clear && observed.archive_pending matches Some(pending) && pending),
     }
 }
 

@@ -2,6 +2,8 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
+pub(crate) use cma_operation_runner::fenced_timeout::retire_sandbox_rules::RetirementPublication;
+
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
     SandboxStatus,
@@ -68,14 +70,6 @@ impl RetirementOutcome {
             }
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RetirementPublication {
-    Pending,
-    Retired { purge_after: String },
-    StaleFence,
-    Superseded,
 }
 
 pub(crate) enum RetireAdmission {

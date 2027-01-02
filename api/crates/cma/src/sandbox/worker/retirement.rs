@@ -80,7 +80,6 @@ pub(super) struct RetirementEffects<'a> {
 impl RetireSandboxPort for RetirementEffects<'_> {
     type Sandbox = SandboxId;
     type Owner = SubjectId;
-    type Publication = RetirementPublication;
     type Error = SandboxStoreError;
 
     // formal: no decision — Forward the exact target and sweep time to the legacy seal transaction.

@@ -6,13 +6,13 @@ use cma_sandbox_domain::lease::ActiveOpLease;
 
 use super::retire_sandbox_rules::{
     retirement_action, RetireSandboxTarget, RetirementAction, RetirementObservation,
+    RetirementPublication,
 };
 
 /// The existing retirement effects, bound to the caller's store.
 pub trait RetireSandboxPort: Sync {
     type Sandbox: Sync;
     type Owner: Sync;
-    type Publication: Send;
     type Error: Send;
 
     fn seal(
@@ -23,17 +23,17 @@ pub trait RetireSandboxPort: Sync {
     fn publish(
         &self,
         target: &RetireSandboxTarget<'_, Self::Sandbox, Self::Owner>,
-    ) -> impl Future<Output = Result<Self::Publication, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<RetirementPublication, Self::Error>> + Send;
 }
 
-// formal: blocked — Execute only the next store call selected from discovery or the last seal result. | Async store calls | The rule carries the exact target through a successful seal and returns the original failure on refusal. | fenced_timeout::retire_sandbox_rules::retirement_action | fenced_timeout::retire_sandbox::retirement_seals_before_publication_with_the_discovered_writer
+// formal: blocked — Execute only the next store call selected from discovery or the last seal result. | Async store calls | The retirement_action rule carries the exact target through a successful seal and returns the original failure on refusal. | fenced_timeout::retire_sandbox::retirement_seals_before_publication_with_the_discovered_writer
 pub async fn execute_retire_sandbox<P: RetireSandboxPort>(
     port: &P,
     sandbox: &P::Sandbox,
     owner: &P::Owner,
     lease: &ActiveOpLease,
     needs_operator_seal: bool,
-) -> Result<P::Publication, P::Error> {
+) -> Result<RetirementPublication, P::Error> {
     let mut observed = RetirementObservation::Discovered {
         sandbox,
         owner,

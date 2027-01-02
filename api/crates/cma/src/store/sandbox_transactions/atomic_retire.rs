@@ -268,20 +268,24 @@ pub(in crate::store) async fn publish_in_transaction(
         return Ok(Retired { purge_after });
     }
 
-    let mut observed =
-        RetirementFinality::DebtsClosed(seal.is_settled(store, tx, target.write_fence).await?);
+    let mut observed = RetirementFinality::default();
     loop {
-        observed = match retirement_finality_action(observed) {
+        match retirement_finality_action(observed) {
             RetirementFinalityAction::Pending => return Ok(Pending),
-            RetirementFinalityAction::ReadPoolCleanup => RetirementFinality::PoolCleanupPending(
-                has_unsettled_pool_claim_cleanup(store, tx, target.sandbox_id, target.owner)
-                    .await?,
-            ),
+            RetirementFinalityAction::ReadDebts => {
+                observed.debts_closed = Some(seal.is_settled(store, tx, target.write_fence).await?);
+            }
+            RetirementFinalityAction::ReadPoolCleanup => {
+                observed.pool_cleanup_pending = Some(
+                    has_unsettled_pool_claim_cleanup(store, tx, target.sandbox_id, target.owner)
+                        .await?,
+                );
+            }
             RetirementFinalityAction::ReadArchive => {
-                RetirementFinality::ArchivePending(parent.archive_pending()?)
+                observed.archive_pending = Some(parent.archive_pending()?);
             }
             RetirementFinalityAction::WriteRetired => break,
-        };
+        }
     }
 
     let at = retirement_time(now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;

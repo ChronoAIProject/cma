@@ -4,7 +4,7 @@ use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
 };
 use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
     retirement_finality_action, retirement_publication_source, retirement_readback_matches,
-    RetirementFence, RetirementFinality, RetirementFinalityAction, RetirementIdentity,
+    RetirementFence, RetirementFinality, RetirementFinalityAction, RetirementIdentity, RetirementPublication,
 };
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_domain::status::SandboxStatus;
@@ -53,20 +53,21 @@ pub fn retirement_preserves_discovered_authority<Sandbox, Owner>(
 }
 
 pub fn retirement_counts_only_terminal_and_preserves_first_error<E>(
-    prior: Option<E>, result: Result<Option<String>, E>,
+    page: Result<usize, E>, publication: Result<RetirementPublication, E>,
 ) {
-    let ghost first = prior;
-    let ghost returned = result;
-    let progress = retirement_progress(prior, result);
-    let first_refusal = retirement_progress(None, Err(7u64));
-    let second_refusal = retirement_progress(Some(7u64), Err(11));
-    let pending = retirement_progress::<u64>(None, Ok(None));
-    let retired = retirement_progress(Some(7u64), Ok(Some("deadline".to_string())));
-    assert((first is Some ==> progress.1 == first) && first_refusal == (0, Some(7)) && second_refusal == (0, Some(7))); // checks retirement_progress_result with retire_sandbox_client::retirement_counts_only_terminal_and_preserves_first_error in fenced_timeout::retire_sandbox::retirement_keeps_the_first_error_and_counts_only_terminal_rows
-    assert((returned matches Ok(Some(_)) ==> progress.0 == 1) && pending == (0, None) && retired == (1, Some(7)));
-    assert((returned is Err || returned matches Ok(None)) ==> progress.0 == 0);
+    let ghost prior = page;
+    let ghost returned = publication;
+    let progress = retirement_progress(page, publication);
+    let first_refusal = retirement_progress(Ok(4), Err(7u64));
+    let second_refusal = retirement_progress(Err(7u64), Err(11));
+    let pending = retirement_progress::<u64>(Ok(4), Ok(RetirementPublication::Pending));
+    let retired = retirement_progress::<u64>(Ok(4), Ok(RetirementPublication::Retired { purge_after: "deadline".to_string() }));
+    assert((prior is Err ==> progress == prior) && first_refusal == Err(7) && second_refusal == Err(7)); // checks retirement_progress_result with retire_sandbox_client::retirement_counts_only_terminal_and_preserves_first_error in fenced_timeout::retire_sandbox::retirement_keeps_the_first_error_and_counts_only_terminal_rows
+    assert(pending == Ok(4) && retired == Ok(5));
+    assert((progress is Ok) == (prior is Ok && returned is Ok));
+    assert(progress is Ok && returned matches Ok(RetirementPublication::Retired { .. })
+        && prior->0 < usize::MAX ==> progress->0 as int == prior->0 as int + 1);
 }
-
 
 pub fn check_retirement_publication_source(
     fence: RetirementFence, lease: Option<&ActiveOpLease>, status: SandboxStatus, operation: &str,
@@ -86,14 +87,18 @@ pub fn check_retirement_publication_source(
 
 pub fn check_retirement_finality(observed: RetirementFinality) {
     let step = retirement_finality_action(observed);
-    let debts = retirement_finality_action(RetirementFinality::DebtsClosed(true));
-    let pool = retirement_finality_action(RetirementFinality::PoolCleanupPending(false));
-    let pending = retirement_finality_action(RetirementFinality::ArchivePending(true));
-    let clear = retirement_finality_action(RetirementFinality::ArchivePending(false));
-    assert((step is WriteRetired) == (observed == RetirementFinality::ArchivePending(false)) && clear is WriteRetired && pending is Pending && debts is ReadPoolCleanup && pool is ReadArchive); // checks retirement_finality_result with retire_sandbox_client::check_retirement_finality in fenced_timeout::retire_sandbox::retirement_waits_for_all_three_finality_reads
-    assert((step is ReadPoolCleanup) == (observed == RetirementFinality::DebtsClosed(true)));
-    assert((step is ReadArchive) == (observed == RetirementFinality::PoolCleanupPending(false)));
-    assert((step is Pending) == !(step is ReadPoolCleanup || step is ReadArchive || step is WriteRetired));
+    let archive_only = retirement_finality_action(RetirementFinality {
+        debts_closed: None, pool_cleanup_pending: None, archive_pending: Some(false),
+    });
+    let clear = retirement_finality_action(RetirementFinality {
+        debts_closed: Some(true), pool_cleanup_pending: Some(false), archive_pending: Some(false),
+    });
+    assert((step is WriteRetired) == (observed.debts_closed == Some(true) && observed.pool_cleanup_pending == Some(false) && observed.archive_pending == Some(false)) && clear is WriteRetired && archive_only is ReadDebts); // checks retirement_finality_result with retire_sandbox_client::check_retirement_finality in fenced_timeout::retire_sandbox::retirement_waits_for_all_three_finality_reads
+    assert((step is ReadDebts) == (observed.debts_closed is None));
+    assert((step is ReadPoolCleanup) == (observed.debts_closed == Some(true) && observed.pool_cleanup_pending is None));
+    assert((step is ReadArchive) == (observed.debts_closed == Some(true)
+        && observed.pool_cleanup_pending == Some(false) && observed.archive_pending is None));
+    assert((step is Pending) == !(step is ReadDebts || step is ReadPoolCleanup || step is ReadArchive || step is WriteRetired));
 }
 
 pub fn check_retirement_readback(expected: RetirementIdentity<'_>, observed: RetirementIdentity<'_>,

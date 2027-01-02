@@ -3,7 +3,6 @@ use super::execution::SandboxOperationEffects;
 use super::fenced_timeout::{ExecError, OperationContext, Outcome};
 use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::sandbox::native_retire::RetirementPublication;
 use crate::store::MongoSandboxStore;
 use cma_operation_runner::fenced_timeout::{
     retire_sandbox::execute_retire_sandbox, retire_sandbox_rules::retirement_progress,
@@ -452,8 +451,7 @@ impl SandboxWorker {
             now_ms,
             retention,
         };
-        let mut completed = 0;
-        let mut first_error = None;
+        let mut progress = Ok(0);
         for row in rows {
             let candidate = ScopedCandidate {
                 id: row.sandbox_id.clone(),
@@ -474,18 +472,10 @@ impl SandboxWorker {
                 &row.op_lease,
                 row.needs_operator_seal,
             )
-            .await
-            .map(|result| match result {
-                RetirementPublication::Retired { purge_after } => Some(purge_after),
-                RetirementPublication::Pending
-                | RetirementPublication::StaleFence
-                | RetirementPublication::Superseded => None,
-            });
-            let (count, error) = retirement_progress(first_error, publication);
-            completed += count;
-            first_error = error;
+            .await;
+            progress = retirement_progress(progress, publication);
         }
-        first_error.map_or(Ok(completed), Err)
+        progress
     }
 }
 
