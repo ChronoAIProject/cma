@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -4330,3 +4330,3 @@
+         ContentCheck::Count(count) => {
+-            if count == 0 || count > 32 { InvalidCount } else { Read }
++            if count == 0 || count >= 32 { InvalidCount } else { Read }
+         }

@@ -2170,4 +2170,214 @@ pub fn check_turn_claimed_ledger<T, E>(check: ClaimedLedger<T, E>) {
         && edited == Ok(17) && invalid == Err(ClaimedLedgerRefusal::Conflict);
     assert(witness); // checks turn_claimed_ledger_result with turn_client::check_turn_claimed_ledger in fenced_timeout::turn::claimed_ledger_returns_the_original_claim_and_effective_command
 }
+
+pub fn check_turn_deferred_write(input: DeferredWrite<'_, u8, u64>) {
+    use DeferredAction::*;
+    use DeferredWritePlan::{Append, ReadAttempt, ReadFailure, Record};
+    let ghost original = input;
+    let plan = turn_deferred_write(input);
+    let codes = DeferredRefusals { revoked: 1, expired: 2, agent: 3, authority: 4 };
+    let revoked = turn_deferred_write::<u8, u64>(DeferredWrite::Decision { action: Revoked, codes, now: "now" });
+    let expired = turn_deferred_write::<u8, u64>(DeferredWrite::Decision { action: Expired, codes, now: "now" });
+    let agent = turn_deferred_write::<u8, u64>(DeferredWrite::Decision { action: AgentUnavailable, codes, now: "now" });
+    let source = turn_deferred_write::<u8, u64>(DeferredWrite::Decision { action: AuthorityUnavailable, codes, now: "now" });
+    let delay = turn_deferred_write::<u8, u64>(DeferredWrite::Decision { action: Requeue(4), codes, now: "now" });
+    let wait = turn_deferred_write::<u8, u64>(DeferredWrite::Decision { action: Wait(1), codes, now: "now" });
+    let taken = turn_deferred_write::<u8, u64>(DeferredWrite::Taken(Some(7)));
+    let missing = turn_deferred_write::<u8, u64>(DeferredWrite::Taken(None));
+    let attempt = turn_deferred_write::<u8, u64>(DeferredWrite::Attempt {
+        dispatch: 7, failure: Some(10), original_time: "failure", fingerprint: "stored", cursor: 9, delay: 4,
+    });
+    let malformed = turn_deferred_write::<u8, u64>(DeferredWrite::Attempt {
+        dispatch: 7, failure: None, original_time: "failure", fingerprint: "stored", cursor: 9, delay: 4,
+    });
+    let overflow = turn_deferred_write::<u8, u64>(DeferredWrite::Attempt {
+        dispatch: 7, failure: Some(u64::MAX), original_time: "failure", fingerprint: "stored", cursor: 9, delay: 1,
+    });
+    let ghost exact = match original {
+        DeferredWrite::Attempt { dispatch, failure, original_time, fingerprint, cursor, delay } =>
+            (plan matches Append { dispatch: original_dispatch, at, fingerprint: original_fingerprint, cursor: saved, retry_at }
+                && original_dispatch == dispatch && at == original_time && original_fingerprint == fingerprint
+                && saved == cursor && (failure matches Some(parsed) && retry_at as int == parsed as int + delay as int))
+            || (plan is Corrupt && (failure is None || (failure matches Some(parsed) && parsed as int + delay as int > u64::MAX))),
+        _ => !(plan is Append),
+    };
+    let ghost witness = exact && revoked == (Record { code: 1, at: "now" })
+        && expired == (Record { code: 2, at: "now" }) && agent == (Record { code: 3, at: "now" })
+        && source == (Record { code: 4, at: "now" }) && delay == ReadAttempt(4)
+        && wait is Corrupt && taken == ReadFailure(7) && missing is Corrupt
+        && attempt == (Append {dispatch: 7, at: "failure", fingerprint: "stored", cursor: 9, retry_at: 14})
+        && malformed is Corrupt && overflow is Corrupt;
+    assert(witness); // checks turn_deferred_write_result with turn_client::check_turn_deferred_write in fenced_timeout::turn::deferred_write_keeps_original_failure_clock_and_dispatch
+}
+
+pub fn check_turn_retained_credit<T, E>(read: RetainedCreditRead<T, E>) {
+    use RetainedCreditRead::*;
+    use RetainedCreditRefusal::*;
+    let ghost original = read;
+    let result = turn_retained_credit(read);
+    let decoded = turn_retained_credit::<u8, u8>(Decode(Ok(7)));
+    let malformed = turn_retained_credit::<u8, u8>(Decode(Err(11)));
+    let bound = turn_retained_credit::<u8, u8>(RequireBinding(Ok(Some(13))));
+    let missing = turn_retained_credit::<u8, u8>(RequireBinding(Ok(None)));
+    let refusal = turn_retained_credit::<u8, u8>(RequireBinding(Err(17)));
+    let exact = turn_retained_credit::<u8, u8>(Identity { matches: true, value: 19 });
+    let drift = turn_retained_credit::<u8, u8>(Identity { matches: false, value: 19 });
+    let ghost relation = match original {
+        Decode(read) => (result is Ok <==> read is Ok)
+            && (result == Err(Corrupt) <==> read is Err),
+        RequireBinding(read) => (result is Ok <==> read matches Ok(Some(_)))
+            && (result == Err(Corrupt) <==> read matches Ok(None))
+            && (read matches Err(error) && result == Err(Binding(error)) || read is Ok),
+        Identity { matches, value } =>
+            (result == Ok(value) <==> matches) && (result == Err(Corrupt) <==> !matches),
+    };
+    let ghost witness = relation && decoded == Ok(7) && malformed == Err(Corrupt)
+        && bound == Ok(13) && missing == Err(Corrupt) && refusal == Err(Binding(17))
+        && exact == Ok(19) && drift == Err(Corrupt);
+    assert(witness); // checks turn_retained_credit_result with turn_client::check_turn_retained_credit in fenced_timeout::turn::retained_credit_preserves_decoded_value_and_original_binding_refusal
+}
+
+pub fn check_turn_evidence_custody(input: EvidenceCustody<u64, u16>) {
+    use EvidenceCustodyPlan::*;
+    let ghost original = input;
+    let plan = turn_evidence_custody(input);
+    let prefix = turn_evidence_custody::<u64, u16>(EvidenceCustody::Prefix {
+        original: 7, choice: VerificationStep::Start(3),
+    });
+    let invalid = turn_evidence_custody::<u64, u16>(EvidenceCustody::Prefix {
+        original: 7, choice: VerificationStep::Invalid,
+    });
+    let valid = turn_evidence_custody::<u64, u16>(EvidenceCustody::Status {
+        original: 13, choice: VerificationStep::Verified,
+    });
+    let corrupt = turn_evidence_custody::<u64, u16>(EvidenceCustody::Status {
+        original: 13, choice: VerificationStep::Corrupt,
+    });
+    let qualified = turn_evidence_custody::<u64, u16>(EvidenceCustody::Qualified { source: 17, allowed: true });
+    let rejected = turn_evidence_custody::<u64, u16>(EvidenceCustody::Qualified { source: 17, allowed: false });
+    let missed = turn_evidence_custody::<u64, u16>(EvidenceCustody::End {
+        source: 19, observed: Ok(FinishStatus::Completed), kind: InterruptObservation::MissedWrite,
+    });
+    let ended = turn_evidence_custody::<u64, u16>(EvidenceCustody::End {
+        source: 23, observed: Ok(FinishStatus::InProgress), kind: InterruptObservation::EndedDispatch,
+    });
+    let different = turn_evidence_custody::<u64, u16>(EvidenceCustody::End {
+        source: 23, observed: Ok(FinishStatus::Completed), kind: InterruptObservation::EndedDispatch,
+    });
+    let unavailable = turn_evidence_custody::<u64, u16>(EvidenceCustody::End {
+        source: 23, observed: Err(33), kind: InterruptObservation::MissedWrite,
+    });
+    let remain = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Ok(VerificationStep::Retain) });
+    let apply = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Ok(VerificationStep::Apply) });
+    let error = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Err(33) });
+    let ghost relation = match original {
+        EvidenceCustody::Prefix { original, choice } => match choice {
+            VerificationStep::Start(cursor) => plan == (Prefix { original, cursor }),
+            VerificationStep::Invalid => plan is Invalid,
+            _ => plan is Corrupt,
+        },
+        EvidenceCustody::Status { original, choice } => (plan == Verified(original) <==> choice is Verified)
+            && (plan is Corrupt <==> !(choice is Verified)),
+        EvidenceCustody::Qualified { source, allowed } => (plan == Verified(source) <==> allowed)
+            && (plan is None <==> !allowed),
+        EvidenceCustody::End { source, observed, kind } => {
+            let exact = (kind is MissedWrite && observed == Ok(FinishStatus::Completed))
+                || (kind is EndedDispatch && observed == Ok(FinishStatus::InProgress));
+            (plan == Verified(source) <==> exact) && (plan is None <==> !exact)
+        }
+        EvidenceCustody::Pending { fold, choice } => match choice {
+            Ok(VerificationStep::Retain) => plan is Retain,
+            Ok(_) => plan == Apply(fold),
+            Err(error) => plan == Refused(error),
+        },
+    };
+    let ghost witness = relation && prefix == (Prefix { original: 7, cursor: 3 }) && invalid is Invalid
+        && valid == Verified(13) && corrupt is Corrupt && qualified == Verified(17) && rejected is None
+        && missed == Verified(19) && ended == Verified(23) && different is None && unavailable is None
+        && remain is Retain && apply == Apply(29) && error == Refused(33);
+    assert(witness); // checks turn_evidence_custody_result with turn_client::check_turn_evidence_custody in fenced_timeout::turn::verified_evidence_keeps_the_original_fold_and_refusal
+}
+
+pub fn check_turn_pending_skill(rows: &[TurnSkillState]) {
+    use TurnSkillState::*;
+    let blocked = turn_pending_skill(rows);
+    let clear_rows: &[TurnSkillState] = &[Installed, Failed];
+    let pending_rows: &[TurnSkillState] = &[Pending];
+    let later_rows: &[TurnSkillState] = &[Installed, Failed, Pending];
+    let empty_rows: &[TurnSkillState] = &[];
+    let clear = turn_pending_skill(clear_rows);
+    let pending = turn_pending_skill(pending_rows);
+    let later = turn_pending_skill(later_rows);
+    let empty = turn_pending_skill(empty_rows);
+    proof {
+        assert(clear_rows@.len() == 2 && clear_rows@[0] is Installed && clear_rows@[1] is Failed);
+        assert(empty_rows@.len() == 0);
+        assert(pending_rows@.len() == 1 && turn_pending_skill_at(pending_rows, 0));
+        assert(later_rows@.len() == 3 && turn_pending_skill_at(later_rows, 2));
+        assert forall |i: int| 0 <= i < clear_rows@.len() implies !#[trigger] turn_pending_skill_at(clear_rows, i) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+    let ghost exists_pending = exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_pending_skill_at(rows, i);
+    let ghost exact = (blocked <==> exists_pending) && !clear && pending && later && !empty;
+    assert(exact); // checks turn_pending_skill_result with turn_client::check_turn_pending_skill in fenced_timeout::turn::only_an_actual_pending_skill_blocks_conversation
+}
+
+pub fn check_turn_canonical_content(check: ContentCheck<'_>) {
+    use ContentAction::*;
+    let action = turn_canonical_content(check);
+    let state = ContentState { bytes: 7, meaningful: false, external: false };
+    let start = turn_canonical_content(ContentCheck::Count(32));
+    let excess = turn_canonical_content(ContentCheck::Count(33));
+    let exact = turn_canonical_content(ContentCheck::Text {
+        state, text_bytes: 3, meaningful: Some(true), follows_text: true, limit: 10,
+    });
+    let overflow = turn_canonical_content(ContentCheck::Text {
+        state, text_bytes: usize::MAX, meaningful: None, follows_text: false, limit: usize::MAX,
+    });
+    let repeated = turn_canonical_content(ContentCheck::Event(ContentState { external: true, ..state }));
+    let event = turn_canonical_content(ContentCheck::EventBytes { state, reference_bytes: 4 });
+    let invalid_attachment = turn_canonical_content(ContentCheck::Attachment {
+        state, id_ok: true, media_ok: true, has_slash: true, fingerprint: &[b'a'; 64], size: 0,
+    });
+    let empty = turn_canonical_content(ContentCheck::Finish { state, task: true, limit: 7 });
+    let event_task = turn_canonical_content(ContentCheck::Finish {
+        state: ContentState { meaningful: true, external: true, ..state }, task: true, limit: 7,
+    });
+    let ready = turn_canonical_content(ContentCheck::Finish {
+        state: ContentState { meaningful: true, ..state }, task: true, limit: 7,
+    });
+    let ghost text_state = ContentState { bytes: 10, meaningful: true, external: false };
+    let ghost event_state = ContentState { bytes: 11, meaningful: false, external: true };
+    let ghost general = match check {
+        ContentCheck::Count(count) =>
+            (action is Read <==> 0 < count <= 32) && (action is InvalidCount <==> count == 0 || count > 32),
+        ContentCheck::Text { state, text_bytes, meaningful, follows_text, limit } => {
+            let bytes = state.bytes as int + text_bytes as int;
+            (action is TooLarge <==> bytes > limit)
+                && (action is ReadText <==> bytes <= limit && meaningful is None)
+                && (action is Merge <==> bytes <= limit && meaningful is Some && follows_text)
+                && (action is Append <==> bytes <= limit && meaningful is Some && !follows_text)
+        }
+        ContentCheck::Event(state) => (action is RepeatedEvent <==> state.external)
+            && (action is Read <==> !state.external),
+        ContentCheck::EventBytes { state, reference_bytes } =>
+            (action is TooLarge <==> state.bytes as int + reference_bytes as int > usize::MAX)
+                && (action is Append <==> state.bytes as int + reference_bytes as int <= usize::MAX),
+        ContentCheck::Attachment { state, id_ok, media_ok, has_slash, fingerprint, size } => {
+            let supported = id_ok && media_ok && has_slash && retained_key_shape(fingerprint) && size > 0;
+            (action is Append <==> supported) && (action is InvalidAttachment <==> !supported)
+        }
+        ContentCheck::Finish { state, task, limit } =>
+            (action is TooLarge <==> state.bytes > limit)
+                && (action is Empty <==> state.bytes <= limit && !state.meaningful)
+                && (action is EventTask <==> state.bytes <= limit && state.meaningful && state.external && task)
+                && (action is ValidateTask <==> state.bytes <= limit && state.meaningful && (!state.external || !task)),
+    };
+    let ghost witness = general && start is Read && excess is InvalidCount && exact == Merge(text_state)
+        && overflow is TooLarge && repeated is RepeatedEvent && event == Append(event_state)
+        && invalid_attachment is InvalidAttachment && empty is Empty && event_task is EventTask && ready is ValidateTask;
+    assert(witness); // checks turn_canonical_content_result with turn_client::check_turn_canonical_content in fenced_timeout::turn::canonical_content_keeps_original_bounds_and_adjacency
+}
 }

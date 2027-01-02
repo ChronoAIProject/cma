@@ -4091,3 +4091,285 @@ pub fn turn_claimed_ledger<T, E>(check: ClaimedLedger<T, E>) -> Result<T, Claime
         _ => Err(ClaimedLedgerRefusal::Conflict),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeferredRefusals<C> {
+    pub revoked: C,
+    pub expired: C,
+    pub agent: C,
+    pub authority: C,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DeferredWrite<'a, C, D> {
+    Decision { action: DeferredAction, codes: DeferredRefusals<C>, now: &'a str },
+    Taken(Option<D>),
+    Attempt {
+        dispatch: D,
+        failure: Option<u64>,
+        original_time: &'a str,
+        fingerprint: &'a str,
+        cursor: u64,
+        delay: u64,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeferredWritePlan<'a, C, D> {
+    Record { code: C, at: &'a str },
+    ReadAttempt(u64),
+    ReadFailure(D),
+    Append { dispatch: D, at: &'a str, fingerprint: &'a str, cursor: u64, retry_at: u64 },
+    Corrupt,
+}
+
+// Rule — Publish the exact refusal, or preserve the retained attempt and add its bounded delay to the original failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures turn_deferred_write_result(&input, plan),
+))]
+pub fn turn_deferred_write<'a, C, D>(input: DeferredWrite<'a, C, D>) -> DeferredWritePlan<'a, C, D> {
+    use DeferredAction::*;
+    use DeferredWritePlan::{Append, ReadAttempt, ReadFailure, Record};
+    match input {
+        DeferredWrite::Decision { action, codes, now } => {
+            let code = match action {
+                Revoked => codes.revoked,
+                Expired => codes.expired,
+                AgentUnavailable => codes.agent,
+                AuthorityUnavailable => codes.authority,
+                Requeue(delay) => return ReadAttempt(delay),
+                Corrupt | Wait(_) => return DeferredWritePlan::Corrupt,
+            };
+            Record { code, at: now }
+        }
+        DeferredWrite::Taken(dispatch) => match dispatch {
+            Some(dispatch) => ReadFailure(dispatch),
+            None => DeferredWritePlan::Corrupt,
+        },
+        DeferredWrite::Attempt { dispatch, failure, original_time, fingerprint, cursor, delay } => {
+            match failure {
+                Some(at) => match at.checked_add(delay) {
+                    Some(retry_at) => Append { dispatch, at: original_time, fingerprint, cursor, retry_at },
+                    None => DeferredWritePlan::Corrupt,
+                },
+                None => DeferredWritePlan::Corrupt,
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetainedCreditRead<T, E> {
+    Decode(Result<T, E>),
+    RequireBinding(Result<Option<T>, E>),
+    Identity { matches: bool, value: T },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedCreditRefusal<E> {
+    Corrupt,
+    Binding(E),
+}
+
+// Rule — An invalid private record is corrupt; preserve an exact existing binding refusal or the original accepted value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures turn_retained_credit_result(&read, result),
+))]
+pub fn turn_retained_credit<T, E>(read: RetainedCreditRead<T, E>) -> Result<T, RetainedCreditRefusal<E>> {
+    use RetainedCreditRefusal::*;
+    match read {
+        RetainedCreditRead::Decode(Ok(value)) | RetainedCreditRead::RequireBinding(Ok(Some(value))) =>
+            Ok(value),
+        RetainedCreditRead::RequireBinding(Err(error)) => Err(Binding(error)),
+        RetainedCreditRead::Identity { matches: true, value } => Ok(value),
+        _ => Err(Corrupt),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InterruptObservation {
+    MissedWrite,
+    EndedDispatch,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum EvidenceCustody<T, E> {
+    Prefix { original: T, choice: VerificationStep },
+    Status { original: T, choice: VerificationStep },
+    Qualified { source: T, allowed: bool },
+    End { source: T, observed: Result<FinishStatus, E>, kind: InterruptObservation },
+    Pending { fold: T, choice: Result<VerificationStep, E> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum EvidenceCustodyPlan<T, E> {
+    Prefix { original: T, cursor: u64 },
+    Verified(T),
+    Refused(E),
+    Invalid,
+    Corrupt,
+    None,
+    Retain,
+    Apply(T),
+}
+
+// Rule — Carry the original fold, status or source into the exact evidence continuation.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures turn_evidence_custody_result(&input, plan),
+))]
+pub fn turn_evidence_custody<T, E>(input: EvidenceCustody<T, E>) -> EvidenceCustodyPlan<T, E> {
+    use EvidenceCustodyPlan::*;
+    match input {
+        EvidenceCustody::Prefix { original, choice } => match choice {
+            VerificationStep::Start(cursor) => Prefix { original, cursor },
+            VerificationStep::Invalid => Invalid,
+            _ => Corrupt,
+        },
+        EvidenceCustody::Status { original, choice: VerificationStep::Verified } => Verified(original),
+        EvidenceCustody::Status { .. } => Corrupt,
+        EvidenceCustody::Qualified { source, allowed } => {
+            if allowed { Verified(source) } else { None }
+        }
+        EvidenceCustody::End { source, observed, kind } => {
+            match (observed, kind) {
+                (Ok(FinishStatus::Completed), InterruptObservation::MissedWrite)
+                | (Ok(FinishStatus::InProgress), InterruptObservation::EndedDispatch) => Verified(source),
+                _ => None,
+            }
+        }
+        EvidenceCustody::Pending { fold, choice } => match choice {
+            Ok(VerificationStep::Retain) => Retain,
+            Ok(_) => Apply(fold),
+            Err(original) => Refused(original),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TurnSkillState {
+    Pending,
+    Installed,
+    Failed,
+}
+
+// Rule — Only an actual pending skill installation blocks conversation execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(blocked =>
+    ensures turn_pending_skill_result(rows, blocked),
+))]
+pub fn turn_pending_skill(rows: &[TurnSkillState]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(),
+            forall |i: int| 0 <= i < index ==> !(#[trigger] turn_pending_skill_at(rows, i)),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        if matches!(rows[index], TurnSkillState::Pending) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(turn_pending_skill_at(rows, index as int));
+                assert(exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_pending_skill_at(rows, i));
+            }
+            return true;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(!turn_pending_skill_at(rows, index as int)); }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContentState {
+    pub bytes: usize,
+    pub meaningful: bool,
+    pub external: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ContentCheck<'a> {
+    Count(usize),
+    Text { state: ContentState, text_bytes: usize, meaningful: Option<bool>, follows_text: bool, limit: usize },
+    Event(ContentState),
+    EventBytes { state: ContentState, reference_bytes: usize },
+    Attachment { state: ContentState, id_ok: bool, media_ok: bool, has_slash: bool, fingerprint: &'a [u8], size: u64 },
+    Finish { state: ContentState, task: bool, limit: usize },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentAction {
+    Read,
+    InvalidCount,
+    TooLarge,
+    ReadText,
+    Merge(ContentState),
+    Append(ContentState),
+    RepeatedEvent,
+    InvalidAttachment,
+    Empty,
+    EventTask,
+    ValidateTask,
+}
+
+// Rule — Validate and assemble retained input in its original order, preserving the first refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures turn_canonical_content_result(check, action),
+))]
+pub fn turn_canonical_content(check: ContentCheck<'_>) -> ContentAction {
+    use ContentAction::*;
+    match check {
+        ContentCheck::Count(count) => {
+            if count == 0 || count > 32 { InvalidCount } else { Read }
+        }
+        ContentCheck::Text { state, text_bytes, meaningful, follows_text, limit } => {
+            let Some(bytes) = state.bytes.checked_add(text_bytes) else {
+                return TooLarge;
+            };
+            if bytes > limit {
+                return TooLarge;
+            }
+            let Some(meaningful) = meaningful else {
+                return ReadText;
+            };
+            let next = ContentState { bytes, meaningful: state.meaningful || meaningful, external: state.external };
+            if follows_text { Merge(next) } else { Append(next) }
+        }
+        ContentCheck::Event(state) => {
+            if state.external { RepeatedEvent } else { Read }
+        }
+        ContentCheck::EventBytes { state, reference_bytes } => {
+            match state.bytes.checked_add(reference_bytes) {
+                Some(bytes) => Append(ContentState { bytes, meaningful: state.meaningful, external: true }),
+                None => TooLarge,
+            }
+        }
+        ContentCheck::Attachment { state, id_ok, media_ok, has_slash, fingerprint, size } => {
+            if id_ok && media_ok && has_slash && retained_key_matches(fingerprint) && size > 0 {
+                Append(ContentState { meaningful: true, ..state })
+            } else {
+                InvalidAttachment
+            }
+        }
+        ContentCheck::Finish { state, task, limit } => {
+            if state.bytes > limit {
+                TooLarge
+            } else if !state.meaningful {
+                Empty
+            } else if state.external && task {
+                EventTask
+            } else {
+                ValidateTask
+            }
+        }
+    }
+}
