@@ -56,6 +56,7 @@ pub struct VerifiedIdentity {
     pub person: bool,
     /// Only presence is needed to decide whether to request personal access.
     pub(in crate::auth) has_owner_session: bool,
+    pub(in crate::auth) has_owner_turn: bool,
     /// Only a personal agent key signed for this exact subject.
     pub(super) agent_key: Option<String>,
 }
@@ -359,6 +360,7 @@ impl Claims {
             expires_at: UNIX_EPOCH + Duration::from_secs(self.exp as u64),
             person,
             has_owner_session: self.owner_session.is_some(),
+            has_owner_turn: self.owner_turn.is_some(),
             agent_key,
         })
     }

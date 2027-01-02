@@ -197,7 +197,7 @@ impl AccessCall {
         if stored(current) == StoredAccess::Working {
             return Ok(None);
         }
-        let caller = if identity.person && !identity.has_owner_session {
+        let caller = if !identity.has_owner_session && !identity.has_owner_turn {
             Caller::Away
         } else if identity.person {
             Caller::Person

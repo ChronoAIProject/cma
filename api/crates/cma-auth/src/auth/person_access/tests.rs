@@ -1507,6 +1507,22 @@ async fn a_signed_job_without_a_session_reaches_creation_without_requesting_a_bi
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     assert!(f.store.subject(&request().subject).await.unwrap().is_none());
     assert!(f.calls.lock().unwrap().posts.is_empty());
+    let at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let key = crate::auth::nyxid_proxy::jwt::Signer::primary().token(
+        &json!({
+            "sub":"owner", "iss":ISSUER,"aud":"https://client.example.test",
+            "iat":at,"exp":at+60,"jti":"agent","nyx_service_id":"service",
+            "principal_kind":"agent","owner_sub":"owner","api_key_id":"caller-key",
+            "permissions":["cma:sandbox:use","cma:agent:write"]
+        }),
+        "test-key",
+    );
+    let (status, answer) = signed_post(&app, path, &key, body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    assert!(f.calls.lock().unwrap().posts.is_empty());
     let (status, answer) =
         signed_post(&app, path, &assertion("person", Some("session")), body).await;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");

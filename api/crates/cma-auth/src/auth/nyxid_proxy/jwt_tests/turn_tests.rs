@@ -13,6 +13,7 @@ fn a_signed_turn_reference_preserves_the_agent_identity_and_permissions() {
         for id in ["turn".to_owned(), "x".repeat(256)] {
             value["owner_turn"] = json!(id);
             let signed = verified(&value, at);
+            assert!(signed.has_owner_turn && !original.has_owner_turn);
             assert_eq!(signed.subject, original.subject);
             assert_eq!(signed.agent_key, original.agent_key);
             assert_eq!(signed.person, original.person);
