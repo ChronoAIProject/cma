@@ -1,3 +1,6 @@
+#[path = "boundary/consent_routes.rs"]
+mod consent_routes;
+
 use cma_api_rest::parse_entity_tag;
 
 type ParseEntityTag = fn(&[u8]) -> Option<(&[u8], &[u8])>;

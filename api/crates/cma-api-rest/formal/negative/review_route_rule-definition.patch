@@ -1,0 +1,9 @@
+--- a/src/rest/consent_routes_spec.rs
++++ b/src/rest/consent_routes_spec.rs
+@@ -30,4 +30,4 @@
+         ReviewInput::Selected { count } => {
+-            &&& result is Defaults <==> count is None || count == Some(0usize)
+-            &&& result is Selected <==> count is Some && count.unwrap() > 0
++            &&& result is Defaults ==> count is None || count == Some(0usize)
++            &&& result is Selected ==> count is Some
+         },

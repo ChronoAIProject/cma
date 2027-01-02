@@ -1,4 +1,5 @@
 //! Recovery instructions on the exact operations that can request personal access.
+use crate::rest::consent_routes::{consent_response, ResponseEdit, Separator};
 use utoipa::{
     openapi::{Content, OpenApi, Ref, RefOr, Response},
     PartialSchema, ToSchema,
@@ -32,7 +33,7 @@ const SUBMISSIONS: [&str; 6] = [
     "/api/v2/agents/{agent_id}/responses",
 ];
 
-// formal: no decision — Extend existing responses with a distinct problem media type for personal access.
+// formal: core — Extend only inline submission responses and retain existing problem content. | rest::consent_routes::consent_response
 pub(super) fn describe(document: &mut OpenApi) {
     document
         .components
@@ -54,20 +55,31 @@ pub(super) fn describe(document: &mut OpenApi) {
         ] {
             let response = operation.responses.responses.entry(status.into())
                 .or_insert_with(|| Response::new("").into());
-            if let RefOr::T(response) = response {
-                if !response.description.is_empty() {
-                    if !response.description.ends_with('.') {
-                        response.description.push('.');
-                    }
-                    response.description.push(' ');
-                }
+            let inline = match response {
+                RefOr::T(value) => Some(value),
+                RefOr::Ref(_) => None,
+            };
+            let media = "application/problem+json";
+            let edit = consent_response(
+                path, status == "409", inline.is_some(),
+                inline.as_ref().is_some_and(|r| r.description.is_empty()),
+                inline.as_ref().is_some_and(|r| r.description.ends_with('.')),
+                inline.as_ref().is_some_and(|r| r.content.contains_key(media)),
+            );
+            if let ResponseEdit::Extend { separator, services, insert_schema } = edit {
+                let response = inline.expect("inline response");
+                response.description.push_str(match separator {
+                    Separator::None => "",
+                    Separator::Space => " ",
+                    Separator::PeriodAndSpace => ". ",
+                });
                 response.description.push_str(detail);
-                if status == "409" && matches!(path, "/api/v1/agents" | "/api/v1/sandboxes") {
+                if services {
                     response.description.push_str(" When NyxID offers personal access for a new Sandbox, service_not_allowed names the missing services for allow_these_services before repeat_this_call.");
                 }
-                response.content.entry("application/problem+json".into()).or_insert_with(|| {
-                    Content::new(Some(Ref::from_schema_name("PersonAccessProblem")))
-                });
+                if insert_schema {
+                    response.content.insert(media.into(), Content::new(Some(Ref::from_schema_name("PersonAccessProblem"))));
+                }
             }
         }
     }

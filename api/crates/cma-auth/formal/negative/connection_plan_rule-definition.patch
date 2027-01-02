@@ -1,0 +1,7 @@
+--- a/src/access_consent_spec.rs
++++ b/src/access_consent_spec.rs
+@@ -128,3 +128,3 @@
+     if wanted.len() == 0 {
+-        result == Err::<Vec<(usize, Option<&str>)>, GrantStop>(GrantStop::Empty)
++        result == Err::<Vec<(usize, Option<&str>)>, GrantStop>(GrantStop::Empty) || result is Ok
+     } else {

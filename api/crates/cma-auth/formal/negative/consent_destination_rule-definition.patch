@@ -1,0 +1,9 @@
+--- a/src/consent_guidance_spec.rs
++++ b/src/consent_guidance_spec.rs
+@@ -40,4 +40,4 @@
+             &&& result is Discard <==> !guidance
+-            &&& result is Use <==> guidance && exact
+-            &&& result is NamesOnly <==> guidance && !exact
++            &&& result is Use ==> guidance && (exact || pairs > names.count + 1)
++            &&& result is NamesOnly ==> guidance && !exact
+         },

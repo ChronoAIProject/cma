@@ -400,16 +400,13 @@ async fn bounded(mut response: Response) -> Result<Option<Zeroizing<Vec<u8>>>, r
     Ok((offer_step(OfferEvent::Object(first)) == OfferStep::Permit).then_some(bytes))
 }
 
-// formal: no decision — Decode a bounded HTTPS URL with no user information, retaining its original bytes.
+// formal: core — Check the decoded provider destination and its original text before preserving it. | consent_guidance::consent_destination
 pub(super) fn consent_link(link: &str) -> bool {
-    link.len() <= 2048
-        && !link.chars().any(|c| c.is_control() || c.is_whitespace())
-        && Url::parse(link).is_ok_and(|url| {
-            url.scheme() == "https"
-                && url.has_host()
-                && url.username().is_empty()
-                && url.password().is_none()
-        })
+    use crate::consent_guidance::{LinkAction, LinkRequest};
+    let Some(url) = super::services::parse_destination(link) else {
+        return false;
+    };
+    super::services::destination(link, &url, LinkRequest::Provider) == LinkAction::Use
 }
 
 impl AuthState {

@@ -27,53 +27,66 @@ fn current<'a>(lease: &ActiveOpLease, row: &'a Document) -> Option<&'a Document>
     .then_some(value)
 }
 
-// formal: no decision — Reconstruct the issuer's consent guidance from the selected service slugs.
+// formal: core — Keep usable names on the current missing receipt and only its exact app and ordered service link. | consent_guidance::consent_destination
 pub(in crate::store) fn guidance(
     lease: &ActiveOpLease,
     row: &Document,
 ) -> Option<(Vec<String>, Option<String>)> {
-    let value = current(lease, row)?;
-    if value.get_str("state").ok()? != "missing" {
-        return None;
-    }
-    let services: Vec<String> = bson::deserialize_from_bson(value.get("services")?.clone()).ok()?;
-    if services.is_empty()
-        || !services.windows(2).all(|pair| pair[0] < pair[1])
-        || services
-            .iter()
-            .any(|slug| slug.trim().is_empty() || slug.chars().any(char::is_control))
-    {
-        return None;
-    }
-    let link = value
-        .get_str("consent_url")
-        .ok()
-        .filter(|raw| {
-            if raw.len() > 2048 || services.len() > 40 || raw.chars().any(char::is_control) {
-                return false;
-            }
-            let Ok(url) = url::Url::parse(raw) else {
-                return false;
-            };
-            url.scheme() == "https"
-                && url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.path() == "/oauth-consent"
-                && url.fragment().is_none()
-                && url
-                    .query_pairs()
-                    .filter_map(|(k, v)| (k == "service").then_some(v))
-                    .eq(services.iter().map(String::as_str))
-                && url
-                    .query_pairs()
-                    .filter(|(k, v)| k == "app" && !v.is_empty())
-                    .count()
-                    == 1
-                && url.query_pairs().count() == services.len() + 1
+    use cma_auth::consent_guidance::{
+        consent_destination, consent_parameter, Destination, LinkAction, LinkRequest, Names,
+        QueryField,
+    };
+    let value = current(lease, row);
+    let services: Vec<String> = value
+        .and_then(|d| d.get("services"))
+        .and_then(|b| bson::deserialize_from_bson(b.clone()).ok())
+        .unwrap_or_default();
+    let raw = value.and_then(|d| d.get_str("consent_url").ok());
+    let parsed = raw
+        .filter(|s| {
+            consent_destination(None, LinkRequest::Parse { bytes: s.len() }) == LinkAction::Parse
         })
-        .map(str::to_owned);
-    Some((services, link))
+        .and_then(|s| url::Url::parse(s).ok());
+    let url = parsed.as_ref();
+    let destination = raw.zip(url).map(|(text, url)| Destination {
+        control: text.chars().any(char::is_control),
+        whitespace: text.chars().any(char::is_whitespace),
+        https: url.scheme() == "https",
+        host: url.host_str().is_some(),
+        username: !url.username().is_empty(),
+        password: url.password().is_some(),
+    });
+    let query = || url.into_iter().flat_map(|url| url.query_pairs());
+    let action = consent_destination(
+        destination,
+        LinkRequest::Stored {
+            current: value.is_some(),
+            missing: value.and_then(|d| d.get_str("state").ok()) == Some("missing"),
+            names: Names {
+                count: services.len(),
+                blank: services.iter().any(|s| s.trim().is_empty()),
+                control: services.iter().any(|s| s.chars().any(char::is_control)),
+            },
+            increasing: services.windows(2).all(|pair| pair[0] < pair[1]),
+            path: url.is_some_and(|u| u.path() == "/oauth-consent"),
+            fragment: url.is_some_and(|u| u.fragment().is_some()),
+            ordered: query()
+                .filter_map(|(k, v)| {
+                    (consent_parameter(&k, &v) == QueryField::Service).then_some(v)
+                })
+                .eq(services.iter().map(String::as_str)),
+            apps: query()
+                .filter(|(k, v)| consent_parameter(k, v) == QueryField::Application)
+                .count(),
+            pairs: query().count(),
+        },
+    );
+    match action {
+        LinkAction::Discard => None,
+        LinkAction::NamesOnly => Some((services, None)),
+        LinkAction::Use => Some((services, raw.map(str::to_owned))),
+        _ => unreachable!("stored consent guidance"),
+    }
 }
 
 // formal: core — Only the terminal receipt of the same operation can name an access refusal. | access_gap::access_end

@@ -1,4 +1,7 @@
 //! Ask for missing consent only after the request has selected its actual target.
+use super::consent_routes::{
+    review_route, submission_route, ReviewInput, ReviewRoute, ServiceRequest, Submission,
+};
 use axum::{extract::FromRequestParts, http::request::Parts, response::Response};
 use layer2_core::{AgentId, SubjectId};
 use std::{convert::Infallible, sync::Arc};
@@ -26,50 +29,67 @@ pub trait ServiceReview: Send + Sync {
     async fn refusal(&self, owner: &SubjectId, target: Target<'_>) -> Option<Response>;
 }
 
-pub struct Review(Option<(HandleOwner, Arc<dyn ServiceReview>)>);
+pub struct Review(Option<HandleOwner>, Option<Arc<dyn ServiceReview>>);
 
 impl<S: Send + Sync> FromRequestParts<S> for Review {
     type Rejection = Infallible;
 
-    // formal: no decision — Pair the optional authentication evidence with the installed service reader.
+    // formal: no decision — Carry the owner and reader separately until the target is known.
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
         let owner = parts.extensions.get::<HandleOwner>().cloned();
         let service = parts.extensions.get::<Arc<dyn ServiceReview>>().cloned();
-        Ok(Self(owner.zip(service)))
+        Ok(Self(owner, service))
     }
 }
 
 impl Review {
-    // formal: no decision — Forward the profile or inline request for a new Sandbox key.
+    // Review order is recorded by only_new_keys_reach_the_installed_reader.
+    // formal: core — Require both owner and reader and consult only for a new key. | rest::consent_routes::review_route
     pub async fn check(self, target: Target<'_>) -> Option<Response> {
-        let (owner, service) = self.0?;
-        match &target {
-            Target::Message(_) => return None,
-            Target::Create(request)
-                if request.workspace_id.is_some() || request.sandbox_id.is_some() =>
-            {
-                return None
-            }
-            _ => {}
+        let kind = match &target {
+            Target::Message(_) => ServiceRequest::Message,
+            Target::Sandbox(_, _) => ServiceRequest::Profile,
+            Target::Create(request) => ServiceRequest::Creation {
+                workspace: request.workspace_id.is_some(),
+                sandbox: request.sandbox_id.is_some(),
+            },
+        };
+        let action = review_route(ReviewInput::Check {
+            owner: self.0.is_some(),
+            reader: self.1.is_some(),
+            target: kind,
+        });
+        if action == ReviewRoute::Skip {
+            return None;
         }
-        service.refusal(&owner.0, target).await
+        let owner = self.0.expect("review owner");
+        self.1
+            .expect("review reader")
+            .refusal(&owner.0, target)
+            .await
     }
 }
 
 /// Consume the bounded body only after the decision to refuse the submission.
-// formal: no decision — Decode the same route parameters and request shapes as the six submission handlers.
+// Lookup order is recorded by refused_requests_read_one_target_before_defaulting.
+// formal: core — Use the default services when the selected target supplied no names. | rest::consent_routes::review_route
 pub async fn requested(
     owner: &SubjectId,
     request: &mut axum::extract::Request,
 ) -> Option<Vec<layer2_core::ServiceId>> {
     let defaults = request.extensions().get::<CreationServices>().cloned();
-    selected(owner, request)
-        .await
-        .filter(|services| !services.is_empty())
-        .or_else(|| defaults.map(|services| services.0))
+    let services = selected(owner, request).await;
+    match review_route(ReviewInput::Selected {
+        count: services.as_ref().map(Vec::len),
+    }) {
+        ReviewRoute::Defaults => defaults.map(|services| services.0),
+        ReviewRoute::Selected => services,
+        _ => unreachable!("selected services"),
+    }
 }
 
-// formal: no decision — Decode only the refused request and preserve the verified resource owner.
+// Lookup order is recorded by refused_requests_read_one_target_before_defaulting.
+// formal: core — Decode the path or bounded body selected by the matched submission. | rest::consent_routes::submission_route
 async fn selected(
     owner: &SubjectId,
     request: &mut axum::extract::Request,
@@ -81,13 +101,18 @@ async fn selected(
     };
     let reader = request
         .extensions()
-        .get::<Arc<dyn ServiceReview>>()?
-        .clone();
-    let route = request.extensions().get::<MatchedPath>()?.clone();
-    if matches!(
-        route.as_str(),
-        "/api/v1/agents/{id}/input" | "/api/v2/agents/{agent_id}/responses"
-    ) {
+        .get::<Arc<dyn ServiceReview>>()
+        .cloned();
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str);
+    let submission = submission_route(reader.is_some(), route);
+    if submission == Submission::Unavailable {
+        return None;
+    }
+    let reader = reader.expect("the submission has a reader");
+    if submission == Submission::Agent {
         let Path(id) = request.extract_parts::<Path<String>>().await.ok()?;
         return reader.slugs(owner, Target::Message(&AgentId(id))).await;
     }
@@ -96,12 +121,12 @@ async fn selected(
     let bytes = Bytes::from_request(axum::extract::Request::new(body), &())
         .await
         .ok()?;
-    match route.as_str() {
-        "/api/v1/agents" => {
+    match submission {
+        Submission::Create => {
             let create = serde_json::from_slice(&bytes).ok()?;
             reader.slugs(owner, Target::Create(&create)).await
         }
-        "/api/v1/sandboxes" => {
+        Submission::Profile => {
             let body: super::instances_openapi_shapes::CreateSandboxRequest =
                 serde_json::from_slice(&bytes).ok()?;
             let profile = body.sandbox_profile;
@@ -109,7 +134,7 @@ async fn selected(
                 .slugs(owner, Target::Sandbox(&profile.id, profile.revision))
                 .await
         }
-        "/api/v1/responses" | "/api/v2/responses" => {
+        Submission::Conversation => {
             let body: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
             let conversation = body.get("conversation")?;
             let id = conversation
@@ -119,6 +144,9 @@ async fn selected(
                 .slugs(owner, Target::Message(&AgentId(id.to_owned())))
                 .await
         }
-        _ => None,
+        Submission::Unknown => None,
+        Submission::Agent | Submission::Unavailable => {
+            unreachable!("submission without a body read")
+        }
     }
 }

@@ -1,0 +1,9 @@
+--- a/src/consent_guidance_spec.rs
++++ b/src/consent_guidance_spec.rs
+@@ -3,4 +3,4 @@
+ pub open spec fn refusal_step_rule(guidance: bool, count: Option<usize>, result: RefusalStep) -> bool {
+-    &&& result is TakeRefusal <==> !guidance
+-    &&& result is ReadNames <==> guidance && count is None
++    &&& result is TakeRefusal ==> !guidance || count is None
++    &&& result is ReadNames ==> guidance && count is None
+     &&& result is Base <==> guidance && count == Some(0usize)

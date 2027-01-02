@@ -1,0 +1,6 @@
+--- a/src/access_consent.rs
++++ b/src/access_consent.rs
+@@ -277,2 +277,3 @@
+     let mut names = Vec::new();
++    if allowed.is_none() && all == Some(true) { return Some(names); }
+     let mut i = 0;

@@ -10,6 +10,9 @@ mod renewal_verification;
 #[path = "boundary/access_renewal.rs"]
 mod access_renewal;
 
+#[path = "boundary/access_consent.rs"]
+mod access_consent;
+
 #[path = "boundary/access_gap.rs"]
 mod access_gap;
 
@@ -21,6 +24,12 @@ mod person_access;
 
 #[path = "boundary/audit_writer.rs"]
 mod audit_writer;
+
+#[path = "boundary/consent_guidance.rs"]
+mod consent_guidance;
+
+#[path = "boundary/consent_targets.rs"]
+mod consent_targets;
 
 #[path = "boundary/credit_hint.rs"]
 mod credit_hint;

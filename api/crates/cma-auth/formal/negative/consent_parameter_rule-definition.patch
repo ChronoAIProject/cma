@@ -1,0 +1,9 @@
+--- a/src/consent_guidance_spec.rs
++++ b/src/consent_guidance_spec.rs
+@@ -50,4 +50,4 @@
+     &&& result is Service <==> service
+-    &&& result is Application <==> !service && app
+-    &&& result is Other <==> !service && !app
++    &&& result is Application ==> !service && key@ == "app"@
++    &&& result is Other ==> !service && !app
+ }

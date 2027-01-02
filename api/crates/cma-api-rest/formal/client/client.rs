@@ -1,3 +1,6 @@
+#[path = "consent_routes_client.rs"]
+mod consent_routes_client;
+
 use cma_api_rest::notifications::{
     notification_audience, notification_failure, notification_link, notification_timestamp,
     withdrawal_response, AudienceBody, LinkBody, WithdrawalResponse,

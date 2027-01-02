@@ -4,80 +4,96 @@ use layer2_core::{ServiceId, SubjectId};
 use std::{collections::BTreeSet, time::SystemTime};
 
 use crate::{
+    access_consent::{missing_names, review_services, ReviewAction, ReviewPoint, ServiceRead},
     auth::{
         keys::{KeyIssuer, KeyIssuerError},
-        middleware, oauth_commands,
-        owner_renewal_rules::renewal_scope_covers,
-        refresh, AuthMode, AuthState,
+        middleware, oauth_commands, refresh, AuthMode, AuthState,
     },
-    person_access::{service_answer, Renewal, ServiceAnswer},
+    consent_guidance::{
+        consent_destination, consent_parameter, Destination, LinkAction, LinkRequest, Names,
+        QueryField,
+    },
+    person_access::Renewal,
     SubjectAuthState,
 };
 
-// formal: no decision — Decode the issuer token’s explicit service list.
-fn grant(row: &SubjectAuthState) -> Option<(bool, Vec<String>)> {
-    let token = &row.usable_tokens(SystemTime::now())?.access_token;
-    let claims = oauth_commands::claims(token.expose())?;
-    let all = claims["allow_all_services"].as_bool()?;
-    let allowed = serde_json::from_value(claims.get("allowed_service_ids")?.clone()).ok()?;
-    Some((all, allowed))
-}
-
-// formal: core — Name only the services missing from an explicit grant. An unreadable grant can only retry. | person_access::service_answer
+// formal: core — Decode live service claims and collect the complete set of missing names in lexical order. | access_consent::missing_names
 fn missing(
     row: &SubjectAuthState,
     required: &[(String, Option<String>)],
 ) -> Option<BTreeSet<String>> {
-    let grant = grant(row);
-    let mut missing = BTreeSet::new();
-    for (id, slug) in required {
-        let allowed = grant
-            .as_ref()
-            .map(|(all, ids)| renewal_scope_covers(*all, std::slice::from_ref(id), ids));
-        match service_answer(true, allowed) {
-            ServiceAnswer::Continue => {}
-            ServiceAnswer::NameService => {
-                missing.insert(slug.clone()?);
-            }
-            ServiceAnswer::Retry | ServiceAnswer::AskAccess => return None,
-        }
-    }
-    Some(missing)
+    let token = row.usable_tokens(SystemTime::now());
+    let claims = token.and_then(|t| oauth_commands::claims(t.access_token.expose()));
+    let all = claims
+        .as_ref()
+        .and_then(|c| c["allow_all_services"].as_bool());
+    let allowed: Option<Vec<String>> = claims
+        .as_ref()
+        .and_then(|c| c.get("allowed_service_ids"))
+        .and_then(|ids| serde_json::from_value(ids.clone()).ok());
+    missing_names(token.is_some(), all, allowed.as_deref(), required)
+        .map(|names| names.into_iter().cloned().collect())
 }
 
-// formal: no decision — Replace only the service parameters on an accepted link with ordered, distinct slugs.
-pub(super) fn named_link(base: &str, services: &BTreeSet<String>) -> Option<String> {
-    if !super::fetch::consent_link(base) || services.is_empty() || services.len() > 40 {
+// formal: core — Bound the original byte length before parsing a provider link. | consent_guidance::consent_destination
+pub(super) fn parse_destination(raw: &str) -> Option<reqwest::Url> {
+    if consent_destination(None, LinkRequest::Parse { bytes: raw.len() }) != LinkAction::Parse {
         return None;
     }
-    let mut url = reqwest::Url::parse(base).ok()?;
+    reqwest::Url::parse(raw).ok()
+}
+
+// formal: core — Check the original text and parsed URL under the requested link policy. | consent_guidance::consent_destination
+pub(super) fn destination(raw: &str, url: &reqwest::Url, request: LinkRequest) -> LinkAction {
+    let facts = Destination {
+        control: raw.chars().any(char::is_control),
+        whitespace: raw.chars().any(char::is_whitespace),
+        https: url.scheme() == "https",
+        host: url.has_host(),
+        username: !url.username().is_empty(),
+        password: url.password().is_some(),
+    };
+    consent_destination(Some(facts), request)
+}
+
+// formal: core — Replace service parameters on a usable base and recheck the encoded link. | consent_guidance::consent_destination
+pub(super) fn named_link(base: &str, services: &BTreeSet<String>) -> Option<String> {
+    let mut url = parse_destination(base)?;
+    let names = Names {
+        count: services.len(),
+        blank: services.iter().any(|slug| slug.trim().is_empty()),
+        control: services
+            .iter()
+            .any(|slug| slug.chars().any(char::is_control)),
+    };
+    if destination(base, &url, LinkRequest::Named { names }) != LinkAction::ReplaceServices {
+        return None;
+    }
     let pairs: Vec<_> = url
         .query_pairs()
-        .filter(|(key, _)| key != "service")
+        .filter(|(key, value)| consent_parameter(key, value) != QueryField::Service)
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     {
         let mut query = url.query_pairs_mut();
         query.clear().extend_pairs(pairs);
         for slug in services {
-            if slug.trim().is_empty() || slug.chars().any(char::is_control) {
-                return None;
-            }
             query.append_pair("service", slug);
         }
     }
     super::fetch::consent_link(url.as_str()).then(|| url.to_string())
 }
 
-// formal: no decision — Construct the app link at the configured browser origin.
+// formal: core — Join the app path only on an accepted provider origin with a nonempty client. | consent_guidance::consent_destination
 fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String> {
-    if !super::fetch::consent_link(base) || client.is_empty() {
+    let url = parse_destination(base)?;
+    let request = LinkRequest::Application {
+        client: !client.is_empty(),
+    };
+    if destination(base, &url, request) != LinkAction::Build {
         return None;
     }
-    let mut url = reqwest::Url::parse(base)
-        .ok()?
-        .join("/oauth-consent")
-        .ok()?;
+    let mut url = url.join("/oauth-consent").ok()?;
     url.query_pairs_mut().append_pair("app", client);
     named_link(url.as_str(), services)
 }
@@ -116,7 +132,8 @@ impl AuthState {
             .map(|tokens| tokens.access_token.clone()))
     }
 
-    // formal: core — Compare the selected connections with this exact handle before issuing a replacement key. | person_access::service_answer
+    // HTTP order is recorded by missing_services_are_named_only_for_the_selected_personal_access.
+    // formal: core — Check the exact credential and return any issuer error without a second renewal. | access_consent::review_services
     pub async fn missing_key_services(
         &self,
         owner: &SubjectId,
@@ -124,94 +141,123 @@ impl AuthState {
         token: &crate::SecretValue,
         required: &[ServiceId],
     ) -> Result<Option<(Vec<String>, Option<String>)>, KeyIssuerError> {
-        if !self.key_access_offered() {
-            return Ok(None);
-        }
-        let AuthMode::Provider { client_id, .. } = &self.mode else {
-            return Ok(None);
-        };
-        let unavailable = || KeyIssuerError::Unavailable("owner access changed".into());
-        let row = self
-            .store
-            .subject(owner)
-            .await
-            .map_err(|_| unavailable())?
-            .ok_or_else(unavailable)?;
-        if row.subject != *owner
-            || row.validate().is_err()
-            || row
-                .usable_tokens(SystemTime::now())
-                .is_none_or(|t| t.access_token != *token)
-        {
-            return Err(unavailable());
-        }
-        if row.renewal() != Renewal::Handle || required.is_empty() {
-            return Ok(None);
-        }
-        let selected = issuer.consent_connections(token.expose(), required).await?;
-        let slugs = missing(&row, &selected).ok_or_else(unavailable)?;
-        if slugs.is_empty() {
-            return Ok(None);
-        }
-        let url = link(&self.nyxid_public_url, client_id, &slugs);
-        Ok(Some((slugs.into_iter().collect(), url)))
+        Ok(self
+            .service_review(owner, issuer, Some(token), required)
+            .await?
+            .map(|(names, link)| (names.into_iter().collect(), link)))
     }
 
     /// A service check only supplies refusal guidance. Resource admission still checks all authority.
-    // formal: core — Only the exact owner's current handle can require additional consent. | person_access::renewal
+    // HTTP order is recorded by review_reuses_one_listing_across_one_renewal.
+    // formal: core — Defer ungranted connections to admission and report missing consent after one recheck. | access_consent::review_services
     pub async fn review_handle_services(
         &self,
         owner: &SubjectId,
         issuer: &KeyIssuer,
         required: &[ServiceId],
     ) -> Option<Response> {
-        use super::problem;
-        if !self.key_access_offered() {
-            return None;
+        match self.service_review(owner, issuer, None, required).await {
+            Ok(None) => None,
+            Ok(Some((names, url))) => Some(super::problem::services(&names, url)),
+            Err(_) => Some(middleware::identity_failure()),
         }
-        let AuthMode::Provider { client_id, .. } = &self.mode else {
-            return None;
+    }
+
+    // HTTP order is recorded by review_reuses_one_listing_across_one_renewal.
+    // formal: core — Read the owner and selected connections in order. Compare the same listing again only after an accepted renewal. | access_consent::review_services
+    async fn service_review(
+        &self,
+        owner: &SubjectId,
+        issuer: &KeyIssuer,
+        selected: Option<&crate::SecretValue>,
+        required: &[ServiceId],
+    ) -> Result<Option<(BTreeSet<String>, Option<String>)>, KeyIssuerError> {
+        use ReviewAction::*;
+        let app = match &self.mode {
+            AuthMode::Provider { client_id, .. } => Some(client_id),
+            _ => None,
         };
-        let mut row = match self.store.subject(owner).await {
-            Ok(Some(row)) if row.subject == *owner && row.validate().is_ok() => row,
-            _ => return Some(middleware::identity_failure()),
-        };
-        if row.renewal() != Renewal::Handle || required.is_empty() {
-            return None;
-        }
-        let Some(token) = row.usable_tokens(SystemTime::now()) else {
-            return Some(middleware::identity_failure());
-        };
-        let connections = match issuer
-            .consent_connections(token.access_token.expose(), required)
-            .await
+        if review_services(ReviewPoint::Start {
+            offered: self.key_access_offered(),
+            provider: app.is_some(),
+        }) == Skip
         {
-            Ok(ids) => ids,
-            // Existing admission owns unavailable or inactive connections.
-            Err(KeyIssuerError::ServiceNotGranted(_) | KeyIssuerError::EmptyGrant) => return None,
-            Err(_) => return Some(middleware::identity_failure()),
-        };
-        if missing(&row, &connections).is_some_and(|ids| ids.is_empty()) {
-            return None;
+            return Ok(None);
         }
-        // Consent may have widened since the short token was issued. Recheck
-        // through the normal lease before asking for the same services again.
-        let incarnation = row.incarnation.clone();
-        let renewed = refresh::refresh(self, &mut row, true).await;
-        if !self.key_access_offered() {
-            return None;
+
+        let unavailable = || KeyIssuerError::Unavailable("owner access changed".into());
+        let row = self.store.subject(owner).await.ok().flatten();
+        let live = row
+            .as_ref()
+            .and_then(|row| row.usable_tokens(SystemTime::now()));
+        match review_services(ReviewPoint::Owner {
+            present: row.is_some(),
+            same: row.as_ref().is_some_and(|r| r.subject == *owner),
+            valid: row.as_ref().is_some_and(|r| r.validate().is_ok()),
+            handle: row.as_ref().is_some_and(|r| r.renewal() == Renewal::Handle),
+            empty: required.is_empty(),
+            live: live.is_some(),
+            selected: selected.map(|token| live.is_some_and(|t| t.access_token == *token)),
+        }) {
+            Unavailable => return Err(unavailable()),
+            Skip => return Ok(None),
+            ReadConnections => {}
+            _ => unreachable!("owner observation"),
         }
-        if renewed.is_err() || row.incarnation != incarnation || row.renewal() != Renewal::Handle {
-            return Some(middleware::identity_failure());
+
+        let key = selected.is_some();
+        let token = &live.expect("review requires a live token").access_token;
+        let read = issuer.consent_connections(token.expose(), required).await;
+        match review_services(ReviewPoint::Connections {
+            key,
+            read: match &read {
+                Ok(_) => ServiceRead::Granted,
+                Err(KeyIssuerError::EmptyGrant) => ServiceRead::Empty,
+                Err(KeyIssuerError::ServiceNotGranted(_)) => ServiceRead::Unlisted,
+                Err(_) => ServiceRead::Failure,
+            },
+        }) {
+            Skip => return Ok(None),
+            Propagate => return Err(read.unwrap_err()),
+            Unavailable => return Err(unavailable()),
+            Compare => {}
+            _ => unreachable!("connection observation"),
         }
-        let Some(slugs) = missing(&row, &connections) else {
-            return Some(middleware::identity_failure());
-        };
-        if slugs.is_empty() {
-            return None;
+
+        let connections = read.expect("comparison requires a listing");
+        let mut row = row.expect("comparison requires an owner");
+        let mut renewed = false;
+        loop {
+            let names = missing(&row, &connections);
+            match review_services(ReviewPoint::Scope {
+                key,
+                renewed,
+                missing: names.as_ref().map(|set| !set.is_empty()),
+            }) {
+                Skip => return Ok(None),
+                Unavailable => return Err(unavailable()),
+                Name => {
+                    let names = names.expect("readable scope");
+                    let url = link(&self.nyxid_public_url, app.expect("provider mode"), &names);
+                    return Ok(Some((names, url)));
+                }
+                Renew => {}
+                _ => unreachable!("scope observation"),
+            }
+            let incarnation = row.incarnation.clone();
+            let result = refresh::refresh(self, &mut row, true).await;
+            match review_services(ReviewPoint::Renewed {
+                offered: self.key_access_offered(),
+                success: result.is_ok(),
+                same: row.incarnation == incarnation,
+                handle: row.renewal() == Renewal::Handle,
+            }) {
+                Skip => return Ok(None),
+                Unavailable => return Err(unavailable()),
+                Compare => renewed = true,
+                _ => unreachable!("renewal observation"),
+            }
         }
-        let url = link(&self.nyxid_public_url, client_id, &slugs);
-        Some(problem::services(&slugs, url))
     }
 }
 

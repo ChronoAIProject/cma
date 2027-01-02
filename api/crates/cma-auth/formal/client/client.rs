@@ -11,8 +11,17 @@ mod access_renewal_client;
 mod notification_credential_client;
 mod credit_hint_client;
 
+#[path = "access_consent_client.rs"]
+mod access_consent_client;
+
 #[path = "service_connection_client.rs"]
 mod service_connection_client;
+
+#[path = "consent_guidance_client.rs"]
+mod consent_guidance_client;
+
+#[path = "consent_targets_client.rs"]
+mod consent_targets_client;
 
 #[path = "owner_refusal_client.rs"]
 mod owner_refusal_client;
