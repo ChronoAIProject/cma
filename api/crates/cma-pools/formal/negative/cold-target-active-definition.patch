@@ -1,0 +1,7 @@
+--- a/src/cold_activation_policy_spec.rs
++++ b/src/cold_activation_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn cold_target_active_rule(status: Option<WarmPoolStatus>, active: bool) -> bool {
+-    active <==> status == Some(WarmPoolStatus::Active)
++    active ==> status == Some(WarmPoolStatus::Active)
+ }

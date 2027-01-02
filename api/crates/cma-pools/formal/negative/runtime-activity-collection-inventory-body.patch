@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_collection_policy.rs
++++ b/src/runtime_activity_collection_policy.rs
+@@ -108,3 +108,3 @@
+     }
+-    true
++    false
+ }

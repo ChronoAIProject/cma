@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_release_bson_policy_spec.rs
++++ b/src/pools_store/lane_release_bson_policy_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn stored_pool_lane_is_active_rule(label: &str, result: bool) -> bool {
+-    result <==> label@ == "active"@
++    result ==> label@ == "active"@
+ }

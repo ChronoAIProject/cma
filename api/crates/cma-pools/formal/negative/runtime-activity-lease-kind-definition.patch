@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_lease_policy_spec.rs
++++ b/src/runtime_activity_lease_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    allowed <==> match kind {
++    allowed ==> match kind {
+         MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage =>

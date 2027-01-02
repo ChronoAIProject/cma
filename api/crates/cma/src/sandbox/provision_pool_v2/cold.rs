@@ -1,3 +1,4 @@
+use cma_pools::provision_route::{cold_refusal, pool_hit_label, ColdRefusal};
 use layer2_core::{
     operation_keys::ingress_payload_digest,
     warm_pool::{WarmPoolLane, WarmPoolMode},
@@ -10,9 +11,7 @@ use super::{
     ProvisionPoolV2Request,
 };
 use crate::{
-    store::warm_pools_v2::{
-        adapter_contract::CachedPoolView, EnsureColdTargetInput, WarmPoolV2StoreError,
-    },
+    store::warm_pools_v2::{adapter_contract::CachedPoolView, EnsureColdTargetInput},
     warm_pools_v2::{cold::ColdPools, commit_events, metrics::timed_txn},
 };
 
@@ -42,7 +41,7 @@ pub(super) async fn resolve_or_ensure_pool(
         if let Some(view) = deps.adapter.get_cached(pool_id) {
             trace_cached_view(&view);
             cached_cold_definition(req, &view);
-            let hit = classify_cached_hit(&view);
+            let hit = hit_label(&view, false);
             return Ok((view, hit));
         }
         return Err(ProvisionPoolV2Error::Retryable(format!(
@@ -52,7 +51,7 @@ pub(super) async fn resolve_or_ensure_pool(
     if let Some(view) = deps.adapter.select_cached(&req.image, Some(req.lane)) {
         trace_cached_view(&view);
         cached_cold_definition(req, &view);
-        let hit = classify_cached_hit(&view);
+        let hit = hit_label(&view, false);
         return Ok((view, hit));
     }
 
@@ -110,14 +109,11 @@ pub(super) async fn await_cold_pool_ready(
     }
     let view = wait_for_cached_pool(deps, req, pool_id).await?;
     trace_cached_view(&view);
-    let label = if view.mode == WarmPoolMode::OnDemandCold {
-        "cold_pool_created"
-    } else {
-        classify_cached_hit(&view)
-    };
+    let label = hit_label(&view, true);
     Ok((view, label))
 }
 
+// formal: blocked — Ask the store for the cold definition of each generation in turn. | async store trait | cma_pools::provision_route::cold_refusal decides, and every answer has its own arm. | sandbox::provision_pool_v2::tests::cold_miss_ensures_target_and_waits_for_watch_notification
 async fn ensure_cold_target(
     deps: &ProvisionPoolV2Deps,
     req: &ProvisionPoolV2Request,
@@ -148,11 +144,15 @@ async fn ensure_cold_target(
         .await
         {
             Ok(doc) => return Ok(doc.target.pool_id),
-            Err(WarmPoolV2StoreError::NotWritable { .. }) => continue,
-            Err(WarmPoolV2StoreError::Invalid(reason)) => {
-                return Err(ProvisionPoolV2Error::Fatal(reason.to_owned()));
-            }
-            Err(error) => return Err(ProvisionPoolV2Error::Retryable(error.to_string())),
+            Err(error) => match cold_refusal(error.failure()) {
+                ColdRefusal::NextGeneration => continue,
+                ColdRefusal::Permanent(reason) => {
+                    return Err(ProvisionPoolV2Error::Fatal(reason.to_owned()));
+                }
+                ColdRefusal::Retry => {
+                    return Err(ProvisionPoolV2Error::Retryable(error.to_string()));
+                }
+            },
         }
     }
     Err(ProvisionPoolV2Error::Retryable(
@@ -213,12 +213,8 @@ fn cached_cold_definition(req: &ProvisionPoolV2Request, view: &CachedPoolView) {
     }
 }
 
-pub(super) fn classify_cached_hit(view: &CachedPoolView) -> &'static str {
-    if view.ready_replicas > 0 {
-        "warm_hit"
-    } else if view.mode == WarmPoolMode::OnDemandCold {
-        "cold_pool_hit"
-    } else {
-        "warm_empty_cold_create"
-    }
+/// The name of this choice in the metrics. `awaited` says that this Create waited for the pool.
+// formal: no decision — Hand the ready members and the stored mode of the cached pool to cma_pools::provision_route::pool_hit_label, which decides.
+pub(super) fn hit_label(view: &CachedPoolView, awaited: bool) -> &'static str {
+    pool_hit_label(view.ready_replicas, view.mode, awaited)
 }

@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn operator_request_rule(request: &OperatorRequest<'_>, complete: bool) -> bool {
+-    complete <==> {
++    complete ==> {
+         &&& request.subject@.len() > 0 && request.route@.len() > 0

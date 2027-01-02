@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_update_settlement.rs
++++ b/src/runtime_activity_update_settlement.rs
+@@ -87,3 +87,3 @@
+     match (receipt.target_image, receipt.result_image) {
+-        (Some(target), Some(result)) => target == result,
++        (Some(_), Some(_)) => true,
+         _ => false,

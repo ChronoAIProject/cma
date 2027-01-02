@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn selected_size_rule(image: &str, replicas: u32, valid: bool) -> bool {
+-    valid <==> image@.len() > 0 && 1 <= replicas <= 1000
++    valid ==> image@.len() > 0 && 1 <= replicas <= 1000
+ }

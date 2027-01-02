@@ -42,6 +42,62 @@ pub open spec fn effect_input(lease: &PoolOpLease, resource_id: String, output: 
     (output.0@, output.1@, output.2) == (resource_id@, lease_identity(lease).0, original_fence(lease))
 }
 
+/// A free target: the same operation goes on, or a new one follows. No lease only where the lease rule gives none.
+pub open spec fn free_target_step(
+    incumbent: Option<&PoolOpLease>, operation: String, kind: PoolOpKind, owner: String, now: i64,
+    answer: TargetLeaseStep<'_>,
+) -> bool {
+    let lease = incumbent->0;
+    if incumbent is None || lease_identity(lease).0 != operation@ {
+        match answer {
+            TargetLeaseStep::Install(next) => lease_successor(incumbent, operation, kind, owner, now, Some(next)),
+            TargetLeaseStep::Impossible(fault) => fault is Successor && lease_successor(incumbent, operation, kind, owner, now, None),
+            _ => false,
+        }
+    } else if lease_custody(lease).0 == owner@ {
+        match answer {
+            TargetLeaseStep::Install(next) => lease_reacquire(lease, now, Some(next)),
+            TargetLeaseStep::Impossible(fault) => fault is Reacquire && lease_reacquire(lease, now, None),
+            _ => false,
+        }
+    } else {
+        match answer {
+            TargetLeaseStep::Install(next) => lease_takeover(lease, owner, now, Some(next)),
+            TargetLeaseStep::Impossible(fault) => fault is TakeOver && lease_takeover(lease, owner, now, None),
+            _ => false,
+        }
+    }
+}
+
+pub open spec fn target_lease_step_rule(
+    status: WarmPoolStatus, incumbent: Option<&PoolOpLease>, operation: String, kind: PoolOpKind,
+    owner: String, now: i64, answer: TargetLeaseStep<'_>,
+) -> bool {
+    if status is Retired {
+        answer is Ended
+    } else if incumbent is Some && now < lease_custody(incumbent->0).1 {
+        if lease_custody(incumbent->0).0 != owner@ {
+            answer is Held
+        } else {
+            match answer {
+                TargetLeaseStep::Renew(next) => lease_renewal(incumbent->0, now, Some(next)),
+                TargetLeaseStep::Keep(same) => same == incumbent->0 && lease_renewal(incumbent->0, now, None),
+                _ => false,
+            }
+        }
+    } else {
+        free_target_step(incumbent, operation, kind, owner, now, answer)
+    }
+}
+
+pub open spec fn lease_fault_rule(fault: LeaseFault, text: &str) -> bool {
+    text@ == match fault {
+        LeaseFault::Successor => "pool_op_successor"@,
+        LeaseFault::Reacquire => "pool_op_reacquire"@,
+        LeaseFault::TakeOver => "pool_op_takeover"@,
+    }
+}
+
 pub open spec fn promotion_lease_action(lease: Option<&PoolOpLease>, fence: Option<u64>, owner: &str,
     r: Result<PromotionLeaseAction, PromotionLeaseRefusal>) -> bool {
     &&& (r matches Err(PromotionLeaseRefusal::Superseded)) == (lease.is_none() && fence.is_some())

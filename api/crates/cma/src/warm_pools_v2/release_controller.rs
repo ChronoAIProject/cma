@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use layer2_core::warm_pool::{
-    LaneCandidateRelease, LaneRelease, WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint,
+    LaneCandidateRelease, LaneRelease, WarmPoolHolder, WarmPoolLane, WarmPoolPoint,
     WarmPoolStatus, DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 use tokio::sync::{watch, Notify};
@@ -23,11 +23,14 @@ use super::ports::{
 use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
 use super::ArmedWake;
 
-mod step;
 #[cfg(test)]
-pub(crate) use step::LANE_SAFETY_TICK;
-use step::{active_candidate_deadline_ms, next_sleep_duration};
-pub(crate) use step::{AbortReason, LaneStep};
+pub(crate) use cma_pools::release_step::LANE_SAFETY_TICK;
+use cma_pools::release_step::{
+    active_candidate_deadline_ms, expired_lane_release_suppressed, lane_candidate_readiness,
+    lane_default_needs_retarget, lane_generation_step, next_sleep_duration, LaneGenerationStep,
+    MAX_RELEASE_GENERATIONS,
+};
+pub(crate) use cma_pools::release_step::{AbortReason, LaneStep};
 
 pub(crate) struct LaneReleaseController {
     store: Arc<dyn PoolStore>,
@@ -65,11 +68,11 @@ impl LaneReleaseController {
     }
 
     fn is_expired_suppressed(&self, lane: WarmPoolLane, release_seq: u64, image: &str) -> bool {
-        self.expired_suppression
+        let suppressed = self.expired_suppression
             .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .get(&lane)
-            .is_some_and(|(seq, img)| *seq == release_seq && img == image)
+            .unwrap_or_else(|err| err.into_inner());
+        let expired = suppressed.get(&lane).map(|(seq, img)| (*seq, img.as_str()));
+        expired_lane_release_suppressed(expired, release_seq, image)
     }
 
     fn clear_expired_suppression(&self, lane: WarmPoolLane) {
@@ -125,7 +128,12 @@ impl LaneReleaseController {
             if let Ok(step) = &step {
                 metrics::controller_step("lane_release", step.label());
             }
-            if let Some(deadline_ms) = active_candidate_deadline_ms(record, &step, now_ms) {
+            let current_deadline = record
+                .candidate
+                .as_ref()
+                .map(|candidate| candidate.deadline_at_ms);
+            if let Some(deadline_ms) = active_candidate_deadline_ms(current_deadline, &step, now_ms)
+            {
                 earliest_deadline_ms =
                     Some(earliest_deadline_ms.map_or(deadline_ms, |prev| prev.min(deadline_ms)));
             }
@@ -207,10 +215,8 @@ impl LaneReleaseController {
             });
         };
         let target = target_record.target.target_replicas;
-        let observation = self.control.observe(&candidate.pool_id);
-        let ready = observation.map_or(0, |observed| observed.ready_replicas);
-        let promotable = observation
-            .is_some_and(|observed| observed.observed && !observed.deleting && ready >= target);
+        let (ready, promotable) =
+            lane_candidate_readiness(self.control.observe(&candidate.pool_id), target);
         if !promotable {
             return Ok(LaneStep::Waiting {
                 pool_id: candidate.pool_id.clone(),
@@ -327,7 +333,7 @@ impl LaneReleaseController {
         let Some(record) = record else {
             return Ok(LaneStep::Current);
         };
-        if record.target.target_replicas == replicas || !record.target.status.accepts_claims() {
+        if !lane_default_needs_retarget(&record.target, replicas) {
             return Ok(LaneStep::Current);
         }
         let retargeted = self
@@ -351,7 +357,6 @@ impl LaneReleaseController {
         member: &str,
         now_ms: i64,
     ) -> Result<LaneStep, WarmPoolV2Error> {
-        const MAX_RELEASE_GENERATIONS: u64 = 1024;
         let mut selected = desired.clone();
         for generation in 0..MAX_RELEASE_GENERATIONS {
             if generation > 0 {
@@ -375,50 +380,24 @@ impl LaneReleaseController {
                 }
                 selected = next;
             }
-            match self.store.pool_target(&selected.pool_id).await? {
-                None => break,
-                // Apply the stage transaction's mode, lane, and image checks BEFORE retirement
-                // status so an OnDemandCold, OperatorCustom, or other-lane target never collides
-                // or stalls staging on a shared physical pool ID.
-                Some(record)
-                    if record.target.status == WarmPoolStatus::Retired
-                        || record.target.mode != WarmPoolMode::LaneDefault
-                        || record.target.lane_machine != lane.lane.is_machine()
-                        || record.configuration.spec.image.uri != selected.image =>
-                {
-                    if generation + 1 == MAX_RELEASE_GENERATIONS {
-                        return Err(WarmPoolV2Error::Source(format!(
-                            "exhausted pool generations for lane {}",
-                            lane.lane
-                        )));
-                    }
-                    continue;
-                }
-                Some(record)
-                    if matches!(
-                        record.target.status,
-                        WarmPoolStatus::Draining | WarmPoolStatus::Removing
-                    ) =>
-                {
-                    // Only an aborted, never-promoted candidate (`release_seq > lane.release_seq`)
-                    // must finish retiring before restaging the same release. Any previously active
-                    // pool (`release_seq <= lane.release_seq`) draining or removing after cutover
-                    // must never block a fast rollback/bounce back to that image: advance to the
-                    // next generation while the superseded pool drains and retires untouched.
-                    if record.target.release_seq <= lane.release_seq {
-                        if generation + 1 == MAX_RELEASE_GENERATIONS {
-                            return Err(WarmPoolV2Error::Source(format!(
-                                "exhausted pool generations for lane {}",
-                                lane.lane
-                            )));
-                        }
-                        continue;
-                    }
+            let stored = self.store.pool_target(&selected.pool_id).await?;
+            let current = stored
+                .as_ref()
+                .map(|record| (&record.target, record.configuration.spec.image.uri.as_str()));
+            match lane_generation_step(current, lane, &selected.image, generation) {
+                LaneGenerationStep::UseCurrent => break,
+                LaneGenerationStep::TryNext => continue,
+                LaneGenerationStep::WaitingForRetirement => {
                     return Ok(LaneStep::Retiring {
                         pool_id: selected.pool_id.clone(),
                     });
                 }
-                Some(_) => break,
+                LaneGenerationStep::Exhausted => {
+                    return Err(WarmPoolV2Error::Source(format!(
+                        "exhausted pool generations for lane {}",
+                        lane.lane
+                    )));
+                }
             }
         }
         if self.is_expired_suppressed(lane.lane, lane.release_seq, &desired.image) {

@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -160,3 +160,3 @@
+ pub fn cleanup_identities_missing(stored: usize, expected: usize) -> bool {
+-    stored != expected
++    stored > expected
+ }

@@ -1,0 +1,7 @@
+--- a/src/claim_custody_policy.rs
++++ b/src/claim_custody_policy.rs
+@@ -269,3 +269,3 @@
+         PoolClaimParentReceipt::Superseded => match write {
+-            PoolClaimParentWrite::Adopt => RefuseSuperseded,
++            PoolClaimParentWrite::Adopt => ReadFence,
+             PoolClaimParentWrite::Guard => match fence {

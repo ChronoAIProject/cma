@@ -1,0 +1,10 @@
+--- a/src/reconcile_pool_policy_spec.rs
++++ b/src/reconcile_pool_policy_spec.rs
+@@ -133,5 +133,5 @@
+ ) -> bool {
+-    &&& (result is DrainLegacy) == (mode is OperatorCustom && (status is Preparing || status is Active))
++    &&& (result is DrainLegacy) == (mode is OperatorCustom && (status is Preparing || status is Active) && !(result is Serve))
+     &&& (result is Prepare) == (!(mode is OperatorCustom) && status is Preparing)
+-    &&& (result is Serve) == (!(mode is OperatorCustom) && status is Active)
++    &&& (result is Serve) == ((!(mode is OperatorCustom) || result is Serve) && status is Active)
+     &&& (result is Drain) == (status is Draining)

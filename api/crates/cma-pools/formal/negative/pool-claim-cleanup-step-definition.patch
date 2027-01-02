@@ -1,0 +1,11 @@
+--- a/src/claim_cleanup_policy_spec.rs
++++ b/src/claim_cleanup_policy_spec.rs
+@@ -19,7 +19,7 @@
+     } else {
+         PoolClaimCleanupStep::Stop
+     };
+-    result == expected
++    result == expected || (expected is DeleteLease && result is Stop)
+ }
+
+ pub open spec fn pool_claim_detach_write_rule(

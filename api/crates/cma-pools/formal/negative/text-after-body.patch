@@ -1,0 +1,7 @@
+--- a/src/text_order.rs
++++ b/src/text_order.rs
+@@ -55,3 +55,3 @@
+     }
+-    bytes.len() > others.len()
++    bytes.len() >= others.len()
+ }

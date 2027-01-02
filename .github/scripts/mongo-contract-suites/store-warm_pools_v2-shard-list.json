@@ -1,0 +1,5 @@
+{
+  "package": "cma",
+  "binary": "cma",
+  "test": "store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically"
+}

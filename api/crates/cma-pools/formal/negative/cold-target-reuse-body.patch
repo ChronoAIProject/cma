@@ -1,0 +1,8 @@
+--- a/src/target_operation.rs
++++ b/src/target_operation.rs
+@@ -57,3 +57,4 @@
+         WarmPoolStatus::Preparing | WarmPoolStatus::Active => true,
+-        WarmPoolStatus::Draining | WarmPoolStatus::Removing | WarmPoolStatus::Retired => false,
++        WarmPoolStatus::Draining => true,
++        WarmPoolStatus::Removing | WarmPoolStatus::Retired => false,
+     }

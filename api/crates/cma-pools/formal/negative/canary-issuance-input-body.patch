@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -117,3 +117,3 @@
+ pub fn canary_issuance_input(expected_revision: i64, consent: &str) -> bool {
+-    expected_revision >= 0 && canonical_canary_digest(consent)
++    expected_revision > 0 && canonical_canary_digest(consent)
+ }

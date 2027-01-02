@@ -1,0 +1,9 @@
+--- a/src/pools_store/lane_release_bson_policy_spec.rs
++++ b/src/pools_store/lane_release_bson_policy_spec.rs
+@@ -4,4 +4,4 @@
+     &&& (result == Some(WarmPoolLane::Agent)) <==> label@ == "agent"@
+-    &&& (result == Some(WarmPoolLane::Machine)) <==> label@ == "machine"@
+-    &&& (result is None) <==> (label@ != "agent"@ && label@ != "machine"@)
++    &&& (result == Some(WarmPoolLane::Machine)) ==> label@ == "machine"@
++    &&& (label@ != "agent"@ && label@ != "machine"@) ==> (result is None)
+ }

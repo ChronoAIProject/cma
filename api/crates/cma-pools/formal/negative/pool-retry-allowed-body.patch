@@ -1,0 +1,7 @@
+--- a/src/transaction_retry.rs
++++ b/src/transaction_retry.rs
+@@ -52,3 +52,3 @@
+ pub fn pool_retry_allowed(attempt: usize, attempt_limit: usize, retryable: bool) -> bool {
+-    retryable && attempt < attempt_limit.saturating_sub(1)
++    retryable && attempt <= attempt_limit.saturating_sub(1)
+ }

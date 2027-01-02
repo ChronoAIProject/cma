@@ -1,0 +1,7 @@
+--- a/src/pools_store/claim_lease_policy.rs
++++ b/src/pools_store/claim_lease_policy.rs
+@@ -54,3 +54,3 @@
+             claim_key,
+-            pool_id,
++            pool_id: claim_name,
+             sandbox_id,

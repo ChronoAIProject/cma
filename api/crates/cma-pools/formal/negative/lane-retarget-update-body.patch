@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_retarget_policy.rs
++++ b/src/pools_store/lane_retarget_policy.rs
+@@ -47,3 +47,3 @@
+     };
+-    if active != pool_id || !retarget_keeps_operator(operator, replicas) {
++    if !retarget_keeps_operator(operator, replicas) {
+         return None;

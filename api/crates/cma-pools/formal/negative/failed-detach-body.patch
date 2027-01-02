@@ -1,0 +1,7 @@
+--- a/src/provision_route.rs
++++ b/src/provision_route.rs
+@@ -163,3 +163,3 @@
+ pub fn failed_detach_cleans_up(failure: StoreFailure) -> bool {
+-    matches!(failure, StoreFailure::CustodyLost)
++    matches!(failure, StoreFailure::CustodyLost | StoreFailure::Other)
+ }

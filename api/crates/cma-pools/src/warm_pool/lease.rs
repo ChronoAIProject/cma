@@ -11,6 +11,7 @@ include!("lease_spec.rs");
 use std::time::Duration;
 
 pub mod custody;
+pub mod provider_authority;
 
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +20,7 @@ use cma_types::operation_keys::DeterministicKeyTree;
 
 use super::model::{
     next_signed_u64, require_non_empty, require_sha256_hex, require_signed_u64, WarmPoolModelError,
+    WarmPoolStatus,
 };
 
 /// Durable control-plane operation kinds for warm pool and lane release custody.
@@ -73,6 +75,42 @@ pub struct PoolOpLease {
     pub lease_until_ms: i64,
     pub deadline_at_ms: i64,
     pub phase: OpExecPhase,
+}
+
+// These remote codecs retain the existing stored format when the proof build
+// uses the domain types without Serde derives.
+#[derive(Deserialize)]
+#[serde(remote = "PoolOpKind", rename_all = "snake_case")]
+enum PoolOpKindWire {
+    PrepareCandidate,
+    PromoteCandidate,
+    EnsureColdPool,
+    ResizePool,
+    DrainPool,
+    RetirePool,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "OpExecPhase", rename_all = "snake_case")]
+enum PoolOpPhaseWire {
+    Executing,
+    FencingRollback,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "PoolOpLease", deny_unknown_fields)]
+pub(crate) struct PoolOpLeaseWire {
+    op_id: String,
+    #[serde(with = "PoolOpKindWire")]
+    op_kind: PoolOpKind,
+    op_fence: u64,
+    #[serde(default)]
+    admitted_fence: Option<u64>,
+    owner_member: String,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    #[serde(with = "PoolOpPhaseWire")]
+    phase: OpExecPhase,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -212,6 +250,92 @@ pub fn lease_expiry(now_ms: i64) -> Option<i64> {
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_input(lease, resource_id, r)))]
 pub fn effect_identity(lease: &PoolOpLease, resource_id: String) -> (String, &str, u64) {
     (resource_id, lease.op_id.as_str(), lease.originating_fence())
+}
+
+/// The answer to a member that asks for the lease of a target.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TargetLeaseStep<'a> {
+    /// The target is retired.
+    Ended,
+    /// Another member holds the lease.
+    Held,
+    /// The member holds the lease already and extends it.
+    Renew(PoolOpLease),
+    /// The member holds the lease already, and the lease stays as it is.
+    Keep(&'a PoolOpLease),
+    /// The member gets a lease with the next fence.
+    Install(PoolOpLease),
+    /// No lease can follow the stored one.
+    Impossible(LeaseFault),
+}
+
+/// Which step found no next lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaseFault {
+    Successor,
+    Reacquire,
+    TakeOver,
+}
+
+/// Rule — A live lease belongs to its owner alone. An expired one goes on for the same operation, or a new operation follows it. Every new lease has the next fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures target_lease_step_rule(status, incumbent, operation, kind, owner, now_ms, r),
+))]
+pub fn target_lease_step<'a>(
+    status: WarmPoolStatus,
+    incumbent: Option<&'a PoolOpLease>,
+    operation: String,
+    kind: PoolOpKind,
+    owner: String,
+    now_ms: i64,
+) -> TargetLeaseStep<'a> {
+    if status.is_terminal() {
+        return TargetLeaseStep::Ended;
+    }
+    let (next, fault) = match incumbent {
+        None => (
+            PoolOpLease::successor(None, operation, kind, owner, now_ms),
+            LeaseFault::Successor,
+        ),
+        Some(lease) => {
+            let same_owner = lease.owner_member.as_str() == owner.as_str();
+            if now_ms < lease.lease_until_ms {
+                if !same_owner {
+                    return TargetLeaseStep::Held;
+                }
+                return match lease.renew(now_ms) {
+                    Some(renewed) => TargetLeaseStep::Renew(renewed),
+                    None => TargetLeaseStep::Keep(lease),
+                };
+            }
+            if lease.op_id.as_str() != operation.as_str() {
+                (
+                    PoolOpLease::successor(Some(lease), operation, kind, owner, now_ms),
+                    LeaseFault::Successor,
+                )
+            } else if same_owner {
+                (lease.reacquire_expired(now_ms), LeaseFault::Reacquire)
+            } else {
+                (lease.take_over(owner, now_ms), LeaseFault::TakeOver)
+            }
+        }
+    };
+    match next {
+        Some(lease) => TargetLeaseStep::Install(lease),
+        None => TargetLeaseStep::Impossible(fault),
+    }
+}
+
+/// Rule — Each step that finds no next lease has its own text.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures lease_fault_rule(fault, r)))]
+pub fn lease_fault(fault: LeaseFault) -> &'static str {
+    match fault {
+        LeaseFault::Successor => "pool_op_successor",
+        LeaseFault::Reacquire => "pool_op_reacquire",
+        LeaseFault::TakeOver => "pool_op_takeover",
+    }
 }
 
 /// Short-lived unique latch bounding one in-flight pool claim until adoption or physical cleanup.

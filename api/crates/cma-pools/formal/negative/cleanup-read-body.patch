@@ -1,0 +1,7 @@
+--- a/src/prepared_retirement.rs
++++ b/src/prepared_retirement.rs
+@@ -77,3 +77,3 @@
+ pub fn cleanup_read_repeats(unavailable: bool, expired: bool) -> bool {
+-    unavailable && !expired
++    unavailable
+ }

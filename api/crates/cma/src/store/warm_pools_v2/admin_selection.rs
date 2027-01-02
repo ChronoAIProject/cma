@@ -1,25 +1,39 @@
 //! An operator changes the serving slot directly. The lane, targets and receipt share one transaction.
 use super::{
-    documents::{
-        decode_lane_release, decode_target, encode_target, signed_u64, PendingAdminSettlement,
-    },
+    admin_txns::advanced_fence,
+    documents::{decode_target, encode_target, PendingAdminSettlement},
     lease_ops::clear_pool_lease_and_advance_fence,
     types::{DisabledWarmPool, PoolReadyCount},
     AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, MongoWarmPoolV2Store,
     WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
-use cma_am_mongo_primitives::guarded::PreemptionOutcome;
-use cma_pools::selection::{plan_operator_selection, plan_previous_pool, PreviousPoolAction};
+use cma_pools::{
+    operator_write::{
+        existing_pool_agrees, replaced_pool_agrees, selected_configuration_agrees,
+        selected_size_valid, selection_step, SelectionStep, ServingPool, StoredShape,
+    },
+    selection::{plan_previous_pool, PreviousPoolAction, SelectedPoolShape},
+    PoolAdminInventoryError, PoolOperatorLaneError,
+};
 use layer2_core::warm_pool::{
     pool_shard_id, LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
-    MAX_TARGET_REPLICAS,
 };
-use mongodb::{
-    bson::{doc, Bson},
-    ClientSession,
-};
+use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration};
+use mongodb::{bson::doc, ClientSession};
+
+impl From<PoolOperatorLaneError> for WarmPoolV2StoreError {
+    // formal: no decision — Preserve the original MongoDB error, invalid field, or superseded result.
+    fn from(error: PoolOperatorLaneError) -> Self {
+        match error {
+            PoolOperatorLaneError::Mongo(error) => Self::Mongo(error),
+            PoolOperatorLaneError::Invalid(field) => Self::Invalid(field),
+            PoolOperatorLaneError::Superseded => Self::Superseded,
+        }
+    }
+}
 
 impl MongoWarmPoolV2Store {
+    // formal: blocked — Replace the selected pool of a lane in one transaction. | mongodb::ClientSession | cma_pools::operator_write::{selection_step, selected_configuration_agrees, existing_pool_agrees, replaced_pool_agrees} decide in this order, and plan_previous_pool chooses the pool that is switched off. | warm_pools_v2::tests::selectable_pool_tests::replacing_the_enabled_pool_disables_it_and_records_one_selection
     pub(super) async fn create_selected(
         &self,
         tx: &mut ClientSession,
@@ -39,7 +53,7 @@ impl MongoWarmPoolV2Store {
         else {
             return Err(WarmPoolV2StoreError::Invalid("create selected pool"));
         };
-        if image.is_empty() || !(1..=MAX_TARGET_REPLICAS).contains(target_replicas) {
+        if !selected_size_valid(image, *target_replicas) {
             return Err(WarmPoolV2StoreError::Invalid("selected pool target"));
         }
         let release = self.admin_lane(tx, *lane).await?;
@@ -51,36 +65,26 @@ impl MongoWarmPoolV2Store {
                     .session(&mut *tx)
                     .await?
                     .ok_or(WarmPoolV2StoreError::NotFound)?;
-                let row = decode_target(&raw)?;
-                if row.target.lane() != *lane
-                    || row.target.mode != WarmPoolMode::LaneDefault
-                    || release.active_image.as_ref() != Some(&row.image)
-                    || !matches!(
-                        row.target.status,
-                        WarmPoolStatus::Active | WarmPoolStatus::Preparing
-                    )
-                {
-                    return Ok(Err(AdminAdmitOutcome::Ambiguous));
-                }
-                Some(row)
+                Some(decode_target(&raw)?)
             }
             None => None,
         };
-        if release
-            .active_image
-            .as_ref()
-            .is_some_and(|active| active != image)
-        {
-            return Ok(Err(AdminAdmitOutcome::RevisionConflict));
+        let serving = previous.as_ref().map(|row| ServingPool {
+            target: &row.target,
+            image: &row.image,
+        });
+        let step = selection_step(*lane, release.active_image.as_deref(), serving, image);
+        match step {
+            SelectionStep::Ambiguous => return Ok(Err(AdminAdmitOutcome::Ambiguous)),
+            SelectionStep::OtherImage => return Ok(Err(AdminAdmitOutcome::RevisionConflict)),
+            SelectionStep::FindCustomPool | SelectionStep::Select => {}
         }
         let mut legacy = doc! {"lane_machine":lane.is_machine(),"mode":WarmPoolMode::OperatorCustom.as_str(),
         "status":{"$in":["active","preparing"]},"target_replicas":{"$gt":0_i64}};
         if let Some(active_image) = &release.active_image {
             legacy.insert("image", active_image);
         }
-        if previous
-            .as_ref()
-            .is_none_or(|row| row.target.target_replicas == 0)
+        if matches!(step, SelectionStep::FindCustomPool)
             && self
                 .targets
                 .find_one(legacy)
@@ -101,11 +105,13 @@ impl MongoWarmPoolV2Store {
             .configuration
             .as_ref()
             .ok_or(WarmPoolV2StoreError::Invalid("selected configuration"))?;
-        if config.config_sha256 != req.pool_id
-            || &config.spec.image.uri != image
-            || config.spec.cpu_millis == 0
-            || config.spec.memory_mib == 0
-        {
+        let shape = SelectedPoolShape {
+            id: &config.config_sha256,
+            image: &config.spec.image.uri,
+            cpu_millis: config.spec.cpu_millis,
+            memory_mib: config.spec.memory_mib,
+        };
+        if !selected_configuration_agrees(&shape, &req.pool_id, image) {
             return Err(WarmPoolV2StoreError::Invalid(
                 "selected configuration identity",
             ));
@@ -121,22 +127,21 @@ impl MongoWarmPoolV2Store {
                 .map(decode_target)
                 .transpose()?
         };
-        if existing.as_ref().is_some_and(|row| {
-            row.target.lane() != *lane
-                || !matches!(
-                    row.target.status,
-                    WarmPoolStatus::Preparing | WarmPoolStatus::Active
-                )
-                || !match &row.configuration {
-                    Some(stored) => stored == config,
-                    None => row.binding.as_ref().is_some_and(|binding| {
-                        binding.config_sha256 == config.config_sha256
-                            && binding.spec == config.spec
-                            && binding.pod_policy == config.pod_policy
-                    }),
-                }
-        }) {
-            return Ok(Err(AdminAdmitOutcome::RevisionConflict));
+        if let Some(row) = &existing {
+            let shape = match (&row.configuration, &row.binding) {
+                (Some(stored), _) => StoredShape::Configuration {
+                    same: stored == config,
+                },
+                (None, Some(binding)) => StoredShape::Binding {
+                    same_digest: binding.config_sha256 == config.config_sha256,
+                    same_spec: binding.spec == config.spec,
+                    same_policy: binding.pod_policy == config.pod_policy,
+                },
+                (None, None) => StoredShape::Missing,
+            };
+            if !existing_pool_agrees(*lane, &row.target, shape) {
+                return Ok(Err(AdminAdmitOutcome::RevisionConflict));
+            }
         }
 
         let disabled = if let (Some(old), PreviousPoolAction::Disable { replicas }) =
@@ -148,7 +153,7 @@ impl MongoWarmPoolV2Store {
                 .map(|c| (&c.spec, &c.config_sha256))
                 .or_else(|| old.binding.as_ref().map(|b| (&b.spec, &b.config_sha256)))
                 .ok_or(WarmPoolV2StoreError::Invalid("previous pool configuration"))?;
-            if hash != &old.target.pool_id || old_spec.image.uri != old.image {
+            if !replaced_pool_agrees(hash, &old_spec.image.uri, &old.target.pool_id, &old.image) {
                 return Err(WarmPoolV2StoreError::Invalid("previous pool identity"));
             }
             let snapshot = DisabledWarmPool {
@@ -221,20 +226,18 @@ impl MongoWarmPoolV2Store {
         Ok(Ok((row, disabled)))
     }
 
+    // formal: no decision — Use the original lane and session, mapping a missing lane to NotFound.
     pub(super) async fn admin_lane(
         &self,
         tx: &mut ClientSession,
         lane: WarmPoolLane,
     ) -> Result<LaneRelease, WarmPoolV2StoreError> {
-        let row = self
-            .lane_releases
-            .find_one(doc! {"_id":lane.as_str()})
-            .session(tx)
+        cma_pools::read_operator_lane(&self.lane_releases, tx, lane)
             .await?
-            .ok_or(WarmPoolV2StoreError::NotFound)?;
-        Ok(decode_lane_release(&row)?.release)
+            .ok_or(WarmPoolV2StoreError::NotFound)
     }
 
+    // formal: blocked — Publish the selected pool on the read release sequence and drain a staged candidate. | mongodb::ClientSession | cma_pools::selection::plan_operator_selection names the values and the candidate. | warm_pools_v2::tests::selectable_pool_tests::a_selection_past_a_retired_generation_is_not_restaged_by_the_lane
     pub(super) async fn write_selection(
         &self,
         tx: &mut ClientSession,
@@ -244,14 +247,16 @@ impl MongoWarmPoolV2Store {
         replicas: u32,
         now: i64,
     ) -> Result<u64, WarmPoolV2StoreError> {
-        let selection = plan_operator_selection(lane, id, image, replicas)
-            .map_err(|_| WarmPoolV2StoreError::Invalid("release_seq"))?;
-        let updated = self.lane_releases.update_one(doc!{"_id":lane.lane.as_str(),"release_seq":signed_u64(lane.release_seq,"release_seq")?},
-            doc!{"$set":{"active_default_pool_id":selection.pool_id,"active_image":selection.image,"active_operator_replicas":i64::from(selection.replicas),
-                "release_seq":signed_u64(selection.release_seq,"release_seq")?,"candidate":Bson::Null,"updated_at_ms":now}}).session(&mut *tx).await?;
-        if updated.matched_count != 1 {
-            return Err(WarmPoolV2StoreError::Superseded);
-        }
+        let selection = cma_pools::publish_operator_lane(
+            &self.lane_releases,
+            tx,
+            lane,
+            id,
+            image,
+            replicas,
+            now,
+        )
+        .await?;
         // A CD worker racing this change must replan from the newly committed size and target.
         if let Some(candidate) = selection.drain_candidate {
             let raw = self
@@ -266,6 +271,7 @@ impl MongoWarmPoolV2Store {
         Ok(selection.release_seq)
     }
 
+    // formal: blocked — Write the draining state under the next fence. | mongodb::ClientSession | fixed fields; advanced_fence answers a lost write | warm_pools_v2::tests::selectable_pool_tests::a_new_size_of_the_selected_pool_drains_the_staged_candidate
     async fn drain_superseded(
         &self,
         tx: &mut ClientSession,
@@ -274,39 +280,21 @@ impl MongoWarmPoolV2Store {
     ) -> Result<(), WarmPoolV2StoreError> {
         let set = doc! {"status":WarmPoolStatus::Draining.as_str(),"target_replicas":0_i64,
         "retire_eligible_after_ms":now,"updated_at_ms":now};
-        match clear_pool_lease_and_advance_fence(&self.targets, tx, old, set, true).await? {
-            PreemptionOutcome::Applied { .. } => Ok(()),
-            PreemptionOutcome::StaleFence => Err(WarmPoolV2StoreError::StaleFence),
-            PreemptionOutcome::Superseded => Err(WarmPoolV2StoreError::Superseded),
-        }
+        let outcome = clear_pool_lease_and_advance_fence(&self.targets, tx, old, set, true).await?;
+        advanced_fence(outcome).map(|_| ())
     }
+    // formal: blocked — Load lanes and typed targets from one snapshot. | mongodb::ClientSession and SessionCursor | native_admin_inventory preserves the original lane and target queries and first refusal. | warm_pools_v2::tests::selectable_pool_tests::inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time
     pub(super) async fn admin_inventory_impl(
         &self,
     ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<super::LaneReleaseDoc>), WarmPoolV2StoreError> {
-        // Both collections default to majority. Override it on each find so the
-        // snapshot session pins the targets and pointers to the same cluster time.
-        let mut session = self.client.start_session().snapshot(true).await?;
-        let mut lanes = Vec::new();
-        let mut cursor = self
-            .lane_releases
-            .find(doc! {"_id":{"$in":["agent","machine"]}})
-            .read_concern(mongodb::options::ReadConcern::snapshot())
-            .session(&mut session)
-            .await?;
-        while let Some(raw) = cursor.next(&mut session).await.transpose()? {
-            lanes.push(super::documents::decode_lane_release(&raw)?);
-        }
-        let mut rows = Vec::new();
-        let mut cursor = self
-            .targets
-            .find(doc! {"status": {"$in":super::NON_RETIRED_STATUSES}})
-            .sort(doc! {"lane_machine":1,"release_seq":-1,"_id":1})
-            .read_concern(mongodb::options::ReadConcern::snapshot())
-            .session(&mut session)
-            .await?;
-        while let Some(raw) = cursor.next(&mut session).await.transpose()? {
-            rows.push(decode_target(&raw)?);
-        }
-        Ok((rows, lanes))
+        let inventory = self
+            .pools
+            .native_admin_inventory::<NativePoolConfiguration, NativePoolBinding>()
+            .await
+            .map_err(|error| match error {
+                PoolAdminInventoryError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+                PoolAdminInventoryError::Invalid(field) => WarmPoolV2StoreError::Invalid(field),
+            })?;
+        Ok((inventory.targets, inventory.lanes))
     }
 }

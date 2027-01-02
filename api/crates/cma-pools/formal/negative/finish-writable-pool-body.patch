@@ -1,0 +1,7 @@
+--- a/src/writable_shape.rs
++++ b/src/writable_shape.rs
+@@ -116,3 +116,3 @@
+         None => 0,
+-        Some(generation) => generation.checked_add(1).unwrap_or(u64::MAX),
++        Some(generation) => generation,
+     };

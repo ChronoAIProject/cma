@@ -1,0 +1,7 @@
+--- a/src/prepared_work.rs
++++ b/src/prepared_work.rs
+@@ -79,3 +79,3 @@
+         (_, WarmSandboxState::Retired) => Some(PreparedHomeEffect::Settle),
+-        (WarmSandboxState::Retiring, _) => None,
++        (WarmSandboxState::Retiring, _) => Some(PreparedHomeEffect::Upsert),
+         (_, WarmSandboxState::Retiring) => Some(PreparedHomeEffect::Upsert),

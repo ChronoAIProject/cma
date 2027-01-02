@@ -1,0 +1,9 @@
+--- a/src/claim_custody_policy.rs
++++ b/src/claim_custody_policy.rs
+@@ -152,5 +152,5 @@
+             && match candidate {
+                 None => true,
+-                Some(id) => id == pool_id,
++                Some(_) => true,
+             };
+     }

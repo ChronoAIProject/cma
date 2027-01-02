@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "runtime_activity_fence_preserves_the_row_and_signed_counter_in_the_session"
+}

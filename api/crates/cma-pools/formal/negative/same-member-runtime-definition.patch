@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    same <==> one_runtime(member, sandbox)
++    one_runtime(member, sandbox) ==> same
+ }

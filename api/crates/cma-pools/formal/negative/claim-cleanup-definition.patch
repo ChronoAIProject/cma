@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -75,3 +75,3 @@
+     &&& cleanup is Prepared <==> phase is FencingRollback && kind is ClaimPreparedSandbox
+-    &&& cleanup is Detached <==> phase is FencingRollback && kind is ProvisionSandbox
++    &&& cleanup is Detached ==> phase is FencingRollback && kind is ProvisionSandbox
+ }

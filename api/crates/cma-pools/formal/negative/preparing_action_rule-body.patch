@@ -1,0 +1,7 @@
+--- a/src/prepare_reconcile.rs
++++ b/src/prepare_reconcile.rs
+@@ -154,3 +154,3 @@
+         Some(fence) if fence == target.last_fence => Activate(Some(false)),
+-        Some(fence) if fence > target.last_fence => Steady,
++        Some(fence) if fence > target.last_fence => Activate(Some(false)),
+         // An unchanged resize can retain an older watch fence. Read the live pair.

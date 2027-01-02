@@ -1,0 +1,7 @@
+--- a/src/release_step.rs
++++ b/src/release_step.rs
+@@ -59,3 +59,3 @@
+         }
+-        if target.release_seq > lane.release_seq {
++        if target.release_seq < lane.release_seq {
+             return LaneGenerationStep::WaitingForRetirement;

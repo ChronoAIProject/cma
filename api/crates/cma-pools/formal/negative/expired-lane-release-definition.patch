@@ -1,0 +1,7 @@
+--- a/src/release_step_spec.rs
++++ b/src/release_step_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    suppressed <==> (expired matches Some((seq, prior)) && release_seq == seq && prior@ == image@)
++    suppressed ==> (expired matches Some((seq, prior)) && release_seq == seq && prior@ == image@)
+ }

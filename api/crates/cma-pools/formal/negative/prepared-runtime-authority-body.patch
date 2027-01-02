@@ -1,0 +1,7 @@
+--- a/src/prepared_runtime_authority.rs
++++ b/src/prepared_runtime_authority.rs
+@@ -48,3 +48,3 @@
+             Some(PreparedNativeClaim {
+-                cleaned: false,
++                cleaned: _,
+                 claim_present: true

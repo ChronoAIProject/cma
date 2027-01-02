@@ -1,0 +1,7 @@
+--- a/src/canary_grant_spec.rs
++++ b/src/canary_grant_spec.rs
+@@ -6,3 +6,3 @@
+     let bytes = digest.spec_bytes();
+-    valid <==> (bytes.len() == 64
++    valid ==> (bytes.len() == 64
+         && forall |i: int| 0 <= i < bytes.len() ==> crate::runtime_pointer::hex_digit(#[trigger] bytes[i]))

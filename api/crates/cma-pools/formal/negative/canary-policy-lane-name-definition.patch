@@ -1,0 +1,7 @@
+--- a/src/canary_policy_fields_spec.rs
++++ b/src/canary_policy_fields_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn canary_lane_name_rule(lane: CanaryLane, name: &str) -> bool {
+-    &&& (lane is Agent <==> name@ == "agent"@)
++    &&& (name@ == "agent"@ ==> lane is Agent)
+     &&& (lane is DebianDesktop <==> name@ == "debian_desktop"@)

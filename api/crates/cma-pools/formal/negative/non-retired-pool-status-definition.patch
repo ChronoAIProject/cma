@@ -1,0 +1,6 @@
+--- a/src/native_read_policy_spec.rs
++++ b/src/native_read_policy_spec.rs
+@@ -5,3 +5,2 @@
+     &&& result@[1]@ == "active"@
+-    &&& result@[2]@ == "draining"@
+     &&& result@[3]@ == "removing"@

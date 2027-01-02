@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -79,3 +79,3 @@
+         if lease_custody(incumbent->0).0 != owner@ {
+-            answer is Held
++            answer is Held || answer is Renew
+         } else {

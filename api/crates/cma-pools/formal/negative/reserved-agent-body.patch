@@ -1,0 +1,6 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -306,3 +306,2 @@
+         && agent.workspace == member.workspace
+-        && agent.worktree == member.worktree
+         && same_profile

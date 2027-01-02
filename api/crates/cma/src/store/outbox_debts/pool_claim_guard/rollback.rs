@@ -196,7 +196,7 @@ impl OutboxDebtStore {
         claim_key: &str,
         evidence_id: &str,
         now_ms: i64,
-    ) -> Result<bool, WriterError> {
+    ) -> Result<Option<String>, WriterError> {
         let Some(row) = self.read(session, &claim.debt_key).await? else {
             return Err(WriterError::Superseded);
         };
@@ -223,7 +223,7 @@ impl OutboxDebtStore {
             }
         }
         if payload.is_prepared_refill {
-            return Ok(true);
+            return Ok(Some(payload.pool_id));
         }
         let Some(parent) = self
             .sandboxes
@@ -238,7 +238,7 @@ impl OutboxDebtStore {
             .session(&mut *session)
             .await?
         else {
-            return Ok(true);
+            return Ok(Some(payload.pool_id));
         };
         let claim_post = parent
             .get_document("op_create_provider_posts")
@@ -250,15 +250,15 @@ impl OutboxDebtStore {
             .filter(|uid| !uid.is_empty());
         if let Some(expected_uid) = recorded_uid {
             return match observed_uid {
-                Some(uid) if uid == expected_uid => Ok(true),
-                None => Ok(false),
+                Some(uid) if uid == expected_uid => Ok(Some(payload.pool_id)),
+                None => Ok(None),
                 Some(_) => Err(WriterError::Invalid(
                     "pool claim cleanup UID disagrees with recorded Claim POST UID",
                 )),
             };
         }
         if observed_uid.is_some() {
-            return Ok(true);
+            return Ok(Some(payload.pool_id));
         }
         // Bare 404 (no Claim UID observed): settle ONLY if durable send finality
         // proves the original Claim POST cannot land.
@@ -275,10 +275,10 @@ impl OutboxDebtStore {
                     })
             });
         if still_executing {
-            return Ok(false);
+            return Ok(None);
         }
         if claim_post.and_then(|cp| cp.get_bool("refused").ok()) == Some(true) {
-            return Ok(true);
+            return Ok(Some(payload.pool_id));
         }
         let guard_matches = parent
             .get_document(V2_CLAIM_GUARD)
@@ -305,7 +305,7 @@ impl OutboxDebtStore {
                         && origin_fence.is_some_and(|f| d.get_i64("origin_fence").ok() == Some(f))
                 });
         if !journaled_unsent {
-            return Ok(false);
+            return Ok(None);
         }
         // Serialize against any concurrent `recorded_post` write on the parent Sandbox.
         let fenced = self
@@ -323,6 +323,6 @@ impl OutboxDebtStore {
             )
             .session(&mut *session)
             .await?;
-        Ok(fenced.matched_count == 1)
+        Ok((fenced.matched_count == 1).then_some(payload.pool_id))
     }
 }

@@ -1,0 +1,6 @@
+--- a/src/qualification_read.rs
++++ b/src/qualification_read.rs
+@@ -30,2 +30,2 @@
+ pub fn qualified_target_id(pool_id: &str) -> &str {
+-    pool_id
++    "another-pool"

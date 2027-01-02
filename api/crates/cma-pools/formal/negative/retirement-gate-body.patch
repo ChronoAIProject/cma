@@ -1,0 +1,8 @@
+--- a/src/prepared_retirement.rs
++++ b/src/prepared_retirement.rs
+@@ -53,4 +53,4 @@
+         | WarmSandboxState::Bootstrapping
+-        | WarmSandboxState::Ready
+         | WarmSandboxState::Claimed => RetirementGate::NotRetiring,
++        WarmSandboxState::Ready => RetirementGate::Start,
+     }

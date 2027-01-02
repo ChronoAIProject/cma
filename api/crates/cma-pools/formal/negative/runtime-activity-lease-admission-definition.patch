@@ -1,0 +1,9 @@
+--- a/src/runtime_activity_lease_policy_spec.rs
++++ b/src/runtime_activity_lease_policy_spec.rs
+@@ -26,4 +26,4 @@
+ ) -> bool {
+-    valid <==> (runtime_activity_lease_kind_rule(subject, kind, true)
+-        && runtime_activity_lease_bounds_rule(current, originating, until_ms, deadline_ms, true))
++    (runtime_activity_lease_kind_rule(subject, kind, true)
++        && runtime_activity_lease_bounds_rule(current, originating, until_ms, deadline_ms, true)) ==> valid
+ }

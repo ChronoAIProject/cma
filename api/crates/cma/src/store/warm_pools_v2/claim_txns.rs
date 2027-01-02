@@ -5,13 +5,14 @@ mod claim_custody;
 #[path = "claim_txns_fast.rs"]
 mod claim_txns_fast;
 
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_am_mongo_primitives::guarded::transition_with_fence_where;
+use cma_pools::{
+    pool_claim_adoption_matches, pool_claim_replay_matches, ClaimBootstrapLane,
+    ClaimTargetAdmission, PoolClaimDetachError, PoolClaimIdentity, PoolClaimParentWrite,
+};
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
-    warm_pool::{
-        admit, PoolClaimLease, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
-        WarmPoolAdmissionState, WarmPoolMode, WarmPoolStatus, SYSTEM_WARM_POOL_OWNER_ID,
-    },
+    warm_pool::{PoolClaimLease, WarmPoolStatus, SYSTEM_WARM_POOL_OWNER_ID},
     CompensationDebtKind, SubjectId,
 };
 use mongodb::{
@@ -22,8 +23,7 @@ use mongodb::{
 use super::{
     adapter_contract::DetachedHomeAuthority,
     documents::{
-        decode_claim_lease, decode_lane_release, decode_target, encode_claim_lease, read_str,
-        signed_u64,
+        decode_claim_lease, decode_lane_release, decode_target, encode_claim_lease, signed_u64,
     },
     ClaimGuardReceipt, MongoWarmPoolV2Store, Op1BClaimGuardInput, PreparedRefillGuardInput,
     WarmPoolV2StoreError,
@@ -174,6 +174,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
+    // formal: blocked — Replay an existing lease, or count one new lease on an admitted target. | mongodb::ClientSession | cma_pools::{pool_claim_replay_matches, plan_claim_target_admission} decide, and every admission has its own arm. | store::warm_pools_v2::tests::claim_txn_tests::tx_claim_guard_promotes_sole_bootstrap_preparing_default_when_enabled
     async fn guard_claim_in_session(
         &self,
         tx: &mut ClientSession,
@@ -193,17 +194,29 @@ impl MongoWarmPoolV2Store {
 
         // Idempotent replay: an existing lease under the same claim_key never double-increments active_claims.
         let existing_raw = self
-            .claim_leases
-            .find_one(doc! { "_id": params.claim_key })
-            .session(&mut *tx)
+            .pools
+            .native_claim_lease_in_session(params.claim_key, &mut *tx)
             .await?;
         if let Some(existing_raw) = &existing_raw {
             let existing = decode_claim_lease(existing_raw)?;
-            if existing.lease.pool_id != params.pool_id
-                || existing.lease.sandbox_id != params.origin.sandbox_id.as_str()
-                || super::layer3_bridge::normalize_k8s_claim_name(&existing.lease.claim_name)
-                    != params.claim_name
-            {
+            if !pool_claim_replay_matches(
+                PoolClaimIdentity {
+                    pool_id: &existing.pool_id,
+                    sandbox_id: &existing.sandbox_id,
+                    claim_name: &existing.claim_name,
+                    owner_id: &existing.owner_id,
+                    op_id: &existing.op_id,
+                    origin_fence: existing.op_fence,
+                },
+                PoolClaimIdentity {
+                    pool_id: params.pool_id,
+                    sandbox_id: params.origin.sandbox_id.as_str(),
+                    claim_name: params.claim_name,
+                    owner_id: params.origin.owner_id.as_str(),
+                    op_id: &params.origin.op_id,
+                    origin_fence: params.origin.op_fence,
+                },
+            ) {
                 return Err(WarmPoolV2StoreError::Conflict(
                     "pool_claim_lease_replay_mismatch",
                 ));
@@ -239,45 +252,31 @@ impl MongoWarmPoolV2Store {
 
         // Replay above retains original custody. Only enabled defaults and exact-shape
         // cold definitions can grant a new lease, and a cold definition never refills.
-        let writable = match target_doc.target.mode {
-            WarmPoolMode::LaneDefault => target_doc.target.target_replicas > 0,
-            WarmPoolMode::OnDemandCold => !params.is_prepared_refill,
-            WarmPoolMode::OperatorCustom => false,
-        };
-        if !writable {
-            return Err(WarmPoolV2StoreError::NotWritable {
-                status: target_doc.target.status,
-            });
-        }
-        let mut state =
-            WarmPoolAdmissionState::new(target_doc.target.status, target_doc.target.mode);
-        state.active_claims = target_doc.target.active_claims;
-        state.allow_cold_fallback_activation = params.allow_cold_fallback_activation;
-        if target_doc.target.mode == WarmPoolMode::LaneDefault
-            && target_doc.target.status == WarmPoolStatus::Preparing
-        {
+        let target = &target_doc.target;
+        let admission = |lane| params.target_admission(target, lane);
+        let mut plan = admission(ClaimBootstrapLane::Unread);
+        if plan == ClaimTargetAdmission::ReadBootstrapLane {
             let lane_raw = self
                 .lane_releases
-                .find_one(doc! { "_id": target_doc.target.lane().as_str() })
+                .find_one(doc! { "_id": target.lane().as_str() })
                 .session(&mut *tx)
                 .await?;
-            let is_sole = match lane_raw {
-                None => true,
-                Some(raw) => {
-                    let lane_doc = decode_lane_release(&raw)?;
-                    lane_doc.release.active_default_pool_id.is_none()
-                        && lane_doc
-                            .release
-                            .candidate
-                            .as_ref()
-                            .is_none_or(|c| c.pool_id == target_doc.target.pool_id)
-                }
-            };
-            state.is_sole_bootstrap_default = is_sole;
+            let lane_doc = lane_raw.as_ref().map(decode_lane_release).transpose()?;
+            let release = lane_doc.as_ref().map(|document| &document.release);
+            plan = admission(ClaimBootstrapLane::Observed {
+                active_default: release
+                    .and_then(|release| release.active_default_pool_id.as_deref()),
+                candidate: release.and_then(|release| {
+                    release
+                        .candidate
+                        .as_ref()
+                        .map(|candidate| candidate.pool_id.as_str())
+                }),
+            });
         }
 
-        let promoted_from_preparing = match admit(state, WarmPoolAdmissionRequest::Claim) {
-            WarmPoolAdmissionDecision::Admit => {
+        let promoted_from_preparing = match plan {
+            ClaimTargetAdmission::IncrementActive => {
                 let updated = self
                     .targets
                     .update_one(
@@ -297,7 +296,7 @@ impl MongoWarmPoolV2Store {
                 }
                 false
             }
-            WarmPoolAdmissionDecision::PromoteToActiveAndAdmit => {
+            ClaimTargetAdmission::PromoteBootstrap => {
                 let updated = self
                     .targets
                     .update_one(
@@ -341,7 +340,7 @@ impl MongoWarmPoolV2Store {
                     .await?;
                 true
             }
-            _ => {
+            ClaimTargetAdmission::Refuse | ClaimTargetAdmission::ReadBootstrapLane => {
                 return Err(WarmPoolV2StoreError::NotWritable {
                     status: target_doc.target.status,
                 });
@@ -359,9 +358,8 @@ impl MongoWarmPoolV2Store {
             created_at_ms: params.now_ms,
         };
         let lease_doc = encode_claim_lease(&lease)?;
-        self.claim_leases
-            .insert_one(lease_doc)
-            .session(&mut *tx)
+        self.pools
+            .insert_native_claim_lease_in_session(lease_doc, &mut *tx)
             .await?;
 
         Ok(params.receipt(debt_key, false, promoted_from_preparing))
@@ -400,7 +398,7 @@ impl MongoWarmPoolV2Store {
         let decremented = self
             .run_snapshot_tx(|tx, _| {
                 Box::pin(async move {
-                    match transition_with_fence_where(
+                    let adopted = transition_with_fence_where(
                         &self.sandboxes,
                         tx,
                         sandbox_ctx.sandbox_id.as_str(),
@@ -413,18 +411,22 @@ impl MongoWarmPoolV2Store {
                             }
                         },
                     )
-                    .await?
-                    {
-                        TransitionOutcome::Applied => {}
-                        TransitionOutcome::StaleFence => {
-                            return Err(WarmPoolV2StoreError::StaleFence)
-                        }
-                        TransitionOutcome::Superseded => {
-                            return Err(WarmPoolV2StoreError::Superseded)
-                        }
-                    }
-                    self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, now_ms)
-                        .await
+                    .await?;
+                    self.finish_claim_parent_write(
+                        tx,
+                        sandbox_ctx,
+                        PoolClaimParentWrite::Adopt,
+                        adopted,
+                    )
+                    .await?;
+                    self.detach_lease_and_clear_guard_in_session(
+                        tx,
+                        claim_key,
+                        debt_key,
+                        Some(&authority.pool_id),
+                        now_ms,
+                    )
+                    .await
                 })
             })
             .await?;
@@ -452,49 +454,76 @@ impl MongoWarmPoolV2Store {
             .0)
     }
 
+    // formal: blocked — MongoDB ClientSession settles the guard before Pools detaches the lease in the same session. | tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims
     pub(super) async fn detach_lease_and_clear_guard_in_session(
         &self,
         tx: &mut ClientSession,
         claim_key: &str,
         debt_key: &str,
+        authority_pool_id: Option<&str>,
         now_ms: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError> {
         // Cleanup owns a Pending guard. Reject adoption before it can conflict
         // with that cleanup's lease deletion or counter decrement.
-        self.outbox
+        let payload = self
+            .outbox
             .settle_pool_claim_guard_on_adopt(tx, debt_key, now_ms)
             .await?;
-        let deleted = self
-            .claim_leases
-            .find_one_and_delete(doc! { "_id": claim_key })
-            .session(&mut *tx)
-            .await?;
-        let decremented_pool_id = if let Some(lease_doc) = deleted {
-            let pool_id = read_str(&lease_doc, "pool_id")?.to_owned();
-            let updated = self
-                .targets
-                .update_one(
-                    doc! {
-                        "_id": &pool_id,
-                        "active_claims": { "$gte": 1_i64 },
-                    },
-                    doc! {
-                        "$inc": { "active_claims": -1_i64 },
-                        "$set": {
-                            "last_detached_at_ms": now_ms,
-                            "updated_at_ms": now_ms,
-                        },
-                    },
-                )
-                .session(&mut *tx)
-                .await?;
-            if updated.matched_count != 1 {
-                return Err(WarmPoolV2StoreError::Conflict("active_claims_underflow"));
-            }
-            Some(pool_id)
-        } else {
-            None
+        if !pool_claim_adoption_matches(
+            claim_key,
+            authority_pool_id,
+            &payload.claim_key,
+            &payload.pool_id,
+        ) {
+            return Err(WarmPoolV2StoreError::Conflict(
+                "pool_claim_adoption_identity",
+            ));
+        }
+        self.pools
+            .detach_adopted_claim_in_session(tx, claim_key, &payload.pool_id, now_ms)
+            .await
+            .map_err(detach_refusal)
+    }
+}
+
+/// Keep each refusal of the lease detach under the store error it always had.
+// formal: blocked — Map the refusals of the pool store to the errors of this store. | mongodb::error::Error | The match names every variant, and the named test checks each text. | store::warm_pools_v2::claim_txns::tests::every_detach_refusal_keeps_its_store_error
+fn detach_refusal(refusal: PoolClaimDetachError) -> WarmPoolV2StoreError {
+    match refusal {
+        PoolClaimDetachError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+        PoolClaimDetachError::PoolIdType
+        | PoolClaimDetachError::PoolIdMalformed
+        | PoolClaimDetachError::DifferentPool => WarmPoolV2StoreError::Invalid("pool_id"),
+        PoolClaimDetachError::TargetUnmatched => {
+            WarmPoolV2StoreError::Conflict("active_claims_underflow")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_detach_refusal_keeps_its_store_error() {
+        let driver = mongodb::error::Error::custom("driver");
+        let WarmPoolV2StoreError::Mongo(kept) = detach_refusal(PoolClaimDetachError::Mongo(driver))
+        else {
+            panic!("a driver error stays a driver error");
         };
-        Ok(decremented_pool_id)
+        assert_eq!(kept.get_custom::<&str>(), Some(&"driver"));
+        for refusal in [
+            PoolClaimDetachError::PoolIdType,
+            PoolClaimDetachError::PoolIdMalformed,
+        ] {
+            assert!(matches!(
+                detach_refusal(refusal),
+                WarmPoolV2StoreError::Invalid("pool_id")
+            ));
+        }
+        assert!(matches!(
+            detach_refusal(PoolClaimDetachError::TargetUnmatched),
+            WarmPoolV2StoreError::Conflict("active_claims_underflow")
+        ));
     }
 }

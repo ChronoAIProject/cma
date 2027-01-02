@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -274,3 +274,3 @@
+         PredecessorRefusal::LeaseMissing => "predecessor_prepared_lease_unproven",
+-        PredecessorRefusal::LeaseRemains => "predecessor_prepared_lease_remains",
++        PredecessorRefusal::LeaseRemains => "predecessor_prepared_lease_unproven",
+         PredecessorRefusal::AdoptionUnproved => "predecessor_prepared_adoption_unproven",

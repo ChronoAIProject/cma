@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -260,3 +260,3 @@
+         RetirementStep::Wait
+-    } else if status == "settled" && debt.absent {
++    } else if status == "settled" {
+         RetirementStep::Delete

@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -119,3 +119,3 @@
+         && !request.route.is_empty()
+-        && !matches!(request.key, Some(key) if key.is_empty())
++        && request.key.is_some()
+         && !request.pool.is_empty()

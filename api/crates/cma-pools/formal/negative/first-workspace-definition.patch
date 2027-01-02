@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -130,3 +130,3 @@
+ pub open spec fn first_workspace_rule(profile_index: Option<u16>, candidate: &str, sandbox: &str, asks: bool) -> bool {
+-    asks <==> profile_index == Some(0u16) && candidate@ == sandbox@
++    asks ==> profile_index == Some(0u16) && candidate@ == sandbox@
+ }

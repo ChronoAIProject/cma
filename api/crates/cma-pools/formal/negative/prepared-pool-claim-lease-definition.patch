@@ -1,0 +1,6 @@
+--- a/src/pools_store/claim_lease_policy_spec.rs
++++ b/src/pools_store/claim_lease_policy_spec.rs
+@@ -9,3 +9,2 @@
+         &&& plan.identity.claim_key@ == claim_key@
+-        &&& plan.identity.pool_id@ == pool_id@
+         &&& plan.identity.sandbox_id@ == sandbox_id@

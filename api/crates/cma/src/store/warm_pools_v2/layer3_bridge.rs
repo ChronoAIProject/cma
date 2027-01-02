@@ -292,12 +292,11 @@ impl MongoWarmPoolV2Store {
         &self,
         sandbox_id: &str,
     ) -> Result<bool, WarmPoolV2StoreError> {
-        let claim = self
-            .claim_leases
-            .find_one(doc! {"sandbox_id": sandbox_id})
-            .projection(doc! {"_id": 1})
-            .await?;
-        if claim.is_some() {
+        if self
+            .pools
+            .has_native_claim_lease_for_sandbox(sandbox_id)
+            .await?
+        {
             return Ok(true);
         }
         // Detach deletes the lease and publishes the authority atomically.

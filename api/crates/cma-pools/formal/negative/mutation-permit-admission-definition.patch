@@ -1,0 +1,6 @@
+--- a/src/pools_store/mutation_permit_policy_spec.rs
++++ b/src/pools_store/mutation_permit_policy_spec.rs
+@@ -18,3 +18,2 @@
+         &&& plan.operation@ == operation@
+-        &&& plan.owner@ == owner@
+         &&& plan.fence as int == lease_fence as int

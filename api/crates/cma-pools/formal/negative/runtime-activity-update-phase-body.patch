@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_update_settlement.rs
++++ b/src/runtime_activity_update_settlement.rs
+@@ -36,3 +36,3 @@
+     match (status, rollback) {
+-        (SandboxStatus::Active, Some(false)) => Some(OpExecPhase::Executing),
++        (SandboxStatus::Active | SandboxStatus::Paused, Some(false)) => Some(OpExecPhase::Executing),
+         (SandboxStatus::Active | SandboxStatus::Paused, Some(true)) => {

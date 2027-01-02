@@ -1,0 +1,7 @@
+--- a/src/startup_policy_spec.rs
++++ b/src/startup_policy_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn initial_sync_outcome_rule(observed: Option<bool>, result: InitialSync) -> bool {
+-    (result is Synced) <==> observed == Some(true)
++    (result is Synced) ==> observed == Some(true)
+ }

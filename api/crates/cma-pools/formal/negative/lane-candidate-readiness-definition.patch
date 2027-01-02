@@ -1,0 +1,7 @@
+--- a/src/release_step_spec.rs
++++ b/src/release_step_spec.rs
+@@ -26,3 +26,3 @@
+     &&& (observation matches Some(observed) ==> result.0 == observed.ready_replicas)
+-    &&& (result.1 <==> (observation matches Some(observed)
++    &&& (result.1 ==> (observation matches Some(observed)
+         && observed.observed && !observed.deleting && observed.ready_replicas >= target_replicas))

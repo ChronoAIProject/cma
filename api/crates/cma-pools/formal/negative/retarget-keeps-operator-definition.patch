@@ -1,0 +1,7 @@
+--- a/src/lane_default_spec.rs
++++ b/src/lane_default_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn retarget_keeps_operator_rule(operator: Option<u32>, replicas: u32, allowed: bool) -> bool {
+-    allowed <==> (operator matches Some(chosen) ==> chosen == replicas)
++    allowed ==> (operator matches Some(chosen) ==> chosen == replicas)
+ }

@@ -1,0 +1,7 @@
+--- a/src/pools_store/mutation_permit_policy.rs
++++ b/src/pools_store/mutation_permit_policy.rs
+@@ -60,3 +60,3 @@
+         Some(permit) => PermitAdmission::Pending(permit),
+-        None => PermitAdmission::Refused,
++        None => PermitAdmission::Admitted,
+     }

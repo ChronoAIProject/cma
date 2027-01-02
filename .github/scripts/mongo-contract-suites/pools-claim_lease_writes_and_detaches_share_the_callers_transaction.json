@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "claim_lease_writes_and_detaches_share_the_callers_transaction"
+}

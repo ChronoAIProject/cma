@@ -1,7 +1,9 @@
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES;
 
+use crate::sandbox::native_prepared::worker_v2::PreparedSlotAdoption;
 use layer3_adapter::HomeVolumeRequest;
+use mongodb::bson::Bson;
 
 use super::*;
 
@@ -9,7 +11,7 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI"]
 fn predecessor_slot_recovers_its_open_guard_after_release_cutover() {
     run_in_fixture_thread("wpv2-predecessor-guard", || {
-        retire_predecessor_after_cutover(false)
+        exercise_prepared_claim(PreparedClaimCase::OpenPredecessor)
     });
 }
 
@@ -17,11 +19,27 @@ fn predecessor_slot_recovers_its_open_guard_after_release_cutover() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI"]
 fn predecessor_slot_retires_its_adopted_home_after_release_cutover() {
     run_in_fixture_thread("wpv2-predecessor-adopted", || {
-        retire_predecessor_after_cutover(true)
+        exercise_prepared_claim(PreparedClaimCase::AdoptedPredecessor)
     });
 }
 
-async fn retire_predecessor_after_cutover(adoption_committed: bool) {
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI"]
+fn prepared_slot_commit_checks_stored_plan_before_adoption() {
+    run_in_fixture_thread("wpv2-slot-snapshot", || {
+        exercise_prepared_claim(PreparedClaimCase::StoredPlan)
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreparedClaimCase {
+    OpenPredecessor,
+    AdoptedPredecessor,
+    StoredPlan,
+}
+
+async fn exercise_prepared_claim(case: PreparedClaimCase) {
+    let adoption_committed = case == PreparedClaimCase::AdoptedPredecessor;
     let env = ColdAmEnv::start_with_legacy_pool(false).await;
     let database = env.client_a.database(&env.db_name);
     migrate_test_db(&database).await;
@@ -104,6 +122,149 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
         .await
         .unwrap();
     assert_eq!(authority.home_attachment.request, expected_home);
+    if case == PreparedClaimCase::StoredPlan {
+        let buffer = MongoPreparedBufferPort::for_sandbox_store(
+            store,
+            pools.clone(),
+            PreparedPlans {
+                agent: Some(native_plan(image)),
+                machine: None,
+            },
+            env.am_a.adapter.clone(),
+            "test",
+        );
+        buffer.sync_target(lane, image, 1).await.unwrap();
+        let target_key = doc! { "_id": "target" };
+        let target = env
+            .collection
+            .find_one(target_key.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let plan = target.get_document("plan").unwrap();
+        let mut other_number = plan.clone();
+        let profile = other_number
+            .get_document_mut("warm")
+            .unwrap()
+            .get_document_mut("profile")
+            .unwrap();
+        let revision = match profile.get("revision").unwrap() {
+            Bson::Int32(n) => f64::from(*n),
+            Bson::Int64(n) => *n as f64,
+            value => panic!("expected the stored integer profile revision, got {value:?}"),
+        };
+        profile.insert("revision", Bson::Double(revision));
+
+        let debts = database.collection::<Document>(OUTBOX_DEBTS);
+        let leases = database.collection::<Document>(POOL_CLAIM_LEASES);
+        let lanes =
+            database.collection::<Document>(cma_service_migrations::warm_pool_v2::LANE_RELEASES);
+        let pool_targets = database
+            .collection::<Document>(cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2);
+        let debt_key = doc! { "_id": &guarded.debt_key };
+        let lease_key = doc! { "_id": &guarded.claim_key };
+        let pool_key = doc! { "_id": pool_id };
+        let lane_key = doc! { "_id": "agent" };
+        let reservation_key = doc! { "_id": sandbox.as_str() };
+        let stored_debt = debts.find_one(debt_key.clone()).await.unwrap().unwrap();
+        let stored_lease = leases.find_one(lease_key.clone()).await.unwrap().unwrap();
+        let stored_pool = pool_targets
+            .find_one(pool_key.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let stored_lane = lanes.find_one(lane_key.clone()).await.unwrap().unwrap();
+        let slot = || PreparedSlotAdoption {
+            lane,
+            sandbox_id: &sandbox,
+            image,
+            authority: &authority,
+            claim: &guarded,
+            now_ms: now,
+        };
+        for (field, value) in [
+            ("plan", Bson::Array(vec![Bson::Document(plan.clone())])),
+            ("plan", Bson::Document(other_number)),
+            ("document_schema_version", Bson::Double(0.0)),
+        ] {
+            let mut damaged = target.clone();
+            damaged.insert(field, value);
+            env.collection
+                .replace_one(target_key.clone(), damaged.clone())
+                .bypass_document_validation(true)
+                .await
+                .unwrap();
+            let refusal = buffer
+                .commit_claimed_slot(pools.as_ref(), slot())
+                .await
+                .unwrap_err();
+            assert!(refusal.contains("prepared_target_"), "{field}: {refusal}");
+            assert_eq!(
+                env.collection.find_one(target_key.clone()).await.unwrap(),
+                Some(damaged)
+            );
+            assert!(env
+                .collection
+                .find_one(reservation_key.clone())
+                .await
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                debts.find_one(debt_key.clone()).await.unwrap().as_ref(),
+                Some(&stored_debt)
+            );
+            assert_eq!(
+                leases.find_one(lease_key.clone()).await.unwrap().as_ref(),
+                Some(&stored_lease)
+            );
+            assert_eq!(
+                pool_targets
+                    .find_one(pool_key.clone())
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                Some(&stored_pool)
+            );
+            assert_eq!(
+                lanes.find_one(lane_key.clone()).await.unwrap().as_ref(),
+                Some(&stored_lane)
+            );
+        }
+        env.collection
+            .replace_one(target_key, target)
+            .await
+            .unwrap();
+        assert_eq!(
+            buffer
+                .commit_claimed_slot(pools.as_ref(), slot())
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(pool_id.as_str())
+        );
+        assert!(env
+            .collection
+            .find_one(reservation_key)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(leases.find_one(lease_key).await.unwrap().is_none());
+        assert_eq!(
+            debts
+                .find_one(debt_key)
+                .await
+                .unwrap()
+                .unwrap()
+                .get_document("settlement")
+                .unwrap()
+                .get_str("evidence_id")
+                .unwrap(),
+            POOL_CLAIM_ADOPTED_EVIDENCE,
+        );
+        env.cleanup().await;
+        return;
+    }
+
     let encoded = mongodb::bson::serialize_to_document(&authority).unwrap();
     let damaged = doc! {
         "_id":"prep-agent-damaged", "kind":"reservation", "state":"retiring",
@@ -183,7 +344,10 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
     let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         follower,
         pools.clone(),
-        PreparedPlans::agent_fixture(native_plan(new_image)),
+        PreparedPlans {
+            agent: Some(native_plan(new_image)),
+            machine: None,
+        },
         env.am_b.adapter.clone(),
         "test",
     ));
@@ -229,10 +393,39 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
             conflicting
         );
     }
-    debts
-        .replace_one(original_filter.clone(), original.clone())
+    // A stored Sandbox with the ID of the row owns it. The pass writes nothing, also with a damaged cleanup.
+    let sandboxes = database.collection::<Document>("sandboxes");
+    sandboxes
+        .insert_one(doc! {"_id":sandbox.as_str()})
         .await
         .unwrap();
+    let mut damaged_guard = original.clone();
+    damaged_guard.insert("payload", "damaged");
+    for (guard, damaged) in [(damaged_guard, true), (original.clone(), false)] {
+        // Seed the intentionally malformed row without changing the collection validator.
+        let installed = debts
+            .replace_one(original_filter.clone(), guard.clone())
+            .bypass_document_validation(damaged)
+            .await
+            .unwrap();
+        assert_eq!(installed.matched_count, 1);
+        worker
+            .reconcile_once(PreparedPassCause::Reflector, &shard, now)
+            .await
+            .unwrap();
+        assert_eq!(debts.count_documents(query.clone()).await.unwrap(), 0);
+        assert_eq!(env.majority_doc(sandbox.as_str()).await, reservation);
+        assert_eq!(
+            debts.find_one(original_filter.clone()).await.unwrap(),
+            Some(guard)
+        );
+    }
+    let owner = doc! {"_id":sandbox.as_str()};
+    assert_eq!(
+        sandboxes.find_one(owner.clone()).await.unwrap(),
+        Some(owner.clone())
+    );
+    sandboxes.delete_one(owner).await.unwrap();
     for cause in [PreparedPassCause::Startup, PreparedPassCause::Reflector] {
         let summary = worker.reconcile_once(cause, &shard, now).await.unwrap();
         assert_eq!(summary.refilled, 0);

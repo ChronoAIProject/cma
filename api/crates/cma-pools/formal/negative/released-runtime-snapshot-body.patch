@@ -1,0 +1,7 @@
+--- a/src/released_snapshot.rs
++++ b/src/released_snapshot.rs
+@@ -31,3 +31,3 @@
+         None => ReleasedRuntimeChoice::Bootstrap {
+-            agent: bootstrap_agent.unwrap_or(""),
++            agent: bootstrap_agent.unwrap_or("unexpected"),
+             machine: bootstrap_machine,

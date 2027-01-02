@@ -1,0 +1,7 @@
+--- a/src/cold_activation_policy_spec.rs
++++ b/src/cold_activation_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn usable_cold_observation_rule(observation: Option<ColdProviderObservation>, usable: bool) -> bool {
+-    usable <==> (observation matches Some(observed) && observed.observed && !observed.deleting)
++    usable <==> (observation matches Some(observed) && observed.observed)
+ }

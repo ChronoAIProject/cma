@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_update_settlement_spec.rs
++++ b/src/runtime_activity_update_settlement_spec.rs
+@@ -7,3 +7,3 @@
+     let rollback_settled = (status is Active || status is Paused) && rollback == Some(true);
+-    &&& (forward ==> phase == Some(OpExecPhase::Executing))
++    &&& (forward ==> (phase.is_none() || phase == Some(OpExecPhase::Executing)))
+     &&& (rollback_settled ==> phase == Some(OpExecPhase::FencingRollback))

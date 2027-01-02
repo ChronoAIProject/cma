@@ -1,5 +1,11 @@
 use std::collections::BTreeMap;
 
+use cma_pools::runtime_activity_lease_policy::{
+    valid_runtime_activity_lease, ActivityLeaseSubject,
+};
+use cma_pools::runtime_activity_update_settlement::{
+    runtime_activity_update_settled, RuntimeActivityUpdateLease, RuntimeActivityUpdateReceipt,
+};
 use mongodb::bson::{Bson, Document};
 
 use super::*;
@@ -159,11 +165,7 @@ pub(super) fn aggregate(
         let status: WorkspaceStatus =
             mongodb::bson::deserialize_from_bson(status).map_err(|_| invalid())?;
         same(row, "next_worktree_number", "record.next_worktree_number")?;
-        numbered_lease(
-            row,
-            false,
-            &[MajorOpKind::CreateWorkspace, MajorOpKind::RemoveWorkspace],
-        )?;
+        numbered_lease(row, ActivityLeaseSubject::Workspace)?;
         matches!(
             status,
             WorkspaceStatus::Preparing | WorkspaceStatus::Removing
@@ -175,16 +177,18 @@ pub(super) fn aggregate(
     record(row, ordinary_work || active)
 }
 
+// formal: blocked — Decode and qualify the observed numbered operation lease. | BSON and persisted lease decoding | valid_runtime_activity_lease receives the actual decoded kind, fences and times. The Agent-only high-water read stays at the BSON boundary. | store::sandbox_maintenance::runtime_activity::mongo_tests::lease::observer_requires_exact_ready_settlement_for_retained_sandbox_operations
 fn numbered_lease(
     row: &Document,
-    agent: bool,
-    allowed: &[MajorOpKind],
+    subject: ActivityLeaseSubject,
 ) -> Result<Option<ActiveOpLease>, ApplyError> {
     let value = match row.get("op_lease") {
         None | Some(Bson::Null) => return Ok(None),
         // Startup settlement retains the high-water fence for the next admission.
         Some(Bson::Document(fence))
-            if agent && fence.len() == 1 && number(fence, "op_fence")? > 0 =>
+            if matches!(subject, ActivityLeaseSubject::Agent)
+                && fence.len() == 1
+                && number(fence, "op_fence")? > 0 =>
         {
             return Ok(None);
         }
@@ -195,31 +199,21 @@ fn numbered_lease(
         mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())?;
     text(row, "op_lease.op_id")?;
     text(row, "op_lease.owner_member")?;
-    if !allowed.contains(&lease.op_kind)
-        || lease.op_fence == 0
-        || lease.originating_fence() == 0
-        || lease.originating_fence() > lease.op_fence
-        || lease.lease_until_ms < 0
-        || lease.deadline_at_ms < 0
-    {
+    if !valid_runtime_activity_lease(
+        subject,
+        lease.op_kind,
+        lease.op_fence,
+        lease.originating_fence(),
+        lease.lease_until_ms,
+        lease.deadline_at_ms,
+    ) {
         return Err(invalid());
     }
     Ok(Some(lease))
 }
 
 fn sandbox_activity(row: &Document, status: SandboxStatus) -> Result<bool, ApplyError> {
-    let lease = numbered_lease(
-        row,
-        false,
-        &[
-            MajorOpKind::ClaimPreparedSandbox,
-            MajorOpKind::ProvisionSandbox,
-            MajorOpKind::PauseSandbox,
-            MajorOpKind::ReviveSandbox,
-            MajorOpKind::UpdateSandboxImage,
-            MajorOpKind::RetireSandbox,
-        ],
-    )?;
+    let lease = numbered_lease(row, ActivityLeaseSubject::Sandbox)?;
     if present(row, "pending_followup_update") {
         text(row, "pending_followup_update")?;
         if !matches!(status, SandboxStatus::Active | SandboxStatus::Reviving)
@@ -245,28 +239,27 @@ fn sandbox_activity(row: &Document, status: SandboxStatus) -> Result<bool, Apply
         }))
 }
 
+// formal: blocked — Read the stored settlement fields and check the exact numbered update. | BSON getters and stored enum decoding | runtime_activity_update_settled uses the original lease and committed receipts. | store::sandbox_maintenance::runtime_activity::tests::active_sandbox_is_quiet_only_after_exact_update_settlement_and_no_pending_work
 fn image_update_settled(row: &Document, status: SandboxStatus, lease: &ActiveOpLease) -> bool {
-    let phase = match (status, get(row, "op_image_update_result.rollback")) {
-        (SandboxStatus::Active, Some(Bson::Boolean(false))) => OpExecPhase::Executing,
-        (SandboxStatus::Active | SandboxStatus::Paused, Some(Bson::Boolean(true))) => {
-            OpExecPhase::FencingRollback
-        }
-        _ => return false,
+    let rollback = get(row, "op_image_update_result.rollback").and_then(Bson::as_bool);
+    let lease = RuntimeActivityUpdateLease {
+        phase: lease.phase,
+        operation_id: lease.op_id.as_str(),
+        fence: lease.op_fence,
+        originating_fence: lease.originating_fence(),
     };
-    let committed_phase = get(row, "op_committed_phase")
-        .cloned()
-        .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok());
-    lease.phase == phase
-        && committed_phase == Some(phase)
-        && number(row, "op_terminal_result.op_fence").ok() == Some(lease.op_fence)
-        && text(row, "op_image_update_target.operation_id").ok() == Some(lease.op_id.as_str())
-        && number(row, "op_image_update_target.origin_fence").ok()
-            == Some(lease.originating_fence())
-        && number(row, "op_image_update_result.origin_fence").ok()
-            == Some(lease.originating_fence())
-        && text(row, "op_image_update_target.target_image").is_ok_and(|target| {
-            text(row, "op_image_update_result.target_image").ok() == Some(target)
-        })
+    let receipt = RuntimeActivityUpdateReceipt {
+        committed_phase: get(row, "op_committed_phase")
+            .cloned()
+            .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok()),
+        terminal_fence: number(row, "op_terminal_result.op_fence").ok(),
+        target_operation_id: text(row, "op_image_update_target.operation_id").ok(),
+        target_originating_fence: number(row, "op_image_update_target.origin_fence").ok(),
+        result_originating_fence: number(row, "op_image_update_result.origin_fence").ok(),
+        target_image: text(row, "op_image_update_target.target_image").ok(),
+        result_image: text(row, "op_image_update_result.target_image").ok(),
+    };
+    runtime_activity_update_settled(status, rollback, &lease, &receipt)
 }
 
 fn agent_activity(row: &Document, status: AgentStatus) -> Result<bool, ApplyError> {
@@ -314,20 +307,7 @@ fn agent_activity(row: &Document, status: AgentStatus) -> Result<bool, ApplyErro
     let deleted_invalid = status == AgentStatus::Deleted
         && (!cleanup.is_empty()
             || layer2_core::seconds_from_rfc3339(text(row, "record.deleted_at")?).is_none());
-    let lease = numbered_lease(
-        row,
-        true,
-        &[
-            MajorOpKind::StartAgent,
-            MajorOpKind::Turn,
-            MajorOpKind::StopAgent,
-            MajorOpKind::RestartAgent,
-            MajorOpKind::DeleteAgent,
-            MajorOpKind::PauseSandbox,
-            MajorOpKind::ReviveSandbox,
-            MajorOpKind::UpdateSandboxImage,
-        ],
-    )?;
+    let lease = numbered_lease(row, ActivityLeaseSubject::Agent)?;
     let revision = number(row, "revision")?;
     let active_lease = match lease {
         Some(lease) => !agent_lease_settled(row, status, &lease, revision, cleanup)?,

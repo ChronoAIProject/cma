@@ -1,0 +1,7 @@
+--- a/src/provision_route.rs
++++ b/src/provision_route.rs
+@@ -85,3 +85,3 @@
+ pub fn awaited_cold_pool<C>(active: bool, cold_pools: Option<C>) -> Option<C> {
+-    if active {
++    if !active {
+         None

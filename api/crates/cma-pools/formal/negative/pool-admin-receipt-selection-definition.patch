@@ -1,0 +1,7 @@
+--- a/src/pools_store/admin_receipt_policy_spec.rs
++++ b/src/pools_store/admin_receipt_policy_spec.rs
+@@ -10,3 +10,3 @@
+ ) -> bool {
+-    &&& (result is Some) <==> (*kind is Create)
++    &&& (*kind is Create) ==> (result is Some)
+     &&& (result matches Some((chosen, previous)) ==> chosen == target && previous == disabled)

@@ -1,0 +1,5 @@
+--- a/src/prepared_ready_health_spec.rs
++++ b/src/prepared_ready_health_spec.rs
+@@ -11,1 +11,1 @@
+-    &&& (result matches ReadyHealthStep::Run(record) ==> claim == Ok(Some(record)))
++    &&& (result is Run ==> (claim matches Ok(Some(_))))

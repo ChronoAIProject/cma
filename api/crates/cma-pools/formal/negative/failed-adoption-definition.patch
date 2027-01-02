@@ -1,0 +1,7 @@
+--- a/src/provision_route_spec.rs
++++ b/src/provision_route_spec.rs
+@@ -45,3 +45,3 @@
+         },
+-        AdoptionFailure::Other => end is KeepClaim,
++        AdoptionFailure::Other => true,
+     }

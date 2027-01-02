@@ -1,0 +1,7 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -399,3 +399,3 @@
+ pub fn reserved_workspace(same_profile: bool, candidate: &str, owner: &str) -> bool {
+-    same_profile && candidate == owner
++    same_profile || candidate == owner
+ }

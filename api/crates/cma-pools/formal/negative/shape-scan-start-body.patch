@@ -1,0 +1,7 @@
+--- a/src/writable_shape_scan.rs
++++ b/src/writable_shape_scan.rs
+@@ -72,3 +72,3 @@
+             transitioning: false,
+-            occupied: None,
++            occupied: Some(0),
+         }

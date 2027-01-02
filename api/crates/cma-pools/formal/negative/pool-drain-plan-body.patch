@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy.rs
++++ b/src/reconcile_pool_policy.rs
+@@ -82,3 +82,3 @@
+     if let Some(eligible_at) = eligible_after_ms {
+-        if now_ms < eligible_at {
++        if now_ms <= eligible_at {
+             return PoolDrainPlan::WaitingUntil(eligible_at);

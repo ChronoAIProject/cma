@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_bootstrap_policy.rs
++++ b/src/pools_store/lane_bootstrap_policy.rs
+@@ -19,3 +19,3 @@
+     [
+-        (WarmPoolLane::Agent, first_image(agent_image)),
++        (WarmPoolLane::Agent, first_image(machine_image)),
+         (WarmPoolLane::Machine, first_image(machine_image)),

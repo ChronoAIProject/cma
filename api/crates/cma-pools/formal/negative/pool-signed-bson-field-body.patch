@@ -1,0 +1,7 @@
+--- a/src/pools_store/pool_bson_fields_policy.rs
++++ b/src/pools_store/pool_bson_fields_policy.rs
+@@ -20,3 +20,3 @@
+ pub fn pool_signed_bson_field(value: u64, field: &'static str) -> Result<i64, PoolBsonFieldError> {
+-    signed_value(value).ok_or(PoolBsonFieldError(field))
++    signed_value(value).ok_or(PoolBsonFieldError("unknown"))
+ }

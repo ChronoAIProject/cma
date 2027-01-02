@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "admin_receipt_commits_once_under_the_exact_scoped_key"
+}

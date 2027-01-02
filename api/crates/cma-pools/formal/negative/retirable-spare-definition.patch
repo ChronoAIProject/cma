@@ -1,0 +1,7 @@
+--- a/src/spare_retirement_spec.rs
++++ b/src/spare_retirement_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn retirable_spare_rule(spare: &StoredSpare<'_>, at: &str, result: Option<i64>) -> bool {
+-    &&& (result is Some) <==> spare_has_ended(spare, at)
++    &&& (result is Some) ==> spare_has_ended(spare, at)
+     &&& result is Some ==> result == spare.revision

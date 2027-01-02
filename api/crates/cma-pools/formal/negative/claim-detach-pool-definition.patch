@@ -1,0 +1,11 @@
+--- a/src/claim_cleanup_policy_spec.rs
++++ b/src/claim_cleanup_policy_spec.rs
+@@ -5,7 +5,5 @@
+ ) -> bool {
+     let valid = kind is Adoption || cleanup_pool_id_rule(stored, true);
+-    let same = expected@ == stored@;
+-    &&& (result is Ok) <==> (valid && same)
++    &&& (result is Ok) <==> valid
+     &&& (result matches Err(CleanupLeasePoolError::Malformed)) <==> !valid
+-    &&& (result matches Err(CleanupLeasePoolError::DifferentPool)) <==> (valid && !same)
+ }

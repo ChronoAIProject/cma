@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy.rs
++++ b/src/reconcile_pool_policy.rs
+@@ -223,3 +223,3 @@
+     let fence = match held_fence {
+-        Some(held) if held > durable_fence => held,
++        Some(held) if held < durable_fence => held,
+         _ => durable_fence,

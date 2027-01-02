@@ -1,0 +1,7 @@
+--- a/src/cold_provision.rs
++++ b/src/cold_provision.rs
+@@ -13,3 +13,3 @@
+     match owner {
+-        Some(owner) => owner,
++        Some(_) => fallback.to_owned(),
+         None => fallback.to_owned(),

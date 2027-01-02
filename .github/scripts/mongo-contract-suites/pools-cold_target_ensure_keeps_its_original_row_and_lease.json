@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "cold_target_ensure_keeps_its_original_row_and_lease"
+}

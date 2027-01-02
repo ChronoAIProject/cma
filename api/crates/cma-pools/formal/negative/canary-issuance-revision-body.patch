@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -100,3 +100,3 @@
+         CanaryGrantState::Issued => stored_revision,
+-        _ => stored_revision.checked_sub(1)?,
++        _ => stored_revision,
+     };

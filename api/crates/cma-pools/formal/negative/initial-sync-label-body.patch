@@ -1,0 +1,7 @@
+--- a/src/startup_policy.rs
++++ b/src/startup_policy.rs
+@@ -19,3 +19,3 @@
+         match self {
+-            Self::Synced => "synced",
++            Self::Synced => "deferred",
+             Self::Deferred => "deferred",

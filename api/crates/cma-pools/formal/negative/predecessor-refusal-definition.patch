@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -133,3 +133,3 @@
+ pub open spec fn predecessor_refusal_rule(refusal: PredecessorRefusal, reason: &str) -> bool {
+-    reason@ == match refusal {
++    refusal is LeaseRemains ==> reason@ == match refusal {
+         PredecessorRefusal::Owned => "predecessor_prepared_is_owned"@,

@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn native_prepared_state_keeps_stored_bson_tags() {
+    use mongodb::bson::deserialize_from_bson;
+    use WarmSandboxState::*;
+
+    for (state, tag) in [
+        (Preparing, "preparing"),
+        (Bootstrapping, "installing"),
+        (Ready, "ready"),
+        (Claimed, "claimed"),
+        (Retiring, "retiring"),
+        (Retired, "retired"),
+    ] {
+        let stored = Bson::String(tag.to_owned());
+        assert_eq!(record_bson(&state).unwrap(), stored);
+        assert_eq!(
+            deserialize_from_bson::<WarmSandboxState>(stored).unwrap(),
+            state
+        );
+    }
+    assert!(
+        deserialize_from_bson::<WarmSandboxState>(Bson::String("bootstrapping".into())).is_err()
+    );
+}
+
+#[test]
 fn native_prepared_normalizes_only_private_references() {
     let plan = plan();
     let (sandbox, workspace) = actual_profiles(&plan);

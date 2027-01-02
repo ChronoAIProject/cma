@@ -1,0 +1,7 @@
+--- a/src/pools_store/claim_lease_policy.rs
++++ b/src/pools_store/claim_lease_policy.rs
+@@ -74,3 +74,3 @@
+         PredecessorGuard::Open => {
+-            PredecessorClaimLeaseLookup::Exact(PoolClaimLeaseLookup { identity, fence: 1 })
++            PredecessorClaimLeaseLookup::Exact(PoolClaimLeaseLookup { identity, fence: 2 })
+         }

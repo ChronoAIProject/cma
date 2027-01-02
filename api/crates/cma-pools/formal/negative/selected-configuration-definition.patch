@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -107,3 +107,3 @@
+ ) -> bool {
+-    agrees <==> {
++    agrees ==> {
+         &&& shape.id@ == pool@ && shape.image@ == image@

@@ -1,0 +1,7 @@
+--- a/src/metrics_policy.rs
++++ b/src/metrics_policy.rs
+@@ -12,3 +12,3 @@
+ pub fn observed_ready_replicas(observed: Option<u32>) -> u32 {
+-    observed.unwrap_or(0)
++    observed.unwrap_or(1)
+ }

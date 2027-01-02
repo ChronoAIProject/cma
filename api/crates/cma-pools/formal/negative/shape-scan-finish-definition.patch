@@ -1,0 +1,7 @@
+--- a/src/writable_shape_scan_spec.rs
++++ b/src/writable_shape_scan_spec.rs
+@@ -142,3 +142,3 @@
+     forall |lane: WarmPoolLane, selected: Option<&str>, rows: Seq<StoredShape<'_>>|
+-        #[trigger] shape_scan_holds(scan, lane, selected, rows) ==> shape_choice(lane, selected, rows, answer)
++        #[trigger] shape_scan_holds(scan, lane, selected, rows) ==> (shape_choice(lane, selected, rows, answer) || rows.len() > 1)
+ }

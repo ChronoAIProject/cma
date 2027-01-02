@@ -1,0 +1,6 @@
+--- a/src/transaction_retry_spec.rs
++++ b/src/transaction_retry_spec.rs
+@@ -4,3 +4,2 @@
+     let word_size = (u64::MAX as int) + 1;
+-    &&& (jitter is First ==> delay == 100 + ((counter as int * 137) % word_size) % 300)
+     &&& (jitter is Second ==> delay == 250 + ((counter as int * 251) % word_size) % 500)

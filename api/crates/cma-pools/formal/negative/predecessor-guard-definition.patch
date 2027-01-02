@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn predecessor_guard_rule(status: Option<&str>, guard: PredecessorGuard) -> bool {
+-    guard == stored_guard(status)
++    stored_guard(status) is Settled ==> guard is Settled
+ }

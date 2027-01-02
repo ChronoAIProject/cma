@@ -1,0 +1,7 @@
+--- a/src/target_step.rs
++++ b/src/target_step.rs
+@@ -89,3 +89,3 @@
+     } else if difference > i64::MAX as i128 {
+-        i64::MAX as u64
++        i64::MAX as u64 - 1
+     } else {

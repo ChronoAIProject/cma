@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -173,3 +173,3 @@
+@@ -166,3 +166,3 @@
          Some(Self {
 -            op_kind: PoolOpKind::PromoteCandidate,
 +            op_kind: self.op_kind,

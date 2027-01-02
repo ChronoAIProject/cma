@@ -1,0 +1,7 @@
+--- a/src/provision_route_spec.rs
++++ b/src/provision_route_spec.rs
+@@ -29,3 +29,3 @@
+         },
+-        StoreFailure::CustodyLost => refusal is CustodyLost,
++        StoreFailure::CustodyLost => refusal is CustodyLost || refusal is Retry,
+         StoreFailure::Invalid(reason) => refusal == ClaimRefusal::Permanent(reason),

@@ -1,0 +1,7 @@
+--- a/src/lease_fence.rs
++++ b/src/lease_fence.rs
+@@ -13,3 +13,3 @@
+     let floor = match incumbent {
+-        Some(fence) if fence > durable => fence,
++        Some(fence) if fence < durable => fence,
+         _ => durable,

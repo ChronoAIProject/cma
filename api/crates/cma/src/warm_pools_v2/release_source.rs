@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use layer2_core::warm_pool::{LaneRelease, WarmPoolLane, MAX_TARGET_REPLICAS};
+use cma_pools::desired_release::{desired_release_plan, inventory_capacity, DesiredReleasePlan};
+use layer2_core::warm_pool::{LaneRelease, WarmPoolLane};
 use layer3_adapter::agent_sandbox::{NativePoolConfiguration, NativePoolSpec};
 use layer3_adapter::{HomeVolumePolicy, ReleasedRuntimeSource, SandboxCapacity};
 use tokio::sync::Notify;
@@ -121,17 +122,11 @@ impl ReleasedRuntimeDesiredSource {
             changed,
         }
     }
-
-    fn defaults(&self, lane: WarmPoolLane) -> Option<&LaneDefaults> {
-        match lane {
-            WarmPoolLane::Agent => Some(&self.agent),
-            WarmPoolLane::Machine => self.machine.as_ref(),
-        }
-    }
 }
 
 #[async_trait]
 impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
+    // formal: blocked — Plan the installed release from its captured lane image and actual capacity. | provider plan, installed source and MongoDB reader | desired_release_plan chooses the exact lane and initial refusal, inventory_capacity keeps the inventory fallback, and effective_replicas checks the configured cap. | warm_pools_v2::tests::selectable_pool_tests::image_release_stages_selected_size_and_explicit_zero
     async fn desired_for_lane_generation(
         &self,
         lane: WarmPoolLane,
@@ -139,20 +134,23 @@ impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
         capacity: ReleaseCapacity,
     ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
         let snapshot = self.released.snapshot();
-        let image = match lane {
-            WarmPoolLane::Agent => Some(snapshot.agent),
-            WarmPoolLane::Machine => snapshot.machine,
+        let (image, defaults) = match desired_release_plan(
+            lane,
+            snapshot.agent,
+            snapshot.machine,
+            &self.agent,
+            self.machine.as_ref(),
+        ) {
+            DesiredReleasePlan::Unconfigured => return Ok(None),
+            DesiredReleasePlan::EmptyImage => {
+                return Err(WarmPoolV2Error::Source(format!(
+                    "the {lane} lane has an empty released image"
+                )));
+            }
+            DesiredReleasePlan::Present { image, defaults } => (image, defaults),
         };
-        let (Some(image), Some(defaults)) = (image, self.defaults(lane)) else {
-            return Ok(None);
-        };
-        if image.is_empty() {
-            return Err(WarmPoolV2Error::Source(format!(
-                "the {lane} lane has an empty released image"
-            )));
-        }
         let capacity = match capacity {
-            ReleaseCapacity::Inventory(selected) => selected.unwrap_or(defaults.capacity),
+            ReleaseCapacity::Inventory(selected) => inventory_capacity(selected, defaults.capacity),
             ReleaseCapacity::Current => crate::store::warm_pools_v2::selection::capacity(
                 self.database.as_ref(),
                 lane,
@@ -173,7 +171,7 @@ impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
         Ok(Some(DesiredLaneRelease {
             lane,
             image,
-            target_replicas: defaults.replicas.min(MAX_TARGET_REPLICAS),
+            target_replicas: cma_pools::selection::effective_replicas(defaults.replicas, None),
             pool_id: planned.configuration.config_sha256.clone(),
             configuration: planned.configuration,
             isolation_profile_sha256: planned.isolation_profile_sha256,

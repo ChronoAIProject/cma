@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "lease_cas_and_renewal_preserve_fence_revision_and_readback"
+}

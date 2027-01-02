@@ -4,10 +4,14 @@
 //! - Txn-1 inserts a `GuardPending` row alongside `pool_claim_leases` and `active_claims += 1`.
 //! - Txn-2 adoption clears the guard (`GuardPending -> Settled`) in the same tx that deletes the lease.
 //! - Abort activates cleanup (`GuardPending -> Pending`) without touching `active_claims`.
-//! - Outbox settlement runs `find_one_and_delete(pool_claim_leases)`, `$inc { active_claims: -1 }`
+//! - Outbox settlement checks and deletes the claim lease, applies `$inc { active_claims: -1 }`
 //!   and `outbox_debts -> Settled` in ONE snapshot transaction so adoption vs cleanup races can
 //!   never double-decrement `active_claims`.
 
+use cma_pools::{
+    claim_cleanup_policy::{pool_claim_cleanup_step, PoolClaimCleanupStep, PoolClaimFinish},
+    pool_claim_adopted_evidence, PoolClaimDetachError,
+};
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
@@ -22,7 +26,7 @@ use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 mod rollback;
 pub(crate) use rollback::RollbackClaimGuardState;
 
-pub(crate) const POOL_CLAIM_ADOPTED_EVIDENCE: &str = "pool_claim_adopted";
+pub(crate) use cma_pools::POOL_CLAIM_ADOPTED_EVIDENCE;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -188,48 +192,67 @@ impl OutboxDebtStore {
         Ok((debt_key, InsertOutcome::Inserted))
     }
 
+    // formal: blocked — Decode the actual stored adoption receipt. | BSON | pool_claim_adopted_evidence checks the debt key, settled status and scalar evidence. | fast_claim_and_adoption_reject_malformed_storage_atomically
+    pub(in crate::store) fn stored_pool_claim_adoption(debt_key: &str, row: &Document) -> bool {
+        pool_claim_adopted_evidence(
+            debt_key,
+            row.get_str("_id").ok(),
+            row.get_str("status").ok(),
+            row.get_document("settlement")
+                .and_then(|settlement| settlement.get_str("evidence_id"))
+                .ok(),
+        )
+    }
+
     /// Clear `GuardPending -> Settled` inside the caller's Txn-2 adoption transaction.
+    // formal: blocked — Settle an open claim guard or replay actual adoption evidence. | mongodb::ClientSession and BSON | pool_claim_adopted_evidence qualifies the Settled receipt and the same session performs the guarded write. | fast_claim_and_adoption_reject_malformed_storage_atomically
     pub(crate) async fn settle_pool_claim_guard_on_adopt(
         &self,
         tx: &mut ClientSession,
         debt_key: &str,
         now_ms: i64,
-    ) -> Result<GuardOutcome, WriterError> {
+    ) -> Result<PoolClaimCleanupPayload, WriterError> {
         nonempty(debt_key)?;
         let row = self.read(tx, debt_key).await?.ok_or(WriterError::Missing)?;
         if super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
-        match status(&row)? {
-            SETTLED => Ok(GuardOutcome::Existing(SETTLED)),
-            GUARD => {
-                let updated = self
-                    .rows
-                    .update_one(
-                        doc! {
-                            "_id": debt_key,
-                            "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
-                            "status": GUARD.as_str(),
-                        },
-                        doc! {
-                            "$set": {
-                                "status": SETTLED.as_str(),
-                                "settlement": {
-                                    "at_ms": now_ms,
-                                    "evidence_id": POOL_CLAIM_ADOPTED_EVIDENCE,
-                                },
-                            }
-                        },
-                    )
-                    .session(tx)
-                    .await?;
-                if updated.matched_count != 1 {
-                    return Err(WriterError::Superseded);
-                }
-                Ok(GuardOutcome::Applied(SETTLED))
-            }
-            PENDING | OutboxStatus::DeadLetter => Err(WriterError::Superseded),
+        let current = status(&row)?;
+        match current {
+            GUARD => {}
+            SETTLED if Self::stored_pool_claim_adoption(debt_key, &row) => {}
+            _ => return Err(WriterError::Superseded),
         }
+        let payload = decode::<PoolClaimCleanupPayload>(
+            row.get_document("payload")
+                .map_err(|_| WriterError::Invalid("pool claim cleanup payload"))?,
+        )?;
+        if current == GUARD {
+            let updated = self
+                .rows
+                .update_one(
+                    doc! {
+                        "_id": debt_key,
+                        "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
+                        "status": GUARD.as_str(),
+                    },
+                    doc! {
+                        "$set": {
+                            "status": SETTLED.as_str(),
+                            "settlement": {
+                                "at_ms": now_ms,
+                                "evidence_id": POOL_CLAIM_ADOPTED_EVIDENCE,
+                            },
+                        }
+                    },
+                )
+                .session(tx)
+                .await?;
+            if updated.matched_count != 1 {
+                return Err(WriterError::Superseded);
+            }
+        }
+        Ok(payload)
     }
 
     /// Activate `GuardPending -> Pending` when Phase B claim/adopt fails or aborts.
@@ -330,7 +353,7 @@ impl OutboxDebtStore {
 
     /// Atomically settle an outbox `PoolClaimCleanup` claim after K8s absence is proven.
     ///
-    /// Runs outbox CAS settlement + `pool_claim_leases.find_one_and_delete` +
+    /// Runs outbox CAS settlement, verified lease deletion and
     /// `warm_pool_targets_v2.$inc { active_claims: -1 }` inside ONE snapshot transaction.
     pub(crate) async fn settle_pool_claim_cleanup_tx(
         &self,
@@ -388,6 +411,7 @@ impl OutboxDebtStore {
         }
     }
 
+    // formal: blocked — MongoDB ClientSession carries finality, finish status and the exact counter receipt into the settlement rules. | cold_claim_cleanup_defers_before_finish_and_keeps_a_superseded_lease
     async fn settle_pool_claim_cleanup_in_session(
         &self,
         session: &mut ClientSession,
@@ -396,9 +420,12 @@ impl OutboxDebtStore {
         evidence_id: &str,
         now_ms: i64,
     ) -> Result<PoolClaimSettlement, WriterError> {
-        if !self
+        let settled_pool = self
             .verify_pool_claim_settlement_finality(session, claim, claim_key, evidence_id, now_ms)
-            .await?
+            .await?;
+        let finality = settled_pool.is_some();
+        if pool_claim_cleanup_step(finality, PoolClaimFinish::NotAttempted)
+            != PoolClaimCleanupStep::Finish
         {
             return Ok(PoolClaimSettlement {
                 disposition: WriteDisposition::Superseded,
@@ -416,47 +443,80 @@ impl OutboxDebtStore {
                 now_ms,
             )
             .await?;
-        if disposition != WriteDisposition::Applied(SETTLED) {
+        let finish = match disposition {
+            WriteDisposition::Applied(status) => PoolClaimFinish::Applied(status),
+            WriteDisposition::Superseded => PoolClaimFinish::Superseded,
+        };
+        if pool_claim_cleanup_step(finality, finish) != PoolClaimCleanupStep::DeleteLease {
             return Ok(PoolClaimSettlement {
                 disposition,
                 decremented_pool_id: None,
                 deferred_for_finality: false,
             });
         }
-        let deleted = self
-            .pool_claim_leases
-            .find_one_and_delete(doc! { "_id": claim_key })
-            .session(&mut *session)
-            .await?;
-        let decremented_pool_id = if let Some(lease_doc) = deleted {
-            let pool_id = string(&lease_doc, "pool_id")?.to_owned();
-            let updated = self
-                .warm_pool_targets_v2
-                .update_one(
-                    doc! {
-                        "_id": &pool_id,
-                        "active_claims": { "$gte": 1_i64 },
-                    },
-                    doc! {
-                        "$inc": { "active_claims": -1_i64 },
-                        "$set": { "last_detached_at_ms": now_ms },
-                    },
-                )
-                .session(&mut *session)
-                .await?;
-            if updated.matched_count != 1 {
-                return Err(WriterError::Invalid(
-                    "warm pool target missing or active_claims underflow",
-                ));
-            }
-            Some(pool_id)
-        } else {
-            None
-        };
+        let settled_pool =
+            settled_pool.ok_or(WriterError::Invalid("missing settled pool identity"))?;
+        let decremented_pool_id = self
+            .pools
+            .detach_cleanup_claim_in_session(session, claim_key, &settled_pool, now_ms)
+            .await
+            .map_err(detach_refusal)?;
         Ok(PoolClaimSettlement {
             disposition,
             decremented_pool_id,
             deferred_for_finality: false,
         })
+    }
+}
+
+/// Keep each refusal of the lease detach under the outbox error it always had.
+// formal: blocked — Map the refusals of the pool store to outbox errors. | mongodb::error::Error | The match names every variant, and the named test checks each text. | store::outbox_debts::pool_claim_guard::tests::every_detach_refusal_keeps_its_outbox_error
+fn detach_refusal(refusal: PoolClaimDetachError) -> WriterError {
+    match refusal {
+        PoolClaimDetachError::Mongo(error) => WriterError::Mongo(error),
+        PoolClaimDetachError::PoolIdType => WriterError::Invalid("stored string"),
+        PoolClaimDetachError::PoolIdMalformed => {
+            WriterError::Invalid("empty or malformed identity")
+        }
+        PoolClaimDetachError::DifferentPool => {
+            WriterError::Invalid("pool claim cleanup lease does not belong to the settled pool")
+        }
+        PoolClaimDetachError::TargetUnmatched => {
+            WriterError::Invalid("warm pool target missing or active_claims underflow")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_detach_refusal_keeps_its_outbox_error() {
+        let driver = mongodb::error::Error::custom("driver");
+        let WriterError::Mongo(kept) = detach_refusal(PoolClaimDetachError::Mongo(driver)) else {
+            panic!("a driver error stays a driver error");
+        };
+        assert_eq!(kept.get_custom::<&str>(), Some(&"driver"));
+        for (refusal, text) in [
+            (PoolClaimDetachError::PoolIdType, "stored string"),
+            (
+                PoolClaimDetachError::PoolIdMalformed,
+                "empty or malformed identity",
+            ),
+            (
+                PoolClaimDetachError::DifferentPool,
+                "pool claim cleanup lease does not belong to the settled pool",
+            ),
+            (
+                PoolClaimDetachError::TargetUnmatched,
+                "warm pool target missing or active_claims underflow",
+            ),
+        ] {
+            assert!(
+                matches!(detach_refusal(refusal), WriterError::Invalid(kept) if kept == text),
+                "{text}"
+            );
+        }
     }
 }

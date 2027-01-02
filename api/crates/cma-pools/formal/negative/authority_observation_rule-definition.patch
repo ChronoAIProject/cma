@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease/provider_authority_spec.rs
++++ b/src/warm_pool/lease/provider_authority_spec.rs
+@@ -13,2 +13,2 @@
+-        Err(_) => result.refusal == Some(Refusal::ReadFailed)
++        Err(_) => result.refusal.is_some()
+             && result.current_fence.is_none()

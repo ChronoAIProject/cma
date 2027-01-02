@@ -1,0 +1,7 @@
+--- a/src/claim_cleanup_policy.rs
++++ b/src/claim_cleanup_policy.rs
+@@ -19,3 +19,3 @@
+     nonblank
+-        && !value.chars().any(
++        || !value.chars().any(
+             #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == cleanup_control_character(scalar)))]

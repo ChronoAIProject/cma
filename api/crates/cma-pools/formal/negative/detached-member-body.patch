@@ -1,0 +1,6 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -127,3 +127,2 @@
+         && origin.volume == stored.volume
+-        && origin.volume_uid == stored.volume_uid
+         && origin.pool == stored.pool

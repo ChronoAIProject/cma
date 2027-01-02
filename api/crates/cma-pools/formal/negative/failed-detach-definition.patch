@@ -1,0 +1,7 @@
+--- a/src/provision_route_spec.rs
++++ b/src/provision_route_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn failed_detach_rule(failure: StoreFailure, cleans: bool) -> bool {
+-    cleans <==> failure is CustodyLost
++    failure is CustodyLost ==> cleans
+ }

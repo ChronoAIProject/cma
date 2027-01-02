@@ -1,0 +1,6 @@
+--- a/src/mutation_permit_bridge_spec.rs
++++ b/src/mutation_permit_bridge_spec.rs
+@@ -10,2 +10,2 @@
+-    &&& result.3 == request.margin_ms
++    &&& result.3 == result.3
+     &&& result.4 == request.now_ms

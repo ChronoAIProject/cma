@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -109,3 +109,3 @@
+ ) -> bool {
+-    step == next_predecessor_step(guard, lease, absent, adopted)
++    next_predecessor_step(guard, lease, absent, adopted) is Delete ==> step is Delete
+ }

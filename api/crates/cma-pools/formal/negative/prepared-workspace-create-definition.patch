@@ -1,0 +1,12 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -116,3 +116,3 @@
+ ) -> bool {
+-    counts <==> {
++    (sandbox.operation matches Some(held) && held.0 is ClaimPreparedSandbox && held.1 is Executing && !runs_own_prepared_create(sandbox)) || (counts <==> {
+         &&& belongs
+@@ -126,3 +126,3 @@
+         &&& sandbox.credential_delivered && !sandbox.capture
+-    }
++    })
+ }

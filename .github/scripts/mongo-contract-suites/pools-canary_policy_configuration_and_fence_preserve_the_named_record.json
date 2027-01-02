@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "canary_policy_configuration_and_fence_preserve_the_named_record"
+}

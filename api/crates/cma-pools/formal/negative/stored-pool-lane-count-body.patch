@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_release_bson_policy.rs
++++ b/src/pools_store/lane_release_bson_policy.rs
+@@ -37,3 +37,3 @@
+ pub fn pool_lane_count(stored: i64, maximum: u32) -> Option<u32> {
+-    if stored >= 0 && stored <= maximum as i64 {
++    if stored > 0 && stored <= maximum as i64 {
+         Some(stored as u32)

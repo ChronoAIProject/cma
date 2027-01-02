@@ -1,0 +1,7 @@
+--- a/src/transaction_retry.rs
++++ b/src/transaction_retry.rs
+@@ -20,3 +20,3 @@
+         match self {
+-            Self::First => 100 + counter.wrapping_mul(137) % 300,
++            Self::First => 101 + counter.wrapping_mul(137) % 300,
+             Self::Second => 250 + counter.wrapping_mul(251) % 500,

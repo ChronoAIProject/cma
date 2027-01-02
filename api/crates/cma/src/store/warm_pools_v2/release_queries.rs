@@ -1,70 +1,69 @@
 //! Lane release bootstrap seeding, candidate abort, default retargeting, and shard-scoped queries.
 
+use std::{future::Future, pin::Pin};
+
 use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
-use futures_util::TryStreamExt as _;
-use layer2_core::warm_pool::{
-    LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS,
-    MAX_TARGET_REPLICAS,
+use cma_pools::reconcile_pool_policy::{plan_candidate_withdrawal, CandidateWithdrawal};
+use cma_pools::{
+    lane_default::retarget_request_valid,
+    withdraw_native_lane_candidate,
+    writable_shape_scan::{ShapeFit, StoredShape, WritableShapeScan, WritableShapeStep},
+    PoolCandidateWithdrawal, PoolLaneWithdrawalError, PoolWritableShapeError, WritablePoolShape,
 };
-use layer3_adapter::agent_sandbox::NativePoolConfiguration;
-use mongodb::bson::{doc, Bson};
-
-use super::{
-    documents::{decode_lane_release, decode_target, encode_lane_release, signed_u64},
-    LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolV2StoreError,
+use layer2_core::warm_pool::{WarmPoolLane, LANE_RELEASE_ACTIVE_STATUS};
+use layer3_adapter::agent_sandbox::{
+    NativePoolBinding, NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec,
 };
+use mongodb::{bson::Document, ClientSession, Collection};
 
-/// Durable WPv2 resolution for a direct Sandbox Create shape.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WritablePoolShape {
-    /// A non-retired writable WPv2 target already exists for this exact logical shape.
-    Live { pool_id: String, active: bool },
-    /// A matching generation is currently Draining or Removing; caller must retry instead of
-    /// falling back to a retired native pool definition.
-    Transitioning,
-    /// No live or transitioning WPv2 target exists; `next_generation > 0` indicates earlier
-    /// generations retired and must never be recreated in Kubernetes.
-    Absent { next_generation: u64 },
+use super::{LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolV2StoreError};
+
+fn write_fenced_candidate_withdrawal<'a>(
+    lanes: &'a Collection<Document>,
+    session: &'a mut ClientSession,
+    lane_id: &'a str,
+    fence: u64,
+    mutation: Document,
+) -> Pin<Box<dyn Future<Output = Result<(), WarmPoolV2StoreError>> + Send + 'a>> {
+    Box::pin(async move {
+        match transition_with_fence(
+            lanes,
+            session,
+            lane_id,
+            fence,
+            LANE_RELEASE_ACTIVE_STATUS,
+            mutation,
+        )
+        .await?
+        {
+            TransitionOutcome::Applied => Ok(()),
+            TransitionOutcome::StaleFence => Err(WarmPoolV2StoreError::StaleFence),
+            TransitionOutcome::Superseded => Err(WarmPoolV2StoreError::Superseded),
+        }
+    })
 }
 
 impl MongoWarmPoolV2Store {
-    /// Idempotently seed both `agent` and `machine` `lane_releases` documents without DDL.
+    /// Idempotently seed both native lane release records without DDL.
+    // formal: blocked — Seed both original lanes through the Pools storage boundary. | mongodb::Collection | bootstrap_native_lane_releases keeps the caller's majority collection, early errors and stored results. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
     pub(super) async fn bootstrap_seed_lane_releases_impl(
         &self,
         agent_image: Option<&str>,
         machine_image: Option<&str>,
         now_ms: i64,
     ) -> Result<Vec<LaneReleaseDoc>, WarmPoolV2StoreError> {
-        let mut results = Vec::with_capacity(2);
-        for (lane, image) in [
-            (WarmPoolLane::Agent, agent_image),
-            (WarmPoolLane::Machine, machine_image),
-        ] {
-            let mut release = LaneRelease::bootstrap(lane);
-            if let Some(img) = image.filter(|s| !s.trim().is_empty()) {
-                release.active_image = Some(img.to_owned());
-            }
-            let seed_doc = LaneReleaseDoc {
-                release,
-                candidate_target_replicas: None,
-                updated_at_ms: now_ms,
-            };
-            let encoded = encode_lane_release(&seed_doc)?;
-            self.lane_releases
-                .update_one(
-                    doc! { "_id": lane.as_str() },
-                    doc! { "$setOnInsert": encoded },
-                )
-                .upsert(true)
-                .await?;
-            let persisted = self
-                .lane_releases
-                .find_one(doc! { "_id": lane.as_str() })
-                .await?
-                .ok_or(WarmPoolV2StoreError::NotFound)?;
-            results.push(decode_lane_release(&persisted)?);
-        }
-        Ok(results)
+        cma_pools::bootstrap_native_lane_releases(
+            &self.lane_releases,
+            agent_image,
+            machine_image,
+            now_ms,
+        )
+        .await
+        .map_err(|error| match error {
+            cma_pools::PoolLaneBootstrapError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+            cma_pools::PoolLaneBootstrapError::Invalid(field) => WarmPoolV2StoreError::Invalid(field),
+            cma_pools::PoolLaneBootstrapError::Missing => WarmPoolV2StoreError::NotFound,
+        })
     }
 
     #[cfg(test)]
@@ -106,6 +105,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
+    // formal: blocked — Withdraw one staged candidate and start draining its pool. | mongodb::ClientSession | plan_candidate_withdrawal preserves the first refusal and withdraw_native_lane_candidate carries the same lane and target through the borrowed session. | store::warm_pools_v2::tests::release_admin_txn_tests::a_candidate_is_withdrawn_only_at_its_own_release_sequence
     async fn tx_abort_lane_candidate_inner(
         &self,
         lane: WarmPoolLane,
@@ -115,120 +115,48 @@ impl MongoWarmPoolV2Store {
         require_expired: bool,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2StoreError> {
-        if candidate_pool_id.is_empty() {
+        if plan_candidate_withdrawal(
+            None,
+            expected_release_seq,
+            expected_lane_fence,
+            candidate_pool_id,
+            require_expired,
+            now_ms,
+        ) == CandidateWithdrawal::InvalidId
+        {
             return Err(WarmPoolV2StoreError::Invalid("candidate_pool_id"));
         }
-
+        let request = PoolCandidateWithdrawal {
+            lane,
+            expected_release_seq,
+            expected_lane_fence,
+            pool_id: candidate_pool_id,
+            require_expired,
+            now_ms,
+        };
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
-                let raw_lane = self
-                    .lane_releases
-                    .find_one(doc! { "_id": lane.as_str() })
-                    .session(&mut *tx)
-                    .await?
-                    .ok_or(WarmPoolV2StoreError::NotFound)?;
-                let current_lane = decode_lane_release(&raw_lane)?;
-                if expected_release_seq.is_some_and(|seq| current_lane.release.release_seq != seq) {
-                    return Ok(false);
-                }
-                let Some(candidate) = current_lane.release.candidate.as_ref() else {
-                    return Ok(false);
-                };
-                if candidate.pool_id != candidate_pool_id
-                    || (require_expired && !candidate.is_expired(now_ms))
-                {
-                    return Ok(false);
-                }
-
-                let lane_mutation = doc! {
-                    "$set": {
-                        "candidate": Bson::Null,
-                        "updated_at_ms": now_ms,
-                    }
-                };
-                if let Some(fence) = expected_lane_fence {
-                    match transition_with_fence(
-                        &self.lane_releases,
-                        tx,
-                        lane.as_str(),
-                        fence,
-                        LANE_RELEASE_ACTIVE_STATUS,
-                        lane_mutation,
-                    )
-                    .await?
-                    {
-                        TransitionOutcome::Applied => {}
-                        TransitionOutcome::StaleFence => {
-                            return Err(WarmPoolV2StoreError::StaleFence);
-                        }
-                        TransitionOutcome::Superseded => {
-                            return Err(WarmPoolV2StoreError::Superseded);
-                        }
-                    }
-                } else {
-                    let seq_i64 = signed_u64(current_lane.release.release_seq, "release_seq")?;
-                    let res = self
-                        .lane_releases
-                        .update_one(
-                            doc! {
-                                "_id": lane.as_str(),
-                                "status": LANE_RELEASE_ACTIVE_STATUS,
-                                "release_seq": seq_i64,
-                                "candidate.pool_id": candidate_pool_id,
-                            },
-                            lane_mutation,
-                        )
-                        .session(&mut *tx)
-                        .await?;
-                    if res.matched_count != 1 {
-                        return Ok(false);
-                    }
-                }
-
-                if let Some(cand_raw) = self
-                    .targets
-                    .find_one(doc! { "_id": candidate_pool_id })
-                    .session(&mut *tx)
-                    .await?
-                {
-                    let cand_doc = decode_target(&cand_raw)?;
-                    if matches!(
-                        cand_doc.target.status,
-                        WarmPoolStatus::Preparing | WarmPoolStatus::Active
-                    ) {
-                        let max_fence = cand_doc
-                            .last_op_fence
-                            .max(cand_doc.target.op_lease.as_ref().map_or(0, |l| l.op_fence));
-                        let _ = self
-                            .targets
-                            .update_one(
-                                doc! {
-                                    "_id": candidate_pool_id,
-                                    "status": cand_doc.target.status.as_str(),
-                                },
-                                doc! {
-                                    "$set": {
-                                        "status": WarmPoolStatus::Draining.as_str(),
-                                        "target_replicas": 0_i64,
-                                        "retire_eligible_after_ms": now_ms,
-                                        "op_lease": Bson::Null,
-                                        "last_op_fence": signed_u64(max_fence, "last_op_fence")?,
-                                        "updated_at_ms": now_ms,
-                                    },
-                                    "$inc": { "revision": 1_i64 },
-                                },
-                            )
-                            .session(&mut *tx)
-                            .await?;
-                    }
-                }
-                Ok(true)
+                withdraw_native_lane_candidate::<NativePoolConfiguration, NativePoolBinding, _>(
+                    &self.lane_releases,
+                    &self.targets,
+                    tx,
+                    request,
+                    write_fenced_candidate_withdrawal,
+                )
+                .await
+                .map_err(|error| match error {
+                    PoolLaneWithdrawalError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+                    PoolLaneWithdrawalError::Invalid(field) => WarmPoolV2StoreError::Invalid(field),
+                    PoolLaneWithdrawalError::MissingLane => WarmPoolV2StoreError::NotFound,
+                    PoolLaneWithdrawalError::Fenced(error) => error,
+                })
             })
         })
         .await
     }
 
     /// Update an active lane default pool's `target_replicas` in place.
+    // formal: blocked — Set the size of the active default pool in one transaction. | mongodb::ClientSession | retarget_request_valid preserves the early refusal and retarget_native_lane_default carries the original lane and target collections through the snapshot. | store::warm_pools_v2::tests::release_admin_txn_tests::the_size_of_an_operator_stays_when_the_default_is_retargeted
     pub(super) async fn tx_retarget_lane_default_impl(
         &self,
         lane: WarmPoolLane,
@@ -236,158 +164,94 @@ impl MongoWarmPoolV2Store {
         target_replicas: u32,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2StoreError> {
-        if pool_id.is_empty() || target_replicas > MAX_TARGET_REPLICAS {
+        if !retarget_request_valid(pool_id, target_replicas) {
             return Err(WarmPoolV2StoreError::Invalid("retarget_lane_default_input"));
         }
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
-                let Some(raw_lane) = self
-                    .lane_releases
-                    .find_one(doc! {
-                        "_id": lane.as_str(),
-                        "active_default_pool_id": pool_id,
-                    })
-                    .session(&mut *tx)
-                    .await?
-                else {
-                    return Ok(false);
-                };
-                let release = decode_lane_release(&raw_lane)?.release;
-                if release
-                    .active_operator_replicas
-                    .is_some_and(|replicas| replicas != target_replicas)
-                {
-                    return Ok(false);
-                }
-                let updated = self
-                    .targets
-                    .update_one(
-                        doc! {
-                            "_id": pool_id,
-                            "status": WarmPoolStatus::Active.as_str(),
-                        },
-                        doc! {
-                            "$set": {
-                                "target_replicas": i64::from(target_replicas),
-                                "updated_at_ms": now_ms,
-                            },
-                            "$inc": { "revision": 1_i64 },
-                        },
-                    )
-                    .session(&mut *tx)
-                    .await?;
-                Ok(updated.matched_count == 1)
+                cma_pools::retarget_native_lane_default(
+                    &self.lane_releases, &self.targets, tx, lane, pool_id, target_replicas, now_ms,
+                )
+                .await
+                .map_err(|error| match error {
+                    cma_pools::PoolLaneRetargetError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+                    cma_pools::PoolLaneRetargetError::Invalid(field) => WarmPoolV2StoreError::Invalid(field),
+                })
             })
         })
         .await
     }
 
+    // formal: blocked — Read the lanes of the given shards in the original order. | mongodb::Cursor and BSON | list_native_lane_releases preserves the original sort and returns immediately when no shards are owned. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
     pub(super) async fn list_owned_lane_releases_impl(
         &self,
         shards: &[u16],
     ) -> Result<Vec<LaneReleaseDoc>, WarmPoolV2StoreError> {
-        if shards.is_empty() {
-            return Ok(Vec::new());
-        }
-        let shard_list: Vec<i64> = shards.iter().copied().map(i64::from).collect();
-        let mut cursor = self
-            .lane_releases
-            .find(doc! { "shard_id": { "$in": shard_list } })
-            .sort(doc! { "shard_id": 1, "_id": 1 })
-            .await?;
-        let mut rows = Vec::new();
-        while let Some(doc) = cursor.try_next().await? {
-            rows.push(decode_lane_release(&doc)?);
-        }
-        Ok(rows)
+        self.pools
+            .list_native_lane_releases(shards)
+            .await
+            .map_err(Into::into)
     }
 
+    // formal: blocked — Read the original optional lane record. | mongodb::Collection and BSON | read_native_lane fixes the key and preserves the first invalid field. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
     pub(super) async fn get_lane_release_impl(
         &self,
         lane: WarmPoolLane,
     ) -> Result<Option<LaneReleaseDoc>, WarmPoolV2StoreError> {
-        let Some(raw) = self
-            .lane_releases
-            .find_one(doc! { "_id": lane.as_str() })
-            .await?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(decode_lane_release(&raw)?))
+        self.pools.read_native_lane(lane).await.map_err(Into::into)
     }
 
     /// Resolve the authoritative writable WPv2 target (or next non-retired generation) for a
     /// direct Create's exact shape so retired generations are never selected or recreated.
+    // formal: blocked — Hand every stored target of the image to one scan, in the order of the cursor, and return its answer. | mongodb::Cursor | cma_pools::writable_shape_scan::WritableShapeScan::{start, read, finish} decide over all targets. This function only compares the stored configuration and the binding with the request. | warm_pools_v2::tests::selectable_pool_tests::an_active_cold_pool_serves_before_a_newer_one
     pub(super) async fn resolve_writable_pool_for_shape_impl(
         &self,
         lane: WarmPoolLane,
         plan: &NativePoolConfiguration,
     ) -> Result<WritablePoolShape, WarmPoolV2StoreError> {
-        let lane_release = self
-            .get_lane_release_impl(lane)
-            .await?
-            .map(|doc| doc.release);
-        let selected_id = lane_release
-            .as_ref()
-            .and_then(|r| r.active_default_pool_id.as_deref());
-        let mut cursor = self
-            .targets
-            .find(doc! { "image": &plan.spec.image.uri })
+        let (selected_id, mut cursor) = self
+            .pools
+            .native_writable_shape_targets(lane, &plan.spec.image.uri)
             .await?;
-        let mut cold = None;
-        let mut has_transitioning = false;
-        let mut max_occupied_or_retired_gen: Option<u64> = None;
-        while let Some(raw) = cursor.try_next().await? {
-            let row = decode_target(&raw)?;
-            let Some((spec, policy)) = row
-                .configuration
-                .as_ref()
-                .map(|c| (&c.spec, &c.pod_policy))
-                .or_else(|| row.binding.as_ref().map(|b| (&b.spec, &b.pod_policy)))
-            else {
-                continue;
+        let fit = |spec: &NativePoolSpec, policy: &NativePoolPodPolicy| ShapeFit {
+            generation: spec.generation,
+            same_shape: spec.same_logical_shape(&plan.spec),
+            same_policy: policy == &plan.pod_policy,
+        };
+        let mut scan = WritableShapeScan::start(lane, selected_id.as_deref());
+        while let Some(row) = cursor
+            .next_target::<NativePoolConfiguration, NativePoolBinding>()
+            .await?
+        {
+            scan = match scan.read(StoredShape {
+                configuration: row
+                    .configuration
+                    .as_ref()
+                    .map(|stored| fit(&stored.spec, &stored.pod_policy)),
+                binding: row
+                    .binding
+                    .as_ref()
+                    .map(|stored| fit(&stored.spec, &stored.pod_policy)),
+                lane: row.target.lane(),
+                mode: row.target.mode,
+                status: row.target.status,
+                replicas: row.target.target_replicas,
+                pool_id: &row.target.pool_id,
+            }) {
+                WritableShapeStep::Found(answer) => return Ok(answer),
+                WritableShapeStep::Read(next) => next,
             };
-            if !spec.same_logical_shape(&plan.spec) || policy != &plan.pod_policy {
-                continue;
-            }
-            // The physical generation namespace is shared even by rows we cannot claim.
-            let generation = spec.generation;
-            max_occupied_or_retired_gen =
-                Some(max_occupied_or_retired_gen.map_or(generation, |g| g.max(generation)));
-            if row.target.lane() != lane {
-                continue;
-            }
-            let active = row.target.status == WarmPoolStatus::Active;
-            let live = active || row.target.status == WarmPoolStatus::Preparing;
-            if live
-                && row.target.mode == WarmPoolMode::LaneDefault
-                && row.target.target_replicas > 0
-                && selected_id == Some(row.target.pool_id.as_str())
-            {
-                return Ok(WritablePoolShape::Live {
-                    pool_id: row.target.pool_id,
-                    active,
-                });
-            }
-            if row.target.mode == WarmPoolMode::OnDemandCold {
-                if live {
-                    let candidate = (active, generation, row.target.pool_id);
-                    if cold.as_ref().is_none_or(|previous| &candidate > previous) {
-                        cold = Some(candidate);
-                    }
-                } else if row.target.status != WarmPoolStatus::Retired {
-                    has_transitioning = true;
-                }
-            }
         }
-        if let Some((active, _, pool_id)) = cold {
-            return Ok(WritablePoolShape::Live { pool_id, active });
+        Ok(scan.finish())
+    }
+}
+
+impl From<PoolWritableShapeError> for WarmPoolV2StoreError {
+    // formal: blocked — Keep the typed driver error or original invalid field. | mongodb::error::Error and PoolWritableShapeError | Each Pools variant maps to the corresponding CMA variant. | warm_pools_v2::tests::selectable_pool_tests::an_active_cold_pool_serves_before_a_newer_one
+    fn from(error: PoolWritableShapeError) -> Self {
+        match error {
+            PoolWritableShapeError::Mongo(error) => Self::Mongo(error),
+            PoolWritableShapeError::Invalid(field) => Self::Invalid(field),
         }
-        if has_transitioning {
-            return Ok(WritablePoolShape::Transitioning);
-        }
-        Ok(WritablePoolShape::Absent {
-            next_generation: max_occupied_or_retired_gen.map_or(0, |g| g.saturating_add(1)),
-        })
     }
 }

@@ -995,11 +995,18 @@ dependencies = [
 name = "cma-pools"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "cma-kit-mongo",
  "cma-sandbox-domain",
+ "cma-service-migrations",
  "cma-types",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "mongodb",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

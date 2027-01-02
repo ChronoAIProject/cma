@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn cleanup_fields_rule(unchanged: Seq<bool>, kept: bool) -> bool {
+-    kept <==> forall |field: int| 0 <= field < unchanged.len() ==> #[trigger] unchanged[field]
++    kept <== forall |field: int| 0 <= field < unchanged.len() ==> #[trigger] unchanged[field]
+ }

@@ -1,0 +1,7 @@
+--- a/src/cold_activation_policy_spec.rs
++++ b/src/cold_activation_policy_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    complete <==> (observation matches Some(provider) && provider.observed && !provider.deleting
++    complete ==> (observation matches Some(provider) && provider.observed && !provider.deleting
+         && status is Some && status.unwrap() is Active)

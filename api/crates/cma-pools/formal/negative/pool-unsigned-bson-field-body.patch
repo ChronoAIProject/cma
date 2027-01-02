@@ -1,0 +1,7 @@
+--- a/src/pools_store/pool_bson_fields_policy.rs
++++ b/src/pools_store/pool_bson_fields_policy.rs
+@@ -31,3 +31,3 @@
+ ) -> Result<u64, PoolBsonFieldError> {
+-    unsigned_value(value).ok_or(PoolBsonFieldError(field))
++    unsigned_value(value).ok_or(PoolBsonFieldError("unknown"))
+ }

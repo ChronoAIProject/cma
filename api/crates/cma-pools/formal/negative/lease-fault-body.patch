@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -300,3 +300,3 @@
+         LeaseFault::Reacquire => "pool_op_reacquire",
+-        LeaseFault::TakeOver => "pool_op_takeover",
++        LeaseFault::TakeOver => "pool_op_reacquire",
+     }

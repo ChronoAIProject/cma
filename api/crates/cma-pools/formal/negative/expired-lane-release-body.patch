@@ -1,0 +1,7 @@
+--- a/src/release_step.rs
++++ b/src/release_step.rs
+@@ -97,3 +97,3 @@
+     match expired {
+-        Some((sequence, expired_image)) => sequence == release_seq && expired_image == image,
++        Some((sequence, expired_image)) => sequence == release_seq || expired_image == image,
+         None => false,

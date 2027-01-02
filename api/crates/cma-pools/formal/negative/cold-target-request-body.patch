@@ -1,0 +1,7 @@
+--- a/src/target_operation.rs
++++ b/src/target_operation.rs
+@@ -46,3 +46,3 @@
+     !request.pool.is_empty()
+-        && nonblank(request.image)
++        && !request.image.is_empty()
+         && !request.operation.is_empty()

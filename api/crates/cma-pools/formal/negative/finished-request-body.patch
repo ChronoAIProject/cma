@@ -1,0 +1,7 @@
+--- a/src/target_operation.rs
++++ b/src/target_operation.rs
+@@ -95,3 +95,3 @@
+     match (operation, stored) {
+-        (Some(operation), Some(stored)) if ends_lease && operation == stored => {
++        (Some(_), Some(_)) if ends_lease => {
+             FinishedRequest::Stored

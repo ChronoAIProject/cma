@@ -1,0 +1,6 @@
+--- a/src/target_step_spec.rs
++++ b/src/target_step_spec.rs
+@@ -40,3 +40,2 @@
+     &&& (0 < gap <= i64::MAX as int ==> wait as int == gap)
+-    &&& (gap > i64::MAX as int ==> wait == i64::MAX as u64)
+ }

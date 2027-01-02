@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -58,3 +58,3 @@
+     }
+-    true
++    false
+ }

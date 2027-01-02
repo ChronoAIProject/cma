@@ -1,0 +1,8 @@
+--- a/src/writable_shape_spec.rs
++++ b/src/writable_shape_spec.rs
+@@ -32,4 +32,3 @@
+ ) -> bool {
+-    &&& result >= generation && result >= occupied.unwrap_or(0)
+-    &&& (result == generation || occupied == Some(result))
++    result >= generation && (result == generation || occupied == Some(result))
+ }

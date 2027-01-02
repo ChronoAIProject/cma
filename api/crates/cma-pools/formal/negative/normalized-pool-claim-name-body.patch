@@ -1,0 +1,7 @@
+--- a/src/claim_custody_policy.rs
++++ b/src/claim_custody_policy.rs
+@@ -197,3 +197,3 @@
+     let mut name = CLAIM_NAME_PREFIX.to_owned();
+-    name.push_str(raw);
++    name.push_str(CLAIM_NAME_PREFIX);
+     name

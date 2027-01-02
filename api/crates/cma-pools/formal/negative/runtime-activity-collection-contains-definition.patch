@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_collection_policy_spec.rs
++++ b/src/runtime_activity_collection_policy_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    found <==> expected_collection(expected@, name)
++    found ==> expected_collection(expected@, name)
+ }

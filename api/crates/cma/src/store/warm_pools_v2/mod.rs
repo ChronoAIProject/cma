@@ -9,12 +9,10 @@ pub(crate) mod detached_home;
 pub(crate) mod documents;
 pub(crate) mod layer3_bridge;
 mod lease_ops;
-pub(crate) mod mutation_permits;
+mod mutation_permit_store;
 pub(crate) mod prepared_buffer;
 mod prepared_predecessor;
 mod prepared_surplus;
-#[cfg(feature = "qualification-hooks")]
-mod qualification;
 mod reconcile_txns;
 mod release_queries;
 mod release_txns;
@@ -24,9 +22,7 @@ mod snapshot_tx;
 pub(crate) mod types;
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
-use cma_service_migrations::warm_pool_v2::{
-    LANE_RELEASES, POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2,
-};
+use cma_service_migrations::warm_pool_v2::{LANE_RELEASES, WARM_POOL_TARGETS_V2};
 use layer2_core::warm_pool::{PoolOpKind, WarmPoolLane, WarmPoolStatus};
 use mongodb::{bson::Document, Client, Collection, Database};
 
@@ -40,8 +36,8 @@ use crate::{
     },
 };
 
+pub(crate) use cma_pools::WritablePoolShape;
 pub(crate) use documents::{LaneReleaseDoc, WarmPoolTargetDoc};
-pub(crate) use release_queries::WritablePoolShape;
 pub(crate) use types::{
     AdminAdmitOutcome, AdminOpSettlementKey, AdminPoolWriteKind, AdminPoolWriteRequest,
     ClaimGuardReceipt, EnsureColdTargetInput, LanePromotionOutcome, LaneStageOutcome,
@@ -50,17 +46,15 @@ pub(crate) use types::{
     StageLaneCandidateInput, WarmPoolV2StoreError,
 };
 
-const NON_RETIRED_STATUSES: [&str; 4] = ["preparing", "active", "draining", "removing"];
-
 /// MongoDB-backed implementation of `WarmPoolV2Store`.
 #[derive(Clone)]
 pub(crate) struct MongoWarmPoolV2Store {
     client: Client,
     lane_releases: Collection<Document>,
     targets: Collection<Document>,
-    claim_leases: Collection<Document>,
     sandboxes: Collection<Document>,
     outbox: OutboxDebtStore,
+    pools: cma_pools::PoolsStore,
     operation_claims: Collection<Document>,
     deployment_id: String,
     refill_creator: Option<String>,
@@ -81,9 +75,9 @@ impl MongoWarmPoolV2Store {
             client: database.client().clone(),
             lane_releases: majority_collection(database, LANE_RELEASES),
             targets: majority_collection(database, WARM_POOL_TARGETS_V2),
-            claim_leases: majority_collection(database, POOL_CLAIM_LEASES),
             sandboxes: majority_collection(database, "sandboxes"),
             outbox,
+            pools: cma_pools::PoolsStore::new(database.clone()),
             operation_claims: majority_collection(database, OPERATIONS),
             deployment_id: deployment_id.into(),
             refill_creator: None,
@@ -271,7 +265,7 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
 
 #[async_trait::async_trait]
 impl WarmPoolV2Store for MongoWarmPoolV2Store {
-    // formal: no decision — Forward the bounded read to the outbox store.
+    // formal: blocked — Forward the exact pool and ordered diagnostic rows through the async storage boundary. | OutboxDebtStore, MongoDB and async_trait | Pending and Ready are future states. The Outbox result is preserved on success and errors are wrapped through WarmPoolV2StoreError::Outbox. | warm_pools_v2::tests::selectable_pool_tests::pool_claim_diagnostics_preserve_rows_and_forward_the_same_error
     async fn pending_claim_diagnostics(
         &self,
         pool_id: &str,
@@ -509,3 +503,27 @@ mod tests;
 pub(crate) use tests::{
     insert_provisioning_sandbox, migrate_test_db, synthetic_op_ctx, synthetic_pool_target,
 };
+
+#[cfg(feature = "qualification-hooks")]
+impl MongoWarmPoolV2Store {
+    /// The original target BSON for the qualification receipt.
+    pub(crate) async fn target_document_bytes(
+        &self,
+        pool_id: &str,
+    ) -> Result<Option<Vec<u8>>, WarmPoolV2StoreError> {
+        use mongodb::bson::{doc, RawDocumentBuf};
+
+        let targets = self.targets.clone_with_type::<RawDocumentBuf>();
+        cma_pools::qualification_read::target_document_bytes(
+            pool_id,
+            |id| async move {
+                targets
+                    .find_one(doc! { "_id": id })
+                    .await
+                    .map_err(WarmPoolV2StoreError::from)
+            },
+            RawDocumentBuf::into_bytes,
+        )
+        .await
+    }
+}

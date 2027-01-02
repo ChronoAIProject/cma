@@ -1,0 +1,7 @@
+--- a/src/pools_store/mutation_permit_policy_spec.rs
++++ b/src/pools_store/mutation_permit_policy_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn mutation_permit_replicas_rule(stored: i64, result: Option<u32>) -> bool {
+-    &&& (result is Some) <==> 0 <= stored as int <= u32::MAX as int
++    &&& stored != 0 ==> ((result is Some) <==> 0 <= stored as int <= u32::MAX as int)
+     &&& (result matches Some(replicas) ==> replicas as int == stored as int)

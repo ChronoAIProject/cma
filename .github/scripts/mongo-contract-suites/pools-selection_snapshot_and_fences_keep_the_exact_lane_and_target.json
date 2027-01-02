@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "selection_snapshot_and_fences_keep_the_exact_lane_and_target"
+}

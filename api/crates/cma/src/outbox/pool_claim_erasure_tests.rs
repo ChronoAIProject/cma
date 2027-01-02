@@ -19,6 +19,7 @@ use layer2_core::{
     warm_pool::SYSTEM_WARM_POOL_OWNER_ID,
     OutboxStatus, SandboxId, SubjectId,
 };
+use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 use mongodb::{
     bson::{deserialize_from_document, doc, DateTime, Document},
     options::ReadConcern,
@@ -411,7 +412,10 @@ async fn account_erasure_drains_user_pool_claim_debt_and_keeps_system_leases_ide
         [(
             receipt.claim_name.clone(),
             receipt.claim_key.clone(),
-            Some(USER_SANDBOX_NAME.to_owned())
+            AbortedClaimCheckpoint {
+                sandbox_name: Some(USER_SANDBOX_NAME.to_owned()),
+                ..Default::default()
+            }
         )]
     );
     let settled = majority_rows(&db, OUTBOX_DEBTS, by_owner(USER)).await;

@@ -1,0 +1,7 @@
+--- a/src/provision_route.rs
++++ b/src/provision_route.rs
+@@ -182,3 +182,3 @@
+     let on_demand = matches!(mode, WarmPoolMode::OnDemandCold);
+-    if on_demand && awaited {
++    if on_demand || awaited {
+         "cold_pool_created"

@@ -10,7 +10,7 @@ use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
 mod admission;
-mod admission_health;
+mod admission_health_store;
 mod admission_ready;
 mod adoption;
 mod agent_open_ready;

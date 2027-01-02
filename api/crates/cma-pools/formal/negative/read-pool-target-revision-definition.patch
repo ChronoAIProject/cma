@@ -1,0 +1,6 @@
+--- a/src/pools_store/target_bson_policy_spec.rs
++++ b/src/pools_store/target_bson_policy_spec.rs
+@@ -21,3 +21,2 @@
+ pub open spec fn stored_target_revision_rule(stored: Option<u64>, result: u64) -> bool {
+-    &&& (stored is None ==> result == 1)
+     &&& (stored matches Some(saved) ==> result == saved)

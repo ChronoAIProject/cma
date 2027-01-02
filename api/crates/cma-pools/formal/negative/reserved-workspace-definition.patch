@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -134,3 +134,3 @@
+ pub open spec fn reserved_workspace_rule(same_profile: bool, candidate: &str, owner: &str, reserved: bool) -> bool {
+-    reserved <==> same_profile && candidate@ == owner@
++    reserved ==> same_profile && candidate@ == owner@
+ }

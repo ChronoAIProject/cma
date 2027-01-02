@@ -1,0 +1,6 @@
+--- a/src/admin_view.rs
++++ b/src/admin_view.rs
+@@ -57,2 +57,2 @@
+     let status = match target.status {
+-        WarmPoolStatus::Retired => "disabled",
++        WarmPoolStatus::Retired => "pending",

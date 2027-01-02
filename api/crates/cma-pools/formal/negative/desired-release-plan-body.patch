@@ -1,0 +1,7 @@
+--- a/src/desired_release.rs
++++ b/src/desired_release.rs
+@@ -30,3 +30,3 @@
+         WarmPoolLane::Agent => (Some(agent_image), Some(agent_defaults)),
+-        WarmPoolLane::Machine => (machine_image, machine_defaults),
++        WarmPoolLane::Machine => (machine_image, Some(agent_defaults)),
+     };

@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -128,3 +128,3 @@
+ pub open spec fn replaced_pool_rule(digest: &str, shape_image: &str, pool: &str, image: &str, agrees: bool) -> bool {
+-    agrees <==> digest@ == pool@ && shape_image@ == image@
++    agrees ==> digest@ == pool@ && shape_image@ == image@
+ }

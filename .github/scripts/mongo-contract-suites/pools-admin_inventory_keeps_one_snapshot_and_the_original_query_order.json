@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "admin_inventory_keeps_one_snapshot_and_the_original_query_order"
+}

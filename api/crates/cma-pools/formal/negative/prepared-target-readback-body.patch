@@ -1,0 +1,6 @@
+--- a/src/prepared_target_identity.rs
++++ b/src/prepared_target_identity.rs
+@@ -39,3 +39,2 @@
+         || observed.schema != Some(schema)
+-        || !observed.same_bson_plan
+     {

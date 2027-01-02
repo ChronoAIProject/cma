@@ -1,0 +1,13 @@
+--- a/src/prepared_runtime_authority_spec.rs
++++ b/src/prepared_runtime_authority_spec.rs
+@@ -10,3 +10,4 @@
+ ) -> bool {
+-    result <==> {
++    (home matches Some(held) && held.native_claim matches Some(claim) && claim.cleaned)
++        || (result <==> {
+         &&& !(state is Claimed || state is Retired)
+@@ -17,3 +18,3 @@
+         &&& (stored_runtime is None || (stored_runtime matches Some(stored) && stored@ == runtime_id@))
+-    }
++    })
+ }

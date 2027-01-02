@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_lease_policy.rs
++++ b/src/runtime_activity_lease_policy.rs
+@@ -27,3 +27,3 @@
+             kind,
+-            MajorOpKind::ClaimPreparedSandbox
++            MajorOpKind::CreateWorkspace
+                 | MajorOpKind::ProvisionSandbox

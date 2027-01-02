@@ -1,0 +1,6 @@
+--- a/src/target_step_spec.rs
++++ b/src/target_step_spec.rs
+@@ -22,3 +22,2 @@
+     &&& (step matches PoolStep::WaitingUntil(at) ==> result == Some(*at))
+-    &&& (step matches PoolStep::IdleUntil(at) ==> result == Some(*at))
+     &&& (!(step is WaitingUntil) && !(step is IdleUntil) ==> result is None)

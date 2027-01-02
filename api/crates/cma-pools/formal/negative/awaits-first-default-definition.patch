@@ -1,0 +1,7 @@
+--- a/src/provision_route_spec.rs
++++ b/src/provision_route_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn awaits_first_default_rule(release: Option<Option<&str>>, waits: bool) -> bool {
+-    !waits <==> (release matches Some(active) && active is Some)
++    !waits ==> (release matches Some(active) && active is Some)
+ }

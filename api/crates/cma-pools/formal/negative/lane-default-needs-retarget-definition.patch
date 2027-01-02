@@ -1,0 +1,7 @@
+--- a/src/release_step_spec.rs
++++ b/src/release_step_spec.rs
+@@ -39,3 +39,3 @@
+ ) -> bool {
+-    retarget <==> (target.status is Active && replicas != target.target_replicas)
++    retarget ==> (target.status is Active && replicas != target.target_replicas)
+ }

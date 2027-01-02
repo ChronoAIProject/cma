@@ -1,6 +1,7 @@
 //! `PoolOp 3`, `PoolOp 5` and fence invariants of the pool target reconciler.
 use std::sync::Arc;
 
+use cma_pools::reconcile_pool_policy::PoolServePlan;
 use layer2_core::warm_pool::{
     PoolOpKind, WarmPoolLane, WarmPoolMode, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS,
 };
@@ -10,7 +11,7 @@ use super::super::cold::ColdPools;
 use super::super::ports::{
     PoolControl, PoolControlError, PoolObservation, PoolReconcile, PoolStore, PoolTransition,
 };
-use super::super::reconciler::{needs_converge, PoolStep, PoolTargetReconciler};
+use super::super::reconciler::{serve_plan, PoolStep, PoolTargetReconciler};
 use super::fake_store::StoreState;
 use super::fakes::{image, spec, target, FakePlanner, Harness, Wake, MEMBER};
 use super::{lane_buckets, NOW};
@@ -753,9 +754,14 @@ fn matching_replicas_pending_upstream_observation_does_not_retrigger_converge() 
         deleting: false,
         op_fence: Some(1),
     };
-    assert!(!needs_converge(&record, Some(unobserved_match), 3));
-    assert!(needs_converge(&record, Some(unobserved_match), 4));
-    assert!(needs_converge(&record, None, 3));
+    let needs_converge = |observation, target_replicas| {
+        let mut record = record.clone();
+        record.target.target_replicas = target_replicas;
+        serve_plan(&record, observation, NOW) == PoolServePlan::Resize
+    };
+    assert!(!needs_converge(Some(unobserved_match), 3));
+    assert!(needs_converge(Some(unobserved_match), 4));
+    assert!(needs_converge(None, 3));
 }
 
 #[tokio::test]

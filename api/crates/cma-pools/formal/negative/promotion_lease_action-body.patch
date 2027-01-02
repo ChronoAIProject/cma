@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -312,3 +312,3 @@
+@@ -395,3 +395,3 @@
          (None, None) => Ok(PromotionLeaseAction::Start),
 -        (None, Some(_)) => Err(PromotionLeaseRefusal::Superseded),
 +        (None, Some(_)) => Err(PromotionLeaseRefusal::StaleFence),

@@ -1,0 +1,6 @@
+--- a/src/transaction_retry_spec.rs
++++ b/src/transaction_retry_spec.rs
+@@ -10,3 +10,2 @@
+     &&& (result is Immediate <==> attempt == 0)
+-    &&& (attempt == 1 ==> result == PoolRetryDelay::Jitter(PoolRetryJitter::First))
+     &&& (attempt == 2 ==> result == PoolRetryDelay::Jitter(PoolRetryJitter::Second))

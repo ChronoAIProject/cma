@@ -1,0 +1,7 @@
+--- a/src/canary_grant_spec.rs
++++ b/src/canary_grant_spec.rs
+@@ -91,3 +91,3 @@
+         && canonical_canary_digest_rule(owner_scope, true);
+-    &&& (!eligible ==> result is Refused)
++    &&& (!eligible && expected < 0 ==> result is Refused)
+     &&& (eligible && expected == 0 ==> result is Initial)

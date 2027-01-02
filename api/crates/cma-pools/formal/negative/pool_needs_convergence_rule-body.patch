@@ -1,0 +1,7 @@
+--- a/src/prepare_reconcile.rs
++++ b/src/prepare_reconcile.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    !bound || leased || requested || !matches!(observed, Some(replicas) if replicas == target)
++    bound || leased || requested || !matches!(observed, Some(replicas) if replicas == target)
+ }

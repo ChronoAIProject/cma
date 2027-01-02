@@ -1,0 +1,6 @@
+--- a/src/target_step_spec.rs
++++ b/src/target_step_spec.rs
+@@ -17,3 +17,2 @@
+     &&& ((step is WaitingForMutation) <==> label@ == "waiting_mutation"@)
+-    &&& ((step is Lost) <==> label@ == "lost"@)
+ }

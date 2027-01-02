@@ -1,0 +1,7 @@
+--- a/src/pools_store/admin_receipt_policy_spec.rs
++++ b/src/pools_store/admin_receipt_policy_spec.rs
+@@ -4,3 +4,3 @@
+     let expires = now_ms as int + 86_400_000;
+-    result as int == if expires <= i64::MAX as int { expires } else { i64::MAX as int }
++    result as int >= now_ms as int && result as int <= expires
+ }

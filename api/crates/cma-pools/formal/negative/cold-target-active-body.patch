@@ -1,0 +1,7 @@
+--- a/src/cold_activation_policy.rs
++++ b/src/cold_activation_policy.rs
+@@ -25,3 +25,3 @@
+ pub fn cold_target_is_active(status: Option<WarmPoolStatus>) -> bool {
+-    matches!(status, Some(WarmPoolStatus::Active))
++    matches!(status, Some(WarmPoolStatus::Preparing))
+ }

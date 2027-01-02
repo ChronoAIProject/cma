@@ -1,0 +1,7 @@
+--- a/src/prepared_completion_spec.rs
++++ b/src/prepared_completion_spec.rs
+@@ -23,3 +23,3 @@
+         PreparedCompletion::Retry { after_seconds } => after_seconds == 5,
+-        PreparedCompletion::Retire { after_seconds } => after_seconds == 30,
++        PreparedCompletion::Retire { after_seconds } => after_seconds >= 30,
+     }

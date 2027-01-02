@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "writable_shape_cursor_preserves_its_selection_and_refusal_order"
+}

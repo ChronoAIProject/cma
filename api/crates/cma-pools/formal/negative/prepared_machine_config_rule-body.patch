@@ -1,0 +1,6 @@
+--- a/src/prepared_plan_set.rs
++++ b/src/prepared_plan_set.rs
+@@ -58,2 +58,2 @@
+-        None if count == 0 => Ok(None),
++        None if count <= 1 => Ok(None),
+         None => Err(MACHINE_IMAGE_MISSING),

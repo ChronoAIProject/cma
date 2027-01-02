@@ -1,0 +1,7 @@
+--- a/src/prepared_retirement_spec.rs
++++ b/src/prepared_retirement_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn cleanup_read_rule(unavailable: bool, expired: bool, repeats: bool) -> bool {
+-    repeats <==> unavailable && !expired
++    repeats ==> unavailable && !expired
+ }

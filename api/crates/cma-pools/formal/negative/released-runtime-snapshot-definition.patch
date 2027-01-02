@@ -1,0 +1,9 @@
+--- a/src/released_snapshot_spec.rs
++++ b/src/released_snapshot_spec.rs
+@@ -13,6 +13,2 @@
+             &&& machine == bootstrap_machine
+-            &&& agent@ == match bootstrap_agent {
+-                Some(pin) => pin@,
+-                None => ""@,
+-            }
+         }

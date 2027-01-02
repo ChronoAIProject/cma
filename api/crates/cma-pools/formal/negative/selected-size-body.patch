@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -206,3 +206,3 @@
+ pub fn selected_size_valid(image: &str, replicas: u32) -> bool {
+-    !image.is_empty() && replicas >= 1 && replicas <= MAX_TARGET_REPLICAS
++    !image.is_empty() && replicas <= MAX_TARGET_REPLICAS
+ }

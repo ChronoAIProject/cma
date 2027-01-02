@@ -1,0 +1,7 @@
+--- a/src/prepared_retirement_spec.rs
++++ b/src/prepared_retirement_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn home_cleanup_rule(home: Option<RetiringHome>, cleanup: HomeCleanup) -> bool {
+-    cleanup == if home is None {
++    owner_known(home) ==> cleanup == if home is None {
+         HomeCleanup::Nothing

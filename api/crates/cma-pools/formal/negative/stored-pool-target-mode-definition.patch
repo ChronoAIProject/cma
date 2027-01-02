@@ -1,0 +1,11 @@
+--- a/src/pools_store/target_bson_policy_spec.rs
++++ b/src/pools_store/target_bson_policy_spec.rs
+@@ -5,5 +5,5 @@
+     &&& (result == Some(WarmPoolMode::OperatorCustom)) <==> label@ == "operator_custom"@
+-    &&& (result == Some(WarmPoolMode::OnDemandCold)) <==> label@ == "on_demand_cold"@
+-    &&& (result is None) <==> (label@ != "lane_default"@ && label@ != "operator_custom"@
+-        && label@ != "on_demand_cold"@)
++    &&& (result == Some(WarmPoolMode::OnDemandCold)) ==> label@ == "on_demand_cold"@
++    &&& (label@ != "lane_default"@ && label@ != "operator_custom"@
++        && label@ != "on_demand_cold"@) ==> (result is None)
+ }

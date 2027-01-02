@@ -1,0 +1,7 @@
+--- a/src/pools_store/op_lease_policy.rs
++++ b/src/pools_store/op_lease_policy.rs
+@@ -57,3 +57,3 @@
+         OpExecPhase::Executing => "executing",
+-        OpExecPhase::FencingRollback => "fencing_rollback",
++        OpExecPhase::FencingRollback => "executing",
+     }

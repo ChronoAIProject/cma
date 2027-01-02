@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -124,3 +124,3 @@
+@@ -117,3 +117,3 @@
              op_fence,
 -            admitted_fence: None,
 +            admitted_fence: Some(op_fence),

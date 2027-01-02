@@ -1,0 +1,7 @@
+--- a/src/claim_custody_policy.rs
++++ b/src/claim_custody_policy.rs
+@@ -87,3 +87,3 @@
+     match authority_pool {
+-        Some(pool) => pool == stored_pool,
++        Some(_) => true,
+         None => true,

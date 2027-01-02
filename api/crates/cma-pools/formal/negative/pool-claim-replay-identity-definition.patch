@@ -1,0 +1,9 @@
+--- a/src/claim_custody_policy_spec.rs
++++ b/src/claim_custody_policy_spec.rs
+@@ -102,5 +102,5 @@
+         && stored.owner_id@ == requested.owner_id@
+         && stored.op_id@ == requested.op_id@
+-        && stored.origin_fence == requested.origin_fence
++
+         && canonical_pool_claim_name(stored.claim_name) == requested.claim_name@)
+ }

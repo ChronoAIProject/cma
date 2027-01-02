@@ -1,0 +1,7 @@
+--- a/src/claim_bulk.rs
++++ b/src/claim_bulk.rs
+@@ -29,3 +29,3 @@
+         }
+-        PoolClaimBulkEffect::Adopt => matched == 3 && deleted == 1,
++        PoolClaimBulkEffect::Adopt => matched == 3 && deleted <= 1,
+     }

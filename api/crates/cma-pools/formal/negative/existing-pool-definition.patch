@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -124,3 +124,3 @@
+ ) -> bool {
+-    agrees <==> can_serve(lane, target) && same_shape(shape)
++    agrees ==> can_serve(lane, target) && same_shape(shape)
+ }

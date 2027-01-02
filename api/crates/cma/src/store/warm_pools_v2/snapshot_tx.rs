@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use cma_pools::transaction_retry::{pool_retry_allowed, pool_retry_delay, PoolRetryDelay};
 use mongodb::{
     error::{ErrorKind, WriteFailure},
     ClientSession,
@@ -73,19 +74,15 @@ fn is_confirmed_write_conflict(error: &WarmPoolV2StoreError) -> bool {
     }
 }
 
+// formal: blocked — Read the original shared counter only for the two jitter delays. | AtomicU64 and Duration | pool_retry_delay selects the delay or exact standard offset, and PoolRetryJitter::micros converts the fetched counter. | store::warm_pools_v2::snapshot_tx::tests::warm_pool_retry_delay_uses_sub_ms_jitter_before_standard_backoff
 fn warm_pool_retry_delay(attempt: usize) -> Duration {
     static JITTER: AtomicU64 = AtomicU64::new(0);
-    match attempt {
-        0 => Duration::ZERO,
-        1 => {
-            let jitter_us = JITTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(137) % 300;
-            Duration::from_micros(100 + jitter_us)
+    match pool_retry_delay(attempt) {
+        PoolRetryDelay::Immediate => Duration::ZERO,
+        PoolRetryDelay::Jitter(delay) => {
+            Duration::from_micros(delay.micros(JITTER.fetch_add(1, Ordering::Relaxed)))
         }
-        2 => {
-            let jitter_us = JITTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(251) % 500;
-            Duration::from_micros(250 + jitter_us)
-        }
-        _ => transient_retry_delay(attempt - 2),
+        PoolRetryDelay::Standard(attempt) => transient_retry_delay(attempt),
     }
 }
 
@@ -150,7 +147,9 @@ impl MongoWarmPoolV2Store {
                         let committed = Stamp::now();
                         return Ok((value, TxnWindow { started, committed }));
                     }
-                    CommitOutcome::Retry(error) if attempt + 1 < WARM_POOL_TXN_ATTEMPTS => {
+                    CommitOutcome::Retry(error)
+                        if pool_retry_allowed(attempt, WARM_POOL_TXN_ATTEMPTS, true) =>
+                    {
                         let _ = session.abort_guarded().await;
                         retry_sleep(attempt).await;
                         tracing::debug!(
@@ -166,8 +165,11 @@ impl MongoWarmPoolV2Store {
                     }
                 },
                 Err(error)
-                    if is_retryable_window_store_error(&error)
-                        && attempt + 1 < WARM_POOL_TXN_ATTEMPTS =>
+                    if pool_retry_allowed(
+                        attempt,
+                        WARM_POOL_TXN_ATTEMPTS,
+                        is_retryable_window_store_error(&error),
+                    ) =>
                 {
                     release_transient_session(session, &error).await;
                     retry_sleep(attempt).await;
@@ -223,7 +225,9 @@ impl MongoWarmPoolV2Store {
             match outcome {
                 Ok(Some(value)) => match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => return Ok(Some(value)),
-                    CommitOutcome::Retry(error) if attempt + 1 < WARM_POOL_TXN_ATTEMPTS => {
+                    CommitOutcome::Retry(error)
+                        if pool_retry_allowed(attempt, WARM_POOL_TXN_ATTEMPTS, true) =>
+                    {
                         let _ = session.abort_guarded().await;
                         retry_sleep(attempt).await;
                         tracing::debug!(
@@ -243,7 +247,11 @@ impl MongoWarmPoolV2Store {
                     return Ok(None);
                 }
                 Err(error)
-                    if is_transient_store_error(&error) && attempt + 1 < WARM_POOL_TXN_ATTEMPTS =>
+                    if pool_retry_allowed(
+                        attempt,
+                        WARM_POOL_TXN_ATTEMPTS,
+                        is_transient_store_error(&error),
+                    ) =>
                 {
                     release_transient_session(session, &error).await;
                     retry_sleep(attempt).await;

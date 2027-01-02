@@ -1,0 +1,7 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -440,3 +440,3 @@
+ pub fn install_matches_plan(same_execution: bool, same_reaches: bool) -> bool {
+-    same_execution && same_reaches
++    same_execution || same_reaches
+ }

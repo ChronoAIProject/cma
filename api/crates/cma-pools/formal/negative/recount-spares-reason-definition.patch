@@ -1,0 +1,8 @@
+--- a/src/spare_retirement_spec.rs
++++ b/src/spare_retirement_spec.rs
+@@ -51,3 +51,4 @@
+ pub open spec fn recount_spares_rule(attempt: usize, conflict: Option<&str>, result: bool) -> bool {
+-    result <==> lost_spare_write(conflict) && (attempt as int) + 1 < 8
++    &&& lost_spare_write(conflict) && (attempt as int) + 1 < 8 ==> result
++    &&& result ==> conflict is Some && (attempt as int) + 1 < 8
+ }
