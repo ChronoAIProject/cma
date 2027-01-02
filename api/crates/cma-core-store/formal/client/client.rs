@@ -1185,3 +1185,6 @@ mod receiver_incarnation_client;
 
 mod operation_completion_client;
 mod retirement_child_status_client;
+
+mod control_context_rules_client;
+mod restart_predecessor_rules_client;

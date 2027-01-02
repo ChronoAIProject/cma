@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_context_rules.rs
++++ b/src/operation_rules/control_context_rules.rs
+@@ -54,3 +54,3 @@
+     match stored {
+-        Some(stored) => stored == text,
++        Some(stored) => stored != text,
+         None => false,

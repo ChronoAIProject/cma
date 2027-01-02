@@ -1,0 +1,6 @@
+--- a/src/operation_rules/control_context_rules.rs
++++ b/src/operation_rules/control_context_rules.rs
+@@ -109,3 +109,2 @@
+         && target.sandbox == agent.sandbox
+-        && target.owner == agent.owner
+         && scheduled >= 0

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_context_rules.rs
++++ b/src/operation_rules/control_context_rules.rs
+@@ -186,5 +186,5 @@
+ ) -> WorkerContextHold {
+     use WorkerContextHold::*;
+-    if matches!(status, SandboxStatus::Rotating) {
++    if matches!(status, SandboxStatus::Rotating) && !checkpoint {
+         match restored {
+             None => return CheckRestoredConnection,

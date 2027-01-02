@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_predecessor_rules_spec.rs
++++ b/src/operation_rules/restart_predecessor_rules_spec.rs
+@@ -64,3 +64,3 @@
+         RecordStanding::Present => consistent && present && record.evidence is Some,
+-        RecordStanding::Consistent => consistent && (!present || record.evidence is None && agent.status is Starting),
++        RecordStanding::Consistent => consistent,
+         RecordStanding::Refused => !consistent || present && record.evidence is None && !(agent.status is Starting),

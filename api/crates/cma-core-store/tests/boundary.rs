@@ -1644,3 +1644,9 @@ mod sandbox_phase_marker;
 
 #[path = "boundary/operation_completion_rules.rs"]
 mod operation_completion_rules;
+
+#[path = "boundary/control_context_rules.rs"]
+mod control_context_rules;
+
+#[path = "boundary/restart_predecessor_rules.rs"]
+mod restart_predecessor_rules;
