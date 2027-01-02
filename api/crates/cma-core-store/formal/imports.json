@@ -48,6 +48,18 @@
         "lib"
       ],
       "features": []
+    },
+    {
+      "caller": "cma_core_store",
+      "caller_kind": "lib",
+      "alias": "cma_types",
+      "package": "cma-types",
+      "version": "0.1.0",
+      "library": "cma_types",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
     }
   ]
 }
