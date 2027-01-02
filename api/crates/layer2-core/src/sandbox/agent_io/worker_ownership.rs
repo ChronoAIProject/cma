@@ -50,7 +50,7 @@ impl WriteScope {
 }
 
 impl AgentCommandWorker {
-    // formal: blocked — Reconcile a previously bound command and retry a stale continuation under the current owner. | Async ledger and ownership | turn_ownership selects the retry and terminal pacing decisions. | sandbox::agent_io::worker::renew::renew_tests::stale_continuation_reconciles_again_only_with_owner_custody
+    // formal: blocked — Reconcile a previously bound command and retry a stale continuation under the current owner. | Async ledger and ownership | turn_ownership selects retry, owner wait and terminal pacing. The stale_continuation_reconciles_again_only_with_owner_custody case checks the retry token. | sandbox::agent_io::worker::renew::renew_tests::foreign_owner_waits_on_reconciliation_and_first_message_refusal
     pub(super) async fn reconcile_dispatched(
         &self,
         id: &AgentCommandId,
