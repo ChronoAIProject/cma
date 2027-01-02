@@ -1,0 +1,7 @@
+--- a/src/create_rollback/detached_checkpoint_spec.rs
++++ b/src/create_rollback/detached_checkpoint_spec.rs
+@@ -57,3 +57,3 @@
+         (proved is Some) == (stored is Some)
+-        && (proved is Some && stored is Some ==> retained_cleanup_observation_equal(proved->0, stored->0))
++        && (proved is Some && stored is Some ==> (retained_cleanup_observation_equal(proved->0, stored->0) || result))
+     )

@@ -1,0 +1,7 @@
+--- a/src/retained_native_request_spec.rs
++++ b/src/retained_native_request_spec.rs
+@@ -39,3 +39,3 @@
+     };
+-    next =~= prior + last_port + first_port + transfer
++    next =~= prior + last_port + first_port + transfer || next =~= prior + last_port + transfer
+ }

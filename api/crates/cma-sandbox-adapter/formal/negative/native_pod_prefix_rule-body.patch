@@ -1,0 +1,11 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -158,5 +158,8 @@
+     while index < secrets.len() {
+         fields.push(Text(secrets[index].as_str()));
+         index += 1;
+     }
++    if !secrets.is_empty() {
++        fields.push(Absent);
++    }
+ }

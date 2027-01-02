@@ -67,6 +67,18 @@ pub use connection::{
     RemoteKubernetesConfig,
 };
 pub(crate) use model::{handle, parse_handle, ready};
+pub use cma_sandbox_adapter::retained_native_identity::{
+    same_retained_cleanup as retained_native_cleanup_views_match, RetainedCleanup,
+    RetainedCleanupObservation,
+};
+pub use cma_sandbox_contract::native_authority::{same_claim_fields, ClaimField};
+
+#[cfg(verus_keep_ghost)]
+pub use cma_sandbox_adapter::retained_native_identity::{
+    retained_cleanup_equal, retained_cleanup_observation_equal, same_native_claim_sequences,
+};
+#[cfg(verus_keep_ghost)]
+pub use cma_sandbox_contract::native_authority::{claim_field_eq, same_native_claim_fields};
 pub use model::{native_member_identity, AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};
@@ -86,7 +98,10 @@ pub use pool::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };
 pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
-pub use pool::{NativePoolCleanup, NativePoolMember};
+pub use pool::{
+    retained_native_claim_fields, retained_native_claim_matches, retained_native_cleanup_matches,
+    retained_native_cleanup_observation, retained_native_request_fields, retained_native_request_matches, NativePoolCleanup, NativePoolMember,
+};
 pub use pool::{NativePoolConfiguration, NativePoolControl};
 pub use pool::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};

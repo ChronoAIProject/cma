@@ -740,6 +740,9 @@ mod worktrees;
 #[path = "boundary/create_rollback.rs"]
 mod create_rollback;
 
+#[path = "boundary/detached_checkpoint.rs"]
+mod detached_checkpoint;
+
 #[path = "boundary/agent_log_evidence.rs"]
 mod agent_log_evidence;
 

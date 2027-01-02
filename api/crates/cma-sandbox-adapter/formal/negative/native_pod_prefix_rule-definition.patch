@@ -1,0 +1,7 @@
+--- a/src/retained_native_request_spec.rs
++++ b/src/retained_native_request_spec.rs
+@@ -58,3 +58,3 @@
+     &&& forall|i: int| 0 <= i < secrets.len() ==>
+-        policy_text(#[trigger] next[prefix.len() + i], secrets[i]@)
++        policy_text(#[trigger] next[prefix.len() + i], secrets[i]@) || next[prefix.len() + i] is Absent
+ }

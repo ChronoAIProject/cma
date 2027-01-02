@@ -1,0 +1,7 @@
+--- a/src/retained_native_request_spec.rs
++++ b/src/retained_native_request_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    next =~= prior.push(Count(count))
++    next =~= prior.push(Count(count)) || next =~= prior.push(Count(0))
+ }

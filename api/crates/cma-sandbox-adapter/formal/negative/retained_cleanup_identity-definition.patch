@@ -1,0 +1,8 @@
+--- a/src/retained_native_identity_spec.rs
++++ b/src/retained_native_identity_spec.rs
+@@ -44,3 +44,5 @@
+ pub open spec fn retained_cleanup_identity(left: RetainedCleanup<'_>, right: RetainedCleanup<'_>, result: bool) -> bool {
+     result == retained_cleanup_equal(left, right)
++        || (result && left.members@.len() > 0 && right.members@.len() > 0
++            && left.members@[0].uid@ != right.members@[0].uid@)
+ }
