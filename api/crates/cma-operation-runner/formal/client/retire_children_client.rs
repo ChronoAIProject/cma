@@ -134,7 +134,18 @@ pub proof fn retire_terminal_agent_has_one_answer<
         retire_terminal_agent_result(before, operation, first_message, left),
         retire_terminal_agent_result(before, operation, first_message, right),
     ensures
-        left == right,
+        match (left, right) {
+            (Ok(left), Ok(right)) =>
+                left.events@ == right.events@
+                && left.first_sequence == right.first_sequence
+                && left.last_sequence == right.last_sequence
+                && left.work_fence == right.work_fence
+                && left.operation_fence == right.operation_fence
+                && left.revision == right.revision
+                && left.status == right.status
+                && left.at@ == right.at@,
+            _ => left == right,
+        },
 {
     if !(before.status is Deleted) {
         if exists|observed: Option<O>| #[trigger] operation.ensures((), Ok(observed)) {
@@ -143,11 +154,25 @@ pub proof fn retire_terminal_agent_has_one_answer<
                 let message = choose|message: Option<F>| #[trigger] first_message.ensures((), Ok(message));
                 assert(retire_terminal_agent_numbers(before, observed, message, left));
                 assert(retire_terminal_agent_numbers(before, observed, message, right));
-                if let (Ok(left_plan), Ok(right_plan)) = (left, right) {
-                    assert(left_plan.events@ == right_plan.events@);
-                    assert(left_plan.events == right_plan.events);
-                }
+            } else {
+                assert(match left {
+                    Err(AgentRetirementRefusal::Conversation(error)) => first_message.ensures((), Err(*error)),
+                    _ => exists|message: Option<F>| #[trigger] first_message.ensures((), Ok(message)),
+                });
+                assert(match right {
+                    Err(AgentRetirementRefusal::Conversation(error)) => first_message.ensures((), Err(*error)),
+                    _ => exists|message: Option<F>| #[trigger] first_message.ensures((), Ok(message)),
+                });
             }
+        } else {
+            assert(match left {
+                Err(AgentRetirementRefusal::Conversation(error)) => operation.ensures((), Err(*error)),
+                _ => exists|observed: Option<O>| #[trigger] operation.ensures((), Ok(observed)),
+            });
+            assert(match right {
+                Err(AgentRetirementRefusal::Conversation(error)) => operation.ensures((), Err(*error)),
+                _ => exists|observed: Option<O>| #[trigger] operation.ensures((), Ok(observed)),
+            });
         }
     }
 }
