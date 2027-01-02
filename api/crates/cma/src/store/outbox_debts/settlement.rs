@@ -427,7 +427,10 @@ impl OutboxDebtStore {
         link: &RetireLink,
         successor_key: &str,
     ) -> Result<bool, WriterError> {
-        let Some(successor) = self.read(tx, successor_key).await? else {
+        let successor = self.read(tx, successor_key).await?;
+        let Action::DecodeTransferredSuccessor(successor) =
+            reference_settlement_action(Stage::TransferredSuccessor(successor))
+        else {
             return Ok(false);
         };
         let destination = native_origin(&successor)?;
@@ -441,8 +444,14 @@ impl OutboxDebtStore {
         ) {
             return Ok(false);
         }
-        Ok(linked_guard_matches(source, &successor).unwrap_or(false)
-            && external_settlement_is_valid(&successor)?)
+        let linked = linked_guard_matches(source, &successor).unwrap_or(false);
+        if !matches!(
+            reference_settlement_action::<()>(Stage::TransferredSourceLinked(linked)),
+            Action::ReadExternalReceipt
+        ) {
+            return Ok(false);
+        }
+        external_settlement_is_valid(&successor)
     }
 
     pub(super) async fn check_retirement_groups(
