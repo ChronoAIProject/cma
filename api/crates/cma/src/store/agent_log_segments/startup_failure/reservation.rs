@@ -149,7 +149,7 @@ impl Rollback<'_> {
         };
         let mut reservation = reservation.clone();
         reservation.insert("open_payload_sha256", digest);
-        if let Some(material) = crate::store::startup_open::record_skills(row) {
+        if let Some(material) = crate::store::startup_open::record_skills(row)? {
             reservation.insert(crate::store::startup_open::RESOLVED_SKILLS, material);
         }
         if let Some(failure) = row.get(crate::store::startup_open::SKILL_FAILURE) {

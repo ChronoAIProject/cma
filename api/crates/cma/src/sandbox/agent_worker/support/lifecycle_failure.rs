@@ -270,8 +270,9 @@ pub(in crate::sandbox) fn startup_origin_predicate(
         .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})))
 }
 
-fn open_fields_match(row: &Document, witness: &Document) -> bool {
-    [
+// formal: no decision — Propagate the exact malformed parent refusal from cma_core_store::stored_value::rules::readable when the witness binds record.work.resolved_skills.
+fn open_fields_match(row: &Document, witness: &Document) -> Result<bool, SandboxStoreError> {
+    let fields_match = [
         "startup_open_payload",
         "startup_open_provenance",
         crate::store::startup_open::RESOLVED_SKILLS,
@@ -283,9 +284,14 @@ fn open_fields_match(row: &Document, witness: &Document) -> bool {
         witness
             .get(field)
             .is_none_or(|expected| row.get(field) == Some(expected))
-    }) && witness
-        .get(RECORD_SKILLS)
-        .is_none_or(|expected| crate::store::startup_open::record_skills(row) == Some(expected))
+    });
+    if !fields_match {
+        return Ok(false);
+    }
+    let Some(expected) = witness.get(RECORD_SKILLS) else {
+        return Ok(true);
+    };
+    Ok(crate::store::startup_open::record_skills(row)? == Some(expected))
 }
 
 #[cfg(test)]
@@ -295,12 +301,21 @@ fn ambiguous_open_readback_rejects_array_wrapped_fields() {
         "startup_open_payload": {"rt_op_id": "fixture-open"},
         "startup_open_provenance": {"originating_fence": 1_i64},
     };
-    assert!(open_fields_match(&identity, &identity));
+    assert!(open_fields_match(&identity, &identity).unwrap());
     for field in ["startup_open_payload", "startup_open_provenance"] {
         let mut wrapped = identity.clone();
         wrapped.insert(field, vec![identity[field].clone()]);
-        assert!(!open_fields_match(&wrapped, &identity), "{field}");
+        assert!(!open_fields_match(&wrapped, &identity).unwrap(), "{field}");
     }
+    let mut witness = identity.clone();
+    witness.insert(RECORD_SKILLS, mongodb::bson::Bson::Array(vec![]));
+    assert!(!open_fields_match(&identity, &witness).unwrap());
+    let mut malformed = identity;
+    malformed.insert("record", doc! {"work": "unreadable"});
+    assert!(matches!(
+        open_fields_match(&malformed, &witness),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
 }
 
 fn unconfirmed_startup_write() -> SandboxStoreError {

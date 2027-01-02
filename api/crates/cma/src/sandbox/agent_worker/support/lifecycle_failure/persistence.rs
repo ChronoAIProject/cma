@@ -86,10 +86,10 @@ impl ScopedTimeout<'_> {
                 .session(&mut session)
                 .await
                 .map_err(write_unavailable)?;
-            observed
-                .filter(|row| open_fields_match(row, &witness))
-                .map(|_| Confirmed::Replayed(()))
-                .ok_or_else(unconfirmed_startup_write)
+            match observed {
+                Some(row) if open_fields_match(&row, &witness)? => Ok(Confirmed::Replayed(())),
+                _ => Err(unconfirmed_startup_write()),
+            }
         }
         .await;
         if matches!(&result, Ok(Confirmed::Replayed(()))) {

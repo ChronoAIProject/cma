@@ -229,7 +229,8 @@ fn build_startup_ready<'a>(
         current,
         hierarchy,
     } = source;
-    let Some(provenance) = super::startup_open::startup_open_provenance(claim) else {
+    let Some(provenance) = super::startup_open::startup_open_provenance(claim).map_err(invalid)?
+    else {
         return Ok(None);
     };
     let provenance_bson = record_bson(&provenance).map_err(invalid)?;
@@ -458,11 +459,9 @@ async fn reconcile_startup(
     operation_time: Option<mongodb::bson::Timestamp>,
 ) -> StartupOutcome {
     let result = async {
-        let session = cma_kit_mongo::guarded::start_unknown_commit_snapshot(
-            &store.client,
-            operation_time,
-        )
-        .await?;
+        let session =
+            cma_kit_mongo::guarded::start_unknown_commit_snapshot(&store.client, operation_time)
+                .await?;
         let Some(mut session) = session else {
             return Ok(StartupOutcome::Unresolved);
         };
@@ -495,15 +494,8 @@ async fn reconcile_startup(
                 }
                 ReadyReconcileStep::ReadReceipt(row) => {
                     let current = read_agent(row).map_err(invalid)?;
-                    return read_startup_witness(
-                        store,
-                        claim,
-                        proof,
-                        &current,
-                        row,
-                        &mut session,
-                    )
-                    .await;
+                    return read_startup_witness(store, claim, proof, &current, row, &mut session)
+                        .await;
                 }
                 ReadyReconcileStep::StaleFence => return Ok(StartupOutcome::StaleFence),
                 ReadyReconcileStep::Superseded => return Ok(StartupOutcome::Superseded),
