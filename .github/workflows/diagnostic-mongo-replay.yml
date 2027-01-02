@@ -1,0 +1,312 @@
+name: "Replay MongoDB tests from a Rust archive"
+on:
+  push:
+    branches: ["proof-diagnostic/mongo-replay-r033-53276998816"]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    name: "Replay pinned MongoDB cases"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ARCHIVE_RUN: "53276998816"
+      ARCHIVE_ID: "18459068357"
+      ARCHIVE_DIGEST: "sha256:5ce5b30a6f1216ef86d3812141794a5b8f058a5873f8c6e1107528f244559af6"
+      ARCHIVE_CHECKOUT: "497eb20b82d7e1f17513a574d905748b06c6e8b7"
+      SOURCE: "ebec7c9acb53dee77adb8213ea2a63b470a86c05"
+      SOURCE_TREE: "dfe2748e9486167f001e621356311b178a16b5ee"
+      RUST_TREE: "c190e7faaf774b5503156269f0ecb9db83b7d22e"
+      TEST_MODES: "{\"ordinary\": {\"filter\": \"package(=cma) & kind(=bin) & binary(=cma) & (test(=sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_after_offline_workspace_removal_replays_lost_stop) | test(=sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_after_offline_agent_delete_replays_lost_stop) | test(=store::retained_delete_stops::tests::retained_stop_reservation_persists_next_boot_fence_and_preserves_delete))\", \"cases\": [\"sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_after_offline_workspace_removal_replays_lost_stop\", \"sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_after_offline_agent_delete_replays_lost_stop\", \"store::retained_delete_stops::tests::retained_stop_reservation_persists_next_boot_fence_and_preserves_delete\"], \"target\": {\"package-name\": \"cma\", \"kind\": \"bin\", \"binary-name\": \"cma\"}}, \"usage\": {\"filter\": \"package(=cma) & kind(=bin) & binary(=cma) & (test(/^store::sandbox_usage_export::(measured::)?mongo_tests::/) | test(/^store::sandbox_usage::billing::tests::/) | test(/^usage_billing::tests::/))\", \"cases\": [\"store::sandbox_usage::billing::tests::usage_delivery_preserves_unsupported_rows_and_serves_a_due_sibling\", \"store::sandbox_usage_export::measured::mongo_tests::authority::committed_binding_write_fence_blocks_concurrent_deletion_until_proof_is_retained\", \"store::sandbox_usage_export::measured::mongo_tests::authority::expired_worker_and_duplicate_event_failure_leave_no_partial_fact\", \"store::sandbox_usage_export::measured::mongo_tests::authority::heartbeat_remap_and_deletion_each_refuse_stale_measured_publication\", \"store::sandbox_usage_export::measured::mongo_tests::bridge::observer_bridge_is_atomic_and_disabled_capture_gap_is_never_certified\", \"store::sandbox_usage_export::measured::mongo_tests::completeness::completeness_mixed_flag_takeover_keeps_measured_statement_current\", \"store::sandbox_usage_export::measured::mongo_tests::completeness::completeness_pending_rebuild_respects_current_refresh_hold\", \"store::sandbox_usage_export::measured::mongo_tests::completeness::completeness_retained_repair_publishes_successor_outside_replay_horizon\", \"store::sandbox_usage_export::measured::mongo_tests::delivery::measured_waiting_hint_cannot_cross_a_mismatched_backlink\", \"store::sandbox_usage_export::measured::mongo_tests::delivery::shared_sender_discovers_measured_backlog_after_capture_stops_and_recovers_lost_reply\", \"store::sandbox_usage_export::measured::mongo_tests::inventory::automatic_replay_excludes_old_minutes_and_explicit_retained_repair_admits_them\", \"store::sandbox_usage_export::measured::mongo_tests::inventory::typed_metadata_pages_use_id_index_and_never_decode_allocated_or_transport_records\", \"store::sandbox_usage_export::measured::mongo_tests::publication::cross_owner_physical_claims_retain_hold_without_an_invented_fact\", \"store::sandbox_usage_export::measured::mongo_tests::publication::missing_all_owner_minute_is_null_and_reopen_keeps_frozen_bytes\", \"store::sandbox_usage_export::measured::mongo_tests::publication::two_corrections_cas_and_retained_repair_survive_deleted_source_rows\", \"store::sandbox_usage_export::measured::mongo_tests::refresh::submillisecond_support_is_not_erased_when_coverage_rounds_to_zero\", \"store::sandbox_usage_export::measured::mongo_tests::refresh::worker_empty_gapped_and_erased_sources_cannot_withdraw_retained_support\", \"store::sandbox_usage_export::measured::mongo_tests::refresh::worker_explicit_newer_attribution_invalidation_can_replace_observed_usage\", \"store::sandbox_usage_export::measured::mongo_tests::refresh::worker_first_incomplete_observation_is_null_not_zero\", \"store::sandbox_usage_export::measured::mongo_tests::refresh::worker_timeout_preserves_head_bytes_and_retry_then_accepts_downward_correction\", \"store::sandbox_usage_export::measured::mongo_tests::retention::account_erasure_preserves_mixed_allocated_and_measured_financial_records\", \"store::sandbox_usage_export::measured::mongo_tests::sample_loss::counter_reset_cannot_move_support_to_another_interval\", \"store::sandbox_usage_export::measured::mongo_tests::sample_loss::equal_sample_coverage_on_a_different_interval_cannot_erase_retained_usage\", \"store::sandbox_usage_export::measured::mongo_tests::sample_loss::late_samples_that_preserve_prior_interval_can_complete_the_fact\", \"store::sandbox_usage_export::measured::mongo_tests::sample_loss::supported_partial_correction_can_decrease_to_zero\", \"store::sandbox_usage_export::measured::mongo_tests::support_loss::equal_duration_on_another_interval_cannot_replace_retained_support\", \"store::sandbox_usage_export::measured::mongo_tests::support_loss::loss_of_one_observed_binding_and_equal_coverage_substitution_are_held\", \"store::sandbox_usage_export::measured::mongo_tests::support_loss::missing_residual_incarnation_cannot_promote_partial_evidence_to_observed\", \"store::sandbox_usage_export::mongo_tests::capture::aborted_capture_has_no_source_stream_or_parent_side_effect\", \"store::sandbox_usage_export::mongo_tests::capture::absent_capture_performs_no_new_namespace_io_or_ddl\", \"store::sandbox_usage_export::mongo_tests::capture::capture_failure_rolls_back_checkpoint_lifecycle_and_parent_fence\", \"store::sandbox_usage_export::mongo_tests::capture::concurrent_all_owner_capture_survives_restart_without_funding_queries\", \"store::sandbox_usage_export::mongo_tests::capture::enabled_capture_refuses_unprepared_or_ttl_schema_without_repair\", \"store::sandbox_usage_export::mongo_tests::completeness::allocated_statement_closes_without_waiting_for_the_next_capture\", \"store::sandbox_usage_export::mongo_tests::completeness::completeness_backfills_retained_minutes_and_serializes_with_new_capture\", \"store::sandbox_usage_export::mongo_tests::completeness::completeness_outbox_binds_the_actual_projection_and_keeps_retry_bytes\", \"store::sandbox_usage_export::mongo_tests::completeness::completeness_pending_fragment_survives_progress_and_retry_after_restart\", \"store::sandbox_usage_export::mongo_tests::completeness::completeness_unproved_historical_scope_retains_held_outcome\", \"store::sandbox_usage_export::mongo_tests::completeness::empty_source_revision_advances_the_closed_minute_without_owning_a_slice\", \"store::sandbox_usage_export::mongo_tests::completeness::two_clients_record_the_same_closed_usage_minute_once\", \"store::sandbox_usage_export::mongo_tests::completeness::usage_statement_freeze_survives_crash_lost_reply_and_stream_conflict\", \"store::sandbox_usage_export::mongo_tests::delivery::destination_change_and_invalid_receipt_cannot_reassign_or_ack_retained_work\", \"store::sandbox_usage_export::mongo_tests::delivery::lease_takeover_rejects_stale_ack_and_keeps_frozen_bytes\", \"store::sandbox_usage_export::mongo_tests::delivery::retry_and_quarantine_block_only_their_stream_and_forbidden_holds_producer\", \"store::sandbox_usage_export::mongo_tests::delivery_contract::cursor::changed_cursor_retries_retained_custody_and_wrong_validated_head_still_holds\", \"store::sandbox_usage_export::mongo_tests::delivery_recovery::uncertain_claim_and_ack_recover_from_majority_state_with_original_identity\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::a_displaced_usage_claim_cannot_prompt_a_standing_read\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::acknowledged_streams_are_reconciled_and_remote_holes_preserve_receipts\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::an_owner_retry_does_not_starve_other_streams_and_export_off_performs_no_io\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::compatibility::previous_reader_roundtrips_preserve_claims_receipts_and_subsequent_delivery\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::lost_reply_after_majority_receipt_recovers_after_restart_without_second_submit\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::new_usage_receipts_prompt_standing_for_the_persisted_payer\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::opening_replay::array_rejection_holds_the_opening_without_replay\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::opening_replay::legacy_opening_replays_once_across_replicas_and_recovers_a_lost_reply\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::opening_replay::refused_opening_stops_after_three_resends_and_an_uncertain_last_post_only_reads\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::remote_maximum_and_holes_cannot_acknowledge_unreceipted_events\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::throughput::a_single_worker_drains_two_thousand_events_with_idle_and_refused_neighbors\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::throughput::five_busy_streams_drain_among_one_thousand_idle_streams\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::throughput::slow_receipt_and_cursor_reads_still_allow_a_started_send\", \"store::sandbox_usage_export::mongo_tests::delivery_worker::throughput::waiting_hint_keeps_the_oldest_nonaccepted_event\", \"store::sandbox_usage_export::mongo_tests::erasure::account_erasure_preserves_owned_and_foreign_usage_and_unprojected_sources\", \"store::sandbox_usage_export::mongo_tests::erasure::account_erasure_with_capture_disabled_never_opens_usage_namespaces\", \"store::sandbox_usage_export::mongo_tests::inventory::baseline_registers_zero_allocation_owners_with_atomic_restartable_cursor\", \"store::sandbox_usage_export::mongo_tests::inventory::explicit_schema_preparation_is_idempotent_and_rejects_unknown_rows_and_indexes\", \"store::sandbox_usage_export::mongo_tests::projection::bounded_long_projection_survives_source_deletion_restart_and_two_replicas\", \"store::sandbox_usage_export::mongo_tests::projection::capture_disable_gap_is_visible_and_cannot_advance_the_stream\", \"store::sandbox_usage_export::mongo_tests::projection::missing_binding_keeps_source_and_progress_unchanged\", \"store::sandbox_usage_export::mongo_tests::projection::source_projection_retries_keep_exact_frozen_bytes_and_stream_epoch\", \"store::sandbox_usage_export::mongo_tests::safety::deletion_between_source_read_and_capture_cannot_commit_or_resurrect_parent\", \"store::sandbox_usage_export::mongo_tests::safety::expired_forbidden_cannot_block_the_producer_after_takeover\", \"store::sandbox_usage_export::mongo_tests::safety::measured_claim_preserves_member_and_fences_prior_generation\", \"store::sandbox_usage_export::mongo_tests::safety::outbox_failure_rolls_back_facts_sequence_and_projection_cursor\", \"store::sandbox_usage_export::mongo_tests::safety::producer_identity_change_refuses_without_advancing_source_or_capture\", \"store::sandbox_usage_export::mongo_tests::safety::superseded_usage_callback_preserves_cursor_and_emits_no_charge\", \"store::sandbox_usage_export::mongo_tests::safety::terminal_compute_stops_while_original_home_generation_and_disk_remain\", \"store::sandbox_usage_export::mongo_tests::safety::terminal_purge_retains_capture_and_late_projection_does_not_recreate_owner\", \"usage_billing::tests::delivery_retries_a_frozen_provider_request_after_ambiguous_acceptance_and_restart\", \"usage_billing::tests::replicas::ahead_replica_cannot_bypass_provider_retry_pacing\", \"usage_billing::tests::replicas::independent_clients_exclude_competing_claims_and_refuse_expired_writes\", \"usage_billing::tests::replicas::later_attempt_failure_cannot_erase_an_unknown_provider_outcome\", \"usage_billing::tests::replicas::lost_owner_and_lost_renewal_preserve_unknown_and_replay_exact_provider_ids\", \"usage_billing::tests::replicas::takeover_during_provider_verification_refuses_the_former_workers_post\"], \"target\": {\"package-name\": \"cma\", \"kind\": \"bin\", \"binary-name\": \"cma\"}}}"
+      TEST_WATCHDOG_SECONDS: "1200"
+      RUST_MIN_STACK: "33554432"
+      MONGO_IMAGE: "mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: "Check the product tree"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$SOURCE_TREE"
+          test "$(git rev-parse HEAD:api)" = "$RUST_TREE"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/diagnostic-mongo-replay.yml"
+      - name: "Read pinned Rust toolchain"
+        id: toolchain
+        run: |
+          python3 - <<'PY'
+          import os
+          import tomllib
+
+          with open("api/rust-toolchain.toml", "rb") as source:
+              channel = tomllib.load(source)["toolchain"]["channel"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"channel={channel}", file=output)
+          PY
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
+        with:
+          tool: "cargo-nextest@0.9.151"
+          fallback: "none"
+      - name: "Restore the exact archive by artifact digest"
+        timeout-minutes: 22
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          python3 -B - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+
+          sys.path.insert(0, ".github/scripts")
+          import ci_artifact_download as backend
+
+          repository = os.environ["GITHUB_REPOSITORY"]
+          archive_id = int(os.environ["ARCHIVE_ID"])
+          run_id = int(os.environ["ARCHIVE_RUN"])
+          checksum = os.environ["ARCHIVE_DIGEST"]
+          checkout = os.environ["ARCHIVE_CHECKOUT"]
+          event = os.environ.get("ARCHIVE_EVENT", checkout)
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          evidence = runner_temp / "mongo-replay-evidence"
+          evidence.mkdir()
+          artifact = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repository}/actions/artifacts/{archive_id}"],
+              text=True, timeout=30,
+          ))
+          run = artifact["workflow_run"]
+          name = f"rust-tests-{checkout}"
+          if not (artifact["id"] == archive_id and run["id"] == run_id
+                  and run["head_sha"] == event and artifact["name"] == name
+                  and not artifact["expired"] and artifact["digest"] == checksum
+                  and 0 < artifact["size_in_bytes"] <= backend.MAX_ARTIFACT):
+              raise SystemExit("Archive metadata disagrees with the pinned run, checkout or digest")
+          download_environment = os.environ.copy()
+          with tempfile.TemporaryDirectory(dir=runner_temp) as work:
+              archive = Path(work) / "artifact.zip"
+              backend.download(
+                  artifact, archive, repository, download_environment, [],
+                  name=name, attempts=backend.ATTEMPTS, timeout=backend.ATTEMPT_SECONDS,
+                  policy={}, out=sys.stdout,
+              )
+              backend.verify(archive, artifact)
+              backend.extract(archive, runner_temp)
+          payload = runner_temp / "backend-tests.tar.zst"
+          with payload.open("rb") as source:
+              payload_digest = hashlib.file_digest(source, "sha256").hexdigest()
+          receipt = {
+              "source": os.environ["SOURCE"], "source_tree": os.environ["SOURCE_TREE"],
+              "api_tree": os.environ["RUST_TREE"], "archive_run": run_id,
+              "archive_event": event,
+              "archive_checkout": checkout, "artifact_id": archive_id, "artifact": name,
+              "artifact_digest": checksum, "payload_digest": f"sha256:{payload_digest}",
+              "replay_run": int(os.environ["GITHUB_RUN_ID"]),
+              "filters": {mode: selection["filter"] for mode, selection in
+                          json.loads(os.environ["TEST_MODES"]).items()},
+          }
+          print(json.dumps(receipt, indent=2))
+          (evidence / "archive.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          PY
+      - name: "Extract the archived binaries"
+        working-directory: api
+        run: |
+          set -euo pipefail
+          cargo-nextest nextest list --archive-file "$RUNNER_TEMP/backend-tests.tar.zst" \
+            --extract-to "$PWD" --list-type binaries-only
+      - name: "Check the selected names in the archived binaries"
+        timeout-minutes: 5
+        working-directory: api
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "mongo-replay-evidence"
+          modes = json.loads(os.environ["TEST_MODES"])
+          selected = {}
+          owners = {}
+          errors = []
+          for mode, selection in modes.items():
+              listed = json.loads(subprocess.check_output([
+                  "cargo-nextest", "nextest", "list", "--binaries-metadata",
+                  "target/nextest/binaries-metadata.json", "--cargo-metadata",
+                  "target/nextest/cargo-metadata.json", "--workspace-remap", str(Path.cwd()),
+                  "--target-dir-remap", str(Path.cwd() / "target"), "--profile", "mongo-ordinary",
+                  "--run-ignored", "only", "--message-format", "json", "-E", selection["filter"],
+              ], text=True))
+              expected = set(selection["cases"])
+              matched = {}
+              names = []
+              for suite in listed["rust-suites"].values():
+                  for name, case in suite["testcases"].items():
+                      if case["filter-match"]["status"] != "matches":
+                          continue
+                      names.append(name)
+                      previous = owners.setdefault(name, mode)
+                      if previous != mode:
+                          errors.append(f"{name}: selected in both {previous} and {mode}")
+                      if not case["ignored"]:
+                          errors.append(f"{mode}: {name} is not an ignored replica test")
+                      target = selection.get("target")
+                      if target and any(suite[key] != value for key, value in target.items()):
+                          errors.append(f"{mode}: wrong test binary for {name}")
+                      selector = name if name in expected else name.rsplit("::", 1)[-1]
+                      if selector not in expected:
+                          errors.append(f"{mode}: unexpected {name}")
+                      matched.setdefault(selector, []).append(name)
+              for name in sorted(expected - matched.keys()):
+                  errors.append(f"{mode}: missing {name}")
+              for selector, matches in matched.items():
+                  if len(matches) != 1:
+                      errors.append(f"{mode}: ambiguous {selector}: {', '.join(matches)}")
+              selected[mode] = sorted(names)
+              print(f"{mode}: archived list {len(names)}, expected {len(expected)}")
+          (evidence / "selected.json").write_text(json.dumps(selected, indent=2) + "\n")
+          if errors:
+              raise SystemExit("\n".join(errors))
+          PY
+      - name: "Run against a disposable replica set"
+        id: replica
+        timeout-minutes: 30
+        working-directory: api
+        run: |
+          set -euo pipefail
+          name="cma-mongo-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${REPLAY_MODE:-all}"
+          cleanup() {
+            status=$?
+            trap - EXIT
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              docker rm -fv "$name" >/dev/null || status=125
+            fi
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              status=125
+            else
+              echo "Disposable replica removed"
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 143' TERM
+          bash ../.github/scripts/pull-pinned-image.sh "$MONGO_IMAGE"
+          docker run --detach --name "$name" --publish 127.0.0.1::27017 \
+            --memory 6g --memory-swap 6g --cpus 2 --pids-limit 256 \
+            --ulimit nofile=64000:64000 --tmpfs /data/configdb:rw,size=16777216 \
+            "$MONGO_IMAGE" --replSet cma_ci --bind_ip_all --wiredTigerCacheSizeGB 0.25 \
+            --oplogSize 64 --setParameter enableTestCommands=1 >/dev/null
+          ready_by=$((SECONDS + 60))
+          until docker exec "$name" mongosh --quiet --eval 'if (db.adminCommand({ping:1}).ok !== 1) quit(1)' >/dev/null 2>&1; do
+            (( SECONDS < ready_by )) || exit 1
+            sleep 1
+          done
+          docker exec "$name" mongosh --quiet --eval \
+            'if (rs.initiate({_id:"cma_ci",members:[{_id:0,host:"localhost:27017"}]}).ok !== 1) quit(1)'
+          ready_by=$((SECONDS + 60))
+          until docker exec "$name" mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; do
+            (( SECONDS < ready_by )) || exit 1
+            sleep 1
+          done
+          endpoint=$(docker port "$name" 27017/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          export CHRONO_TEST_MONGODB_URI="mongodb://${endpoint}/?directConnection=true&replicaSet=cma_ci"
+          evidence="$RUNNER_TEMP/mongo-replay-evidence"
+          split_modes=$(jq -r 'has("failpoint")' <<< "$TEST_MODES")
+          usage_mode=$(jq -r 'has("usage")' <<< "$TEST_MODES")
+          status=0
+          for mode in ${REPLAY_MODE:-ordinary failpoint usage}; do
+            filter=$(jq -r --arg mode "$mode" '.[$mode].filter // empty' <<< "$TEST_MODES")
+            [[ -n "$filter" ]] || continue
+            if [[ "$mode" == failpoint || "$split_modes" == false ]]; then
+              export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CHRONO_TEST_MONGODB_URI"
+            else
+              unset CHRONO_TEST_MONGODB_FAILPOINT_URI
+            fi
+            runner=(cargo-nextest nextest run)
+            if (( TEST_WATCHDOG_SECONDS > 0 )) && [[ "$mode" == usage || "$usage_mode" == false ]]; then
+              runner=(timeout --signal=TERM --kill-after=10s "$TEST_WATCHDOG_SECONDS"s "${runner[@]}")
+            fi
+            printf '[profile.mongo-ordinary.junit]\npath = "%s/%s.xml"\n' \
+              "$evidence" "$mode" > "$RUNNER_TEMP/replay.toml"
+            "${runner[@]}" --binaries-metadata target/nextest/binaries-metadata.json \
+              --cargo-metadata target/nextest/cargo-metadata.json --workspace-remap "$PWD" \
+              --target-dir-remap "$PWD/target" --profile mongo-ordinary \
+              --tool-config-file "cma-mongo-replay:$RUNNER_TEMP/replay.toml" \
+              --run-ignored only --no-tests fail --no-fail-fast --retries 0 --test-threads 1 \
+              --color never -E "$filter" 2>&1 | tee "$evidence/$mode.log" || status=$?
+          done
+          if (( status != 0 )) && [[ -n "${REPLAY_MODE:-}" ]]; then
+            if docker exec "$name" mongodump --archive --gzip > "$evidence/$REPLAY_MODE.mongo.archive.gz"; then
+              echo "Saved the failed fixture database for $REPLAY_MODE"
+            else
+              rm -f "$evidence/$REPLAY_MODE.mongo.archive.gz"
+              docker logs "$name" > "$evidence/$REPLAY_MODE.mongo.log" 2>&1 || true
+              docker stop "$name" >/dev/null
+              docker cp "$name:/data/db" - | gzip -1 > "$evidence/$REPLAY_MODE.mongo-data.tar.gz"
+            fi
+          fi
+          exit "$status"
+      - name: "Verify and record every named result"
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "mongo-replay-evidence"
+          selected = evidence / "selected.json"
+          if not selected.exists():
+              raise SystemExit("The archive did not yield a checked roster")
+          rosters = json.loads(selected.read_text())
+          all_passed = True
+          with (evidence / "cases.tsv").open("w", newline="") as output:
+              table = csv.writer(output, delimiter="\t", lineterminator="\n")
+              table.writerow(("case", "result", "artifact_digest", "mode"))
+              for mode, roster in rosters.items():
+                  expected = set(roster)
+                  cases = {}
+                  junit = evidence / f"{mode}.xml"
+                  if junit.exists():
+                      for case in ET.parse(junit).iter("testcase"):
+                          name = case.attrib["name"]
+                          result = "PASS"
+                          if case.find("failure") is not None or case.find("error") is not None:
+                              result = "FAIL"
+                          elif case.find("skipped") is not None:
+                              result = "SKIP"
+                          if name in cases:
+                              result = "DUPLICATE"
+                          elif name not in expected:
+                              result = f"UNEXPECTED_{result}"
+                          cases[name] = result
+                  for name in expected - cases.keys():
+                      cases[name] = "MISSING"
+                  for name, result in sorted(cases.items()):
+                      table.writerow((name, result, os.environ["ARCHIVE_DIGEST"], mode))
+                      print(f"{mode} {result} {name}")
+                  passed = sum(result == "PASS" for result in cases.values())
+                  print(f"{mode}: {passed}/{len(expected)} named cases passed")
+                  all_passed &= bool(expected) and all(result == "PASS" for result in cases.values())
+          if not all_passed:
+              raise SystemExit("The pinned replica case roster did not pass")
+          PY
+      - name: "Upload replica evidence"
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: "mongo-replay-evidence"
+          path: "${{ runner.temp }}/mongo-replay-evidence"
+          if-no-files-found: "ignore"
+          retention-days: 7
