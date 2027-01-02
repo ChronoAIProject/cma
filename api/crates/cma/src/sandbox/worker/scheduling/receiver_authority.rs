@@ -7,8 +7,16 @@ use cma_operation_runner::fenced_timeout::receiver_authority_rules::{
     scope_read_identity, scope_receiver_binding, scope_renewed_read, ReceiverBinding,
     SandboxAuthorityObservation, SandboxOwnerToken, ScopeCompletion,
 };
+use cma_operation_runner::fenced_timeout::receiver_composition_rules::{
+    receiver_confirmation_plan, scoped_receiver_plan, ReceiverConfirmationObservation,
+    ReceiverConfirmationPlan, ScopedReceiverObservation, ScopedReceiverPlan,
+};
 use cma_operation_runner::fenced_timeout::sandbox_dispatch_rules::AuthorityDecision;
-use cma_operation_runner::receiver::{receiver_scope_identity_matches, WorkerReceiverAuthority};
+use cma_operation_runner::receiver::{
+    receiver_renewal_plan, receiver_renewal_progress, receiver_scope_identity_matches,
+    receiver_send_action, renewed_receiver_deadline, worker_claim_matches, ReceiverClaimPurpose,
+    ReceiverRenewal, ReceiverSendAction, ReceiverSendObservation, WorkerReceiverAuthority,
+};
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -208,45 +216,54 @@ impl ReceiverScope {
         )
     }
 
+    // formal: blocked — Read an exact operation before accepting its cached or freshly confirmed receiver. | Async Store and custody | The checked claim and confirmation plan order the prepared or ordinary read, optional cached read, and fresh confirmation while retaining the observed operation. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
     async fn confirm_receiver(
         &self,
         claim: &OperationContext,
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
     ) -> Result<Option<(ConfirmedSandboxReceiver, OperationContext)>, SandboxStoreError> {
-        let mut expected = self.claim.clone();
-        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
-        expected.owner_epoch = claim.owner_epoch;
-        if expected != *claim || claim.owner_epoch < self.claim.owner_epoch {
+        if !worker_claim_matches(
+            self.claim.receiver_claim(),
+            claim.receiver_claim(),
+            ReceiverClaimPurpose::ConfirmReceiver,
+        ) {
             return Ok(None);
         }
+        use ReceiverConfirmationObservation as Observation;
+        use ReceiverConfirmationPlan as Plan;
         let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
-        let committed = if prepared {
-            self.refresh_revive_acquisition(claim).await?
-        } else {
-            self.read_matching_operation(claim).await?
-        };
-        let Some(committed) = committed else {
-            return Ok(None);
-        };
-        if !prepared {
-            if let Some(receiver) = self
-                .take_initial_receiver(&committed, handle, identity)
-                .await?
-            {
-                return Ok(Some((receiver, committed)));
-            }
+        let mut observed = Observation::Prepared(prepared);
+        loop {
+            observed = match receiver_confirmation_plan(observed) {
+                Plan::ReadPrepared => Observation::Committed {
+                    prepared,
+                    observed: self.refresh_revive_acquisition(claim).await,
+                },
+                Plan::ReadOrdinary => Observation::Committed {
+                    prepared,
+                    observed: self.read_matching_operation(claim).await,
+                },
+                Plan::ReadInitial(committed) => Observation::Initial {
+                    observed: self
+                        .take_initial_receiver(&committed, handle, identity)
+                        .await,
+                    committed,
+                },
+                Plan::ReadFresh(committed) => Observation::Fresh {
+                    observed: self
+                        .confirm_committed_receiver(&committed, handle, identity)
+                        .await,
+                    committed,
+                },
+                Plan::Confirmed(receiver, committed) => return Ok(Some((receiver, committed))),
+                Plan::Absent => return Ok(None),
+                Plan::Failed(error) => return Err(error),
+            };
         }
-        let Some(receiver) = self
-            .confirm_committed_receiver(&committed, handle, identity)
-            .await?
-        else {
-            return Ok(None);
-        };
-        Ok(Some((receiver, committed)))
     }
 
-    // formal: blocked — Refresh a live placement and drive pinned renewal via the async custody port. | receiver_renewal::renewal_deadline
+    // formal: blocked — Refresh current placement and then renew the exact pinned receiver. | Async Store and receiver, Tokio clock | Read only the current grant, qualify both deadlines before placement, and retry the original claim once only after a strictly later grant. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     async fn renew_receiver(
         &self,
         committed: &OperationContext,
@@ -264,14 +281,19 @@ impl ReceiverScope {
             // before and after the exchange. Read separately only when a retry
             // needs to establish that the grant was extended.
             let current = retry.as_ref().unwrap_or(committed);
-            match self
+            let observed = self
                 .custody
                 .renew_operation_receiver(&scope, current, receiver, previous)
-                .await
-            {
-                Ok(Some(until)) => {
+                .await;
+            match receiver_renewal_plan(observed, retry.is_some()) {
+                ReceiverRenewal::Validate(until) => {
                     let now = Instant::now();
-                    if now < previous && now < until && self.accepts_placement() {
+                    let live = renewed_receiver_deadline(
+                        previous.saturating_duration_since(now).as_nanos(),
+                        until.saturating_duration_since(now).as_nanos(),
+                        until,
+                    );
+                    if let Some(until) = live.filter(|_| self.accepts_placement()) {
                         return Some(until);
                     }
                     return self.renewal_ended(
@@ -280,7 +302,7 @@ impl ReceiverScope {
                         None,
                     );
                 }
-                Ok(None) if retry.is_none() => {
+                ReceiverRenewal::Refresh => {
                     self.refresh_renewal_grant(current).await;
                     let refreshed = match self.read_matching_operation(committed).await {
                         Ok(Some(next)) => next,
@@ -299,17 +321,25 @@ impl ReceiverScope {
                             );
                         }
                     };
-                    if refreshed.lease.lease_until_ms <= committed.lease.lease_until_ms
-                        && self.placement_deadline() <= Some(placement_until)
+                    let previous_ms = committed.lease.lease_until_ms;
+                    let refreshed_ms = refreshed.lease.lease_until_ms;
+                    if !receiver_renewal_progress(previous_ms, refreshed_ms, 0)
+                        && !receiver_renewal_progress(
+                            previous_ms,
+                            refreshed_ms,
+                            self.placement_deadline().map_or(0, |until| {
+                                until.saturating_duration_since(placement_until).as_nanos()
+                            }),
+                        )
                     {
                         return self.renewal_ended(receiver, "grant was not proved again", None);
                     }
                     retry = Some(refreshed);
                 }
-                Ok(None) => {
+                ReceiverRenewal::Missing => {
                     return self.renewal_ended(receiver, "grant was not proved again", None);
                 }
-                Err(error) => {
+                ReceiverRenewal::Unavailable(error) => {
                     return self.renewal_ended(receiver, "custody was unavailable", Some(error));
                 }
             }
@@ -361,26 +391,52 @@ pub(in crate::sandbox) fn stopped_sandbox_provider(
 /// and keep renewing the confirmed receiver lease at the same pinned owner and
 /// epoch while `effect` executes. Provisioning can replace the boot during the
 /// enclosing operation.
+// formal: blocked — Confirm an operation inside its receiver scope before polling an effect. | Tokio task local, async Store and provider | The scope plan orders the prepared placement hook, exact confirmation and send arm; the send guard controls the dispatch witness, renewal and effect. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
 pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     claim: &OperationContext,
     handle: &RuntimeHandle,
     identity: &RuntimeIdentity,
     effect: F,
 ) -> Result<Option<F::Output>, SandboxStoreError> {
-    let Ok(scope) = RECEIVER_SCOPE.try_with(Clone::clone) else {
-        return Ok(None);
+    use ScopedReceiverObservation as Observation;
+    use ScopedReceiverPlan as Plan;
+    let mut observed = Observation::Scope(RECEIVER_SCOPE.try_with(Clone::clone).ok());
+    let (scope, receiver, committed) = loop {
+        observed = match scoped_receiver_plan(observed) {
+            Plan::ReadPrepared(scope) => Observation::Prepared {
+                scope,
+                prepared: layer3_adapter::hosted::has_prepared_revive_receiver(),
+            },
+            Plan::Confirm {
+                scope,
+                bind_placement,
+            } => {
+                if bind_placement {
+                    let placed = scope.clone();
+                    layer3_adapter::hosted::bind_prepared_revive_placement(move || {
+                        placed.accepts_placement()
+                    });
+                }
+                Observation::Confirmed {
+                    observed: scope.confirm_receiver(claim, handle, identity).await,
+                    scope,
+                    prepared: bind_placement,
+                }
+            }
+            Plan::Send {
+                scope,
+                receiver: (receiver, committed),
+                arm,
+            } => {
+                if arm {
+                    layer3_adapter::hosted::arm_prepared_revive_send(receiver.valid_until);
+                }
+                break (scope, receiver, committed);
+            }
+            Plan::Absent => return Ok(None),
+            Plan::Failed(error) => return Err(error),
+        };
     };
-    let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
-    if prepared {
-        let placed = scope.clone();
-        layer3_adapter::hosted::bind_prepared_revive_placement(move || placed.accepts_placement());
-    }
-    let Some((receiver, committed)) = scope.confirm_receiver(claim, handle, identity).await? else {
-        return Ok(None);
-    };
-    if prepared {
-        layer3_adapter::hosted::arm_prepared_revive_send(receiver.valid_until);
-    }
     let (scope_ref, committed_ref, receiver_ref) = (&scope, &committed, &receiver);
     Ok(send_while_authorized(
         receiver_ref,
@@ -397,6 +453,7 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     .await)
 }
 
+// formal: blocked — Perform the handle, placement and clock checks before dispatch acceptance. | Tokio clock and async effect | receiver_send_action orders all three observations before witness and renewing send. | sandbox::worker::scheduling::receiver_authority::tests::refused_receiver_send_emits_no_dispatch_witness
 async fn send_while_authorized<F, R, Fut>(
     receiver: &ConfirmedSandboxReceiver,
     handle: &RuntimeHandle,
@@ -410,7 +467,21 @@ where
     R: FnMut(Instant) -> Fut,
     Fut: Future<Output = Option<Instant>>,
 {
-    if receiver.handle != *handle || !accepts_placement() || Instant::now() >= receiver.valid_until
+    use ReceiverSendAction as Action;
+    use ReceiverSendObservation as Observation;
+    if receiver_send_action(Observation::Handle {
+        pinned: receiver.handle.as_str(),
+        requested: handle.as_str(),
+    }) != Action::ReadPlacement
+        || receiver_send_action(Observation::Placement {
+            assigned: accepts_placement(),
+        }) != Action::ReadLease
+        || receiver_send_action(Observation::Lease {
+            remaining: receiver
+                .valid_until
+                .saturating_duration_since(Instant::now())
+                .as_nanos(),
+        }) != Action::Dispatch
     {
         return None;
     }

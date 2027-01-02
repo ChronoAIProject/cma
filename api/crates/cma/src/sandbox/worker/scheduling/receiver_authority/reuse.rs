@@ -1,18 +1,21 @@
 use std::time::Duration;
 
+use cma_operation_runner::receiver::{
+    cached_receiver_has_headroom, cached_receiver_matches, receiver_placement_renewal,
+    receiver_window_live, CachedReceiver, ReceiverIdentity, ReceiverPlacementRenewal,
+};
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
 
 use super::{
-    acquire::renews_operation, persisted_sandbox_status, Confirmed, MajorOpKind, MongoSandboxStore,
+    acquire::renews_operation, persisted_sandbox_status, MajorOpKind, MongoSandboxStore,
     OpExecPhase, OperationContext, ReceiverScope,
 };
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::store::OwnedLeaseRenewal;
 use layer2_core::sandbox::store::SandboxStoreError;
 
-const INITIAL_RECEIVER_HEADROOM: Duration = Duration::from_millis(250);
 const RENEWAL_GRANT_MIN_REMAINING: Duration =
     Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
 
@@ -31,30 +34,55 @@ pub(super) async fn resolve_server_clock(
 }
 
 impl ReceiverScope {
+    // formal: blocked — Preserve the current placement deadline or refresh a short one while the previous receiver still lives. | Tokio clock and async placement | Read the placement only after the original receiver clock, reread placement after a refresh, and sample the old receiver again only when placement remains. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     pub(super) async fn ensure_renewal_placement(&self, previous: Instant) -> Option<Instant> {
-        if Instant::now() >= previous {
+        if !receiver_window_live(
+            previous
+                .saturating_duration_since(Instant::now())
+                .as_nanos(),
+        ) {
             return None;
         }
-        let until = self.placement_deadline()?;
-        if until.saturating_duration_since(Instant::now()) < RENEWAL_GRANT_MIN_REMAINING {
-            self.routing
-                .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
-                .await;
-            return self
-                .placement_deadline()
-                .filter(|_| Instant::now() < previous);
+        let placement = self.placement_deadline().map(|until| {
+            (
+                until,
+                until.saturating_duration_since(Instant::now()).as_nanos(),
+            )
+        });
+        match receiver_placement_renewal(placement, RENEWAL_GRANT_MIN_REMAINING.as_nanos()) {
+            ReceiverPlacementRenewal::Missing => None,
+            ReceiverPlacementRenewal::Keep(until) => Some(until),
+            ReceiverPlacementRenewal::Refresh => {
+                self.routing
+                    .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
+                    .await;
+                self.placement_deadline().filter(|_| {
+                    receiver_window_live(
+                        previous
+                            .saturating_duration_since(Instant::now())
+                            .as_nanos(),
+                    )
+                })
+            }
         }
-        Some(until)
     }
 
+    // formal: blocked — Refresh the current numbered lease, then any short placement grant. | Async Store and placement clock | Read the current operation status first; an absent placement does not sample the clock or refresh. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     pub(super) async fn refresh_renewal_grant(&self, committed: &OperationContext) {
         if let Ok(status) = persisted_sandbox_status(committed.lease.op_kind) {
             let phases = self.store.sandbox_phases(status.as_str());
             let _ = phases.renew_owned_operation_lease(committed).await;
         }
-        if self.placement_deadline().is_some_and(|until| {
-            until.saturating_duration_since(Instant::now()) < RENEWAL_GRANT_MIN_REMAINING
-        }) {
+        let placement = self.placement_deadline().map(|until| {
+            (
+                until,
+                until.saturating_duration_since(Instant::now()).as_nanos(),
+            )
+        });
+        if matches!(
+            receiver_placement_renewal(placement, RENEWAL_GRANT_MIN_REMAINING.as_nanos()),
+            ReceiverPlacementRenewal::Refresh
+        ) {
             self.routing
                 .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
                 .await;
@@ -139,6 +167,7 @@ impl ReceiverScope {
         Ok(None)
     }
 
+    // formal: blocked — Take one exact cached receiver with strictly sufficient headroom, then reconfirm the current operation and placement before reuse. | Locked cache, async Store and Tokio clock | Check the cached owner and runtime before reading its headroom; a consumed slot is never reinstated on refusal. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     pub(super) async fn take_initial_receiver(
         &self,
         committed: &OperationContext,
@@ -148,13 +177,41 @@ impl ReceiverScope {
         let candidate = {
             let mut slot = self.initial_receiver.lock().unwrap();
             let reusable = slot.as_ref().is_some_and(|receiver| {
-                committed.owner_epoch == self.claim.owner_epoch
-                    && committed.sandbox_id == self.candidate.id
-                    && committed.lease.owner_member == receiver.acknowledgement.owner.instance_id
-                    && receiver.acknowledgement.owner.epoch == committed.owner_epoch
-                    && receiver.handle == *handle
-                    && receiver.acknowledgement.owner.runtime == *identity
-                    && Instant::now() + INITIAL_RECEIVER_HEADROOM < receiver.valid_until
+                let owner = &receiver.acknowledgement.owner;
+                let requested = CachedReceiver {
+                    member: &committed.lease.owner_member,
+                    epoch: committed.owner_epoch,
+                    sandbox: &identity.sandbox_id,
+                    generation: identity.generation,
+                    identity: ReceiverIdentity {
+                        runtime: handle.as_str(),
+                        boot: &identity.boot_id,
+                        home: &identity.home_identity,
+                    },
+                };
+                let cached = CachedReceiver {
+                    member: &owner.instance_id,
+                    epoch: owner.epoch,
+                    sandbox: &owner.runtime.sandbox_id,
+                    generation: owner.runtime.generation,
+                    identity: ReceiverIdentity {
+                        runtime: receiver.handle.as_str(),
+                        boot: &owner.runtime.boot_id,
+                        home: &owner.runtime.home_identity,
+                    },
+                };
+                cached_receiver_matches(
+                    self.claim.owner_epoch,
+                    committed.sandbox_id.as_str(),
+                    self.candidate.id.as_str(),
+                    requested,
+                    cached,
+                ) && cached_receiver_has_headroom(
+                    receiver
+                        .valid_until
+                        .saturating_duration_since(Instant::now())
+                        .as_nanos(),
+                )
             });
             reusable.then(|| slot.take()).flatten()
         };
@@ -164,11 +221,14 @@ impl ReceiverScope {
         let phases = self
             .store
             .sandbox_phases(persisted_sandbox_status(committed.lease.op_kind)?.as_str());
-        let valid = matches!(
-            phases.confirm_claim(committed).await?,
-            Confirmed::Applied(()) | Confirmed::Replayed(())
-        ) && self.accepts_placement()
-            && Instant::now() < receiver.valid_until;
+        let valid = phases.confirm_claim(committed).await?.confirms_retry()
+            && self.accepts_placement()
+            && receiver_window_live(
+                receiver
+                    .valid_until
+                    .saturating_duration_since(Instant::now())
+                    .as_nanos(),
+            );
         Ok(valid.then_some(receiver))
     }
 }

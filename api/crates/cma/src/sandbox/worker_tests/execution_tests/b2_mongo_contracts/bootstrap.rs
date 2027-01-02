@@ -350,13 +350,78 @@ async fn exercise_bootstrap_with_policy(
         .await
         .unwrap();
     assert_eq!(retained.bootstrap, receipt.bootstrap);
+    use crate::runtime_request_audit::tests::LogCapture;
+    use crate::sandbox::native_image_update::NativeImageUpdate;
+    use crate::sandbox::scoped_sandbox_effects::{RetainedReceipt, RetainedSandboxEffects};
+    use crate::sandbox::worker::execution::SandboxOperationEffects;
+    use crate::sandbox::worker::native_create::{ColdCreateReceipt, PinnedAgents};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use tracing::instrument::WithSubscriber;
+
+    let make_effects = |store: Arc<MongoSandboxStore>| RetainedSandboxEffects {
+        worker: Arc::downgrade(&replacement),
+        store: store.clone(),
+        managed_credentials: None,
+        credential_store: custody.clone(),
+        image_update: NativeImageUpdate::new(
+            store,
+            adapter.clone(),
+            Arc::new(crate::sandbox::funding::NoopFundingAdapter),
+            harness.credentials.clone(),
+            custody.clone(),
+            "test".into(),
+        ),
+    };
+    let effects = make_effects(Arc::new(store.clone()));
+    let capture = LogCapture::default();
+    let subscriber = || {
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(capture.clone())
+            .finish()
+    };
+    // Reject an actual Cold receipt under a different numbered kind before
+    // reaching any terminal Store transaction or emitting its dispatch trace.
+    let wrong_receipt = ColdCreateReceipt {
+        parent: retained.parent.clone(),
+        credential: retained.credential.clone(),
+        bootstrap: retained.bootstrap.clone(),
+        workspace: retained.workspace.clone(),
+        pinned_agents: retained.pinned_agents.as_ref().map(|pinned| PinnedAgents {
+            capabilities: pinned.capabilities.clone(),
+            revisions: pinned.revisions.clone(),
+        }),
+    };
+    let mut wrong_kind = ctx.clone();
+    wrong_kind.lease.op_kind = MajorOpKind::ClaimPreparedSandbox;
+    let before_events = store.sandbox_events(&ctx.sandbox_id, 0, 20).await.unwrap();
+    assert!(matches!(
+        effects
+            .commit_phase_c(
+                &wrong_kind,
+                RetainedReceipt::ColdCreate(Box::new(wrong_receipt))
+            )
+            .with_subscriber(subscriber())
+            .await,
+        Err(SandboxStoreError::InvalidTransaction(
+            "receipt does not match the admitted Sandbox operation"
+        ))
+    ));
     assert_eq!(
-        store
-            .commit_cold_create(&ctx, &custody, receipt, &at)
+        store.sandbox_events(&ctx.sandbox_id, 0, 20).await.unwrap(),
+        before_events
+    );
+    assert!(!capture.text().contains("terminal_applied"));
+    assert_eq!(
+        effects
+            .commit_phase_c(&ctx, RetainedReceipt::ColdCreate(Box::new(receipt)))
+            .with_subscriber(subscriber())
             .await
             .unwrap(),
         Confirmed::Applied(())
     );
+    assert_eq!(capture.text().matches("terminal_applied").count(), 1);
     let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(2));
     let reopened = MongoSandboxStore::open(database.client(), database.name())
         .await
@@ -370,12 +435,14 @@ async fn exercise_bootstrap_with_policy(
         &replay.request.default_workspace.workspace_id,
     );
     assert_eq!(
-        reopened
-            .commit_cold_create(&ctx, &custody, retained, &later)
+        make_effects(Arc::new(reopened.clone()))
+            .commit_phase_c(&ctx, RetainedReceipt::ColdCreate(Box::new(retained)))
+            .with_subscriber(subscriber())
             .await
             .unwrap(),
         Confirmed::Replayed(())
     );
+    assert_eq!(capture.text().matches("terminal_applied").count(), 1);
     assert_eq!(
         reopened
             .sandbox_events(&ctx.sandbox_id, 0, 20)

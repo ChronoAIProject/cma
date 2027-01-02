@@ -267,17 +267,54 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
             valid_until: expires,
             lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         };
+        let placement_reads = Cell::new(0);
         let output = send_while_authorized(
             &receiver,
             send_handle,
-            || placed,
+            || {
+                placement_reads.set(placement_reads.get() + 1);
+                placed
+            },
             || panic!("refused receiver emitted an acceptance witness"),
             async { panic!("refused receiver polled its effect") },
             |_| async { panic!("refused receiver started a renewal") },
         )
         .await;
         assert_eq!(output, None::<()>);
+        assert_eq!(placement_reads.get(), usize::from(send_handle == &handle));
     }
+
+    let receiver = ConfirmedSandboxReceiver {
+        handle: handle.clone(),
+        acknowledgement: SandboxOwnerAcknowledgement {
+            owner: fixture_owner(1),
+        },
+        valid_until: now + Duration::from_secs(10),
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
+    };
+    let observations = Cell::new(0);
+    let output = send_while_authorized(
+        &receiver,
+        &handle,
+        || {
+            assert_eq!(observations.get(), 0);
+            observations.set(1);
+            true
+        },
+        || {
+            assert_eq!(observations.get(), 1);
+            observations.set(2);
+        },
+        async {
+            assert_eq!(observations.get(), 2);
+            observations.set(3);
+            17u8
+        },
+        |_| async { panic!("immediate effect unexpectedly renewed its lease") },
+    )
+    .await;
+    assert_eq!(output, Some(17));
+    assert_eq!(observations.get(), 3);
 }
 
 #[tokio::test(start_paused = true)]
