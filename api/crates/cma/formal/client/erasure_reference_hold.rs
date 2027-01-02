@@ -56,16 +56,24 @@ fn all_retained_identity_paths_have_the_original_order() {
 
 fn a_match_needs_the_entire_agent_prefix_in_any_position() {
     let prefixes: &[Vec<u8>] = &[vec![b'1', b':', b'a', b':'], vec![b'1', b':', b'b', b':']];
-    let holder: &[u8] = b"1:b:incarnation";
-    let similar: &[u8] = b"1:bXincarnation";
-    let short: &[u8] = b"1:b";
+    let holder: &[u8] = &[b'1', b':', b'b', b':', b'x'];
+    let similar: &[u8] = &[b'1', b':', b'b', b'X', b'x'];
+    let short: &[u8] = &[b'1', b':', b'b'];
     let selected = slot_matches(holder, prefixes);
     let foreign = slot_matches(similar, prefixes);
     let incomplete = slot_matches(short, prefixes);
     proof! {
+        assert(prefixes@[0]@ =~= seq![b'1', b':', b'a', b':']);
+        assert(prefixes@[1]@ =~= seq![b'1', b':', b'b', b':']);
+        assert(holder@ =~= seq![b'1', b':', b'b', b':', b'x']);
+        assert(similar@ =~= seq![b'1', b':', b'b', b'X', b'x']);
         assert(exact_slot_prefix(holder@, prefixes@[1]@));
-        assert(!exact_slot_prefix(similar@, prefixes@[0]@));
-        assert(!exact_slot_prefix(similar@, prefixes@[1]@));
+        assert(!exact_slot_prefix(similar@, prefixes@[0]@)) by {
+            assert(similar@[2] != prefixes@[0]@[2]);
+        }
+        assert(!exact_slot_prefix(similar@, prefixes@[1]@)) by {
+            assert(similar@[3] != prefixes@[1]@[3]);
+        }
         assert(!exact_slot_prefix(short@, prefixes@[0]@));
         assert(!exact_slot_prefix(short@, prefixes@[1]@));
     }
