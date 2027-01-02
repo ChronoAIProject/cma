@@ -155,12 +155,10 @@ impl Sandbox {
             ));
         }
         if !self.credential.validate()
-            || self.work.next_fence == 0
-            || self
-                .work
-                .prepared_installation_digest
-                .as_ref()
-                .is_some_and(|digest| !super::store::valid_admission_fingerprint(digest))
+            || !cma_sandbox_domain::sandbox_credential_validation::sandbox_credential_work(
+                self.work.next_fence,
+                self.work.prepared_installation_digest.as_deref(),
+            )
         {
             return Err(SandboxModelError::invalid_value(
                 "sandbox.credential_or_work",
@@ -240,9 +238,13 @@ impl Sandbox {
 
     /// The owner can restore revocation authority at any credential-bearing retirement step.
     pub fn allows_retirement_credential_recovery(&self) -> bool {
-        self.status == SandboxStatus::Retiring
-            && self.in_flight_operation().is_some()
-            && self.credential.source.is_managed()
+        use cma_sandbox_domain::sandbox_credential_validation::retirement_credential_route;
+
+        retirement_credential_route(
+            self.status,
+            self.in_flight_operation(),
+            self.credential.source.is_managed(),
+        )
     }
 
     /// Exhausted retirements keep their deletion intent and outstanding custody.

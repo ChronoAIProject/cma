@@ -1,0 +1,7 @@
+--- a/src/sandbox_credential_validation.rs
++++ b/src/sandbox_credential_validation.rs
+@@ -78,3 +78,3 @@
+     !value.as_bytes().is_empty()
+-        && value.as_bytes().len() <= 4096
++        && value.as_bytes().len() < 4096
+         && !value.chars().any(

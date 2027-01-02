@@ -69,23 +69,21 @@ impl RetirementCredentialRecovery {
     }
 
     pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
-        let Some(generation) = authority.token_generation else {
-            return self.previous_token_generation.is_none()
-                && authority.granted_at_ms > self.newer_than_ms
-                && authority.scope == self.expected_scope;
+        use cma_sandbox_domain::sandbox_credential_validation::{
+            retirement_credential_admission, RetirementCredential,
         };
-        if let Some(previous) = self.previous_token_generation {
-            return authority.scope == self.expected_scope
-                && generation >= previous
-                && (generation > previous
-                    || authority.granted_at_ms > self.newer_than_ms
-                    || self.authorization_updated);
-        }
-        // Retained rows may contain the hash of the entire historical consent.
-        // A verified authorization update can recheck the actual Sandbox scope.
-        self.authorization_updated
-            || (authority.scope == self.expected_scope
-                && authority.granted_at_ms > self.newer_than_ms)
+
+        retirement_credential_admission(
+            self.newer_than_ms,
+            &self.expected_scope,
+            self.previous_token_generation,
+            self.authorization_updated,
+            RetirementCredential {
+                granted_at_ms: authority.granted_at_ms,
+                scope: &authority.scope,
+                generation: authority.token_generation,
+            },
+        )
     }
 }
 

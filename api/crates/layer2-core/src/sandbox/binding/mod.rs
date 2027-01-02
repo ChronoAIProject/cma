@@ -72,8 +72,5 @@ pub(super) fn valid_binding_id(id: &str) -> bool {
 // Transport parsing belongs to the interface and adapter. Retained authority
 // still requires one bounded, nonempty destination without control characters.
 pub(super) fn valid_tool_endpoint(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 4096
-        && !value.chars().any(char::is_whitespace)
-        && !value.chars().any(char::is_control)
+    cma_sandbox_domain::sandbox_credential_validation::sandbox_tool_endpoint(value)
 }
