@@ -1,0 +1,5 @@
+--- a/src/custom_runtime_validation.rs
++++ b/src/custom_runtime_validation.rs
+@@ -70,1 +70,1 @@
+-    image_bytes <= 512
++    image_bytes < 512

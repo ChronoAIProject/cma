@@ -1,0 +1,5 @@
+--- a/src/custom_runtime_validation.rs
++++ b/src/custom_runtime_validation.rs
+@@ -213,1 +213,1 @@
+-        CustomBindingAction::CheckSuccessor
++        CustomBindingAction::Refuse

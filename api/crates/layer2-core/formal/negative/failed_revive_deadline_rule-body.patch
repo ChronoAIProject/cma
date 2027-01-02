@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules.rs
++++ b/src/sandbox/runtime_history_rules.rs
+@@ -84,1 +84,1 @@
+-    matches!(detected_ms.checked_add(budget_ms as i64), Some(value) if value == deadline_ms)
++    matches!(detected_ms.checked_add(budget_ms as i64), Some(value) if value >= deadline_ms)

@@ -4,6 +4,10 @@ use layer3_adapter::RetainedStartupPolicyPredecessor;
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::runtime_history_rules::{
+    retained_transition_custody, retained_transition_header, retained_transition_recheck,
+    RetainedTransitionCustody, RetainedTransitionHeader, RetainedTransitionLease,
+};
 use super::{Agent, Sandbox, SandboxModelError, SandboxRuntimeUpdateRequest, SandboxStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,37 +40,51 @@ pub struct RetainedRuntimePolicyBinding {
 }
 
 impl RetainedRuntimeTransition {
+    // formal: open — Preserve the original manual request and recheck live Revive custody before reading its unconsumed predecessor. | Stored Sandbox transition | runtime_history_rules::{retained_transition_header,retained_transition_recheck,retained_transition_custody} use the exact original request and lease. | sandbox::retained_runtime_transition::tests::retained_transition_refuses_stale_or_foreign_predecessors
     pub(super) fn validate_for(
         &self,
         sandbox: &Sandbox,
         update: &SandboxRuntimeUpdateRequest,
     ) -> Result<(), SandboxModelError> {
-        if self.request.sandbox_id != sandbox.id
-            || self.request.owner != sandbox.owner
-            || self.request.expected_revision >= sandbox.revision
-            || update.automatic
-            || update.started_at.is_none()
-            || update.target_version != self.request.target_image
-            || self.successor_generation <= self.request.predecessor.generation
-            || self.successor_generation > sandbox.lifecycle.runtime_generation_high_water
-        {
+        if !retained_transition_header(RetainedTransitionHeader {
+            sandbox: self.request.sandbox_id.as_str(),
+            original_sandbox: sandbox.id.as_str(),
+            owner: self.request.owner.as_str(),
+            original_owner: sandbox.owner.as_str(),
+            expected_revision: self.request.expected_revision,
+            revision: sandbox.revision,
+            automatic: update.automatic,
+            started: update.started_at.is_some(),
+            update_target: &update.target_version,
+            request_target: &self.request.target_image,
+            successor: self.successor_generation,
+            predecessor: self.request.predecessor.generation,
+            high_water: sandbox.lifecycle.runtime_generation_high_water,
+        }) {
             return Err(invalid());
         }
-        if update.completed_at.is_none() && sandbox.status == SandboxStatus::Reviving {
-            let lease = sandbox.in_flight_operation().ok_or_else(invalid)?;
-            if lease.op_id != self.operation_id
-                || lease.op_kind != MajorOpKind::ReviveSandbox
-                || sandbox.pending_followup_update() != Some(self.request.target_image.as_str())
-                || self.successor_generation != sandbox.lifecycle.runtime_generation_high_water
-            {
-                return Err(invalid());
-            }
-            // A persisted first leg still names the suspended predecessor.
-            // Binding the successor consumes that predecessor.
-            if lease.phase == OpExecPhase::Executing
-                && sandbox.lifecycle.suspended_runtime.is_some()
-            {
-                sandbox.validate_retained_source(&self.request)?;
+        if retained_transition_recheck(sandbox.status, update.completed_at.is_some()) {
+            let lease = sandbox
+                .in_flight_operation()
+                .map(|lease| RetainedTransitionLease {
+                    operation: &lease.op_id,
+                    kind: lease.op_kind,
+                    phase: lease.phase,
+                });
+            match retained_transition_custody(
+                lease,
+                &self.operation_id,
+                sandbox.pending_followup_update(),
+                &self.request.target_image,
+                self.successor_generation,
+                sandbox.lifecycle.runtime_generation_high_water,
+                sandbox.lifecycle.suspended_runtime.is_some(),
+            ) {
+                RetainedTransitionCustody::Refuse => return Err(invalid()),
+                RetainedTransitionCustody::Complete => {}
+                RetainedTransitionCustody::CheckSuspended => {
+                    sandbox.validate_retained_source(&self.request)?;
+                }
             }
         }
         Ok(())

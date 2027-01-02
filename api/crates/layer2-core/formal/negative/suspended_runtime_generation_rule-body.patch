@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules.rs
++++ b/src/sandbox/runtime_history_rules.rs
+@@ -198,1 +198,1 @@
+-    matches!(generation, Some(value) if value > 0 && value <= high_water)
++    matches!(generation, Some(value) if value > 0 && value < high_water)

@@ -1,0 +1,5 @@
+--- a/src/custom_runtime_validation.rs
++++ b/src/custom_runtime_validation.rs
+@@ -170,1 +170,1 @@
+-        || matches!(request, Some(request) if !request.automatic && request.image == target && !request.completed)
++        || matches!(request, Some(request) if request.image == target && !request.completed)

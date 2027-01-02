@@ -1,0 +1,7 @@
+--- a/src/sandbox/runtime_history_rules_spec.rs
++++ b/src/sandbox/runtime_history_rules_spec.rs
+@@ -165,2 +165,2 @@
+-    &&& (next is CheckSuspended) == (exact && check)
+-    &&& (next is Complete) == (exact && !check)
++    &&& (next is CheckSuspended) ==> (exact && check)
++    &&& (next is Complete) ==> exact

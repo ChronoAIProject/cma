@@ -291,3 +291,6 @@ mod rotation_agent_roster_client;
 
 mod custom_runtime_authority_client;
 mod startup_parents_client;
+mod runtime_image_client;
+
+mod custom_runtime_validation_client;

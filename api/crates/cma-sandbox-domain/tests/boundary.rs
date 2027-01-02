@@ -999,3 +999,8 @@ mod sandbox_validation;
 mod rotation_agent_roster;
 
 mod custom_runtime_authority_cases;
+#[path = "runtime_image.rs"]
+mod runtime_image;
+
+#[path = "custom_runtime_validation_cases.rs"]
+mod custom_runtime_validation_cases;

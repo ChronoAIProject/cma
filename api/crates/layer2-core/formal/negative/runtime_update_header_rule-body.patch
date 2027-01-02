@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules.rs
++++ b/src/sandbox/runtime_history_rules.rs
+@@ -159,1 +159,1 @@
+-    if checked.is_some() {
++    if checked.is_none() {
