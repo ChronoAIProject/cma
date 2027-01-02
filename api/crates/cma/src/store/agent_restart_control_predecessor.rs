@@ -136,7 +136,7 @@ pub(super) fn matches_acceptance(row: &Document, acceptance: &AgentRestartAccept
             .is_some_and(|at| ordered_stop(at, &source.stop.completed_at, &acceptance.accepted_at))
 }
 
-// formal: core — Compare the decoded Stop predecessor and its original ordered timestamps. | fenced_timeout::restart_predecessor_rules::restart_predecessor
+// formal: no decision — Compare the decoded Stop predecessor and its original ordered timestamps. Uses cma_operation_runner::fenced_timeout::restart_predecessor_rules::restart_predecessor.
 pub(in crate::store) fn matches_claimed_acceptance(
     row: &Document,
     acceptance: &AgentRestartAcceptance,

@@ -29,6 +29,7 @@ pub(super) fn runtime_identity(value: &AgentRuntimeLineage) -> RuntimeIdentity {
 }
 
 impl AgentWorker {
+    // formal: blocked — Reserve rollback at the server cutoff and run only the retained lease. | async Store and clock | Retry the deadline reservation once within the proved skew window, then execute only after Applied supplies the reserved lease. | sandbox::agent_worker_tests::cleanup_scheduling_tests::durable_control_tests::boundaries::c5_restart_45s_late_open_cannot_publish
     pub(super) async fn reserve_and_run_restart_rollback(
         &self,
         store: &crate::store::MongoSandboxStore,
@@ -73,6 +74,7 @@ impl AgentWorker {
             .await
     }
 
+    // formal: blocked — Stop the reserved Restart receiver and settle its physical receipt. | async Store and runtime calls | The rollback_runtime, stop_wait_ms and rollback_stop_reply rules select the receiver and result before the existing exact receipt validation and live custody read. | sandbox::agent_worker_tests::cleanup_scheduling_tests::durable_control_tests::boundaries::c5_restart_45s_late_open_cannot_publish
     async fn execute_scoped_restart_rollback(
         &self,
         store: &crate::store::MongoSandboxStore,
@@ -99,20 +101,51 @@ impl AgentWorker {
             }
         };
         let pin = runtime_identity(source.runtime());
-        if context.sandbox.runtime.as_ref().is_none_or(|binding| {
-            binding.boot_id.as_deref() != Some(pin.boot_id.as_str())
-                || binding.provision_generation != Some(pin.generation)
-        }) || context.worktree.revision != source.worktree_revision
-            || context
-                .sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .and_then(|home| home.identity().ok())
-                .as_ref()
-                != Some(&pin.home_identity)
-        {
+        use cma_operation_runner::fenced_timeout::{
+            restart_receiver_rules::{
+                restart_observed_value, rollback_runtime, rollback_stop_reply, RollbackRuntimeStep,
+                RollbackStopAction,
+            },
+            stop_agent_rules::{stop_wait_ms, StopReply},
+        };
+        let runtime = context
+            .sandbox
+            .runtime
+            .as_ref()
+            .map(|binding| (binding.boot_id.as_deref(), binding.provision_generation));
+        if !matches!(
+            rollback_runtime(
+                &pin.boot_id,
+                pin.generation,
+                source.worktree_revision,
+                runtime,
+                context.worktree.revision,
+                &pin.home_identity,
+                None,
+            ),
+            RollbackRuntimeStep::ReadHome
+        ) {
+            return Ok(Outcome::Superseded);
+        }
+        let home = context
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .and_then(|home| restart_observed_value(home.identity()));
+        if !matches!(
+            rollback_runtime(
+                &pin.boot_id,
+                pin.generation,
+                source.worktree_revision,
+                runtime,
+                context.worktree.revision,
+                &pin.home_identity,
+                Some(home.as_deref()),
+            ),
+            RollbackRuntimeStep::Proceed
+        ) {
             return Ok(Outcome::Superseded);
         }
         if needs_reservation {
@@ -152,12 +185,12 @@ impl AgentWorker {
             .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
             .ok_or(SandboxStoreError::Conflict)?;
         let current = confirmed_control_lease(tracked.as_deref(), lease)?;
-        let remaining =
-            u64::try_from(current.lease_until_ms.saturating_sub(now_ms)).unwrap_or_default();
-        if remaining == 0 {
+        let Some(remaining) =
+            stop_wait_ms(false, now_ms, lease.deadline_at_ms, current.lease_until_ms)
+        else {
             return Ok(Outcome::AwaitingQuiescence);
-        }
-        let reply = match tokio::time::timeout(
+        };
+        let returned = match tokio::time::timeout(
             Duration::from_millis(remaining).min(self.config.open_timeout),
             self.dependencies
                 .adapter
@@ -165,9 +198,15 @@ impl AgentWorker {
         )
         .await
         {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(AdapterError::StaleFence { .. })) => return Ok(Outcome::StaleFence),
-            Ok(Err(error)) => {
+            Ok(Ok(reply)) => StopReply::Accepted(reply),
+            Ok(Err(AdapterError::StaleFence { .. })) => StopReply::StaleFence,
+            Ok(Err(error)) => StopReply::Failed(error),
+            Err(_) => StopReply::TimedOut,
+        };
+        let reply = match rollback_stop_reply(returned) {
+            RollbackStopAction::Validate(reply) => reply,
+            RollbackStopAction::Stale => return Ok(Outcome::StaleFence),
+            RollbackStopAction::WarnFailure(error) => {
                 let failure = super::support::adapter_failure(error);
                 tracing::warn!(
                     agent_id = %agent.id,
@@ -179,7 +218,7 @@ impl AgentWorker {
                 );
                 return Ok(Outcome::AwaitingQuiescence);
             }
-            Err(_) => {
+            RollbackStopAction::WarnTimeout => {
                 tracing::warn!(
                     agent_id = %agent.id,
                     operation_id = %lease.op_id,
@@ -188,6 +227,7 @@ impl AgentWorker {
                 );
                 return Ok(Outcome::AwaitingQuiescence);
             }
+            RollbackStopAction::Pending => return Ok(Outcome::AwaitingQuiescence),
         };
         let acknowledgement = DurableAgentControlReceipt::stop(&request, reply)
             .map_err(|_| SandboxStoreError::Unavailable("agent_runtime_rejected".into()))?;

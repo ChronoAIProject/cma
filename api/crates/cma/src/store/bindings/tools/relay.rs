@@ -6,7 +6,6 @@ use crate::store::agent_control_transaction::restart::plan::{
 };
 use crate::store::agent_tool_open::{read_verified, OpenIdentity, OpenPublication};
 use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::AgentRestartSource;
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentResponse};
@@ -234,6 +233,7 @@ impl MongoProviderToolSource {
         Ok((row, status))
     }
 
+    // formal: blocked — Read the selected retained predecessor's Relay. | async MongoDB and BSON observations | The relay_writer, relay_attachment, relay_predecessor and relay_retained rules qualify the exact live writer and original attachment. | sandbox::agent_worker_tests::cleanup_scheduling_tests::durable_control_tests::boundaries::c5_stop_first_prompt_restart_without_conflict
     async fn predecessor_used_relay(
         &self,
         row: &Document,
@@ -249,41 +249,76 @@ impl MongoProviderToolSource {
         let source = work.acceptance.source.as_ref().ok_or_else(refused)?;
         let current: PinnedRestartDispatch = read_witness(row, PINNED_RESTART_DISPATCH)?;
         let current_time = mongodb::bson::DateTime::now().timestamp_millis();
-        if work.lease.op_kind != MajorOpKind::RestartAgent
-            || work.lease.phase != OpExecPhase::Executing
-            || work.lease.lease_until_ms <= current_time
-            || work.lease.deadline_at_ms <= current_time
-            || current.operation_id != work.lease.op_id
-            || current.write_fence != fence
-            || current.write_fence != work.lease.op_fence
-            || current.provenance.originating_fence != work.lease.originating_fence()
-            || current.attachment != *request
-            || !matches_restart_runtime(&current.provenance, source, source.runtime())
-            || scope.runtime.boot_id.as_deref() != Some(source.runtime().boot_id.as_str())
-            || scope.runtime.provision_generation != Some(source.runtime().generation)
-            || request.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
-        {
+        use cma_operation_runner::fenced_timeout::restart_receiver_rules::{
+            relay_attachment, relay_predecessor, relay_retained, relay_writer, RelayPin,
+            RelayPredecessor, RelayWriter,
+        };
+        let writer = RelayWriter {
+            kind: work.lease.op_kind,
+            phase: work.lease.phase,
+            until_ms: work.lease.lease_until_ms,
+            deadline_ms: work.lease.deadline_at_ms,
+            operation: &work.lease.op_id,
+            fence: work.lease.op_fence,
+            origin: work.lease.originating_fence(),
+        };
+        let pin = RelayPin {
+            operation: &current.operation_id,
+            fence: current.write_fence,
+            origin: current.provenance.originating_fence,
+        };
+        if !relay_writer(writer, pin, fence, current_time) {
             return Err(refused().into());
         }
-        let predecessor_incarnation = work
-            .acceptance
-            .next_incarnation
-            .checked_sub(1)
-            .filter(|number| *number > 0)
-            .ok_or_else(refused)?;
-        let (open, numbered) = if predecessor_incarnation == 1 {
-            // The original hosted attachment has a stable identity even when
-            // its v4 runtime mutation uses a separate effect key.
-            let operation = AgentProcessAction::Open.operation_id(scope.agent_id.as_str(), 1);
-            (
-                AgentOpenRequest::new(operation, request.options.clone(), None),
-                false,
-            )
-        } else {
-            (
-                settled_predecessor(row, scope, source, predecessor_incarnation)?,
-                true,
-            )
+        use cma_operation_runner::fenced_timeout::restart_store_rules::{
+            restart_pin_runtime, RestartPinRuntime,
+        };
+        let runtime = source.runtime();
+        let observed_runtime = &current.provenance.runtime;
+        let runtime_matches = restart_pin_runtime(
+            RestartPinRuntime {
+                sandbox: &observed_runtime.sandbox_id,
+                generation: observed_runtime.generation,
+                home: &observed_runtime.home_identity,
+                boot: &observed_runtime.boot_id,
+            },
+            RestartPinRuntime {
+                sandbox: runtime.sandbox_id.as_str(),
+                generation: runtime.generation,
+                home: &runtime.home_identity,
+                boot: &runtime.boot_id,
+            },
+        );
+        if !relay_attachment(
+            &current.attachment,
+            request,
+            AgentOpenRequest::eq,
+            runtime_matches,
+            current.provenance.workspace_id.as_deref(),
+            source.stop.workspace_id.as_str(),
+            scope.runtime.boot_id.as_deref(),
+            scope.runtime.provision_generation,
+            &runtime.boot_id,
+            runtime.generation,
+            request.resume_conversation.as_deref(),
+            &source.conversation_id,
+        ) {
+            return Err(refused().into());
+        }
+        let (open, numbered) = match relay_predecessor(work.acceptance.next_incarnation) {
+            RelayPredecessor::Refuse => return Err(refused().into()),
+            RelayPredecessor::Original => {
+                // The original hosted attachment has a stable identity even when
+                // its v4 runtime mutation uses a separate effect key.
+                let operation = AgentProcessAction::Open.operation_id(scope.agent_id.as_str(), 1);
+                (
+                    AgentOpenRequest::new(operation, request.options.clone(), None),
+                    false,
+                )
+            }
+            RelayPredecessor::Numbered(incarnation) => {
+                (settled_predecessor(row, scope, source, incarnation)?, true)
+            }
         };
         let mut predecessor = scope.clone();
         if source.qualified_runtime.is_some() {
@@ -294,12 +329,20 @@ impl MongoProviderToolSource {
         predecessor.request_sha256.clone_from(&open.request_sha256);
         predecessor.numbered_open = numbered.then(|| open.operation_id.clone());
         let previous = self.relay_record(&predecessor, session).await?;
-        Ok(previous.is_some_and(|record| {
-            record.confirmed
-                && record.request == open
-                && record.conversation.as_ref() == request.resume_conversation.as_ref()
-                && record.boot_id == predecessor.runtime.boot_id
-        }))
+        Ok(relay_retained(
+            previous.as_ref().map(|record| {
+                (
+                    record.confirmed,
+                    &record.request,
+                    record.conversation.as_deref(),
+                    record.boot_id.as_deref(),
+                )
+            }),
+            &open,
+            AgentOpenRequest::eq,
+            request.resume_conversation.as_deref(),
+            predecessor.runtime.boot_id.as_deref(),
+        ))
     }
 
     pub(super) async fn confirm_relay_open(

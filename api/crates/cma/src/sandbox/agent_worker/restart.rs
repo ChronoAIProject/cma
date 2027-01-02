@@ -19,7 +19,7 @@ use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, Track
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},
-    Agent, SandboxStatus, WorkspaceStatus, WorktreeStatus,
+    Agent,
 };
 use layer3_adapter::codex::render_launch;
 use layer3_adapter::hosted::{
@@ -64,7 +64,7 @@ impl AgentWorker {
         }
     }
 
-    // formal: blocked — Attach to the acknowledged restart with the confirmed Agent settings.
+    // formal: blocked — Send the Restart and reconnect the selected conversation. | async runtime and attachment calls | The typed receipt and reconnect rules select the original acknowledgement and exact returned conversation. | sandbox::agent_worker_tests::cleanup_scheduling_tests::durable_control_tests::boundaries::c5_stop_first_prompt_restart_without_conflict
     async fn restart_and_attach(
         &self,
         agent: &Agent,
@@ -81,11 +81,17 @@ impl AgentWorker {
         )
         .await?;
         let evidence = DurableAgentControlReceipt::restart(request, reply)?;
-        let DurableAgentControlReceipt::Restart {
-            provenance,
-            response,
-        } = &evidence
-        else {
+        use cma_operation_runner::fenced_timeout::restart_receiver_rules::{
+            restart_observed_value, restart_reconnected,
+        };
+        let observed = match &evidence {
+            DurableAgentControlReceipt::Restart {
+                provenance,
+                response,
+            } => Ok((provenance, response)),
+            other => Err(other),
+        };
+        let Some((provenance, response)) = restart_observed_value(observed) else {
             return Err(AdapterError::Rejected(
                 "expected Restart acknowledgement".into(),
             ));
@@ -119,7 +125,7 @@ impl AgentWorker {
             ),
         )
         .await?;
-        if channel.conversation_id.as_deref() != Some(conversation) {
+        if !restart_reconnected(conversation, channel.conversation_id.as_deref()) {
             return Err(AdapterError::Rejected(
                 "attached Restart conversation changed".into(),
             ));
@@ -127,28 +133,51 @@ impl AgentWorker {
         Ok((evidence, channel))
     }
 
+    // formal: blocked — Read the selected runtime's ready process status. | async cached or provider runtime observation | The restart_runtime_read and restart_pin_runtime rules select the read and exact persisted runtime identity. | sandbox::agent_worker_tests::cleanup_scheduling_tests::durable_control_tests::observations::scoped_restart_publishes_one_sandbox_ready_event
     async fn runtime_is_pinned(&self, context: &AgentContext, pin: &AgentRuntimeLineage) -> bool {
-        if context.sandbox.status != SandboxStatus::Active
-            || context.sandbox.in_flight_operation().is_some()
-            || context.workspace.status != WorkspaceStatus::Ready
-            || context.worktree.status != WorktreeStatus::Ready
-        {
-            return false;
-        }
-        let status = match context.runtime_status.as_ref() {
-            Some(status) => status.ready_process_identity().map_err(Into::into),
-            None => self
+        use cma_operation_runner::fenced_timeout::restart_receiver_rules::{
+            restart_observed_value, restart_runtime_read, RuntimeRead,
+        };
+        use cma_operation_runner::fenced_timeout::restart_store_rules::{
+            restart_pin_runtime, RestartPinRuntime,
+        };
+        let status = match restart_runtime_read(
+            context.sandbox.status,
+            context.sandbox.in_flight_operation(),
+            context.workspace.status,
+            context.worktree.status,
+            context.runtime_status.as_ref(),
+        ) {
+            RuntimeRead::Refuse => return false,
+            RuntimeRead::Inspect(status) => status.ready_process_identity().map_err(Into::into),
+            RuntimeRead::Fetch => self
                 .dependencies
                 .adapter
                 .runtime_status(&context.runtime)
                 .await
                 .and_then(|status| status.ready_process_identity().map_err(Into::into)),
         };
-        status.is_ok_and(|identity| identity == runtime_identity(pin))
+        let Some(identity) = restart_observed_value(status) else {
+            return false;
+        };
+        restart_pin_runtime(
+            RestartPinRuntime {
+                sandbox: &identity.sandbox_id,
+                generation: identity.generation,
+                home: &identity.home_identity,
+                boot: &identity.boot_id,
+            },
+            RestartPinRuntime {
+                sandbox: pin.sandbox_id.as_str(),
+                generation: pin.generation,
+                home: &pin.home_identity,
+                boot: &pin.boot_id,
+            },
+        )
     }
 }
 
-// formal: core — Build the receiver request only for the exact executing Restart and original fence. | fenced_timeout::control_helper_rules::restart_request_lease
+// formal: no decision — Build the receiver request only for the exact executing Restart and original fence. Uses cma_operation_runner::fenced_timeout::control_helper_rules::restart_request_lease.
 fn restart_request(
     agent: &Agent,
     source: &AgentRestartSource,
@@ -233,6 +262,7 @@ fn restart_deadline_remaining(lease: &ActiveOpLease, now_ms: i64) -> Duration {
     Duration::from_millis(u64::try_from(remaining).unwrap_or_default())
 }
 
+// formal: blocked — Wait for the current control lease to expire or be withdrawn. | Tokio time and watch | Sample the observed expiry, respond to each renewal and end immediately for a withdrawn watch. | sandbox::agent_worker::restart::tests::restart_custody_wait_expires_when_untracked
 pub(super) async fn wait_for_control_custody_loss(
     tracked: Option<&TrackedLifecycleLease>,
     lease: &ActiveOpLease,
@@ -285,6 +315,7 @@ async fn restart_effect_race<R, E>(
 }
 
 impl AgentWorker {
+    // formal: blocked — Drive the claimed Restart from retained source and confirmed pin to publication. | async Store, runtime and attachment calls | Preserve pin confirmation, timer priority, fresh custody, release before the post-supersession clock and rollback at equality. | sandbox::agent_worker_tests::cleanup_scheduling_tests::durable_control_tests::boundaries::c5_restart_45s_late_open_cannot_publish
     pub(super) async fn run_scoped_restart(
         &self,
         store: &crate::store::MongoSandboxStore,

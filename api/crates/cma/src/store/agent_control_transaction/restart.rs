@@ -581,7 +581,7 @@ pub(in crate::store) fn qualified_restart_source<'acceptance>(
     .then_some(source)
 }
 
-// formal: core — Qualify the claimed Restart source before asking for its saved Stop predecessor. | fenced_timeout::control_helper_rules::claimed_restart_source
+// formal: no decision — Qualify the claimed Restart source before asking for its saved Stop predecessor. Uses cma_operation_runner::fenced_timeout::control_helper_rules::claimed_restart_source.
 pub(in crate::store) fn qualified_claimed_restart_source<'acceptance>(
     row: &mongodb::bson::Document,
     agent: &Agent,

@@ -337,7 +337,7 @@ pub(in crate::store) fn read_work(
     read_work_with_source(row, agent, qualified_restart_source)
 }
 
-// formal: core — Qualify the actual claimed Restart acceptance, lease, source and Open ledger in order. | fenced_timeout::control_helper_rules::claimed_restart_work
+// formal: no decision — Qualify the actual claimed Restart acceptance, lease, source and Open ledger in order. Uses cma_operation_runner::fenced_timeout::control_helper_rules::claimed_restart_work.
 pub(in crate::store) fn read_claimed_work(
     row: &Document,
     agent: &Agent,
@@ -365,10 +365,11 @@ pub(in crate::store) fn read_claimed_work(
     ) {
         return Err(SandboxStoreError::Conflict);
     }
-    let acceptance = row
-        .get(ACTIVE_RESTART_FIELD)
-        .cloned()
-        .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok());
+    let acceptance = row.get(ACTIVE_RESTART_FIELD).cloned().and_then(|value| {
+        cma_operation_runner::fenced_timeout::restart_receiver_rules::restart_observed_value(
+            mongodb::bson::deserialize_from_bson(value),
+        )
+    });
     facts.acceptance = Some(acceptance.as_ref());
     if !matches!(
         claimed_restart_work(agent.status, stop, &facts),
@@ -376,10 +377,11 @@ pub(in crate::store) fn read_claimed_work(
     ) {
         return Err(invalid());
     }
-    let lease = row
-        .get("op_lease")
-        .cloned()
-        .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok());
+    let lease = row.get("op_lease").cloned().and_then(|value| {
+        cma_operation_runner::fenced_timeout::restart_receiver_rules::restart_observed_value(
+            mongodb::bson::deserialize_from_bson(value),
+        )
+    });
     facts.lease = Some(lease.as_ref());
     let ClaimedRestartWork::QualifySource(accepted, held) =
         claimed_restart_work(agent.status, stop, &facts)
@@ -507,7 +509,7 @@ fn read_restart_record_with_source(
     })
 }
 
-// formal: core — Project the original Restart Open and work ledger to the exact ledger rule. | operation_rules::restart_pin_rules::restart_open_ledger
+// formal: no decision — Project the original Restart Open and work ledger to the exact ledger rule. Uses cma_core_store::operation_rules::restart_pin_rules::restart_open_ledger.
 fn restart_ledger_valid(
     agent: &Agent,
     acceptance: &AgentRestartAcceptance,
