@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_agent_rules.rs
++++ b/src/fenced_timeout/stop_agent_rules.rs
+@@ -103,3 +103,3 @@
+         Ok(receipt) => StopContinuation::Settle { lease, receipt },
+-        Err(error) => StopContinuation::Refuse(error),
++        Err(_) => StopContinuation::AwaitingQuiescence,
+     }

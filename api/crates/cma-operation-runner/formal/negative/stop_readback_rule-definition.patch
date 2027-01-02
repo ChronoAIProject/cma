@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_settlement_rules_spec.rs
++++ b/src/fenced_timeout/stop_settlement_rules_spec.rs
+@@ -90,3 +90,3 @@
+     match (time, observed) {
+-        (None, _) => step is Unconfirmed,
++        (None, _) => step is Unconfirmed || step is Applied,
+         (Some(at), None) => step == StopReadback::ReadAt(at),

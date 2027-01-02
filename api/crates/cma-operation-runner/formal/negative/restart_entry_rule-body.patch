@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -237,3 +237,3 @@
+         Some(Err(error)) => RestartEntry::InvalidClock(error),
+-        Some(Ok(now)) if i128::from(now) + 4_000 >= i128::from(deadline) => {
++        Some(Ok(now)) if i128::from(now) + 4_000 > i128::from(deadline) => {
+             RestartEntry::ReserveRollback

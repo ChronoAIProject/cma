@@ -2,7 +2,7 @@ use cma_operation_runner::fenced_timeout::restart_dispatch_rules::*;
 
 #[test]
 fn restart_checks_credit_before_a_fresh_pin() {
-    let mut facts = DispatchFacts::<u8, u8> {
+    let mut facts = DispatchFacts::<u8, u8, u8> {
         fence: None,
         owner_fenced: false,
         row: None,

@@ -4,6 +4,6 @@
      &&& (plan is Refuse <==> !supported)
 -    &&& (plan is KeepOwnerAcknowledgement <==> retain)
 -    &&& (plan is RemoveOwnerAcknowledgement <==> supported && !retain)
-+    &&& (plan is KeepOwnerAcknowledgement ==> supported)
++    &&& (plan is KeepOwnerAcknowledgement ==> retain || reason == Some(StopReason::BindingRetired) && conversation is Some)
 +    &&& (plan is RemoveOwnerAcknowledgement ==> supported && !retain)
  }

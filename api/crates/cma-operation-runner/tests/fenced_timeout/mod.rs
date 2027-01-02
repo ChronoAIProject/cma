@@ -453,3 +453,5 @@ mod restart_dispatch;
 mod create_home_store;
 mod restart_rollback;
 mod retained_revive;
+
+mod restart_credit;

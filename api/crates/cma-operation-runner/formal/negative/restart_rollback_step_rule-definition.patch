@@ -4,6 +4,6 @@
      &&& (step is Fence <==> facts.fence is None)
 -    &&& (step is Stale <==> facts.fence == Some(RollbackFence::Stale))
 -    &&& (step is Superseded <==> facts.fence == Some(RollbackFence::Superseded)
-+    &&& (step is Stale ==> facts.fence == Some(RollbackFence::Stale) || prepared && facts.written == Some(false))
++    &&& (step is Stale ==> facts.fence == Some(RollbackFence::Stale) || prepared && (facts.written matches Some(answer) && !answer))
 +    &&& (step is Superseded ==> facts.fence == Some(RollbackFence::Superseded)
-         || fenced && facts.current == Some(false) || prepared && facts.written == Some(false))
+         || fenced && (facts.current matches Some(answer) && !answer) || prepared && (facts.written matches Some(answer) && !answer))

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_credit_rules.rs
++++ b/src/fenced_timeout/restart_credit_rules.rs
+@@ -34,3 +34,3 @@
+         None => return DispatchCredit::ReadParent,
+-        Some(None) => return DispatchCredit::MissingParent,
++        Some(None) => return DispatchCredit::OwnerConflict,
+         Some(Some(parent_owner)) => parent_owner,
