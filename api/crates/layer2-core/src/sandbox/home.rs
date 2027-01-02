@@ -158,7 +158,7 @@ impl SandboxHome {
         }
     }
 
-    // formal: open — Pass the real pool selection and receipt to cma_sandbox_domain::home_recovery::native_claim_source and received_home_claim. The detached claim's underlying adapter spec and network validators still qualify its request.
+    // formal: no decision — Pass the actual pool and receipt to cma_sandbox_domain::home_recovery::native_claim_source and received_home_claim, using the named Adapter validation rules and returning the same accepted claim.
     pub(in crate::sandbox) fn native_claim(
         &self,
     ) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {

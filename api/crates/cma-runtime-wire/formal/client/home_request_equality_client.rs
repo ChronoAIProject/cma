@@ -40,7 +40,7 @@ pub fn check_home_volume_validation(policy: &HomeVolumePolicy, good: &str, inval
     let bad_scope = home_volume_validation(policy, Some(("", "", Some(invalid_scope))));
     let bad_lineage = home_volume_validation(policy, Some((good, "", None)));
     let ghost capacity = policy.capacity_gib;
-    assert(valid is None && (bad_scope matches Some(detail) && detail@ == "home provider scope is invalid"@) && (bad_lineage matches Some(detail) && detail@ == "home allocation lineage is invalid"@) && capacity <= 1_024); // checks home_volume_validation_result with home_request_equality::check_home_volume_validation in home_request_equality::home_request_refuses_policy_scope_and_lineage_in_order
+    assert(valid is None && (bad_scope matches Some(detail) && detail@ == "home provider scope is invalid"@) && (bad_lineage matches Some(detail) && detail@ == "home allocation lineage is invalid"@) && capacity <= 1_024); // checks home_volume_validation_result with home_request_equality_client::check_home_volume_validation in home_request_equality::home_request_refuses_policy_scope_and_lineage_in_order
 }
 
 pub fn check_home_native_layout(legacy: &HomeVolumePolicy, empty: &HomeVolumePolicy, full: &HomeVolumePolicy)
@@ -49,7 +49,7 @@ pub fn check_home_native_layout(legacy: &HomeVolumePolicy, empty: &HomeVolumePol
     let a = legacy.is_native_vct();
     let b = empty.is_native_vct();
     let c = full.is_native_vct();
-    assert(!a && b && c); // checks home_native_layout_result with home_request_equality::check_home_native_layout in home_request_equality::both_native_modes_keep_controller_storage
+    assert(!a && b && c); // checks home_native_layout_result with home_request_equality_client::check_home_native_layout in home_request_equality::both_native_modes_keep_controller_storage
 }
 
 }

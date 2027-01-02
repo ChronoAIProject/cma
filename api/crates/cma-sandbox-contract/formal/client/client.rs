@@ -10,6 +10,7 @@ use vstd::prelude::*;
 
 mod home_receipt_client;
 mod native_authority_client;
+mod native_network_client;
 mod native_pool_client;
 
 include!("contract_access_client.rs");

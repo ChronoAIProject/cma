@@ -158,3 +158,95 @@ fn native_claim_reuses_only_the_exact_home_and_provider_labels() {
         assert!(!native_claim_authority_valid(foreign));
     }
 }
+
+#[test]
+fn native_pool_shape_qualifies_before_encoding_and_pin() {
+    use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
+    use cma_sandbox_contract::native_pool::{
+        native_pool_shape, NativePoolShape, NativePoolShapeStep::*,
+    };
+    let home = HomeVolumePolicy {
+        mode: HomeVolumeMode::NativeVctFullHomeV2,
+        storage_class: "storage".into(),
+        capacity_gib: 64,
+        template_name: String::new(),
+        template_generation: String::new(),
+    };
+    let digest = "a".repeat(64);
+    let image = format!("image@sha256:{digest}");
+    let exact = NativePoolShape {
+        cold_canary: true,
+        home: &home,
+        image: &image,
+        layout: Some("2"),
+        required_layout: "2",
+        cpu_millis: 1000,
+        memory_mib: 2048,
+    };
+    assert_eq!(
+        native_pool_shape(
+            NativePoolShape {
+                layout: None,
+                ..exact
+            },
+            None,
+            None
+        ),
+        Refused("image does not support full /home initialization")
+    );
+    assert_eq!(native_pool_shape(exact, None, Some(None)), ReadEncoding);
+    assert_eq!(
+        native_pool_shape(exact, Some(None), Some(None)),
+        Refused("invalid native pool configuration")
+    );
+    assert_eq!(
+        native_pool_shape(exact, Some(Some(65_536)), None),
+        ReadImagePin
+    );
+    assert_eq!(
+        native_pool_shape(exact, Some(Some(65_537)), None),
+        Refused("native pool configuration exceeds its bound")
+    );
+    assert_eq!(
+        native_pool_shape(exact, Some(Some(65_536)), Some(None)),
+        Refused("pool image must be pinned by digest")
+    );
+    let pin = Some(Some(("image", digest.as_str())));
+    assert_eq!(native_pool_shape(exact, Some(Some(1)), pin), Accepted);
+    assert_eq!(
+        native_pool_shape(
+            NativePoolShape {
+                cpu_millis: 0,
+                ..exact
+            },
+            Some(Some(1)),
+            pin
+        ),
+        Refused("invalid native warm pool configuration")
+    );
+}
+
+#[test]
+fn recorded_contract_three_keeps_its_assignment_version() {
+    use cma_sandbox_contract::native_pool::{native_pool_image, NativePoolImage::*};
+    assert_eq!(
+        native_pool_image(true, Some("3"), Some("1"), "4", "2"),
+        Accepted
+    );
+    assert_eq!(
+        native_pool_image(false, Some("3"), Some("1"), "4", "2"),
+        ContractMismatch
+    );
+    assert_eq!(
+        native_pool_image(true, Some("3"), Some("2"), "4", "2"),
+        BootstrapMismatch("recorded image does not support runtime pool assignment")
+    );
+    assert_eq!(
+        native_pool_image(true, Some("4"), Some("2"), "4", "2"),
+        Accepted
+    );
+    assert_eq!(
+        native_pool_image(true, Some("4"), Some("1"), "4", "2"),
+        BootstrapMismatch("image does not support runtime pool assignment")
+    );
+}

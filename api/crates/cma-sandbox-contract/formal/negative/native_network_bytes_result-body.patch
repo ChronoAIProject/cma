@@ -1,0 +1,5 @@
+--- a/src/native_network.rs
++++ b/src/native_network.rs
+@@ -45,1 +45,1 @@
+-    (total, total <= 65_536)
++    (total, total < 65_536)

@@ -56,47 +56,41 @@ impl NativePoolSpec {
         self.validate_with(crate::runtime_bootstrap::admit_pool_image)
     }
 
+    // formal: no decision — Preserve the original image and policy refusals, and provide installed layout, encoded length and split image to cma_sandbox_contract::native_pool::native_pool_shape.
     pub(super) fn validate_with(&self, admit_image: fn(&RuntimeImage) -> Result<()>) -> Result<()> {
+        use cma_sandbox_contract::native_pool::{
+            native_pool_shape, NativePoolShape, NativePoolShapeStep,
+        };
+
         admit_image(&self.image)?;
         self.home.validate()?;
-        if self.cold_canary && !(self.home.is_native_vct() && self.home.mounts_full_home()) {
-            return Err(rejected(
-                "runtime canary pools require native full-home allocation",
-            ));
-        }
-        if self.home.mounts_full_home()
-            && self
+        let shape = NativePoolShape {
+            cold_canary: self.cold_canary,
+            home: &self.home,
+            image: &self.image.uri,
+            layout: self
                 .image
                 .labels
                 .get(crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL)
-                .map(String::as_str)
-                != Some(crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION)
-        {
-            return Err(rejected("image does not support full /home initialization"));
-        }
-        if serde_json::to_vec(self)
-            .map_err(|_| rejected("invalid native pool configuration"))?
-            .len()
-            > 64 * 1024
-        {
-            return Err(rejected("native pool configuration exceeds its bound"));
-        }
-        let Some((name, digest)) = self.image.uri.rsplit_once("@sha256:") else {
-            return Err(rejected("pool image must be pinned by digest"));
+                .map(String::as_str),
+            required_layout: crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION,
+            cpu_millis: self.cpu_millis,
+            memory_mib: self.memory_mib,
         };
-        if name.is_empty()
-            || !crate::provider_finality::digest(digest)
-            || self.image.uri.len() > 2048
-            || self.image.uri.chars().any(char::is_whitespace)
-            || !(1..=1_048_576).contains(&self.cpu_millis)
-            || !(1..=1_048_576).contains(&self.memory_mib)
-            || !super::super::model::dns_label(&self.home.storage_class)
-            || (!self.home.is_native_vct()
-                && !super::super::model::dns_label(&self.home.template_name))
-        {
-            return Err(rejected("invalid native warm pool configuration"));
+        let mut encoded = None;
+        let mut pin = None;
+        loop {
+            match native_pool_shape(shape, encoded, pin) {
+                NativePoolShapeStep::Refused(detail) => return Err(rejected(detail)),
+                NativePoolShapeStep::Accepted => return Ok(()),
+                NativePoolShapeStep::ReadEncoding => {
+                    encoded = Some(serde_json::to_vec(self).map(|bytes| bytes.len()).ok());
+                }
+                NativePoolShapeStep::ReadImagePin => {
+                    pin = Some(self.image.uri.rsplit_once("@sha256:"));
+                }
+            }
         }
-        Ok(())
     }
 }
 
@@ -139,7 +133,7 @@ pub struct NativePoolClaimRequest {
 }
 
 impl NativePoolClaimRequest {
-    // formal: open — Run the original image/spec, network and Home validators before the proved native claim authority. The inherited typed spec and network validators need their own qualification.
+    // formal: no decision — Preserve the first image, spec, network or Home validation refusal. Pass the actual remaining fields to cma_sandbox_contract::native_pool::native_claim_authority_valid.
     pub fn validate(&self) -> Result<()> {
         use cma_sandbox_contract::native_pool::{
             native_claim_authority_valid, NativeClaimAuthority,

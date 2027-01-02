@@ -1,0 +1,5 @@
+--- a/src/native_network_spec.rs
++++ b/src/native_network_spec.rs
+@@ -6,1 +6,1 @@
+-    result.0 == saturated && (result.1 <==> total <= 65_536)
++    result.0 == saturated && (result.1 ==> total <= 65_536)

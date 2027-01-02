@@ -70,4 +70,62 @@ pub open spec fn native_claim_authority_result(authority: NativeClaimAuthority<'
     }
 }
 
+
+pub open spec fn native_pool_shape_result(
+    shape: NativePoolShape<'_>, encoded: Option<Option<usize>>, pin: Option<Option<(&str, &str)>>,
+    result: NativePoolShapeStep,
+) -> bool {
+    let full = shape.home.mode is NativeVctFullHomeV2;
+    let layout_exact = shape.layout matches Some(layout) && layout@ == shape.required_layout@;
+    if shape.cold_canary && !full {
+        result matches NativePoolShapeStep::Refused(detail) && detail@ == "runtime canary pools require native full-home allocation"@
+    } else if full && !layout_exact {
+        result matches NativePoolShapeStep::Refused(detail) && detail@ == "image does not support full /home initialization"@
+    } else {
+        match encoded {
+            None => result is ReadEncoding,
+            Some(None) => result matches NativePoolShapeStep::Refused(detail) && detail@ == "invalid native pool configuration"@,
+            Some(Some(length)) if length > 65_536 => result matches NativePoolShapeStep::Refused(detail) && detail@ == "native pool configuration exceeds its bound"@,
+            Some(Some(_)) => match pin {
+                None => result is ReadImagePin,
+                Some(None) => result matches NativePoolShapeStep::Refused(detail) && detail@ == "pool image must be pinned by digest"@,
+                Some(Some((name, digest))) => {
+                    let image = shape.image@;
+                    let qualified = name@.len() > 0
+                        && cma_runtime_wire::provider_finality::provider_finality_digest_rule(vstd::utf8::encode_utf8(digest@))
+                        && vstd::utf8::encode_utf8(image).len() <= 2048
+                        && (forall |i: int| 0 <= i < image.len() ==> !(#[trigger] image[i]).is_whitespace())
+                        && 1 <= shape.cpu_millis <= 1_048_576 && 1 <= shape.memory_mib <= 1_048_576
+                        && dns_label_rule(vstd::utf8::encode_utf8(shape.home.storage_class@))
+                        && (shape.home.mode is LegacySnapshot ==> dns_label_rule(vstd::utf8::encode_utf8(shape.home.template_name@)));
+                    if qualified { result is Accepted } else {
+                        result matches NativePoolShapeStep::Refused(detail) && detail@ == "invalid native warm pool configuration"@
+                    }
+                },
+            },
+        }
+    }
+}
+
+
+pub open spec fn native_pool_image_result(
+    recorded: bool, contract: Option<&str>, bootstrap: Option<&str>, current_contract: &str,
+    current_bootstrap: &str, result: NativePoolImage,
+) -> bool {
+    let legacy = recorded && (contract matches Some(label) && label@ == "3"@);
+    if legacy {
+        if bootstrap matches Some(label) && label@ == "1"@ {
+            result is Accepted
+        } else {
+            result matches NativePoolImage::BootstrapMismatch(detail) && detail@ == "recorded image does not support runtime pool assignment"@
+        }
+    } else if !(contract matches Some(label) && label@ == current_contract@) {
+        result is ContractMismatch
+    } else if !(bootstrap matches Some(label) && label@ == current_bootstrap@) {
+        result matches NativePoolImage::BootstrapMismatch(detail) && detail@ == "image does not support runtime pool assignment"@
+    } else {
+        result is Accepted
+    }
+}
+
 }

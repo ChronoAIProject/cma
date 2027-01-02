@@ -117,6 +117,118 @@ pub fn native_claim_authority_valid(authority: NativeClaimAuthority<'_>) -> bool
         && cma_runtime_wire::agent_sandbox::model::dns_label_list(authority.provider_names)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct NativePoolShape<'a> {
+    pub cold_canary: bool,
+    pub home: &'a cma_runtime_wire::home_volume::HomeVolumePolicy,
+    pub image: &'a str,
+    pub layout: Option<&'a str>,
+    pub required_layout: &'a str,
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePoolShapeStep {
+    ReadEncoding,
+    ReadImagePin,
+    Refused(&'static str),
+    Accepted,
+}
+
+/// Rule — Require the recorded Home mode and image layout before encoding, then the original size bound and pinned image shape.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    native_pool_shape_result(shape, encoded, pin, result),
+))]
+pub fn native_pool_shape(
+    shape: NativePoolShape<'_>,
+    encoded: Option<Option<usize>>,
+    pin: Option<Option<(&str, &str)>>,
+) -> NativePoolShapeStep {
+    use cma_runtime_wire::home_volume::HomeVolumeMode;
+    use NativePoolShapeStep::*;
+
+    let full = matches!(shape.home.mode, HomeVolumeMode::NativeVctFullHomeV2);
+    if shape.cold_canary && !full {
+        return Refused("runtime canary pools require native full-home allocation");
+    }
+    if full
+        && match shape.layout {
+            Some(layout) => layout != shape.required_layout,
+            None => true,
+        }
+    {
+        return Refused("image does not support full /home initialization");
+    }
+    match encoded {
+        None => return ReadEncoding,
+        Some(None) => return Refused("invalid native pool configuration"),
+        Some(Some(length)) if length > 64 * 1024 => {
+            return Refused("native pool configuration exceeds its bound")
+        }
+        Some(Some(_)) => (),
+    }
+    let Some(pin) = pin else {
+        return ReadImagePin;
+    };
+    let Some((name, digest)) = pin else {
+        return Refused("pool image must be pinned by digest");
+    };
+    if name.is_empty()
+        || !cma_runtime_wire::provider_finality::digest(digest)
+        || shape.image.as_bytes().len() > 2048
+        || shape.image.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(whitespace: bool => ensures whitespace == scalar.is_whitespace()))]
+            |scalar: char| scalar.is_whitespace(),
+        )
+        || shape.cpu_millis == 0 || shape.cpu_millis > 1_048_576
+        || shape.memory_mib == 0 || shape.memory_mib > 1_048_576
+        || !dns_label(&shape.home.storage_class)
+        || (matches!(shape.home.mode, HomeVolumeMode::LegacySnapshot) && !dns_label(&shape.home.template_name))
+    {
+        Refused("invalid native warm pool configuration")
+    } else {
+        Accepted
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePoolImage {
+    ContractMismatch,
+    BootstrapMismatch(&'static str),
+    Accepted,
+}
+
+/// Rule — A recorded contract-three image keeps its legacy bootstrap label. Every other image requires the current contract and bootstrap labels in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    native_pool_image_result(recorded, contract, bootstrap, current_contract, current_bootstrap, result),
+))]
+pub fn native_pool_image(
+    recorded: bool,
+    contract: Option<&str>,
+    bootstrap: Option<&str>,
+    current_contract: &str,
+    current_bootstrap: &str,
+) -> NativePoolImage {
+    use NativePoolImage::*;
+    if recorded && matches!(contract, Some(label) if label == "3") {
+        if matches!(bootstrap, Some(label) if label == "1") {
+            Accepted
+        } else {
+            BootstrapMismatch("recorded image does not support runtime pool assignment")
+        }
+    } else if !matches!(contract, Some(label) if label == current_contract) {
+        ContractMismatch
+    } else if !matches!(bootstrap, Some(label) if label == current_bootstrap) {
+        BootstrapMismatch("image does not support runtime pool assignment")
+    } else {
+        Accepted
+    }
+}
+
 // Rule — A missing Claim permits only an empty roster, and each recorded member has bounded DNS labels.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == cleanup_members(claim, members@)))]
 pub fn valid_cleanup_members<Request>(

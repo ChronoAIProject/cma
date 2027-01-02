@@ -1,0 +1,5 @@
+--- a/src/native_pool_spec.rs
++++ b/src/native_pool_spec.rs
+@@ -88,1 +88,1 @@
+-            Some(Some(length)) if length > 65_536 => result matches NativePoolShapeStep::Refused(detail) && detail@ == "native pool configuration exceeds its bound"@,
++            Some(Some(length)) if length > 65_536 => result is ReadImagePin || result matches NativePoolShapeStep::Refused(detail) && detail@ == "native pool configuration exceeds its bound"@,

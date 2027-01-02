@@ -74,28 +74,9 @@ impl NativePoolHomeOrigin {
     }
 }
 
+// formal: no decision — Select the historical image route in cma_sandbox_contract::native_pool::native_pool_image.
 pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
-    use crate::runtime_bootstrap::{admit_pool_image, RUNTIME_BOOTSTRAP_LABEL};
-
-    if image
-        .labels
-        .get(crate::RUNTIME_CONTRACT_LABEL)
-        .map(String::as_str)
-        != Some("3")
-    {
-        return admit_pool_image(image);
-    }
-    if image
-        .labels
-        .get(RUNTIME_BOOTSTRAP_LABEL)
-        .map(String::as_str)
-        != Some("1")
-    {
-        return Err(rejected(
-            "recorded image does not support runtime pool assignment",
-        ));
-    }
-    Ok(())
+    crate::runtime_bootstrap::qualify_pool_image(image, true)
 }
 
 pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {

@@ -31,6 +31,7 @@ pub mod home_receipt;
 pub mod home_snapshot_job;
 pub mod ingress_budget;
 pub mod native_authority;
+pub mod native_network;
 pub mod native_pool;
 pub mod owner_protocol;
 pub mod provider_selection;
