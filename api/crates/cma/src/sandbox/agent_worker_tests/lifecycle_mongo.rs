@@ -196,7 +196,7 @@ async fn startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof
     use cma_operation_runner::fenced_timeout::TimeoutCustodyRefresh;
     use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
     use layer2_core::sandbox::lifecycle::OpExecPhase;
-    use layer2_core::sandbox::store::AgentWorkerStore;
+    use layer2_core::sandbox::store::{AgentWorkerStore, SandboxStoreError};
     use mongodb::bson::{doc, Document};
     use std::sync::Arc;
     use std::time::SystemTime;
@@ -274,7 +274,7 @@ async fn startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof
                 if !before_resume {
                     assert_eq!(
                         scoped.confirmed_rollback_lease(&rollback).await.unwrap(),
-                        Some(rollback.lease.clone())
+                        TimeoutCustodyRefresh::Current(rollback.lease.clone())
                     );
                     assert_eq!(
                         scoped.refresh_incarnation(&rollback).await.unwrap(),
@@ -335,16 +335,14 @@ async fn startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof
                         .unwrap(),
                     TimeoutCustodyRefresh::Missing
                 ));
-                assert!(scoped
-                    .confirmed_rollback_lease(&rollback)
-                    .await
-                    .unwrap()
-                    .is_none());
-                assert!(scoped
-                    .refresh_incarnation(&rollback)
-                    .await
-                    .unwrap()
-                    .is_none());
+                assert_eq!(
+                    scoped.confirmed_rollback_lease(&rollback).await.unwrap(),
+                    TimeoutCustodyRefresh::StaleFence,
+                );
+                assert_eq!(
+                    scoped.refresh_incarnation(&rollback).await,
+                    Err(SandboxStoreError::Conflict),
+                );
                 let stored = agents.find_one(row).await.unwrap().unwrap();
                 assert_eq!(stored.get_str("status").unwrap(), "starting");
                 assert_eq!(

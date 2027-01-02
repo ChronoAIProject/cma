@@ -6,9 +6,7 @@ use cma_operation_runner::fenced_timeout::start_agent_rules::{
     StartupRollbackClock, StartupRollbackEvidence, StartupRollbackMarker, StartupWrite,
     StartupWriteSettlement, StoredStartupRollback,
 };
-use cma_operation_runner::fenced_timeout::{
-    driver_rules::typed_timeout_refresh, TimeoutCustodyRefresh,
-};
+use cma_operation_runner::fenced_timeout::TimeoutCustodyRefresh;
 use mongodb::bson::{serialize_to_bson, Timestamp};
 
 use super::*;
@@ -268,12 +266,12 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             .await
     }
 
-    // formal: blocked — Read the live rollback lease for the legacy optional lease port. | Guarded MongoDB transaction | Only Current supplies a lease. | sandbox::agent_worker_tests::lifecycle_mongo::startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof
+    // formal: blocked — Read the live rollback lease and retain the typed result. | Guarded MongoDB transaction | Only Current supplies a lease. | sandbox::agent_worker_tests::lifecycle_mongo::startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof
     async fn confirmed_rollback_lease(
         &self,
         context: &OperationContext,
-    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
-        Ok(typed_timeout_refresh(self.read_rollback_custody(context).await?).ok())
+    ) -> Result<TimeoutCustodyRefresh<ActiveOpLease>, SandboxStoreError> {
+        self.read_rollback_custody(context).await
     }
 
     async fn publish_failed(
@@ -307,7 +305,11 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         &self,
         context: &OperationContext,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        Ok(typed_timeout_refresh(self.refresh_timeout_custody(context).await?).ok())
+        match self.refresh_timeout_custody(context).await? {
+            TimeoutCustodyRefresh::Current(context) => Ok(Some(context)),
+            TimeoutCustodyRefresh::Missing => Ok(None),
+            TimeoutCustodyRefresh::StaleFence => Err(SandboxStoreError::Conflict),
+        }
     }
 
     // formal: blocked — Refresh the live rollback lease before resumption or terminal proof matching. | MongoDB transaction and receiver fence | The rollback read keeps the stale fence distinct. Executing work retains its candidate for the guarded transition. | sandbox::agent_worker_tests::lifecycle_mongo::startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof

@@ -326,6 +326,27 @@ async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() 
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_receiver_reconnect_failure_leaves_ready_unpublished() {
+    use super::startup_failure_tests::pending_startup_command;
+
+    let (scope, receiver) = scoped_receiver().await;
+    let (agent, _) = pending_startup_command(&scope, "startup-staging-failed").await;
+    let candidate = scope.candidate(&agent.id).await;
+    receiver.refuse(
+        ReceiverEffect::Attach,
+        layer3_adapter::AdapterError::Unavailable("fixture receiver disconnected".into()),
+    );
+    let _ = scope.try_run(&candidate).await;
+    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    let row = scope.row(&agent.id).await;
+    assert_eq!(row.get_str("status").unwrap(), "starting");
+    assert!(!row.contains_key("startup_ready_receipt"));
+    scope.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn startup_custody_lost_during_receiver_staging_prevents_ready_publication() {
     use super::startup_failure_tests::pending_startup_command;
     use crate::sandbox::agent_worker::ScheduleOutcome;

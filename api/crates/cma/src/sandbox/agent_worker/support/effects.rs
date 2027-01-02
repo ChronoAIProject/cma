@@ -1,10 +1,11 @@
+use cma_operation_runner::fenced_timeout::TimeoutCustodyRefresh;
 use cma_operation_runner::{
     fenced_timeout::{
         phase_b_budget_ms,
         start_agent_rules::{
-            agent_stop_workspace, agent_worker_route, startup_claim_candidate, startup_effect_scope,
-            startup_effect_watch, startup_open_action, startup_purge_completion,
-            startup_ready_effect, startup_receiver_owner_matches,
+            agent_stop_workspace, agent_worker_route, startup_claim_candidate,
+            startup_effect_scope, startup_effect_watch, startup_open_action,
+            startup_purge_completion, startup_ready_effect, startup_receiver_owner_matches,
             startup_reconnect_conversation_matches, AgentWorkerRoute, StartupOpenAction,
             StartupOpenFailure, StartupPurgeCompletion, StartupReadyAction, StartupReadyEffect,
             StartupReadyEffects,
@@ -213,23 +214,31 @@ impl AgentOperationClaim {
             if ctx.lease.phase == OpExecPhase::FencingRollback {
                 lease_reader.confirmed_rollback_lease(ctx).await
             } else {
-                store.startup_recovery_custody(startup).await
+                store.startup_recovery_custody(startup).await.map(
+                    cma_operation_runner::fenced_timeout::driver_rules::optional_timeout_refresh,
+                )
             }
         };
-        let Some(incumbent) = timeout_at(deadline, observe)
+        let incumbent = match timeout_at(deadline, observe)
             .await
             .map_err(|_| unavail("Agent custody read expired"))??
-        else {
-            let rej = ctx.lease.phase == OpExecPhase::Executing
-                && scope_is_current()
-                && store
-                    .reject_startup_lineage(startup, scope_is_current)
-                    .await?;
-            return Ok(if rej {
-                Outcome::Published
-            } else {
-                Outcome::StaleFence
-            });
+        {
+            TimeoutCustodyRefresh::Current(incumbent) => incumbent,
+            TimeoutCustodyRefresh::StaleFence => return Ok(Outcome::StaleFence),
+            TimeoutCustodyRefresh::Missing if ctx.lease.phase == OpExecPhase::FencingRollback => {
+                return Ok(Outcome::Superseded);
+            }
+            TimeoutCustodyRefresh::Missing => {
+                let rejected = scope_is_current()
+                    && store
+                        .reject_startup_lineage(startup, scope_is_current)
+                        .await?;
+                return Ok(if rejected {
+                    Outcome::Published
+                } else {
+                    Outcome::StaleFence
+                });
+            }
         };
         let Some(server_now) = timeout_at(deadline, lease_reader.server_time_ms())
             .await
@@ -309,7 +318,14 @@ impl AgentOperationClaim {
                     if ctx.lease.phase == OpExecPhase::Executing {
                         let lease = timeout(ActiveOpLease::LEASE_DURATION / 2, lease_reader.confirmed_rollback_lease(rollback))
                             .await.map_err(|_| unavail("Agent rollback custody read expired"))??;
-                        let Some(tracked) = lease.and_then(|l| track(l).ok()) else {
+                        let lease = match cma_operation_runner::fenced_timeout::driver_rules::typed_timeout_refresh(lease) {
+                            Ok(lease) => lease,
+                            Err(outcome) => {
+                                let _ = stopped.set(Ok(outcome));
+                                return Ok(None);
+                            }
+                        };
+                        let Ok(tracked) = track(lease) else {
                             let _ = stopped.set(Ok(Outcome::StaleFence));
                             return Ok(None);
                         };
@@ -409,9 +425,9 @@ async fn publish_startup_receipt(
                 tracing::debug!(action_key = %proof.effect_key, authority_fence = proof.authority_fence, write_fence, "Agent open receipt verified");
                 let receiver = tokio::select! {
                     biased;
-                    () = wait_for_startup_custody_loss(executing_watch, clock) => None,
+                    () = wait_for_startup_custody_loss(executing_watch, clock) => Ok(None),
                     receiver = stage_startup_receiver(worker, startup, proof) => receiver,
-                };
+                }?;
                 staged = Some(receiver);
             }
             StartupReadyEffect::CheckCustody => after_staging = Some(may_act()),
@@ -476,8 +492,8 @@ async fn stage_startup_receiver<'a>(
     worker: &'a AgentWorker,
     s: &AgentStartupClaim,
     p: &AgentStartupReady,
-) -> Option<StagedReceiver<'a>> {
-    let auth = execution_authority().filter(|o| {
+) -> StoreResult<Option<StagedReceiver<'a>>> {
+    let Some(auth) = execution_authority().filter(|o| {
         startup_receiver_owner_matches(
             OwnerIdentity {
                 agent_id: o.token.agent_id.as_str(),
@@ -488,12 +504,21 @@ async fn stage_startup_receiver<'a>(
             p.agent_id.as_str(),
             s.receiver_epoch,
         ) && o.is_current()
-    })?;
-    let rt_bind = s.sandbox.runtime.as_ref()?;
-    let boot_id = rt_bind.boot_id.as_ref().filter(|b| !b.is_empty())?;
+    }) else {
+        return Ok(None);
+    };
+    let Some(rt_bind) = s.sandbox.runtime.as_ref() else {
+        return Ok(None);
+    };
+    let Some(boot_id) = rt_bind.boot_id.as_ref().filter(|b| !b.is_empty()) else {
+        return Ok(None);
+    };
     let deps = &worker.dependencies;
     let caps = runtime_capabilities(deps.adapter.capabilities());
-    caps.require(s.agent.capabilities.iter()).ok()?;
+    caps.require(s.agent.capabilities.iter())
+        .map_err(|missing| {
+            SandboxStoreError::Unavailable(format!("Agent startup receiver lacks {missing:?}"))
+        })?;
     let rt = RuntimeHandle(rt_bind.runtime_id.clone());
     let (cid, fence) = (&p.conversation_id, p.authority_fence);
     let opts = runtime_options(&s.agent, &s.sandbox, &s.worktree);
@@ -509,17 +534,26 @@ async fn stage_startup_receiver<'a>(
     let req = AgentOpenRequest::new(&p.effect_key, opts, None);
     let reg = &deps.registry;
     let _lock = reg.lock_verified_attachment(&p.agent_id).await;
-    auth.is_current().then_some(())?;
+    if !auth.is_current() {
+        return Ok(None);
+    }
     let (tx, rx) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
     let settings = super::super::startup_support::retained_attachment_settings(&s.agent);
     let recon = deps
         .adapter
         .reconnect_agent_with_prompt(&rt, fence, &req, settings, cid, None, tx);
     let fut = with_hosted_attachment_identity(id, recon);
-    let ch = timeout(worker.config.open_timeout, fut).await.ok()?.ok()?;
-    startup_reconnect_conversation_matches(cid.as_str(), ch.conversation_id.as_deref())
-        .then_some(())?;
-    auth.is_current().then_some(())?;
+    let ch = timeout(worker.config.open_timeout, fut)
+        .await
+        .map_err(|error| {
+            SandboxStoreError::Unavailable(format!("Agent startup receiver reconnect: {error}"))
+        })?
+        .map_err(super::super::startup_support::attachment_refusal)?;
+    if !startup_reconnect_conversation_matches(cid.as_str(), ch.conversation_id.as_deref())
+        || !auth.is_current()
+    {
+        return Ok(None);
+    }
     let att = reg
         .attach(
             p.agent_id.clone(),
@@ -531,8 +565,8 @@ async fn stage_startup_receiver<'a>(
             rx,
             deps.updates.clone(),
         )
-        .ok()?;
-    Some(StagedReceiver(reg, Some(att)))
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    Ok(Some(StagedReceiver(reg, Some(att))))
 }
 
 // formal: blocked — Wait until the tracked startup lease is withdrawn or its wall-clock budget closes. | Watch notification and Tokio timer | phase_b_budget_ms supplies the exact delay at each observation. | sandbox::agent_worker_tests::staged_connection_tests::startup_custody_lost_during_receiver_staging_prevents_ready_publication

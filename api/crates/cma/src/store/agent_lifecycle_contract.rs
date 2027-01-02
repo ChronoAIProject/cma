@@ -371,7 +371,7 @@ pub(in crate::store) async fn verify(db: &Database) {
         .unwrap()
         .unwrap();
     assert_eq!(waiting.status, "waiting_for_connection");
-    assert_eq!(waiting.view().connection.unwrap().target, target);
+    assert_eq!(waiting.view().unwrap().connection.unwrap().target, target);
     assert_eq!(waiting.connection.unwrap().services, vec!["api-github"]);
     assert!(!store.pending().await.unwrap().contains(&waiting_id));
     assert!(store.claim(&waiting_id).await.unwrap().is_none());

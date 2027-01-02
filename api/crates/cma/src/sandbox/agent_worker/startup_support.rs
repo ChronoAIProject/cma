@@ -60,7 +60,7 @@ pub(in crate::sandbox) fn retained_attachment_settings(
     retained
 }
 
-fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
+pub(super) fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
     match error {
         AdapterError::AtCapacity(_) | AdapterError::RuntimeCapacity(_) => {
             SandboxStoreError::SessionCapacityUnavailable
@@ -104,6 +104,45 @@ fn closed_retained_input() -> AttachmentFailure {
     AttachmentFailure::RetryAttachment(SandboxStoreError::Unavailable(
         "Retained Agent input closed before it could be used".into(),
     ))
+}
+
+// formal: no decision — Preserve an unreadable clock error and keep the original rounded-up wake.
+fn retained_retry_until(
+    observed_at: std::time::SystemTime,
+    delay: std::time::Duration,
+) -> Result<u64, SandboxStoreError> {
+    use std::time::{Duration, SystemTime};
+
+    let elapsed = observed_at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|error| {
+            SandboxStoreError::Unavailable(format!("Retained Agent retry clock: {error}"))
+        })?;
+    Ok(elapsed
+        .saturating_add(delay)
+        .saturating_add(Duration::from_nanos(999_999_999))
+        .as_secs())
+}
+
+#[cfg(test)]
+#[test]
+fn retained_retry_requires_a_readable_clock() {
+    use std::time::{Duration, SystemTime};
+
+    let epoch = SystemTime::UNIX_EPOCH;
+    let delay = Duration::from_millis(900);
+    assert!(matches!(
+        retained_retry_until(epoch - Duration::from_millis(1), delay),
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert_eq!(
+        retained_retry_until(epoch + Duration::from_millis(100), delay),
+        Ok(1)
+    );
+    assert_eq!(
+        retained_retry_until(epoch + Duration::from_millis(101), delay),
+        Ok(2)
+    );
 }
 
 impl super::AgentWorker {
@@ -199,12 +238,7 @@ impl super::AgentWorker {
                 ) {
                     use std::time::{Duration, SystemTime};
                     let observed_at = SystemTime::now();
-                    let until = observed_at
-                        .duration_since(SystemTime::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .saturating_add(Duration::from_millis(wait_ms))
-                        .saturating_add(Duration::from_nanos(999_999_999))
-                        .as_secs();
+                    let until = retained_retry_until(observed_at, Duration::from_millis(wait_ms))?;
                     if store
                         .waiting_message_for_connection_retry(&target.agent_id)
                         .await
@@ -236,8 +270,13 @@ impl super::AgentWorker {
             let replay = recover_retained.then_some((output, target));
             let channel = self
                 .reconnect_runtime_witness(
-                    authority, &observed, updates, replay,
-                    control.as_ref().map(|control| control.native_check(store, &authority.token, &observed.agent)),
+                    authority,
+                    &observed,
+                    updates,
+                    replay,
+                    control.as_ref().map(|control| {
+                        control.native_check(store, &authority.token, &observed.agent)
+                    }),
                 )
                 .await?;
             // The first committed receipt can pin a previously unknown stream.
@@ -263,7 +302,10 @@ impl super::AgentWorker {
                 return Err(SandboxStoreError::Conflict.into());
             }
             if let Some(control) = &control {
-                if control.recheck(store, &authority.token, &witness.agent).await?.is_none()
+                if control
+                    .recheck(store, &authority.token, &witness.agent)
+                    .await?
+                    .is_none()
                 {
                     return Err(SandboxStoreError::Conflict.into());
                 }

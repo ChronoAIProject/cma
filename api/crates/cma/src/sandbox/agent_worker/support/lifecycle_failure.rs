@@ -3,8 +3,8 @@ use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     confirmed_transition, Confirmed, ExecError, OperationContext, QuiescenceAuthority,
-    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
-    START_AGENT_ROLLBACK_HEADROOM_MS,
+    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutCustodyRefresh,
+    TimeoutPersistence, START_AGENT_ROLLBACK_HEADROOM_MS,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
 use crate::store::startup_open::{
@@ -14,7 +14,9 @@ use crate::store::startup_open::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
-use cma_operation_runner::fenced_timeout::start_agent_rules::startup_purge_fence_is_newer;
+use cma_operation_runner::fenced_timeout::{
+    start_agent_rules::startup_purge_fence_is_newer, TimeoutCustodyRefresh,
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
@@ -113,7 +115,7 @@ pub(in crate::sandbox) trait StartupAttemptPersistence:
     async fn confirmed_rollback_lease(
         &self,
         context: &OperationContext,
-    ) -> Result<Option<ActiveOpLease>, SandboxStoreError>;
+    ) -> Result<TimeoutCustodyRefresh<ActiveOpLease>, SandboxStoreError>;
 
     async fn open_material(&self) -> Result<Option<StartupOpenMaterial>, SandboxStoreError>;
 

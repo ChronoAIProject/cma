@@ -442,23 +442,21 @@ impl AgentWorker {
                     conversation_id: candidate.conversation_id.clone(),
                     runtime_generation: candidate.runtime_generation,
                 };
-                if let Ok(connection) = layer2_core::sandbox::AgentRuntimeRegistry::resolve(
+                let connection = layer2_core::sandbox::AgentRuntimeRegistry::resolve(
                     self.dependencies.registry.as_ref(),
                     &runtime_target,
                 )
                 .await
-                {
-                    // A local refusal grants no authority and performs no
-                    // runtime IO. Recheck it every sweep; a positive hint
-                    // still takes the ordinary fresh admission/write path.
-                    // Explicit transport migration can prove native-goal
-                    // absence after reattachment without a replayed goal
-                    // snapshot. Leave that proof behind fresh admission.
-                    if migration.is_none() && !connection.input.managed_context_may_be_ready().await
-                    {
-                        counts.context_runtime_deferred += 1;
-                        return Ok(());
-                    }
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                // A local refusal grants no authority and performs no
+                // runtime IO. Recheck it every sweep; a positive hint
+                // still takes the ordinary fresh admission/write path.
+                // Explicit transport migration can prove native-goal
+                // absence after reattachment without a replayed goal
+                // snapshot. Leave that proof behind fresh admission.
+                if migration.is_none() && !connection.input.managed_context_may_be_ready().await {
+                    counts.context_runtime_deferred += 1;
+                    return Ok(());
                 }
                 // Do not record a maintenance throttle for a local
                 // refusal: the attachment may become ready before the

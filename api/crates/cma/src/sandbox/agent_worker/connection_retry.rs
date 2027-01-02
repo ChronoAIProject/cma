@@ -26,6 +26,28 @@ pub(super) enum RetainedRun<T> {
     Parked,
 }
 
+// formal: no decision — Tokio's AccessError means this task has no scoped attempt; build the outermost one in that case.
+fn retained_attempt() -> (Arc<RetainedAttempt>, bool) {
+    match RETAINED.try_with(Clone::clone) {
+        Ok(attempt) => (attempt, true),
+        Err(_) => (Arc::new(RetainedAttempt::default()), false),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn retained_attempt_scope_reuses_only_the_task_local_attempt() {
+    let (first, routed) = retained_attempt();
+    assert!(!routed);
+    let (other, _) = retained_attempt();
+    assert!(!Arc::ptr_eq(&first, &other));
+    RETAINED.sync_scope(first.clone(), || {
+        let (attempt, routed) = retained_attempt();
+        assert!(routed);
+        assert!(Arc::ptr_eq(&first, &attempt));
+    });
+}
+
 impl AgentWorker {
     // formal: blocked — Scope the retained runtime IO and pass the actual hold to sandbox::live_agents::recovery::wake_rule::connection_retry_wake. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
     pub(super) async fn reconcile_retained_connection(
@@ -88,8 +110,7 @@ impl AgentWorker {
             runtime_generation: observed.runtime_generation,
         };
         // A routed sweep owns the outermost run of this authority and parks after it.
-        let routed = RETAINED.try_with(Clone::clone).ok();
-        let attempt = routed.clone().unwrap_or_default();
+        let (attempt, routed) = retained_attempt();
         let work = async {
             let attempt_started = tokio::time::Instant::now();
             let now = SystemTime::now();
@@ -191,7 +212,7 @@ impl AgentWorker {
                 Err(error) => Err(error.into()),
             }
         };
-        if routed.is_some() {
+        if routed {
             return authority
                 .run(Box::pin(work))
                 .await

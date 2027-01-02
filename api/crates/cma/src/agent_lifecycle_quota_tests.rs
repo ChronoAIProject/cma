@@ -337,7 +337,7 @@ async fn worker_quota_failure_metadata_is_gated_and_survives_restart() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(replay.view().failure, expected);
+        assert_eq!(replay.view().unwrap().failure, expected);
         assert_eq!(replay.id, receipt.id);
         assert_eq!(replay.status, "failed");
         assert_eq!(replay.terminal_receipt().unwrap().unwrap(), terminal);

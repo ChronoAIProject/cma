@@ -224,6 +224,7 @@ impl RuntimeAttachment {
     }
 }
 
+// formal: no decision — Use cma_core_store::stored_value::rules::readable at the existing startup evidence reads and propagate Home identity failure.
 fn matches_startup(
     row: &Document,
     owner: &OwnershipToken,
@@ -232,6 +233,9 @@ fn matches_startup(
     claim: &AgentStartupClaim,
     proof: &AgentStartupReady,
 ) -> Result<bool, SandboxStoreError> {
+    use cma_core_store::stored_value::{document, readable, text, StoredNull};
+
+    let null = StoredNull::IsMalformed;
     if agent.id != claim.agent.id
         || agent.id != proof.agent_id
         || agent.owner != claim.agent.owner
@@ -250,20 +254,30 @@ fn matches_startup(
     {
         return Ok(false);
     }
-    let Ok(lease) = row.get_document("op_lease") else {
+    let Some(lease) = readable(
+        document(row.get("op_lease"), StoredNull::IsAbsent),
+        invalid(),
+    )?
+    else {
         return Ok(false);
     };
-    let Ok(settled) = row.get_document("agent_settled_operation") else {
+    let Some(settled) = readable(
+        document(row.get("agent_settled_operation"), null),
+        invalid(),
+    )?
+    else {
         return Ok(false);
     };
-    if generation(lease, "op_fence") != Some(claim.lease.op_fence)
+    if generation(lease, "op_fence")? != Some(claim.lease.op_fence)
         || lease.contains_key("op_id")
-        || generation(settled, "op_fence") != Some(claim.lease.op_fence)
-        || settled.get_str("operation_id").ok() != Some(claim.lease.op_id.as_str())
+        || generation(settled, "op_fence")? != Some(claim.lease.op_fence)
+        || readable(text(settled.get("operation_id"), null), invalid())?
+            != Some(claim.lease.op_id.as_str())
     {
         return Ok(false);
     }
-    let Ok(witness) = row.get_document("startup_ready_receipt") else {
+    let Some(witness) = readable(document(row.get("startup_ready_receipt"), null), invalid())?
+    else {
         return Ok(false);
     };
     let Some(home_identity) = claim
@@ -272,7 +286,11 @@ fn matches_startup(
         .home
         .as_ref()
         .and_then(|home| home.attachment())
-        .and_then(|home| home.identity().ok())
+        .map(|home| {
+            home.identity()
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+        })
+        .transpose()?
     else {
         return Ok(false);
     };
@@ -308,12 +326,15 @@ fn matches_startup(
     )
     .map_err(|_| invalid())?;
     Ok(
-        witness.get_str("operation_id").ok() == Some(claim.lease.op_id.as_str())
-            && witness.get_str("owner_member").ok() == Some(owner.instance_id.as_str())
-            && generation(witness, "receiver_epoch") == Some(owner.epoch)
-            && generation(witness, "originating_fence") == Some(claim.lease.originating_fence())
-            && witness.get_str("agent_created_at").ok() == Some(agent.created_at.as_str())
-            && witness.get_str("open_request_sha256").ok()
+        readable(text(witness.get("operation_id"), null), invalid())?
+            == Some(claim.lease.op_id.as_str())
+            && readable(text(witness.get("owner_member"), null), invalid())?
+                == Some(owner.instance_id.as_str())
+            && generation(witness, "receiver_epoch")? == Some(owner.epoch)
+            && generation(witness, "originating_fence")? == Some(claim.lease.originating_fence())
+            && readable(text(witness.get("agent_created_at"), null), invalid())?
+                == Some(agent.created_at.as_str())
+            && readable(text(witness.get("open_request_sha256"), null), invalid())?
                 == Some(proof.open_request_sha256.as_str())
             && provenance.originating_fence == claim.lease.originating_fence()
             && provenance.runtime.sandbox_id == claim.sandbox.id.as_str()
@@ -328,10 +349,13 @@ fn matches_startup(
     )
 }
 
-fn generation(row: &Document, key: &str) -> Option<u64> {
-    row.get_i64(key)
-        .ok()
-        .and_then(|value| value.try_into().ok())
+// formal: no decision — Use cma_core_store::stored_value::rules::readable and preserve the Int64 storage width before a checked conversion.
+fn generation(row: &Document, key: &str) -> Result<Option<u64>, SandboxStoreError> {
+    use cma_core_store::stored_value::{int64, readable, StoredNull};
+
+    readable(int64(row.get(key), StoredNull::IsMalformed), invalid())?
+        .map(|value| u64::try_from(value).map_err(|_| invalid()))
+        .transpose()
 }
 
 pub(super) fn decode(row: &Document) -> Result<RuntimeAttachment, SandboxStoreError> {
@@ -409,6 +433,25 @@ fn invalid() -> SandboxStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_generation_keeps_missing_distinct_from_unreadable() {
+        assert_eq!(generation(&doc! {}, "op_fence").unwrap(), None);
+        assert_eq!(
+            generation(&doc! {"op_fence": 7_i64}, "op_fence").unwrap(),
+            Some(7)
+        );
+        for invalid in [
+            bson::Bson::Int32(7),
+            bson::Bson::Int64(-1),
+            bson::Bson::Null,
+        ] {
+            assert!(matches!(
+                generation(&doc! {"op_fence": invalid}, "op_fence"),
+                Err(SandboxStoreError::Corrupt(_))
+            ));
+        }
+    }
 
     fn row() -> Document {
         doc! {

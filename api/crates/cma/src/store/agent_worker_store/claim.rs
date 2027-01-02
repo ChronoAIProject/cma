@@ -579,12 +579,7 @@ impl MongoSandboxStore {
             else {
                 return Ok(None);
             };
-            if row
-                .get_document("op_lease")
-                .ok()
-                .and_then(|lease| lease.get_str("op_kind").ok())
-                == Some("start_agent")
-            {
+            if stored_start_agent_lease(&row)? {
                 return Ok(None);
             }
             if agent_inspection_park::has_marker(&row) && self.agent_inspection_parked(id).await? {
@@ -663,3 +658,38 @@ impl MongoSandboxStore {
 
 #[cfg(test)]
 mod tests;
+
+// formal: no decision — Decode the legacy lease and kind through cma_core_store::stored_value::rules::readable, preserving the original StartAgent exclusion.
+fn stored_start_agent_lease(row: &Document) -> Result<bool, SandboxStoreError> {
+    use cma_core_store::stored_value::{document, readable, text, StoredNull};
+
+    let null = StoredNull::IsMalformed;
+    let corrupt = |field| SandboxStoreError::Corrupt(format!("Invalid Agent work claim {field}"));
+    let lease = readable(
+        document(row.get("op_lease"), StoredNull::IsAbsent),
+        corrupt("op_lease"),
+    )?;
+    let kind = readable(
+        text(lease.and_then(|lease| lease.get("op_kind")), null),
+        corrupt("op_lease.op_kind"),
+    )?;
+    Ok(kind == Some("start_agent"))
+}
+
+#[cfg(test)]
+#[test]
+fn a_malformed_start_agent_lease_cannot_bypass_legacy_claim_exclusion() {
+    for row in [
+        doc! {"op_lease": "invalid"},
+        doc! {"op_lease": {"op_kind": 4_i32}},
+    ] {
+        assert!(matches!(
+            stored_start_agent_lease(&row),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+    assert!(!stored_start_agent_lease(&doc! {}).unwrap());
+    assert!(!stored_start_agent_lease(&doc! {"op_lease": Bson::Null}).unwrap());
+    assert!(!stored_start_agent_lease(&doc! {"op_lease": {"op_fence": 3_i64}}).unwrap());
+    assert!(stored_start_agent_lease(&doc! {"op_lease": {"op_kind": "start_agent"}}).unwrap());
+}

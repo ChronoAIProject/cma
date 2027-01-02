@@ -373,11 +373,14 @@ impl LifecycleRecord {
         })
     }
 
-    pub(crate) fn view(&self) -> AgentLifecycleOperationView {
-        AgentLifecycleOperationView {
+    // formal: no decision — Report the original timestamp formatting error instead of omitting accepted_at.
+    pub(crate) fn view(&self) -> Result<AgentLifecycleOperationView, StoreError> {
+        Ok(AgentLifecycleOperationView {
             callback_url: None,
             id: self.id.clone(),
-            accepted_at: self.created_at.try_to_rfc3339_string().ok(),
+            accepted_at: Some(self.created_at.try_to_rfc3339_string().map_err(|error| {
+                StoreError::Malformed(format!("Agent lifecycle accepted_at: {error}"))
+            })?),
             status: self.status.clone(),
             phase: self.phase.clone(),
             agent_id: self.agent_id.clone(),
@@ -395,7 +398,7 @@ impl LifecycleRecord {
                     occurred_at: event.occurred_at.clone(),
                 })
                 .collect(),
-        }
+        })
     }
 }
 

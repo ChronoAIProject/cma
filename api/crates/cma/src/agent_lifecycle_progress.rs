@@ -180,7 +180,9 @@ impl AgentLifecycleOperationReader for InlineAgentLifecycle {
         {
             return Err(AgentLifecycleOperationReadError::Unavailable);
         }
-        Ok(settled.view())
+        settled
+            .view()
+            .map_err(|_| AgentLifecycleOperationReadError::Unavailable)
     }
 
     async fn read(
@@ -194,7 +196,9 @@ impl AgentLifecycleOperationReader for InlineAgentLifecycle {
             .await
             .map_err(|_| AgentLifecycleOperationReadError::Unavailable)?
             .ok_or(AgentLifecycleOperationReadError::NotFound)?;
-        let mut view = record.view();
+        let mut view = record
+            .view()
+            .map_err(|_| AgentLifecycleOperationReadError::Unavailable)?;
         view.callback_url = callback_url(
             self.agent_records.as_ref(),
             &self.agent_page_origin,

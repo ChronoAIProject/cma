@@ -221,7 +221,10 @@ impl StartupAttemptPersistence for MemoryAttempt<'_> {
     async fn confirmed_rollback_lease(
         &self,
         _: &OperationContext,
-    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+    ) -> Result<
+        cma_operation_runner::fenced_timeout::TimeoutCustodyRefresh<ActiveOpLease>,
+        SandboxStoreError,
+    > {
         panic!("the fixture does not admit a rollback")
     }
 
