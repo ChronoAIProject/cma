@@ -274,14 +274,7 @@ where
     if !read(Settings) || !read(Preferences) {
         return false;
     }
-    if !agent_conversation_identity(
-        shape.status,
-        shape.ready_at,
-        shape.conversation,
-        shape.generation,
-    ) || !agent_active_turn(shape.status, shape.turn)
-        || !shape.queue_valid
-    {
+    if !shape.identity_valid || !agent_active_turn(shape.status, shape.turn) || !shape.queue_valid {
         return false;
     }
     read(FirstMessage) && read(Operation)
