@@ -1,0 +1,6 @@
+--- a/src/home_volume/prepared_equality.rs
++++ b/src/home_volume/prepared_equality.rs
+@@ -61,3 +61,2 @@
+         && left.storage_reference == right.storage_reference
+-        && left.storage_generation == right.storage_generation
+         && match (&left.native_authority, &right.native_authority) {

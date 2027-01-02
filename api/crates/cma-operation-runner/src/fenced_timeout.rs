@@ -6,6 +6,7 @@ pub mod delete_settlement_rules;
 mod driver;
 pub mod pause;
 pub mod pause_rules;
+pub mod provision_sandbox_rules;
 pub mod revive_rules;
 
 pub use context::{

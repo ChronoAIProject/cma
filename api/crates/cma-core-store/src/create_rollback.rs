@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod children;
 pub mod create_allocation_dispatch;
+pub mod detached_checkpoint;
 pub mod pool_claim_parent;
 pub mod rules;
 mod startup;

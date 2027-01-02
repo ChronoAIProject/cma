@@ -1,0 +1,8 @@
+--- a/src/retained_native_identity.rs
++++ b/src/retained_native_identity.rs
+@@ -93,4 +93,4 @@
+         index += 1;
+     }
+-    true
++    !prior.is_empty()
+ }

@@ -1,0 +1,7 @@
+--- a/src/retained_native_request_spec.rs
++++ b/src/retained_native_request_spec.rs
+@@ -33,3 +33,3 @@
+     &&& next.take(start) =~= prior
+-    &&& next[start] == Number(mode)
++    &&& (next[start] == Number(mode) || next[start] == Number(2))
+     &&& policy_text(next[start + 1], policy.storage_class@)
