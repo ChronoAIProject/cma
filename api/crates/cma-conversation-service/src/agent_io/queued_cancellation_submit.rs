@@ -1,31 +1,23 @@
-use crate::resource_access::{CallerContext, ResourceCapability, ResourceTarget};
-
-use super::super::{
-    AgentCommand, AgentCommandService, CommandAdmissionError, CommandLedgerError,
-    CommandSubmission, CommandSubmissionSource,
+use crate::external_event_read_policy::retained_event_record;
+use layer2_core::{
+    resource_access::{CallerContext, ResourceTarget},
+    sandbox::agent_io::{
+        AgentCommand, AgentCommandService, CommandLedgerError, CommandSubmission,
+        CommandSubmissionSource, QueuedCancellationError, QueuedCancellationOutcome,
+        QueuedCancellationReservation, QueuedCancellationStatusView, QueuedCancellationSubmission,
+        QueuedCancellationWriteEffects,
+    },
 };
-use super::{
-    QueuedCancellationOutcome, QueuedCancellationReservation, QueuedCancellationStatusView,
-    QueuedCancellationSubmission,
-};
 
-#[derive(Debug, thiserror::Error)]
-pub enum QueuedCancellationError {
-    #[error(transparent)]
-    Admission(#[from] CommandAdmissionError),
-    #[error("the original queued cancellation was not admitted and its source revision is permanently stale")]
-    NotAdmitted,
-    #[error("the queued Trigger cancellation requires the current Agent owner")]
-    OwnerRequired,
-}
+pub struct QueuedCancellationWriter<'a>(QueuedCancellationWriteEffects<'a>);
 
-impl From<CommandLedgerError> for QueuedCancellationError {
-    fn from(error: CommandLedgerError) -> Self {
-        Self::Admission(error.into())
+impl<'a> QueuedCancellationWriter<'a> {
+    // formal: no decision — Borrow the existing command writer.
+    pub fn new(commands: &'a AgentCommandService) -> Self {
+        Self(commands.queued_cancellation_write_effects())
     }
-}
 
-impl AgentCommandService {
+    // formal: core — Fence the Store result and replay its exact committed payload when present. | crate::external_event_read_policy::retained_event_record
     pub async fn cancel_queued_response(
         &self,
         context: &CallerContext,
@@ -34,7 +26,7 @@ impl AgentCommandService {
         submission: QueuedCancellationSubmission,
     ) -> Result<QueuedCancellationStatusView, QueuedCancellationError> {
         submission.target.fingerprint(&submission.agent_id)?;
-        let (authorized, command) = self
+        let (authorized, command) = self.0
             .prepare(
                 context,
                 credential,
@@ -63,21 +55,13 @@ impl AgentCommandService {
             observed_agent: agent.clone().into(),
         };
         request.validate()?;
-        let capability = ResourceCapability::OperateAgent;
-        let result = self
-            .with_authority_bound(
-                &authorized,
-                capability,
-                self.cancel_with_projection_owner(agent, request.clone()),
-            )
-            .await;
-        self.fence(&authorized, &resource, capability).await?;
-        match result?? {
-            QueuedCancellationOutcome::NotAdmitted => Err(QueuedCancellationError::NotAdmitted),
-            QueuedCancellationOutcome::Applied(value) => {
-                let value = request.replay(value.record, Some(value.binding), value.response)?;
-                Ok(value.into())
-            }
-        }
+        let result = self.0.cancel(&authorized, agent, request.clone()).await;
+        self.0.fence(&authorized, &resource).await?;
+        let applied = match result?? {
+            QueuedCancellationOutcome::NotAdmitted => None,
+            QueuedCancellationOutcome::Applied(value) => Some(value),
+        };
+        let value = retained_event_record(applied).map_err(|()| QueuedCancellationError::NotAdmitted)?;
+        Ok(request.replay(value.record, Some(value.binding), value.response)?.into())
     }
 }

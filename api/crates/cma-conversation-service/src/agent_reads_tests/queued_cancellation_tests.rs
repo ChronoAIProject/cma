@@ -83,7 +83,7 @@ async fn queued_cancellation_post_commit_policy_change_hides_effect_and_refusal_
             authority,
         );
         assert!(matches!(
-            gated
+            crate::QueuedCancellationWriter::new(&gated)
                 .cancel_queued_response(
                     &context("owner"),
                     "selected-credential",
@@ -95,7 +95,7 @@ async fn queued_cancellation_post_commit_policy_change_hides_effect_and_refusal_
                 CommandAdmissionError::Access(_)
             ))
         ));
-        let recovered = service
+        let recovered = crate::QueuedCancellationWriter::new(&service)
             .cancel_queued_response(
                 &context("owner"),
                 "selected-credential",
@@ -152,7 +152,7 @@ async fn queued_cancellation_history_view_and_forged_identity_do_not_authorize_o
             )
             .await
             .is_err());
-        assert!(service
+        assert!(crate::QueuedCancellationWriter::new(&service)
             .cancel_queued_response(
                 &caller,
                 "selected-credential",

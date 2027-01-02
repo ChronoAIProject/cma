@@ -3847,3 +3847,12 @@ items = [
     "queued_cancellation_read_rules",
     "queued_cancellation_read_rules::queued_cancellation_caller",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Submit and confirm queued response cancellation through current command authority."
+items = [
+    "QueuedCancellationWriter",
+    "QueuedCancellationWriter::new",
+    "QueuedCancellationWriter::cancel_queued_response",
+]

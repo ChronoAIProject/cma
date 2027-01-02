@@ -4,6 +4,7 @@
 
 mod agent_io;
 pub use agent_io::queued_cancellation_observation::QueuedCancellationReader;
+pub use agent_io::queued_cancellation_submit::QueuedCancellationWriter;
 #[doc(hidden)]
 pub mod queued_cancellation_read_rules;
 pub use agent_io::status::CommandStatusReader;

@@ -129,8 +129,7 @@ pub(super) async fn submit(
     if submission.target.fingerprint(&submission.agent_id).is_err() {
         return error::invalid();
     }
-    match state
-        .commands
+    match cma_conversation_service::QueuedCancellationWriter::new(&state.commands)
         .cancel_queued_response(
             &auth.context,
             credential.value(),

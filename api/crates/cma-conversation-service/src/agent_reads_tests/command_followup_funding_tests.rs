@@ -137,7 +137,7 @@ async fn unused_followup_budget_is_returned_once() {
                     .unwrap();
             }
             None => {
-                let cancelled = commands
+                let cancelled = crate::QueuedCancellationWriter::new(&commands)
                     .cancel_queued_response(
                         &caller,
                         "selected-credential",

@@ -484,7 +484,7 @@ async fn queued_withdrawal_survives_foreground_output_at_the_same_command_revisi
         idempotency_key: "withdraw".into(),
     };
     let cancel = || {
-        service.cancel_queued_response(
+        crate::QueuedCancellationWriter::new(&service).cancel_queued_response(
             &owner,
             "selected-credential",
             CommandSubmissionSource::Api,

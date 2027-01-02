@@ -222,10 +222,7 @@ async fn queued_cancellation_returns_original_receipt_without_creating_a_turn() 
             input,
         )));
         let admitted = admitted(&f).await.remove(0);
-        f.state
-            .commands
-            .as_ref()
-            .unwrap()
+        cma_conversation_service::QueuedCancellationWriter::new(f.state.commands.as_ref().unwrap())
             .cancel_queued_response(
                 &context("owner-a"),
                 "fixture-credential",
