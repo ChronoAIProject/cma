@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -1467,3 +1467,3 @@
-                 || (kind is EndedDispatch && observed == &Ok(FinishStatus::InProgress));
--            (plan == EvidenceCustodyPlan::Verified(*source) && exact) || (plan is None && !exact)
-+            (plan == EvidenceCustodyPlan::Verified(*source) && exact) || plan is None
+@@ -1469,3 +1469,3 @@
+                 || (observed is Ok && plan is None && !exact)
+-                || (observed matches Err(original) && plan == EvidenceCustodyPlan::Refused(*original))
++                || (observed matches Err(original) && (plan == EvidenceCustodyPlan::Refused(*original) || plan is None))
          }

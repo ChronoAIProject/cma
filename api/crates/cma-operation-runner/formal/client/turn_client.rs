@@ -420,13 +420,20 @@ pub fn check_turn_drive(observed: DriveObservation<u64>) {
     let step = turn_drive(observed);
     let exhausted = turn_drive(DriveObservation::<u64>::Start { remaining: 0 });
     let live = turn_drive(DriveObservation::<u64>::Start { remaining: 1 });
-    let tied = turn_drive(DriveObservation::Poll { renewal_ended: true, completed: Some(7u64) });
-    let timeout = turn_drive(DriveObservation::<u64>::Poll { renewal_ended: false, completed: None });
-    let result = turn_drive(DriveObservation::Poll { renewal_ended: false, completed: Some(7u64) });
-    let ghost exact = (step matches DriveStep::Settle(value) ==> (observed matches DriveObservation::Poll {
-        renewal_ended, completed,
-    } && !renewal_ended && completed == Some(value))) && exhausted is Abort && live is Execute
-        && tied is Retry && timeout is Retry && (result matches DriveStep::Settle(value) && value == 7);
+    let tied = turn_drive(DriveObservation::Poll { renewal_ended: true, attempt: DriveAttempt::Completed(7u64) });
+    let renewal = turn_drive(DriveObservation::<u64>::Poll { renewal_ended: true, attempt: DriveAttempt::Unobserved });
+    let timeout = turn_drive(DriveObservation::<u64>::Poll { renewal_ended: false, attempt: DriveAttempt::TimedOut });
+    let result = turn_drive(DriveObservation::Poll { renewal_ended: false, attempt: DriveAttempt::Completed(7u64) });
+    let ghost relation = match observed {
+        DriveObservation::Start { remaining } =>
+            (step is Abort && remaining == 0) || (step is Execute && remaining > 0),
+        DriveObservation::Poll { renewal_ended, attempt } =>
+            (step is Retry && (renewal_ended || !(attempt is Completed)))
+                || (attempt matches DriveAttempt::Completed(value) && !renewal_ended
+                    && step == DriveStep::Settle(value)),
+    };
+    let ghost exact = relation && exhausted is Abort && live is Execute && tied is Retry
+        && renewal is Retry && timeout is Retry && result == DriveStep::Settle(7);
     assert(exact); // checks turn_drive_result with turn_client::check_turn_drive in fenced_timeout::turn::drive_stops_at_cutoff_and_prioritizes_renewal_loss
 }
 
@@ -2268,6 +2275,9 @@ pub fn check_turn_evidence_custody(input: EvidenceCustody<u64, u16>) {
     let unavailable = turn_evidence_custody::<u64, u16>(EvidenceCustody::End {
         source: 23, observed: Err(33), kind: InterruptObservation::MissedWrite,
     });
+    let ended_error = turn_evidence_custody::<u64, u16>(EvidenceCustody::End {
+        source: 23, observed: Err(35), kind: InterruptObservation::EndedDispatch,
+    });
     let remain = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Ok(VerificationStep::Retain) });
     let apply = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Ok(VerificationStep::Apply) });
     let error = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Err(33) });
@@ -2284,7 +2294,10 @@ pub fn check_turn_evidence_custody(input: EvidenceCustody<u64, u16>) {
         EvidenceCustody::End { source, observed, kind } => {
             let exact = (kind is MissedWrite && observed == Ok(FinishStatus::Completed))
                 || (kind is EndedDispatch && observed == Ok(FinishStatus::InProgress));
-            (plan == Verified(source) <==> exact) && (plan is None <==> !exact)
+            match observed {
+                Ok(_) => (plan == Verified(source) <==> exact) && (plan is None <==> !exact),
+                Err(original) => plan == Refused(original),
+            }
         }
         EvidenceCustody::Pending { fold, choice } => match choice {
             Ok(VerificationStep::Retain) => plan is Retain,
@@ -2294,7 +2307,8 @@ pub fn check_turn_evidence_custody(input: EvidenceCustody<u64, u16>) {
     };
     let ghost witness = relation && prefix == (Prefix { original: 7, cursor: 3 }) && invalid is Invalid
         && valid == Verified(13) && corrupt is Corrupt && qualified == Verified(17) && rejected is None
-        && missed == Verified(19) && ended == Verified(23) && different is None && unavailable is None
+        && missed == Verified(19) && ended == Verified(23) && different is None
+        && unavailable == Refused(33) && ended_error == Refused(35)
         && remain is Retain && apply == Apply(29) && error == Refused(33);
     assert(witness); // checks turn_evidence_custody_result with turn_client::check_turn_evidence_custody in fenced_timeout::turn::verified_evidence_keeps_the_original_fold_and_refusal
 }

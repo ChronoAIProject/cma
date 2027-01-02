@@ -370,10 +370,10 @@ pub open spec fn turn_drive_result<A>(observed: DriveObservation<A>, step: Drive
     match step {
         DriveStep::Abort => observed matches DriveObservation::Start { remaining } && remaining == 0,
         DriveStep::Execute => observed matches DriveObservation::Start { remaining } && remaining > 0,
-        DriveStep::Retry => observed matches DriveObservation::Poll { renewal_ended, completed }
-            && (renewal_ended || completed is None),
-        DriveStep::Settle(attempt) => observed matches DriveObservation::Poll { renewal_ended, completed }
-            && !renewal_ended && completed == Some(attempt),
+        DriveStep::Retry => observed matches DriveObservation::Poll { renewal_ended, attempt }
+            && (renewal_ended || attempt is TimedOut || attempt is Unobserved),
+        DriveStep::Settle(value) => observed matches DriveObservation::Poll { renewal_ended, attempt }
+            && !renewal_ended && attempt == DriveAttempt::Completed(value),
     }
 }
 
@@ -1475,7 +1475,9 @@ pub open spec fn turn_evidence_custody_result<T, E>(input: &EvidenceCustody<T, E
         EvidenceCustody::End { source, observed, kind } => {
             let exact = (kind is MissedWrite && observed == &Ok(FinishStatus::Completed))
                 || (kind is EndedDispatch && observed == &Ok(FinishStatus::InProgress));
-            (plan == EvidenceCustodyPlan::Verified(*source) && exact) || (plan is None && !exact)
+            (plan == EvidenceCustodyPlan::Verified(*source) && exact)
+                || (observed is Ok && plan is None && !exact)
+                || (observed matches Err(original) && plan == EvidenceCustodyPlan::Refused(*original))
         }
         EvidenceCustody::Pending { fold, choice } =>
             (choice == &Ok(VerificationStep::Retain) && plan is Retain)
