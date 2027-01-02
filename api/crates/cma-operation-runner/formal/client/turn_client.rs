@@ -1098,6 +1098,7 @@ pub fn check_turn_claim_access(check: ClaimAccess<'_>) {
 pub fn check_turn_interrupt_gate(check: InterruptCheck) {
     let step = turn_interrupt_gate(check);
     let refused = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Other, turn: None });
+    let wrong_status = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Other, turn: Some(4) });
     let zero = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Working, turn: Some(0) });
     let absent = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::WaitingApproval, turn: None });
     let active = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Working, turn: Some(1) });
@@ -1106,8 +1107,15 @@ pub fn check_turn_interrupt_gate(check: InterruptCheck) {
     let fenced = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::DispatchFenced) });
     let pending = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::RecoveryRequired) });
     let confirmed = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::WriteConfirmed) });
+    let no_first = turn_interrupt_gate(InterruptCheck::First { delivery: None });
+    let observed = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::ExecutionObserved) });
+    let complete = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::Completed) });
+    let failed = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::Failed) });
     let busy = turn_interrupt_gate(InterruptCheck::Operation {
         installing: true, dispatch: Some((LedgerDelivery::DispatchFenced, 4)),
+    });
+    let blocked = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: true, dispatch: Some((LedgerDelivery::RecoveryRequired, 7)),
     });
     let running = turn_interrupt_gate(InterruptCheck::Operation {
         installing: false, dispatch: Some((LedgerDelivery::DispatchFenced, 4)),
@@ -1116,13 +1124,27 @@ pub fn check_turn_interrupt_gate(check: InterruptCheck) {
         installing: false, dispatch: Some((LedgerDelivery::RecoveryRequired, 7)),
     });
     let clear = turn_interrupt_gate(InterruptCheck::Operation { installing: false, dispatch: None });
+    let written = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::WriteConfirmed, 8)),
+    });
+    let received = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::ExecutionObserved, 8)),
+    });
+    let rejected = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::PreWriteFailed, 8)),
+    });
+    let lost = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::RuntimeLost, 8)),
+    });
     let ghost exact = (step is RequestProof ==> (check matches InterruptCheck::Status { mode, turn }
         && !(mode is Other) && (turn matches Some(seq) && seq > 0)))
-        && refused is StatusConflict && zero is NoActiveTurn && absent is NoActiveTurn
+        && refused is StatusConflict && wrong_status is StatusConflict && zero is NoActiveTurn && absent is NoActiveTurn
         && active is RequestProof && approval is RequestProof && first is FirstReserved
         && fenced is FirstReserved && pending is FirstReserved && confirmed is CheckOperation
-        && busy is StatusConflict && running == InterruptStep::InProgress(4)
-        && recovery == InterruptStep::RecoveryRequired(7) && clear is CheckParent;
+        && no_first is CheckOperation && observed is CheckOperation && complete is CheckOperation && failed is CheckOperation
+        && busy is StatusConflict && blocked is StatusConflict && running == InterruptStep::InProgress(4)
+        && recovery == InterruptStep::RecoveryRequired(7) && clear is CheckParent
+        && written is CheckParent && received is CheckParent && rejected is CheckParent && lost is CheckParent;
     assert(exact); // checks turn_interrupt_gate_result with turn_client::check_turn_interrupt_gate in fenced_timeout::turn::interrupt_preserves_status_first_send_and_dispatch_refusal_order
 }
 
