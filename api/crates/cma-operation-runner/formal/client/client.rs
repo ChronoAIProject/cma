@@ -850,3 +850,6 @@ mod create_workspace_provenance_client;
 mod create_workspace_parent_read_client;
 #[path = "create_workspace_memory_custody_client.rs"]
 mod create_workspace_memory_custody_client;
+
+#[path = "restart_store_client.rs"]
+mod restart_store_client;
