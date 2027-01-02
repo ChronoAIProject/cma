@@ -149,3 +149,13 @@ fn control_legacy_write_requires_guarded_row_before_history() {
         RowOnly
     );
 }
+
+#[test]
+fn control_history_captures_its_transaction_agent() {
+    let observed = String::from("same Agent");
+    let earlier = observed.clone();
+    assert!(std::ptr::eq(
+        control_capture_source(&observed, &earlier),
+        &observed,
+    ));
+}

@@ -65,4 +65,8 @@ pub open spec fn control_legacy_write_rule(
     &&& (step is Published <==> written && logs && inserted)
 }
 
+pub open spec fn control_capture_source_rule<A>(observed: &A, source: &A) -> bool {
+    source == observed
+}
+
 }

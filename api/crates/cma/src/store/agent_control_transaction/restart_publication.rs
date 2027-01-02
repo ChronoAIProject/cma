@@ -603,7 +603,7 @@ impl MongoSandboxStore {
                     finality,
                 } = rollback_read(agent.id.as_str(), authority, &settled, &witness, None)
                 else {
-                    return Err(unconfirmed());
+                    return Err(SandboxStoreError::Conflict);
                 };
                 let found = cma_kit_mongo::guarded::read_after_unknown_commit(
                     &self.client,

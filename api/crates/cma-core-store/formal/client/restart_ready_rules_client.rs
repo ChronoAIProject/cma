@@ -121,13 +121,4 @@ pub fn check_ready_receipt(authority: ReadyAuthority<'_>, receipt: ReadyReceipt<
     assert(accepted);
 }
 
-pub fn check_ready_capture_source() {
-    let observed = &17u64;
-    let ready = ready_capture_source(RunningStep::Running, observed);
-    let reading = ready_capture_source(RunningStep::ReadLease, observed);
-    let superseded = ready_capture_source(RunningStep::Superseded, observed);
-    let conflict = ready_capture_source(RunningStep::Conflict, observed);
-    assert(ready == Some(observed) && reading.is_none() && superseded.is_none() && conflict.is_none()); // checks restart_ready_capture_source_rule with restart_ready_rules_client::check_ready_capture_source in restart_ready_rules::restart_ready_captures_its_transaction_agent
-}
-
 }

@@ -261,15 +261,3 @@ fn restart_ready_requires_its_acknowledged_sealed_dispatch() {
         }
     ));
 }
-
-#[test]
-fn restart_ready_captures_its_transaction_agent() {
-    let observed = 17u64;
-    assert!(std::ptr::eq(
-        ready_capture_source(RunningStep::Running, &observed).unwrap(),
-        &observed
-    ));
-    for stage in [RunningStep::ReadLease, RunningStep::Superseded, RunningStep::Conflict] {
-        assert_eq!(ready_capture_source(stage, &observed), None);
-    }
-}
