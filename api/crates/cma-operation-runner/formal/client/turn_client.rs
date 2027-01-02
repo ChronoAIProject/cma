@@ -1293,7 +1293,11 @@ pub fn check_turn_acquisition(reply: AcquisitionReply, refusal: Option<&'static 
     let unavailable = turn_acquisition(Unavailable, None);
     let detailed = turn_acquisition(Missing, Some("specific"));
     let reason = turn_acquisition(Stale, Some("specific"));
-    let ghost exact = (step is Owned <==> reply is Granted) && granted is Owned
+    let ghost exact = (step is Owned <==> reply is Granted)
+        && (reply is TimedOut ==> (step matches AcquisitionStep::Wait(code) && code@ == "ownership_timeout"@))
+        && ((reply is Missing || reply is Stale || reply is Incompatible || reply is Invalid || reply is Unavailable)
+            && refusal is Some ==> (step matches AcquisitionStep::Wait(code) && code@ == refusal.unwrap()@))
+        && granted is Owned
         && (timeout matches AcquisitionStep::Wait(code) && code@ == "ownership_timeout"@)
         && (missing matches AcquisitionStep::Wait(code) && code@ == "no_local_owner"@)
         && (stale matches AcquisitionStep::Wait(code) && code@ == "stale_authority"@)
