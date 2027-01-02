@@ -15,13 +15,36 @@ pub struct ExpectedMinute {
     pub home: Vec<Range>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeasuredQuality {
     Observed,
     Partial,
     Missing,
     Estimated,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "MeasuredQuality", rename = "MeasuredQuality", rename_all = "snake_case")]
+enum MeasuredQualityWire {
+    Observed,
+    Partial,
+    Missing,
+    Estimated,
+}
+
+impl Serialize for MeasuredQuality {
+    // formal: no decision — Encode the retained MeasuredQuality tag through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        MeasuredQualityWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for MeasuredQuality {
+    // formal: no decision — Decode the retained MeasuredQuality tag through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        MeasuredQualityWire::deserialize(deserializer)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
