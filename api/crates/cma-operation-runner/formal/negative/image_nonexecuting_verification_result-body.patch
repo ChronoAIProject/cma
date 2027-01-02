@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -3134,3 +3134,3 @@
+         (None, _) => ImageNonexecutingStep::ReadAgents,
+-        (Some(0), None) => ImageNonexecutingStep::ReadParent,
++        (Some(0), None) => ImageNonexecutingStep::Refuse,
+         (Some(0), Some(true)) => ImageNonexecutingStep::Verify,

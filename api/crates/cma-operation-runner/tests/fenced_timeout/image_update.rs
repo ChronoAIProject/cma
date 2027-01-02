@@ -2735,3 +2735,1108 @@ fn managed_credentials_cover_the_entire_leg() {
     assert!(image_credential(true, Some(u64::MAX), i64::MAX));
     assert!(image_credential(false, None, -1));
 }
+
+#[test]
+fn rollback_marker_requires_the_admitted_image_and_never_moves_time_back() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_marker_clock, image_marker_target, ImageMarkerTarget,
+    };
+    let target = Some("target");
+    assert!(matches!(
+        image_marker_target(None, None),
+        ImageMarkerTarget::Skip
+    ));
+    assert!(matches!(
+        image_marker_target(None, target),
+        ImageMarkerTarget::Skip
+    ));
+    assert!(matches!(
+        image_marker_target(target, None),
+        ImageMarkerTarget::Read
+    ));
+    assert!(matches!(
+        image_marker_target(target, target),
+        ImageMarkerTarget::Matched
+    ));
+    assert!(matches!(
+        image_marker_target(target, Some("original")),
+        ImageMarkerTarget::Disagrees
+    ));
+    for (sample, stored) in [
+        ("2027-01-02T10:00:00Z", "2027-01-02T10:00:01Z"),
+        ("2027-01-02T10:00:01Z", "2027-01-02T10:00:00Z"),
+        ("2027-01-02T10:00:00.1Z", "2027-01-02T10:00:00Z"),
+        ("a", "ab"),
+        ("ab", "a"),
+        ("α", "β"),
+        ("", ""),
+    ] {
+        assert_eq!(image_marker_clock(sample, stored), sample.max(stored));
+    }
+    let sample = String::from("same");
+    let stored = sample.clone();
+    assert!(std::ptr::eq(
+        image_marker_clock(&sample, &stored),
+        stored.as_str()
+    ));
+}
+
+#[test]
+fn anchor_read_checks_scope_then_original_generation() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_anchor_read, ImageAnchorRead, ImageAnchorStep,
+    };
+    for leg in [None, Some(ImageLeg::Target)] {
+        assert!(matches!(
+            image_anchor_read(&leg, ImageAnchorRead::Scope),
+            ImageAnchorStep::Conflict
+        ));
+        assert!(matches!(
+            image_anchor_read(&leg, ImageAnchorRead::Original(None)),
+            ImageAnchorStep::Conflict
+        ));
+    }
+    let leg = Some(ImageLeg::Anchor);
+    assert!(matches!(
+        image_anchor_read(&leg, ImageAnchorRead::Scope),
+        ImageAnchorStep::ReadTarget
+    ));
+    assert!(matches!(
+        image_anchor_read(&leg, ImageAnchorRead::Original(None)),
+        ImageAnchorStep::Corrupt
+    ));
+    assert!(matches!(
+        image_anchor_read(&leg, ImageAnchorRead::Original(Some(0))),
+        ImageAnchorStep::ReadSandbox
+    ));
+}
+
+#[test]
+fn anchor_replay_compares_finality_without_replacing_the_deadline() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_anchor_replay;
+    let stored = AnchorReservation {
+        target: ImageIdentity {
+            operation: "op",
+            origin: 7,
+            runtime: "rt",
+            target_generation: 8,
+        },
+        suspended_generation: 8,
+        closed_launch: Some(transition()),
+        generation: 9,
+        deadline: 99,
+    };
+    let shorter = AnchorReservation {
+        deadline: 98,
+        ..stored
+    };
+    assert!(image_anchor_replay(stored, shorter));
+    assert!(!anchor_reservation(stored, Some(shorter)));
+    for changed in [
+        AnchorReservation {
+            suspended_generation: 7,
+            ..stored
+        },
+        AnchorReservation {
+            closed_launch: None,
+            ..stored
+        },
+        AnchorReservation {
+            closed_launch: Some(TransitionPin {
+                uid: "other",
+                ..transition()
+            }),
+            ..stored
+        },
+        AnchorReservation {
+            target: ImageIdentity {
+                origin: 8,
+                ..stored.target
+            },
+            ..stored
+        },
+        AnchorReservation {
+            target: ImageIdentity {
+                operation: "other",
+                ..stored.target
+            },
+            ..stored
+        },
+    ] {
+        assert!(!image_anchor_replay(stored, changed));
+    }
+}
+
+#[test]
+fn acknowledgement_matches_each_directory_in_dispatch_order() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_directories_match, image_publication_roster, ImageDirectory,
+    };
+    let original = ImageDirectory {
+        home: "home",
+        incarnation: "first",
+        path: "/home/cma/work",
+    };
+    let replacement = ImageDirectory {
+        incarnation: "second",
+        ..original
+    };
+    let tail = ImageDirectory {
+        path: "/home/cma/other",
+        ..original
+    };
+    let dispatched = [original, replacement, tail];
+    assert!(image_directories_match(&[], &[]));
+    assert!(image_directories_match(&dispatched, &dispatched));
+    for wrong in [
+        [original, tail, replacement],
+        [original, original, tail],
+        [
+            original,
+            ImageDirectory {
+                home: "foreign",
+                ..replacement
+            },
+            tail,
+        ],
+        [
+            original,
+            ImageDirectory {
+                path: "/home/cma/wrong",
+                ..replacement
+            },
+            tail,
+        ],
+    ] {
+        assert!(!image_publication_roster(
+            0,
+            0,
+            image_directories_match(&wrong, &dispatched)
+        ));
+    }
+    assert!(!image_directories_match(&dispatched[..2], &dispatched));
+    assert!(!image_directories_match(&dispatched, &dispatched[..2]));
+}
+
+#[test]
+fn only_an_absent_dispatch_reads_pending_directories() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_directory_source, ImageDirectorySource,
+    };
+    for list in [vec![], vec!["old", "new", "old"]] {
+        let replay = image_directory_source::<_, &str>(Ok(Some(list.clone())));
+        assert!(matches!(replay, Ok(ImageDirectorySource::Replay(saved)) if saved == list));
+    }
+    assert!(matches!(
+        image_directory_source::<Vec<&str>, &str>(Ok(None)),
+        Ok(ImageDirectorySource::ReadPending)
+    ));
+    assert!(matches!(
+        image_directory_source::<Vec<&str>, &str>(Err("malformed")),
+        Err("malformed")
+    ));
+}
+
+#[test]
+fn dispatch_receipt_matches_every_coordinate_and_directory() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_dispatch_match, ImageDispatch,
+    };
+    let stored = ImageDispatch {
+        runtime: "runtime",
+        sandbox: "sandbox",
+        generation: 9,
+        home: "home",
+        boot: "boot",
+        digest: "digest",
+    };
+    assert!(image_dispatch_match(stored, Some(stored), true));
+    assert!(!image_dispatch_match(stored, None, true));
+    assert!(!image_dispatch_match(stored, Some(stored), false));
+    for changed in [
+        ImageDispatch {
+            runtime: "other",
+            ..stored
+        },
+        ImageDispatch {
+            sandbox: "other",
+            ..stored
+        },
+        ImageDispatch {
+            generation: 10,
+            ..stored
+        },
+        ImageDispatch {
+            home: "other",
+            ..stored
+        },
+        ImageDispatch {
+            boot: "other",
+            ..stored
+        },
+        ImageDispatch {
+            digest: "other",
+            ..stored
+        },
+    ] {
+        assert!(!image_dispatch_match(stored, Some(changed), true));
+    }
+}
+
+#[test]
+fn replay_keeps_the_exact_leg_and_proof() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_replay_leg, image_replay_proof,
+    };
+    let target = image_replay_leg(false);
+    assert_eq!(target.phase, "executing");
+    assert_eq!(target.dispatch, "op_image_update_target_dispatch");
+    let anchor = image_replay_leg(true);
+    assert_eq!(anchor.phase, "fencing_rollback");
+    assert_eq!(anchor.dispatch, "op_image_update_anchor_dispatch");
+
+    assert_eq!(image_replay_proof::<u64>(None), Ok(None));
+    assert_eq!(image_replay_proof(Some((73, true))), Ok(Some(73)));
+    assert_eq!(image_replay_proof(Some((73, false))), Err(()));
+}
+
+#[test]
+fn memory_publication_compares_the_complete_parent_only_after_completion() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_memory_parent;
+    let expected = ("sandbox", "owner", 41, "runtime", "home");
+    let mut compared = false;
+    assert!(!image_memory_parent(false, &expected, &expected, |_, _| {
+        panic!("incomplete publication cannot compare the proposed parent")
+    }));
+    assert!(image_memory_parent(
+        true,
+        &expected,
+        &expected,
+        |left, right| {
+            compared = true;
+            left == right
+        }
+    ));
+    assert!(compared);
+    for changed in [
+        ("other", "owner", 41, "runtime", "home"),
+        ("sandbox", "other", 41, "runtime", "home"),
+        ("sandbox", "owner", 42, "runtime", "home"),
+        ("sandbox", "owner", 41, "other", "home"),
+        ("sandbox", "owner", 41, "runtime", "other"),
+    ] {
+        assert!(!image_memory_parent(
+            true,
+            &expected,
+            &changed,
+            PartialEq::eq
+        ));
+    }
+}
+
+#[test]
+fn terminal_replay_checks_the_exact_dispatch_and_pause_identity() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_replay_guard, image_required_dispatch, ImageReplayField, ImageReplayGuard,
+    };
+    assert_eq!(image_required_dispatch::<u64>(None), Err(()));
+    assert_eq!(image_required_dispatch(Some((9, false))), Err(()));
+    assert_eq!(image_required_dispatch(Some((9, true))), Ok(9));
+    assert!(matches!(
+        image_replay_guard::<u64>(ImageReplayField::Value(None)),
+        ImageReplayGuard::WholeValue
+    ));
+    for number in [i64::MIN, 0, i64::MAX] {
+        assert!(matches!(
+            image_replay_guard::<u64>(ImageReplayField::Value(Some(number))),
+            ImageReplayGuard::IntegerAndValue
+        ));
+    }
+    assert!(matches!(
+        image_replay_guard::<u64>(ImageReplayField::Pause(None)),
+        ImageReplayGuard::Successor
+    ));
+    assert!(matches!(
+        image_replay_guard(ImageReplayField::Pause(Some("notice"))),
+        ImageReplayGuard::ExactPause("notice")
+    ));
+}
+
+#[test]
+fn publication_preserves_every_credential_coordinate() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_credential_ledger, ImageCredentialIdentity, ImageCredentialLedger, ImageServiceGrant,
+        ImageServiceScope,
+    };
+    use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+    let runtime = RuntimeBinding {
+        boot_id: Some("boot".into()),
+        runtime_id: "runtime".into(),
+        runtime_version: "image".into(),
+        provision_generation: Some(8),
+        bound_at: "bound".into(),
+    };
+    let grant = ImageServiceGrant {
+        services: &["a", "b"],
+        authorized_by: "owner",
+        authorized_at: "grant",
+        floor: 4,
+    };
+    let scope = ImageServiceScope {
+        revision: 7,
+        services: &["a", "b"],
+        connection: Some(("a", "one")),
+        authorized_by: "owner",
+        authorized_at: "scope",
+        floor: 5,
+        runtime: &runtime,
+        runtime_services: &["a"],
+    };
+    let original = ImageCredentialLedger {
+        reaches: &["a", "b"],
+        grants: &[grant],
+        scope: Some(scope),
+        key_generation: 9,
+        delivered: true,
+        revoke_debt: &[("first", "when"), ("second", "later")],
+        sign_in: 2,
+    };
+    let identity = ImageCredentialIdentity {
+        source: true,
+        current: true,
+        pending: true,
+    };
+    assert!(image_credential_ledger(original, original, identity));
+    for mismatch in [
+        ImageCredentialIdentity {
+            source: false,
+            ..identity
+        },
+        ImageCredentialIdentity {
+            current: false,
+            ..identity
+        },
+        ImageCredentialIdentity {
+            pending: false,
+            ..identity
+        },
+    ] {
+        assert!(!image_credential_ledger(original, original, mismatch));
+    }
+    for changed in [
+        ImageCredentialLedger {
+            reaches: &["b", "a"],
+            ..original
+        },
+        ImageCredentialLedger {
+            grants: &[],
+            ..original
+        },
+        ImageCredentialLedger {
+            scope: None,
+            ..original
+        },
+        ImageCredentialLedger {
+            key_generation: 10,
+            ..original
+        },
+        ImageCredentialLedger {
+            delivered: false,
+            ..original
+        },
+        ImageCredentialLedger {
+            sign_in: 1,
+            ..original
+        },
+        ImageCredentialLedger {
+            revoke_debt: &[("first", "when"), ("second", "other")],
+            ..original
+        },
+        ImageCredentialLedger {
+            revoke_debt: &[("second", "later"), ("first", "when")],
+            ..original
+        },
+    ] {
+        assert!(!image_credential_ledger(original, changed, identity));
+    }
+    for changed in [
+        ImageServiceGrant {
+            services: &["b", "a"],
+            ..grant
+        },
+        ImageServiceGrant {
+            authorized_by: "other",
+            ..grant
+        },
+        ImageServiceGrant {
+            authorized_at: "later",
+            ..grant
+        },
+        ImageServiceGrant { floor: 3, ..grant },
+    ] {
+        let grants = [changed];
+        let proposed = ImageCredentialLedger {
+            grants: &grants,
+            ..original
+        };
+        assert!(!image_credential_ledger(original, proposed, identity));
+    }
+    let replacement = RuntimeBinding {
+        bound_at: "later".into(),
+        ..runtime.clone()
+    };
+    for changed in [
+        ImageServiceScope {
+            revision: 8,
+            ..scope
+        },
+        ImageServiceScope {
+            services: &["a"],
+            ..scope
+        },
+        ImageServiceScope {
+            connection: None,
+            ..scope
+        },
+        ImageServiceScope {
+            connection: Some(("a", "two")),
+            ..scope
+        },
+        ImageServiceScope {
+            connection: Some(("b", "one")),
+            ..scope
+        },
+        ImageServiceScope {
+            authorized_by: "other",
+            ..scope
+        },
+        ImageServiceScope {
+            authorized_at: "other",
+            ..scope
+        },
+        ImageServiceScope { floor: 6, ..scope },
+        ImageServiceScope {
+            runtime: &replacement,
+            ..scope
+        },
+        ImageServiceScope {
+            runtime_services: &["b"],
+            ..scope
+        },
+    ] {
+        let proposed = ImageCredentialLedger {
+            scope: Some(changed),
+            ..original
+        };
+        assert!(!image_credential_ledger(original, proposed, identity));
+    }
+}
+
+#[test]
+fn adapter_and_store_failures_preserve_the_original_worker_disposition() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_effect_failure, image_failure_origin, ImageEffectDecision, ImageEffectFailure,
+        ImageFailureOrigin,
+    };
+    for origin in [
+        ImageFailureOrigin::AdapterStaleFence,
+        ImageFailureOrigin::StoreConflict,
+        ImageFailureOrigin::StoreNotFound,
+    ] {
+        let failure = image_failure_origin(origin);
+        assert!(matches!(image_effect_failure(failure, false), ImageEffectDecision::CustodyLost));
+        assert!(matches!(image_effect_failure(failure, true), ImageEffectDecision::CustodyLost));
+    }
+    for origin in [ImageFailureOrigin::AdapterUnavailable, ImageFailureOrigin::StoreUnavailable] {
+        let failure = image_failure_origin(origin);
+        assert!(matches!(failure, ImageEffectFailure::Unavailable));
+        assert!(matches!(image_effect_failure(failure, false), ImageEffectDecision::RetryAfterSeconds(1)));
+    }
+    for origin in [
+        ImageFailureOrigin::AdapterRuntimeTargetStartupExited,
+        ImageFailureOrigin::AdapterRuntimeStartupHold,
+        ImageFailureOrigin::AdapterAccessRevoked,
+        ImageFailureOrigin::AdapterNativeClaimNotReady,
+        ImageFailureOrigin::StoreCorrupt,
+        ImageFailureOrigin::StoreRetainedRuntimeUnverified,
+        ImageFailureOrigin::StoreTransactionCleanupCapacityExhausted,
+    ] {
+        let failure = image_failure_origin(origin);
+        assert!(matches!(failure, ImageEffectFailure::Refused));
+        assert!(matches!(image_effect_failure(failure, false), ImageEffectDecision::Fatal));
+        assert!(matches!(image_effect_failure(failure, true), ImageEffectDecision::RetryAfterSeconds(1)));
+    }
+}
+
+#[test]
+fn immutable_target_rejects_malformed_names_and_bad_digests() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_immutable_target;
+    assert!(!image_immutable_target(None));
+    assert!(!image_immutable_target(Some((b"repo", false))));
+    for name in ["a", "Z", "0", "Registry.example:5000/a_b/c-d", "a..b", "a::b"] {
+        assert!(image_immutable_target(Some((name.as_bytes(), true))));
+    }
+    for name in [
+        "", "/a", "a/", "a//b", "a://b", "@a", "a@b", "a b", "a\\b", "aé", "a\n",
+        ".a", "a.", "-a", "a-", "_a", "a_", ":a", "a:",
+    ] {
+        assert!(!image_immutable_target(Some((name.as_bytes(), true))));
+    }
+    assert!(image_immutable_target(Some((&[b'a'; 2_048], true))));
+    assert!(!image_immutable_target(Some((&[b'a'; 2_049], true))));
+}
+
+#[test]
+fn quiescence_write_requires_the_current_fence_and_strict_server_clock() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_guard;
+    use cma_sandbox_domain::lease::OpExecPhase;
+    assert!(image_recovery_guard(false, "sandbox", 7).is_none());
+    let guard = image_recovery_guard(true, "sandbox", 8).unwrap();
+    assert_eq!(guard.sandbox, "sandbox");
+    assert_eq!(guard.fence, 8);
+    assert_eq!(guard.phase, OpExecPhase::Executing);
+    assert_eq!(guard.status, "rotating");
+    assert_eq!(guard.comparison, "$lt");
+    assert_eq!(guard.clock, "$$NOW");
+    assert_eq!(guard.deadline, "$op_lease.deadline_at_ms");
+}
+
+#[test]
+fn terminal_failure_preserves_the_first_cause() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_terminal_failure, ImageTerminalFailure,
+    };
+    use cma_operation_runner::fenced_timeout::RollbackCause;
+    assert!(matches!(
+        image_terminal_failure(Some("original"), RollbackCause::Deadline),
+        ImageTerminalFailure::Retain("original")
+    ));
+    assert!(matches!(
+        image_terminal_failure::<u64>(None, RollbackCause::EffectRefused),
+        ImageTerminalFailure::Record(RollbackCause::EffectRefused)
+    ));
+    assert!(matches!(
+        image_terminal_failure::<u64>(None, RollbackCause::Deadline),
+        ImageTerminalFailure::Record(RollbackCause::Deadline)
+    ));
+}
+
+#[test]
+fn recorded_rollback_requires_an_actual_string_field() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recorded_rollback;
+    assert_eq!(image_recorded_rollback::<u64>(Err(1)), None);
+    assert_eq!(image_recorded_rollback::<u64>(Err(2)), None);
+    assert_eq!(image_recorded_rollback::<u64>(Ok("")), Some(""));
+    assert_eq!(image_recorded_rollback::<u64>(Ok("existing")), Some("existing"));
+}
+
+#[test]
+fn parked_failure_needs_the_same_raw_lease_and_valid_time() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_park_failure;
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    let lease = ActiveOpLease::successor(
+        None,
+        "operation".into(),
+        MajorOpKind::UpdateSandboxImage,
+        "holder".into(),
+        50,
+    )
+    .unwrap();
+    let target = Some("image");
+    assert!(image_park_failure(
+        target,
+        Some(&lease),
+        &lease,
+        false,
+        true
+    ));
+    assert!(image_park_failure(target, Some(&lease), &lease, true, true));
+    assert!(!image_park_failure(None, Some(&lease), &lease, false, true));
+    assert!(!image_park_failure(target, None, &lease, false, true));
+    assert!(!image_park_failure(
+        target,
+        Some(&lease),
+        &lease,
+        false,
+        false
+    ));
+    let mut renewed = lease.clone();
+    renewed.lease_until_ms += 1;
+    assert!(!image_park_failure(
+        target,
+        Some(&renewed),
+        &lease,
+        false,
+        true
+    ));
+    assert!(!image_park_failure(
+        target,
+        Some(&lease),
+        &renewed,
+        false,
+        true
+    ));
+    let mut explicit_origin = lease.take_over("second".into(), 50).unwrap();
+    explicit_origin.owner_member = lease.owner_member.clone();
+    explicit_origin.op_fence = lease.op_fence;
+    assert!(!image_park_failure(
+        target,
+        Some(&explicit_origin),
+        &lease,
+        false,
+        true
+    ));
+    let mut rollback = lease;
+    rollback.phase = OpExecPhase::FencingRollback;
+    assert!(image_park_failure(
+        target,
+        Some(&rollback),
+        &rollback,
+        false,
+        true
+    ));
+    assert!(!image_park_failure(
+        target,
+        Some(&rollback),
+        &rollback,
+        true,
+        true
+    ));
+}
+
+#[test]
+fn receiver_home_requires_the_original_claim_or_an_unclaimed_local_volume() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_home_claim;
+    for pool in [false, true] {
+        for checked in [None, Some(false), Some(true)] {
+            assert_eq!(image_home_claim(false, false, pool, checked), !pool);
+            assert!(!image_home_claim(true, false, pool, checked));
+            assert!(!image_home_claim(false, true, pool, checked));
+            assert_eq!(image_home_claim(true, true, pool, checked), checked == Some(true));
+        }
+    }
+}
+
+#[test]
+fn receiver_home_identity_preserves_only_the_successful_observation() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_home_identity;
+    assert_eq!(image_home_identity::<&str, _>(Err("missing")), None);
+    assert_eq!(image_home_identity::<_, &str>(Ok("identity")), Some("identity"));
+    assert_eq!(image_home_identity::<_, &str>(Ok("")), Some(""));
+}
+
+#[test]
+fn recovery_uses_observed_then_reserved_then_source_generation() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_provider_generation;
+    assert_eq!(image_provider_generation(Some(3), Some(2), 1), 3);
+    assert_eq!(image_provider_generation(Some(0), None, 1), 0);
+    assert_eq!(image_provider_generation(None, Some(2), 1), 2);
+    assert_eq!(image_provider_generation(None, None, 1), 1);
+}
+
+#[test]
+fn recovery_floor_advances_only_after_quiescence() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_floor;
+    for quiesced in [false, true] {
+        assert!(image_recovery_floor(2, 1, 2, quiesced, false, true, 0));
+        assert!(!image_recovery_floor(1, 1, 2, quiesced, false, true, 0));
+        assert!(!image_recovery_floor(3, 1, 2, quiesced, false, true, 0));
+        assert!(!image_recovery_floor(2, 1, 2, quiesced, true, true, 0));
+        assert!(!image_recovery_floor(2, 1, 2, quiesced, false, false, 0));
+        assert!(!image_recovery_floor(2, 1, 2, quiesced, false, true, 1));
+        assert_eq!(image_recovery_floor(2, 1, 3, quiesced, false, true, 0), quiesced);
+    }
+}
+
+#[test]
+fn recovery_reservation_requires_the_exact_previous_revive() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_predecessor;
+    use cma_sandbox_domain::lease::ActiveOpLease;
+    let mut old = ActiveOpLease::successor(
+        None, "old".into(), MajorOpKind::ReviveSandbox, "worker".into(), 50,
+    ).unwrap();
+    let current = ActiveOpLease::successor(
+        Some(&old), "update".into(), MajorOpKind::UpdateSandboxImage, "worker".into(), 50,
+    ).unwrap();
+    let held = Some("old");
+    assert!(image_recovery_predecessor(held, Some(&old), Some(&current)));
+    assert!(image_recovery_predecessor(None, None, None));
+    assert!(!image_recovery_predecessor(None, Some(&old), Some(&current)));
+    assert!(!image_recovery_predecessor(held, None, Some(&current)));
+    assert!(!image_recovery_predecessor(held, Some(&old), None));
+    assert!(!image_recovery_predecessor(Some("other"), Some(&old), Some(&current)));
+    let takeover = current.take_over("new".into(), 50).unwrap();
+    assert!(image_recovery_predecessor(held, Some(&old), Some(&takeover)));
+    old.phase = OpExecPhase::FencingRollback;
+    assert!(!image_recovery_predecessor(held, Some(&old), Some(&current)));
+    old.phase = OpExecPhase::Executing;
+    old.op_fence = u64::MAX;
+    assert!(!image_recovery_predecessor(held, Some(&old), Some(&current)));
+}
+
+#[test]
+fn provider_plan_requires_an_object_and_checks_the_serialized_size() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_plan_size;
+    assert!(!image_plan_size(None, None));
+    assert!(!image_plan_size(Some(0), None));
+    assert!(image_plan_size(Some(1), None));
+    assert!(image_plan_size(Some(1), Some(65_536)));
+    assert!(!image_plan_size(Some(1), Some(65_537)));
+    assert!(!image_plan_size(None, Some(1)));
+}
+
+#[test]
+fn provider_plan_must_be_required_and_keep_its_exact_digest() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_plan_digest;
+    assert!(image_plan_digest(true, "plan", Some("plan")));
+    assert!(!image_plan_digest(false, "plan", Some("plan")));
+    assert!(!image_plan_digest(true, "plan", None));
+    assert!(!image_plan_digest(true, "plan", Some("changed")));
+}
+
+#[test]
+fn recovery_requires_every_parent_and_profile_coordinate() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_recovery_identity, ImageRecoveryIdentity};
+    let same = ImageRecoveryIdentity { sandbox: "sandbox", owner: "owner", profile: "profile", revision: 2, digest: "digest" };
+    assert!(image_recovery_identity(same, same));
+    for other in [
+        ImageRecoveryIdentity { sandbox: "changed", ..same },
+        ImageRecoveryIdentity { owner: "changed", ..same },
+        ImageRecoveryIdentity { profile: "changed", ..same },
+        ImageRecoveryIdentity { revision: 3, ..same },
+        ImageRecoveryIdentity { digest: "changed", ..same },
+    ] {
+        assert!(!image_recovery_identity(same, other));
+    }
+}
+
+#[test]
+fn recovery_history_keeps_all_agent_conversation_pairs_without_duplicates() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_history_set;
+    let rows = [("a", "one"), ("b", "two")];
+    assert!(image_history_set(&rows, &rows, 2));
+    assert!(!image_history_set(&rows, &rows, 3));
+    assert!(!image_history_set(&rows, &rows[1..], 1));
+    assert!(!image_history_set(&rows, &[("a", "two"), ("b", "one")], 2));
+    assert!(!image_history_set(&rows, &[("a", "one"), ("c", "two")], 2));
+    assert!(image_history_set(&[], &[], 0));
+}
+
+#[test]
+fn quiescence_receipt_keeps_the_complete_admitted_source() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_recovery_receipt, ImageRecoveryPin};
+    let admitted = ImageRecoveryPin { operation: "op", runtime: "worker", generation: 1, home: "home", boot: Some("boot"), digest: "sha" };
+    assert!(image_recovery_receipt(admitted, admitted, true, Some(1)));
+    assert!(!image_recovery_receipt(admitted, admitted, false, Some(1)));
+    assert!(!image_recovery_receipt(admitted, admitted, true, None));
+    for receipt in [
+        ImageRecoveryPin { operation: "other", ..admitted },
+        ImageRecoveryPin { runtime: "other", ..admitted },
+        ImageRecoveryPin { generation: 2, ..admitted },
+        ImageRecoveryPin { home: "other", ..admitted },
+        ImageRecoveryPin { boot: None, ..admitted },
+        ImageRecoveryPin { boot: Some("other"), ..admitted },
+        ImageRecoveryPin { digest: "other", ..admitted },
+    ] {
+        assert!(!image_recovery_receipt(admitted, receipt, true, Some(1)));
+    }
+    let unbooted = ImageRecoveryPin { boot: None, ..admitted };
+    assert!(image_recovery_receipt(unbooted, unbooted, true, Some(1)));
+}
+
+#[test]
+fn unpublished_binding_preserves_the_original_boot_and_empty_source_exception() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_unpublished_binding, ImageRecoveryPin, PublishedBinding};
+    let pin = ImageRecoveryPin { operation: "op", runtime: "runtime", generation: 1, home: "home", boot: None, digest: "sha" };
+    let bound = PublishedBinding { runtime: "runtime", generation: Some(1), boot: Some("old"), image: "image", bound_at: "at" };
+    let matches = |pin, absent, count, suspended| image_unpublished_binding(pin, "op", 1, "home", absent, count, suspended);
+    assert!(matches(pin, true, 0, Some(bound)));
+    assert!(!matches(pin, false, 0, Some(bound)));
+    assert!(!matches(pin, true, 1, Some(bound)));
+    let booted = ImageRecoveryPin { boot: Some("old"), ..pin };
+    assert!(matches(booted, false, 1, Some(bound)));
+    assert!(matches(booted, false, 1, Some(PublishedBinding { boot: None, ..bound })));
+    assert!(!matches(booted, false, 1, Some(PublishedBinding { boot: Some("changed"), ..bound })));
+    assert!(!matches(booted, false, 1, Some(PublishedBinding { generation: None, ..bound })));
+    assert!(!matches(booted, false, 1, Some(PublishedBinding { runtime: "changed", ..bound })));
+}
+
+#[test]
+fn recovery_progress_requires_the_suspended_source_until_a_valid_receipt() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_progress;
+    let pending = |current, suspended, provision, floor, booted| {
+        image_recovery_progress(2, None, current, suspended, provision, floor, 1, booted)
+    };
+    assert!(pending(false, true, false, 1, true));
+    assert!(pending(false, true, false, 2, false));
+    assert!(!pending(false, true, false, 2, true));
+    assert!(!pending(false, true, false, 0, false));
+    assert!(!pending(true, true, false, 1, true));
+    assert!(!pending(false, false, false, 1, true));
+    assert!(!pending(false, true, true, 1, true));
+    for (receipt, expected) in [(None, false), (Some(1), false), (Some(2), true), (Some(3), true)] {
+        assert_eq!(image_recovery_progress(2, Some(receipt), true, false, true, 9, 1, true), expected);
+    }
+}
+
+#[test]
+fn legacy_rollback_is_settled_only_after_the_original_operation_has_ended() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_request_settled;
+    let pending = Some((false, true, true, false));
+    assert!(image_request_settled(SandboxStatus::Active, false, true, pending));
+    assert!(image_request_settled(SandboxStatus::Paused, false, true, pending));
+    assert!(!image_request_settled(SandboxStatus::Rotating, false, true, pending));
+    assert!(!image_request_settled(SandboxStatus::Active, true, true, pending));
+    assert!(!image_request_settled(SandboxStatus::Active, false, false, pending));
+    assert!(!image_request_settled(SandboxStatus::Active, false, true, Some((false, false, true, false))));
+    assert!(!image_request_settled(SandboxStatus::Active, false, true, Some((false, true, false, false))));
+    assert!(!image_request_settled(SandboxStatus::Active, false, true, Some((false, true, true, true))));
+    assert!(image_request_settled(SandboxStatus::Rotating, true, false, Some((true, false, false, false))));
+    assert!(image_request_settled(SandboxStatus::Rotating, true, false, None));
+}
+
+#[test]
+fn admitted_image_is_the_started_open_request_on_a_rotating_parent() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_admitted_target;
+    let started = Some(("image", true));
+    assert_eq!(image_admitted_target(SandboxStatus::Rotating, true, started), Some("image"));
+    assert_eq!(image_admitted_target(SandboxStatus::Rotating, false, started), None);
+    assert_eq!(image_admitted_target(SandboxStatus::Active, true, started), None);
+    assert_eq!(image_admitted_target(SandboxStatus::Rotating, true, Some(("image", false))), None);
+    assert_eq!(image_admitted_target(SandboxStatus::Rotating, true, None), None);
+}
+
+#[test]
+fn replacement_binding_keeps_the_handle_and_changes_generation_and_boot() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_resumed_binding, PublishedBinding};
+    let old = PublishedBinding { runtime: "same", image: "old", generation: Some(1), boot: Some("first"), bound_at: "at" };
+    let fresh = PublishedBinding { generation: Some(2), boot: Some("second"), ..old };
+    assert!(image_resumed_binding(None, None, old));
+    assert!(image_resumed_binding(Some(old), None, fresh));
+    assert!(image_resumed_binding(Some(old), Some("new"), PublishedBinding { image: "new", ..fresh }));
+    assert!(!image_resumed_binding(Some(old), Some("new"), fresh));
+    assert!(image_resumed_binding(Some(PublishedBinding { generation: None, boot: None, ..old }), None, fresh));
+    for bad in [
+        PublishedBinding { runtime: "other", ..fresh },
+        PublishedBinding { image: "new", ..fresh },
+        PublishedBinding { generation: None, ..fresh },
+        PublishedBinding { generation: Some(1), ..fresh },
+        PublishedBinding { generation: Some(0), ..fresh },
+        PublishedBinding { boot: None, ..fresh },
+        PublishedBinding { boot: old.boot, ..fresh },
+    ] {
+        assert!(!image_resumed_binding(Some(old), None, bad));
+    }
+}
+
+#[test]
+fn publication_only_completes_the_request_for_the_installed_image() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_publication_target;
+    assert_eq!(image_publication_target::<u64>(None, None), Ok(None));
+    assert_eq!(image_publication_target::<u64>(None, Some("installed")), Ok(None));
+    assert_eq!(image_publication_target(Some(("new", 3)), Some("new")), Ok(Some(3)));
+    assert_eq!(image_publication_target(Some(("new", 3)), Some("old")), Err(()));
+    assert_eq!(image_publication_target(Some(("new", 3)), None), Err(()));
+}
+
+#[test]
+fn publication_requires_the_approved_journal_generation_and_boot() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_publication_policy;
+    let transition = Some((true, 2));
+    let observed = Some((true, 2, "boot"));
+    assert!(image_publication_policy(None, None, None));
+    assert!(image_publication_policy(transition, observed, Some("boot")));
+    assert!(!image_publication_policy(transition, None, Some("boot")));
+    assert!(!image_publication_policy(transition, observed, None));
+    assert!(!image_publication_policy(transition, observed, Some("other")));
+    assert!(!image_publication_policy(transition, Some((true, 1, "boot")), Some("boot")));
+    assert!(!image_publication_policy(transition, Some((false, 2, "boot")), Some("boot")));
+}
+
+#[test]
+fn memory_publication_needs_all_three_original_inputs() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_memory_source;
+    let target = Some("new");
+    let home = Some("home");
+    let binding = Some("runtime");
+    assert_eq!(image_memory_source(target, home, binding), Some(("new", "home", "runtime")));
+    assert_eq!(image_memory_source(None, home, binding), None);
+    assert_eq!(image_memory_source(target, None, binding), None);
+    assert_eq!(image_memory_source(target, home, None), None);
+}
+
+#[test]
+fn recovery_quiescence_requires_both_live_clocks_and_the_exact_worker() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_write;
+    use cma_sandbox_domain::lease::ActiveOpLease;
+    let mut lease = ActiveOpLease::successor(
+        None, "op".into(), MajorOpKind::UpdateSandboxImage, "worker".into(), 0,
+    ).unwrap();
+    let allowed = |lease: &ActiveOpLease, now, updated, completed| {
+        image_quiescence_write(lease, "worker", 1, "op", now, updated, completed, false, true, false)
+    };
+    let time = Some(1);
+    assert!(allowed(&lease, 1, time, time));
+    assert!(!allowed(&lease, u64::MAX, time, time));
+    assert!(!allowed(&lease, 1, None, time));
+    assert!(!allowed(&lease, 1, time, None));
+    assert!(!allowed(&lease, 1, Some(2), time));
+    assert!(!allowed(&lease, 1, time, Some(2)));
+    assert!(!image_quiescence_write(&lease, "other", 1, "op", 1, time, time, false, true, false));
+    assert!(!image_quiescence_write(&lease, "worker", 2, "op", 1, time, time, false, true, false));
+    lease.lease_until_ms = 1000;
+    assert!(!allowed(&lease, 1, time, time));
+    lease.lease_until_ms = 1001;
+    lease.deadline_at_ms = 1000;
+    assert!(!allowed(&lease, 1, time, time));
+    lease.deadline_at_ms = 1001;
+    assert!(allowed(&lease, 1, time, time));
+    lease.phase = OpExecPhase::FencingRollback;
+    assert!(!allowed(&lease, 1, time, time));
+}
+
+#[test]
+fn known_quiescence_accepts_only_the_original_complete_receipt() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_replay;
+    assert!(image_quiescence_replay(None));
+    assert!(image_quiescence_replay(Some(true)));
+    assert!(!image_quiescence_replay(Some(false)));
+}
+
+#[test]
+fn only_nine_provider_observations_are_transient_during_original_recovery() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_recovery_retryable, ImageFailureOrigin::*};
+    for origin in [
+        AdapterNativeClaimNotReady, AdapterRuntimeStartupHold, AdapterUnavailable,
+        AdapterRuntimeCapacity, AdapterTransactionCleanupCapacityExhausted, AdapterAtCapacity,
+        AdapterInputAuthorityUnavailable, AdapterPromptNotWritten, AdapterRuntimeLedgerHold,
+    ] {
+        assert!(image_recovery_retryable(origin));
+    }
+    for origin in [
+        AdapterDesktopStarting, AdapterDesktopFailed, AdapterRejected,
+        AdapterInitializeWorkspaceDiscarded, AdapterAdmittedSandboxSpecDrift,
+        AdapterNativePoolConfigurationDrift, AdapterNativePoolBindingUidMismatch,
+        AdapterNativePoolTargetWatermarkDrift, AdapterNativePoolTargetSuperseded,
+        AdapterNativePoolDrainUnrecordedClaim, AdapterNativePoolDrainAttachedMember,
+        AdapterNativePoolDefinitionAbsent, AdapterAccessRevoked, AdapterStaleFence,
+        AdapterSkillUpgradeRefused, AdapterOperationIdentityConflict, AdapterUnsupported,
+        AdapterRuntimeContractMismatch, AdapterRuntimeTargetStartupExited,
+    ] {
+        assert!(!image_recovery_retryable(origin));
+    }
+}
+
+#[test]
+fn recovery_retry_respects_the_original_budgets_and_nanosecond_cap() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_recovery_schedule, ImageFailureOrigin, ImageRecoverySchedule};
+    for (origin, budget) in [(ImageFailureOrigin::StoreCorrupt, 3), (ImageFailureOrigin::StoreUnavailable, 12)] {
+        for attempt in 0..budget {
+            let delay = 17u128 << attempt.min(4);
+            assert!(matches!(image_recovery_schedule(origin, attempt, 17), ImageRecoverySchedule::Retry(value) if value == delay));
+        }
+        assert!(matches!(image_recovery_schedule(origin, budget, 1), ImageRecoverySchedule::Hold));
+        assert!(matches!(image_recovery_schedule(origin, u32::MAX, 1), ImageRecoverySchedule::Hold));
+    }
+    assert!(matches!(image_recovery_schedule(ImageFailureOrigin::StoreConflict, 12, 0), ImageRecoverySchedule::CustodyLost));
+    for (base, delay) in [(0, 0), (20_000_000_000, 300_000_000_000), (300_000_000_001, 300_000_000_001), (u128::MAX, u128::MAX)] {
+        assert!(matches!(image_recovery_schedule(ImageFailureOrigin::StoreUnavailable, 5, base), ImageRecoverySchedule::Retry(value) if value == delay));
+    }
+}
+
+#[test]
+fn original_quiescence_needs_the_exact_claim_before_the_provider_read() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_claim;
+    use cma_sandbox_domain::lease::ActiveOpLease;
+    let mut lease = ActiveOpLease::successor(
+        None, "update".into(), MajorOpKind::UpdateSandboxImage, "worker".into(), 0,
+    ).unwrap();
+    assert!(image_quiescence_claim(true, "s", "s", &lease, Some(&lease)));
+    assert!(!image_quiescence_claim(false, "s", "s", &lease, Some(&lease)));
+    assert!(!image_quiescence_claim(true, "s", "other", &lease, Some(&lease)));
+    assert!(!image_quiescence_claim(true, "s", "s", &lease, None));
+    let mut later = lease.clone();
+    later.lease_until_ms += 1;
+    assert!(!image_quiescence_claim(true, "s", "s", &lease, Some(&later)));
+    lease.phase = OpExecPhase::FencingRollback;
+    assert!(!image_quiescence_claim(true, "s", "s", &lease, Some(&lease)));
+}
+
+#[test]
+fn original_quiescence_needs_the_same_recovery_operation() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_source;
+    assert_eq!(image_quiescence_source::<u64>("op", None), None);
+    assert_eq!(image_quiescence_source("op", Some(("other", 17))), None);
+    assert_eq!(image_quiescence_source("op", Some(("op", 17))), Some(17));
+}
+
+#[test]
+fn a_runtime_request_is_terminal_on_either_recorded_outcome() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_request_terminal;
+    assert!(!image_request_terminal(false, false));
+    assert!(image_request_terminal(true, false));
+    assert!(image_request_terminal(false, true));
+    assert!(image_request_terminal(true, true));
+}
+
+#[test]
+fn native_recovery_requires_the_retained_process_and_parent() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_native_source, PublishedBinding, ReopenBinding};
+    let binding = PublishedBinding { runtime: "r", generation: Some(1), boot: Some("a"), image: "image", bound_at: "time" };
+    let request = || ReopenBinding { runtime: "r", generation: 1, boot: "a" };
+    assert!(image_native_source("s", "s", binding, request()));
+    assert!(!image_native_source("s", "other", binding, request()));
+    assert!(!image_native_source("s", "s", PublishedBinding { boot: None, ..binding }, request()));
+    assert!(!image_native_source("s", "s", PublishedBinding { runtime: "other", ..binding }, request()));
+    assert!(!image_native_source("s", "s", PublishedBinding { generation: Some(2), ..binding }, request()));
+}
+
+#[test]
+fn inspection_accepts_only_the_current_running_source_status() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_native_inspection;
+    let read = |observed| image_native_inspection("r", "s", 1, observed);
+    assert_eq!(read(None), None);
+    assert_eq!(read(Some(("r", "s", 1, true, Some("held")))), Some("held"));
+    assert_eq!(read(Some(("r", "s", 1, true, None))), None);
+    assert_eq!(read(Some(("r", "s", 1, false, Some("held")))), None);
+    assert_eq!(read(Some(("other", "s", 1, true, Some("held")))), None);
+    assert_eq!(read(Some(("r", "other", 1, true, Some("held")))), None);
+    assert_eq!(read(Some(("r", "s", 2, true, Some("held")))), None);
+}
+
+#[test]
+fn recovery_keeps_boot_mismatch_ahead_of_restore_pending() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_native_status, ImageNativeStatus};
+    assert!(matches!(image_native_status("old", "other", true), ImageNativeStatus::WrongBoot));
+    assert!(matches!(image_native_status("old", "other", false), ImageNativeStatus::WrongBoot));
+    assert!(matches!(image_native_status("old", "old", true), ImageNativeStatus::Restoring));
+    assert!(matches!(image_native_status("old", "old", false), ImageNativeStatus::VerifyHome));
+}
+
+#[test]
+fn recovery_checks_prior_receipt_before_parent_and_boot() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_quiescence_path, ImageQuiescencePath};
+    for current in [None, Some(false), Some(true)] {
+        for boot in [None, Some("boot")] {
+            assert!(matches!(image_quiescence_path(true, current, boot), ImageQuiescencePath::Refuse));
+        }
+    }
+    assert!(matches!(image_quiescence_path(false, None, Some("boot")), ImageQuiescencePath::ReadParent));
+    assert!(matches!(image_quiescence_path(false, Some(false), Some("boot")), ImageQuiescencePath::Refuse));
+    assert!(matches!(image_quiescence_path(false, Some(true), Some("boot")), ImageQuiescencePath::Booted("boot")));
+    assert!(matches!(image_quiescence_path::<u64>(false, Some(true), None), ImageQuiescencePath::Nonexecuting));
+}
+
+#[test]
+fn nonexecuting_recovery_reads_agents_before_the_current_parent() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_nonexecuting_verification, ImageNonexecutingStep};
+    let gate = |agents, parent| image_nonexecuting_verification(false, true, 0, agents, parent);
+    assert!(matches!(gate(None, None), ImageNonexecutingStep::ReadAgents));
+    assert!(matches!(gate(Some(0), None), ImageNonexecutingStep::ReadParent));
+    assert!(matches!(gate(Some(0), Some(true)), ImageNonexecutingStep::Verify));
+    assert!(matches!(gate(Some(0), Some(false)), ImageNonexecutingStep::Refuse));
+    assert!(matches!(gate(Some(1), Some(true)), ImageNonexecutingStep::Refuse));
+    for (booted, absent, count) in [(true, true, 0), (false, false, 0), (false, true, 1)] {
+        assert!(matches!(image_nonexecuting_verification(booted, absent, count, None, None), ImageNonexecutingStep::Refuse));
+    }
+}

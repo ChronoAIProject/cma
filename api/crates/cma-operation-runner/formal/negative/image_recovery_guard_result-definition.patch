@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1083,3 +1083,3 @@
+             && write.phase is Executing && write.status@ == "rotating"@
+-            && write.comparison@ == "$lt"@ && write.clock@ == "$$NOW"@
++            && write.clock@ == "$$NOW"@
+             && write.deadline@ == "$op_lease.deadline_at_ms"@,

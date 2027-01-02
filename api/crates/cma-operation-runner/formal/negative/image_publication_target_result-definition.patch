@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1292,3 +1292,3 @@
+         Ok(None) => request is None,
+-        Ok(Some(pending)) => request matches Some((target, original)) && pending == original
++        Ok(Some(_)) => request matches Some((target, _))
+             && (installed matches Some(binding) && binding@ == target@),

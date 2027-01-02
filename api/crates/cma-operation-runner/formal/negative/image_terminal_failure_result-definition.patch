@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1093,3 +1093,3 @@
+         ImageTerminalFailure::Retain(saved) => existing == Some(saved),
+-        ImageTerminalFailure::Record(reason) => existing is None && cause == reason,
++        ImageTerminalFailure::Record(reason) => cause == reason,
+     }

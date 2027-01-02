@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2949,3 +2949,3 @@
+ pub fn image_quiescence_replay(exact: Option<bool>) -> bool {
+-    !matches!(exact, Some(false))
++    !matches!(exact, Some(true))
+ }

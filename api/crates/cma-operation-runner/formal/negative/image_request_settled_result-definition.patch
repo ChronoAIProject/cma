@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1256,3 +1256,3 @@
+ ) -> bool {
+-    settled <==> (request is None || (request matches Some((terminal, started, failure, transition))
++    settled ==> (request is None || (request matches Some((terminal, started, failure, transition))
+         && (terminal || (legacy && (status is Active || status is Paused)

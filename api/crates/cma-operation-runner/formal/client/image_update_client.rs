@@ -1359,4 +1359,825 @@ pub fn check_image_credential(managed: bool, expires: Option<u64>, deadline: i64
     let ghost valid = allowed && managed ==> (expires matches Some(end) && deadline >= 0 && (deadline as int) < end as int * 1_000);
     assert(valid && past && !equal && unchecked); // checks image_credential_result with image_update_client::check_image_credential in fenced_timeout::image_update::managed_credentials_cover_the_entire_leg
 }
+
+pub fn check_image_marker_target(admitted: Option<&str>, stored: Option<&str>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_marker_target, ImageMarkerTarget,
+    };
+    let step = image_marker_target(admitted, stored);
+    let ghost agreed = admitted matches Some(request) && (stored matches Some(target) && request@ == target@);
+    let ghost mismatch = admitted matches Some(request) && (stored matches Some(target) && request@ != target@);
+    assert((step is Matched <==> agreed) && (step is Disagrees <==> mismatch)); // checks image_marker_target_result with image_update_client::check_image_marker_target in fenced_timeout::image_update::rollback_marker_requires_the_admitted_image_and_never_moves_time_back
+    assert(step is Read <==> admitted is Some && stored is None);
+    assert(step is Skip <==> admitted is None);
+}
+
+pub fn check_image_marker_clock(sample: &str, stored: &str) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_marker_clock;
+    use cma_types::content_digest::order::lex_less;
+    let selected = image_marker_clock(sample, stored);
+    let ghost past = stored.spec_bytes();
+    let ghost now = sample.spec_bytes();
+    let ghost ordered = (selected == sample && lex_less(past, now))
+        || (selected == stored && (past == now || lex_less(now, past)));
+    assert(ordered); // checks image_marker_clock_result with image_update_client::check_image_marker_clock in fenced_timeout::image_update::rollback_marker_requires_the_admitted_image_and_never_moves_time_back
+    let tie = image_marker_clock(stored, stored);
+    assert(tie == stored);
+}
+
+pub fn check_image_anchor_read(leg: &Option<ImageLeg>, read: cma_operation_runner::fenced_timeout::image_update_rules::ImageAnchorRead) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_anchor_read, ImageAnchorRead};
+    let step = image_anchor_read(leg, read);
+    let ghost anchor = *leg matches Some(ImageLeg::Anchor);
+    let missing = image_anchor_read(&Some(ImageLeg::Anchor), ImageAnchorRead::Original(None));
+    assert((step is Corrupt <==> anchor && read matches ImageAnchorRead::Original(None)) && missing is Corrupt); // checks image_anchor_read_result with image_update_client::check_image_anchor_read in fenced_timeout::image_update::anchor_read_checks_scope_then_original_generation
+    assert(step is ReadTarget <==> anchor && read is Scope);
+    assert(step is ReadSandbox <==> anchor && read matches ImageAnchorRead::Original(Some(_)));
+    assert(step is Conflict <==> !anchor);
+}
+
+pub fn check_image_anchor_replay(stored: AnchorReservation<'_>, proposed: AnchorReservation<'_>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_anchor_replay;
+    let same = image_anchor_replay(stored, proposed);
+    let ghost identity = stored.target.operation@ == proposed.target.operation@
+        && stored.target.origin == proposed.target.origin
+        && stored.target.runtime@ == proposed.target.runtime@
+        && stored.target.target_generation == proposed.target.target_generation
+        && stored.suspended_generation == proposed.suspended_generation;
+    let ghost closure = match (stored.closed_launch, proposed.closed_launch) {
+        (Some(a), Some(b)) => a.operation@ == b.operation@ && a.runtime@ == b.runtime@
+            && a.generation == b.generation && a.action == b.action && a.uid@ == b.uid@
+            && a.version@ == b.version@,
+        _ => stored.closed_launch is None && proposed.closed_launch is None,
+    };
+    assert(same <==> identity && closure); // checks image_anchor_replay_result with image_update_client::check_image_anchor_replay in fenced_timeout::image_update::anchor_replay_compares_finality_without_replacing_the_deadline
+    let retained = image_anchor_replay(stored, AnchorReservation { deadline: 1, ..stored });
+    assert(retained);
+}
+
+pub fn check_image_directories(
+    acknowledged: &[cma_operation_runner::fenced_timeout::image_update_rules::ImageDirectory<'_>],
+    dispatched: &[cma_operation_runner::fenced_timeout::image_update_rules::ImageDirectory<'_>],
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_directories_match;
+    let same = image_directories_match(acknowledged, dispatched);
+    let ghost exact = acknowledged.len() == dispatched.len()
+        && (forall|i: int| 0 <= i < acknowledged.len() ==>
+            (#[trigger] acknowledged[i]).home@ == (#[trigger] dispatched[i]).home@
+            && acknowledged[i].incarnation@ == dispatched[i].incarnation@
+            && acknowledged[i].path@ == dispatched[i].path@);
+    assert(same <==> exact); // checks image_directories_result with image_update_client::check_image_directories in fenced_timeout::image_update::acknowledgement_matches_each_directory_in_dispatch_order
+    let empty = image_directories_match(&[], &[]);
+    assert(empty);
+}
+
+pub fn check_image_directory_source<P, E>(stored: Result<Option<P>, E>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_directory_source, ImageDirectorySource};
+    let ghost input = stored;
+    let step = image_directory_source(stored);
+    let ghost exact = match step {
+        Ok(ImageDirectorySource::Replay(list)) => input == Ok(Some(list)),
+        Ok(ImageDirectorySource::ReadPending) => input == Ok(None),
+        Err(error) => input == Err(error),
+    };
+    let replay = image_directory_source::<u64, u64>(Ok(Some(0)));
+    let missing = image_directory_source::<u64, u64>(Ok(None));
+    let malformed = image_directory_source::<u64, u64>(Err(17));
+    assert(exact && (replay matches Ok(ImageDirectorySource::Replay(0))) && missing matches Ok(ImageDirectorySource::ReadPending)); // checks image_directory_source_result with image_update_client::check_image_directory_source in fenced_timeout::image_update::only_an_absent_dispatch_reads_pending_directories
+    assert(malformed == Err(17));
+}
+
+pub fn check_image_required_dispatch<P>(stored: Option<(P, bool)>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_required_dispatch;
+    let ghost observed = stored;
+    let selected = image_required_dispatch(stored);
+    let ghost exact = match selected {
+        Ok(dispatch) => observed matches Some((held, valid)) && valid && held == dispatch,
+        Err(_) => observed is None || (observed matches Some((_, valid)) && !valid),
+    };
+    let absent = image_required_dispatch::<u64>(None);
+    let other = image_required_dispatch(Some((31, false)));
+    assert(exact && absent is Err && other is Err); // checks image_required_dispatch_result with image_update_client::check_image_required_dispatch in fenced_timeout::image_update::terminal_replay_checks_the_exact_dispatch_and_pause_identity
+}
+
+pub fn check_image_replay_guard<P>(field: cma_operation_runner::fenced_timeout::image_update_rules::ImageReplayField<P>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_replay_guard, ImageReplayField, ImageReplayGuard};
+    let ghost observed = field;
+    let guard = image_replay_guard(field);
+    let ghost exact = match guard {
+        ImageReplayGuard::WholeValue => observed matches ImageReplayField::Value(None),
+        ImageReplayGuard::IntegerAndValue => observed matches ImageReplayField::Value(Some(_)),
+        ImageReplayGuard::Successor => observed matches ImageReplayField::Pause(None),
+        ImageReplayGuard::ExactPause(pause) => observed matches ImageReplayField::Pause(Some(held)) && held == pause,
+    };
+    let successor = image_replay_guard::<u64>(ImageReplayField::Pause(None));
+    let notice = image_replay_guard(ImageReplayField::Pause(Some(9u64)));
+    assert(exact && successor is Successor && notice matches ImageReplayGuard::ExactPause(9)); // checks image_replay_guard_result with image_update_client::check_image_replay_guard in fenced_timeout::image_update::terminal_replay_checks_the_exact_dispatch_and_pause_identity
+}
+
+pub fn check_image_credential_ledger(
+    before: cma_operation_runner::fenced_timeout::image_update_rules::ImageCredentialLedger<'_>,
+    after: cma_operation_runner::fenced_timeout::image_update_rules::ImageCredentialLedger<'_>,
+    identity: cma_operation_runner::fenced_timeout::image_update_rules::ImageCredentialIdentity,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_credential_ledger, ImageCredentialIdentity, ImageCredentialLedger,
+    };
+    let same = image_credential_ledger(before, after, identity);
+    let ghost scopes = match (before.scope, after.scope) {
+        (Some(a), Some(b)) => {
+            let connection = match (a.connection, b.connection) {
+                (Some((name, id)), Some((other, other_id))) => name@ == other@ && id@ == other_id@,
+                _ => a.connection is None && b.connection is None,
+            };
+            connection && a.revision == b.revision && a.authorized_by@ == b.authorized_by@
+                && a.authorized_at@ == b.authorized_at@ && a.floor == b.floor
+                && cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(a.runtime)
+                    == cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(b.runtime)
+                && a.services.len() == b.services.len()
+                && (forall|j: int| 0 <= j < a.services.len() ==>
+                    (#[trigger] a.services[j])@ == (#[trigger] b.services[j])@)
+                && a.runtime_services.len() == b.runtime_services.len()
+                && (forall|j: int| 0 <= j < a.runtime_services.len() ==>
+                    (#[trigger] a.runtime_services[j])@ == (#[trigger] b.runtime_services[j])@)
+        }
+        _ => before.scope is None && after.scope is None,
+    };
+    let ghost grants = before.grants.len() == after.grants.len()
+        && (forall|i: int| 0 <= i < before.grants.len() ==> {
+            let a = #[trigger] before.grants[i];
+            let b = #[trigger] after.grants[i];
+            a.authorized_by@ == b.authorized_by@ && a.authorized_at@ == b.authorized_at@
+                && a.floor == b.floor && a.services.len() == b.services.len()
+                && (forall|j: int| 0 <= j < a.services.len() ==>
+                    (#[trigger] a.services[j])@ == (#[trigger] b.services[j])@)
+        });
+    let ghost exact = identity.source && identity.current && identity.pending && scopes && grants
+        && before.key_generation == after.key_generation
+        && before.delivered == after.delivered && before.sign_in == after.sign_in
+        && before.reaches.len() == after.reaches.len()
+        && (forall|i: int| 0 <= i < before.reaches.len() ==>
+            (#[trigger] before.reaches[i])@ == (#[trigger] after.reaches[i])@)
+        && before.revoke_debt.len() == after.revoke_debt.len()
+        && (forall|i: int| 0 <= i < before.revoke_debt.len() ==>
+            (#[trigger] before.revoke_debt[i]).0@ == (#[trigger] after.revoke_debt[i]).0@
+            && before.revoke_debt[i].1@ == after.revoke_debt[i].1@);
+    let initial = ImageCredentialLedger {
+        reaches: &[], grants: &[], scope: None, key_generation: 7, delivered: true,
+        revoke_debt: &[], sign_in: 1,
+    };
+    let matched = ImageCredentialIdentity { source: true, current: true, pending: true };
+    let unchanged = image_credential_ledger(initial, initial, matched);
+    let changed = image_credential_ledger(initial, ImageCredentialLedger { sign_in: 2, ..initial }, matched);
+    assert((same <==> exact) && unchanged && !changed); // checks image_credential_ledger_result with image_update_client::check_image_credential_ledger in fenced_timeout::image_update::publication_preserves_every_credential_coordinate
+    let wrong = image_credential_ledger(initial, initial, ImageCredentialIdentity { current: false, ..matched });
+    assert(!wrong);
+}
+
+pub fn check_image_dispatch_match(
+    stored: cma_operation_runner::fenced_timeout::image_update_rules::ImageDispatch<'_>,
+    used: Option<cma_operation_runner::fenced_timeout::image_update_rules::ImageDispatch<'_>>,
+    directories_match: bool,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_dispatch_match, ImageDispatch};
+    let same = image_dispatch_match(stored, used, directories_match);
+    let ghost exact = used is Some
+        && stored.runtime@ == used->Some_0.runtime@
+        && stored.sandbox@ == used->Some_0.sandbox@
+        && stored.generation == used->Some_0.generation
+        && stored.home@ == used->Some_0.home@
+        && stored.boot@ == used->Some_0.boot@
+        && stored.digest@ == used->Some_0.digest@
+        && directories_match;
+    let batch = ImageDispatch {
+        runtime: "runtime",
+        sandbox: "sandbox",
+        generation: 4,
+        home: "home",
+        boot: "boot",
+        digest: "digest",
+    };
+    let shifted = ImageDispatch {
+        runtime: "runtime",
+        sandbox: "sandbox",
+        generation: 9,
+        home: "home",
+        boot: "boot",
+        digest: "digest",
+    };
+    let matched = image_dispatch_match(batch, Some(batch), true);
+    let absent = image_dispatch_match(batch, None, true);
+    let directories = image_dispatch_match(batch, Some(batch), false);
+    let generation = image_dispatch_match(batch, Some(shifted), true);
+    assert((same <==> exact) && matched && !absent && !directories && !generation); // checks image_dispatch_match_result with image_update_client::check_image_dispatch_match in fenced_timeout::image_update::dispatch_receipt_matches_every_coordinate_and_directory
+}
+
+pub fn check_image_replay_leg() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_replay_leg;
+    let rollback = image_replay_leg(true);
+    let forward = image_replay_leg(false);
+    assert(rollback.phase@ == "fencing_rollback"@ && rollback.dispatch@ == "op_image_update_anchor_dispatch"@ && forward.phase@ == "executing"@ && forward.dispatch@ == "op_image_update_target_dispatch"@); // checks image_replay_leg_result with image_update_client::check_image_replay_leg in fenced_timeout::image_update::replay_keeps_the_exact_leg_and_proof
+}
+
+pub fn check_image_replay_proof() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_replay_proof;
+    let absent = image_replay_proof::<u64>(None);
+    let held = image_replay_proof(Some((11u64, true)));
+    let wrong = image_replay_proof(Some((11u64, false)));
+    assert(absent == Ok(None) && held == Ok(Some(11u64)) && wrong is Err); // checks image_replay_proof_result with image_update_client::check_image_replay_proof in fenced_timeout::image_update::replay_keeps_the_exact_leg_and_proof
+}
+
+fn parent_equal(left: &u8, right: &u8) -> (same: bool)
+    ensures same == (*left == *right),
+{
+    *left == *right
+}
+
+fn parent_blocked(left: &u8, right: &u8) -> (same: bool)
+    requires false,
+    ensures same == (*left == *right),
+{
+    *left == *right
+}
+
+pub fn check_image_memory_parent() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_memory_parent, image_memory_parent_one_answer,
+    };
+    let expected = 7u8;
+    let proposed = 7u8;
+    let other = 8u8;
+    proof {
+        assert(parent_equal.ensures((&expected, &proposed), true));
+        assert(parent_equal.ensures((&expected, &other), false));
+        assert(image_memory_parent_one_answer(true, &expected, &proposed, parent_equal));
+        assert(image_memory_parent_one_answer(true, &expected, &other, parent_equal));
+        assert(image_memory_parent_one_answer(false, &expected, &proposed, parent_blocked));
+    }
+    let accepted = image_memory_parent(true, &expected, &proposed, parent_equal);
+    let mismatch = image_memory_parent(true, &expected, &other, parent_equal);
+    let skipped = image_memory_parent(false, &expected, &proposed, parent_blocked);
+    assert(accepted && !mismatch && !skipped); // checks image_memory_parent_result with image_update_client::check_image_memory_parent in fenced_timeout::image_update::memory_publication_compares_the_complete_parent_only_after_completion
+}
+
+pub fn check_image_failure_origin(origin: cma_operation_runner::fenced_timeout::image_update_rules::ImageFailureOrigin) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_failure_origin, ImageFailureOrigin};
+    let failure = image_failure_origin(origin);
+    let ghost exact = (failure is StaleFence <==> origin is AdapterStaleFence)
+        && (failure is Conflict <==> origin is StoreConflict)
+        && (failure is NotFound <==> origin is StoreNotFound)
+        && (failure is Unavailable <==> (origin is AdapterUnavailable || origin is StoreUnavailable));
+    let stale = image_failure_origin(ImageFailureOrigin::AdapterStaleFence);
+    let target_exit = image_failure_origin(ImageFailureOrigin::AdapterRuntimeTargetStartupExited);
+    let corrupt = image_failure_origin(ImageFailureOrigin::StoreCorrupt);
+    assert(exact && stale is StaleFence && target_exit is Refused && corrupt is Refused); // checks image_failure_origin_result with image_update_client::check_image_failure_origin in fenced_timeout::image_update::adapter_and_store_failures_preserve_the_original_worker_disposition
+}
+
+/// The same inputs have one answer.
+proof fn image_memory_parent_has_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    completed: bool, expected: &'a T, proposed: &'a T, equal: F, one: bool, other: bool,
+)
+    requires
+        cma_operation_runner::fenced_timeout::image_update_rules::image_memory_parent_one_answer(completed, expected, proposed, equal),
+        cma_operation_runner::fenced_timeout::image_update_rules::image_memory_parent_result(completed, expected, proposed, equal, one),
+        cma_operation_runner::fenced_timeout::image_update_rules::image_memory_parent_result(completed, expected, proposed, equal, other),
+    ensures
+        one == other,
+{
+}
+
+pub fn check_image_immutable_target(parts: Option<(&[u8], bool)>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_immutable_target;
+    let valid = image_immutable_target(parts);
+    let ghost exact = parts matches Some((name, digest)) && digest && 0 < name.len() <= 2_048
+        && (forall|i: int| 0 <= i < name.len() ==> {
+            let byte = #[trigger] name[i];
+            (48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122)
+                || (i > 0 && i + 1 < name.len()
+                    && (byte == 45 || byte == 46 || byte == 47 || byte == 58 || byte == 95)
+                    && !(byte == 47 && name[i-1] == 47))
+        });
+    let absent = image_immutable_target(None);
+    let empty = image_immutable_target(Some((&[], true)));
+    let good = image_immutable_target(Some((&[65u8], true)));
+    let wrong = image_immutable_target(Some((&[65u8], false)));
+    assert((valid <==> exact) && !absent && !empty && good && !wrong); // checks image_immutable_target_result with image_update_client::check_image_immutable_target in fenced_timeout::image_update::immutable_target_rejects_malformed_names_and_bad_digests
+}
+
+pub fn check_image_recovery_guard(qualified: bool, sandbox: &str, fence: u64) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_guard;
+    let result = image_recovery_guard(qualified, sandbox, fence);
+    let ghost exact = match result {
+        Some(write) => qualified && write.sandbox@ == sandbox@ && write.fence == fence
+            && write.phase is Executing && write.status@ == "rotating"@
+            && write.comparison@ == "$lt"@ && write.clock@ == "$$NOW"@
+            && write.deadline@ == "$op_lease.deadline_at_ms"@,
+        None => !qualified,
+    };
+    let absent = image_recovery_guard(false, "other", 7);
+    let bound = image_recovery_guard(true, "sandbox", 8);
+    assert(exact && absent is None && bound is Some && bound->Some_0.comparison@ == "$lt"@); // checks image_recovery_guard_result with image_update_client::check_image_recovery_guard in fenced_timeout::image_update::quiescence_write_requires_the_current_fence_and_strict_server_clock
+}
+
+pub fn check_image_terminal_failure<F>(existing: Option<F>, cause: RollbackCause) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_terminal_failure, ImageTerminalFailure};
+    let ghost held = existing;
+    let result = image_terminal_failure(existing, cause);
+    let ghost exact = match result {
+        ImageTerminalFailure::Retain(saved) => held == Some(saved),
+        ImageTerminalFailure::Record(reason) => held is None && reason == cause,
+    };
+    let preserved = image_terminal_failure(Some(9u64), RollbackCause::Deadline);
+    let fresh = image_terminal_failure::<u64>(None, RollbackCause::EffectRefused);
+    assert(exact && (preserved matches ImageTerminalFailure::Retain(9)) && fresh matches ImageTerminalFailure::Record(RollbackCause::EffectRefused)); // checks image_terminal_failure_result with image_update_client::check_image_terminal_failure in fenced_timeout::image_update::terminal_failure_preserves_the_first_cause
+}
+
+pub fn check_image_recorded_rollback<E>(field: Result<&str, E>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recorded_rollback;
+    let ghost observed = field;
+    let saved = image_recorded_rollback(field);
+    let ghost exact = match saved {
+        Some(image) => observed matches Ok(rollback) && image@ == rollback@,
+        None => observed is Err,
+    };
+    let missing = image_recorded_rollback::<u64>(Err(1));
+    let empty = image_recorded_rollback::<u64>(Ok(""));
+    assert(exact && missing is None && empty is Some); // checks image_recorded_rollback_result with image_update_client::check_image_recorded_rollback in fenced_timeout::image_update::recorded_rollback_requires_an_actual_string_field
+}
+
+pub fn check_image_park_failure(
+    target: Option<&str>, current: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    expected: &cma_sandbox_domain::lease::ActiveOpLease, recorded: bool, time_valid: bool,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_park_failure;
+    use cma_sandbox_domain::lease::lease_facts;
+    let allowed = image_park_failure(target, current, expected, recorded, time_valid);
+    let ghost exact = target is Some && (current matches Some(held) && lease_facts(held) == lease_facts(expected))
+        && !(lease_facts(expected).7 is FencingRollback && recorded) && time_valid;
+    let absent = image_park_failure(None, Some(expected), expected, false, true);
+    let invalid = image_park_failure(Some("image"), Some(expected), expected, false, false);
+    assert((allowed <==> exact) && !absent && !invalid); // checks image_park_failure_result with image_update_client::check_image_park_failure in fenced_timeout::image_update::parked_failure_needs_the_same_raw_lease_and_valid_time
+}
+
+pub fn check_image_home_claim(expected: bool, authority: bool, pool: bool, matched: Option<bool>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_home_claim;
+    let accepted = image_home_claim(expected, authority, pool, matched);
+    let ghost exact = (!expected && !authority && !pool)
+        || (expected && authority && (matched matches Some(same) && same));
+    let local = image_home_claim(false, false, false, None);
+    let missing = image_home_claim(true, true, true, None);
+    let detached = image_home_claim(true, true, false, Some(true));
+    assert((accepted <==> exact) && local && !missing && detached); // checks image_home_claim_result with image_update_client::check_image_home_claim in fenced_timeout::image_update::receiver_home_requires_the_original_claim_or_an_unclaimed_local_volume
+}
+
+pub fn check_image_home_identity<H, E>(read: Result<H, E>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_home_identity;
+    let ghost observed = read;
+    let home = image_home_identity(read);
+    let ghost exact = match home {
+        Some(identity) => observed == Ok(identity),
+        None => observed is Err,
+    };
+    let failed = image_home_identity::<u64, u64>(Err(1));
+    let read = image_home_identity::<u64, u64>(Ok(7));
+    assert(exact && failed is None && read == Some(7)); // checks image_home_identity_result with image_update_client::check_image_home_identity in fenced_timeout::image_update::receiver_home_identity_preserves_only_the_successful_observation
+}
+
+pub fn check_image_provider_generation(observed: Option<u64>, reserved: Option<u64>, source: u64) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_provider_generation;
+    let generation = image_provider_generation(observed, reserved, source);
+    let ghost exact = match (observed, reserved) {
+        (Some(actual), _) => generation == actual,
+        (None, Some(held)) => generation == held,
+        (None, None) => generation == source,
+    };
+    let overlap = image_provider_generation(Some(3), Some(2), 1);
+    let fallback = image_provider_generation(None, Some(2), 1);
+    assert(exact && overlap == 3 && fallback == 2); // checks image_provider_generation_result with image_update_client::check_image_provider_generation in fenced_timeout::image_update::recovery_uses_observed_then_reserved_then_source_generation
+}
+
+pub fn check_image_recovery_floor(
+    generation: u64,
+    source: u64,
+    high_water: u64,
+    quiesced: bool,
+    boot: bool,
+    absent: bool,
+    conversations: usize,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_floor;
+    let allowed = image_recovery_floor(generation, source, high_water, quiesced, boot, absent, conversations);
+    let ghost exact = !boot && absent && conversations == 0 && source < generation
+        && generation <= high_water && (quiesced || generation == high_water);
+    let before = image_recovery_floor(2, 1, 3, false, false, true, 0);
+    let after = image_recovery_floor(2, 1, 3, true, false, true, 0);
+    assert((allowed <==> exact) && !before && after); // checks image_recovery_floor_result with image_update_client::check_image_recovery_floor in fenced_timeout::image_update::recovery_floor_advances_only_after_quiescence
+}
+
+pub fn check_image_recovery_predecessor(
+    reserved: Option<&str>,
+    predecessor: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    operation: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_predecessor;
+    let allowed = image_recovery_predecessor(reserved, predecessor, operation);
+    let ghost exact = (reserved is None && predecessor is None)
+        || (reserved matches Some(id) && predecessor matches Some(old) && operation matches Some(current)
+            && cma_sandbox_domain::lease::lease_facts(current).1 is UpdateSandboxImage
+            && cma_sandbox_domain::lease::lease_facts(old).1 is ReviveSandbox
+            && cma_sandbox_domain::lease::lease_facts(old).7 is Executing
+            && cma_sandbox_domain::lease::lease_facts(old).0 == id@
+            && cma_sandbox_domain::lease::lease_facts(old).0 != cma_sandbox_domain::lease::lease_facts(current).0
+            && !cma_sandbox_domain::lease::lease_origin_rule(old, 0)
+            && cma_sandbox_domain::lease::lease_facts(old).2 < u64::MAX
+            && cma_sandbox_domain::lease::lease_origin_rule(current,
+                (cma_sandbox_domain::lease::lease_facts(old).2 + 1) as u64));
+    let local = image_recovery_predecessor(None, None, None);
+    let missing = image_recovery_predecessor(Some("old"), None, operation);
+    assert((allowed <==> exact) && local && !missing); // checks image_recovery_predecessor_result with image_update_client::check_image_recovery_predecessor in fenced_timeout::image_update::recovery_reservation_requires_the_exact_previous_revive
+}
+
+pub fn check_image_plan_size(fields: Option<usize>, encoded: Option<usize>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_plan_size;
+    let allowed = image_plan_size(fields, encoded);
+    let ghost exact = (fields matches Some(count) && count > 0)
+        && (encoded is None || (encoded matches Some(bytes) && bytes <= 65_536));
+    let empty = image_plan_size(Some(0), None);
+    let limit = image_plan_size(Some(1), Some(65_536));
+    let excess = image_plan_size(Some(1), Some(65_537));
+    assert((allowed <==> exact) && !empty && limit && !excess); // checks image_plan_size_result with image_update_client::check_image_plan_size in fenced_timeout::image_update::provider_plan_requires_an_object_and_checks_the_serialized_size
+}
+
+pub fn check_image_plan_digest(required: bool, expected: &str, digest: Option<&str>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_plan_digest;
+    let allowed = image_plan_digest(required, expected, digest);
+    let ghost exact = required && (digest matches Some(observed) && observed@ == expected@);
+    let missing = image_plan_digest(true, "plan", None);
+    let optional = image_plan_digest(false, "plan", Some("plan"));
+    let same = image_plan_digest(true, "plan", Some("plan"));
+    assert((allowed <==> exact) && !missing && !optional && same); // checks image_plan_digest_result with image_update_client::check_image_plan_digest in fenced_timeout::image_update::provider_plan_must_be_required_and_keep_its_exact_digest
+}
+
+pub fn check_image_recovery_identity(
+    recorded: cma_operation_runner::fenced_timeout::image_update_rules::ImageRecoveryIdentity<'_>,
+    current: cma_operation_runner::fenced_timeout::image_update_rules::ImageRecoveryIdentity<'_>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_recovery_identity, ImageRecoveryIdentity};
+    let same = image_recovery_identity(recorded, current);
+    let ghost exact = recorded.sandbox@ == current.sandbox@ && recorded.owner@ == current.owner@
+        && recorded.profile@ == current.profile@ && recorded.revision == current.revision
+        && recorded.digest@ == current.digest@;
+    let pinned = ImageRecoveryIdentity { sandbox: "sandbox", owner: "owner", profile: "profile", revision: 2, digest: "digest" };
+    let retained = image_recovery_identity(pinned, pinned);
+    let changed = image_recovery_identity(pinned, ImageRecoveryIdentity { revision: 3, ..pinned });
+    assert((same <==> exact) && retained && !changed); // checks image_recovery_identity_result with image_update_client::check_image_recovery_identity in fenced_timeout::image_update::recovery_requires_every_parent_and_profile_coordinate
+}
+
+pub fn check_image_history_set(expected: &[(&str, &str)], observed: &[(&str, &str)], submitted: usize) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_history_set;
+    let allowed = image_history_set(expected, observed, submitted);
+    let ghost exact = observed.len() == submitted && expected.len() == observed.len()
+        && (forall |i: int| 0 <= i < observed.len() ==>
+            (#[trigger] observed[i]).0@ == (#[trigger] expected[i]).0@
+            && observed[i].1@ == expected[i].1@);
+    let empty = image_history_set(&[], &[], 0);
+    let duplicate = image_history_set(&[], &[], 1);
+    assert((allowed <==> exact) && empty && !duplicate); // checks image_history_set_result with image_update_client::check_image_history_set in fenced_timeout::image_update::recovery_history_keeps_all_agent_conversation_pairs_without_duplicates
+}
+
+pub fn check_image_recovery_receipt(
+    admitted: cma_operation_runner::fenced_timeout::image_update_rules::ImageRecoveryPin<'_>,
+    receipt: cma_operation_runner::fenced_timeout::image_update_rules::ImageRecoveryPin<'_>,
+    absent: bool, completed: Option<u64>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_recovery_receipt, ImageRecoveryPin};
+    let valid = image_recovery_receipt(admitted, receipt, absent, completed);
+    let ghost exact = admitted.operation@ == receipt.operation@ && admitted.runtime@ == receipt.runtime@
+        && admitted.generation == receipt.generation && admitted.home@ == receipt.home@
+        && match (admitted.boot, receipt.boot) {
+            (Some(a), Some(b)) => a@ == b@,
+            _ => admitted.boot is None && receipt.boot is None,
+        }
+        && admitted.digest@ == receipt.digest@ && absent && completed is Some;
+    let pinned = ImageRecoveryPin { operation: "op", runtime: "worker", generation: 1, home: "home", boot: None, digest: "sha" };
+    let stopped = image_recovery_receipt(pinned, pinned, true, Some(1));
+    let changed = image_recovery_receipt(pinned, ImageRecoveryPin { boot: Some("boot"), ..pinned }, true, Some(1));
+    assert((valid <==> exact) && stopped && !changed); // checks image_recovery_receipt_result with image_update_client::check_image_recovery_receipt in fenced_timeout::image_update::quiescence_receipt_keeps_the_complete_admitted_source
+}
+
+pub fn check_image_unpublished_binding(
+    pin: cma_operation_runner::fenced_timeout::image_update_rules::ImageRecoveryPin<'_>,
+    operation: &str, source_generation: u64, home: &str, absent: bool, count: usize,
+    suspended: Option<cma_operation_runner::fenced_timeout::image_update_rules::PublishedBinding<'_>>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_unpublished_binding, ImageRecoveryPin};
+    let valid = image_unpublished_binding(pin, operation, source_generation, home, absent, count, suspended);
+    let ghost exact = pin.operation@ == operation@ && pin.generation == source_generation
+        && pin.home@ == home@ && (pin.boot is Some || (absent && count == 0))
+        && match suspended {
+            Some(binding) => binding.runtime@ == pin.runtime@ && binding.generation == Some(pin.generation)
+                && !(pin.boot matches Some(boot) && binding.boot matches Some(held) && boot@ != held@),
+            None => suspended is None,
+        };
+    let source = ImageRecoveryPin { operation: "op", runtime: "runtime", generation: 1, home: "home", boot: None, digest: "sha" };
+    let empty = image_unpublished_binding(source, "op", 1, "home", true, 0, None);
+    let running = image_unpublished_binding(source, "op", 1, "home", false, 0, None);
+    assert((valid <==> exact) && empty && !running); // checks image_unpublished_binding_result with image_update_client::check_image_unpublished_binding in fenced_timeout::image_update::unpublished_binding_preserves_the_original_boot_and_empty_source_exception
+}
+
+pub fn check_image_recovery_progress(
+    admitted: u64,
+    receipt: Option<Option<u64>>,
+    current: bool,
+    suspended: bool,
+    provision: bool,
+    floor: u64,
+    generation: u64,
+    booted: bool,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_progress;
+    let allowed = image_recovery_progress(admitted, receipt, current, suspended, provision, floor, generation, booted);
+    let ghost exact = match receipt {
+        Some(completed) => completed matches Some(at) && at >= admitted,
+        None => !current && suspended && !provision && floor >= generation
+            && (floor == generation || !booted),
+    };
+    let unbooted = image_recovery_progress(1, None, false, true, false, 2, 1, false);
+    let booted = image_recovery_progress(1, None, false, true, false, 2, 1, true);
+    assert((allowed <==> exact) && unbooted && !booted); // checks image_recovery_progress_result with image_update_client::check_image_recovery_progress in fenced_timeout::image_update::recovery_progress_requires_the_suspended_source_until_a_valid_receipt
+}
+
+pub fn check_image_request_settled(
+    status: SandboxStatus,
+    active: bool,
+    legacy: bool,
+    request: Option<(bool, bool, bool, bool)>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_request_settled;
+    let settled = image_request_settled(status, active, legacy, request);
+    let ghost exact = request is None || (request matches Some((terminal, started, failure, transition))
+        && (terminal || (legacy && (status is Active || status is Paused)
+            && !active && started && failure && !transition)));
+    let parked = image_request_settled(SandboxStatus::Rotating, true, true, Some((false, true, true, false)));
+    let restored = image_request_settled(SandboxStatus::Active, false, true, Some((false, true, true, false)));
+    assert((settled <==> exact) && !parked && restored); // checks image_request_settled_result with image_update_client::check_image_request_settled in fenced_timeout::image_update::legacy_rollback_is_settled_only_after_the_original_operation_has_ended
+}
+
+pub fn check_image_admitted_target(status: SandboxStatus, active: bool, request: Option<(&str, bool)>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_admitted_target;
+    let target = image_admitted_target(status, active, request);
+    let ghost exact = match target {
+        Some(result) => active && status is Rotating
+            && (request matches Some((image, started)) && started && image@ == result@),
+        None => !active || !(status is Rotating) || request is None
+            || (request matches Some((_, started)) && !started),
+    };
+    let held = image_admitted_target(SandboxStatus::Rotating, true, Some(("image", true)));
+    let absent = image_admitted_target(SandboxStatus::Rotating, false, Some(("image", true)));
+    assert(exact && held is Some && absent is None); // checks image_admitted_target_result with image_update_client::check_image_admitted_target in fenced_timeout::image_update::admitted_image_is_the_started_open_request_on_a_rotating_parent
+}
+
+pub fn check_image_resumed_binding(
+    previous: Option<cma_operation_runner::fenced_timeout::image_update_rules::PublishedBinding<'_>>,
+    target: Option<&str>,
+    next: cma_operation_runner::fenced_timeout::image_update_rules::PublishedBinding<'_>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_resumed_binding, PublishedBinding};
+    let valid = image_resumed_binding(previous, target, next);
+    let ghost exact = previous is None || (previous matches Some(old)
+        && old.runtime@ == next.runtime@
+        && (match target { Some(image) => next.image@ == image@, None => next.image@ == old.image@ })
+        && (next.generation matches Some(new) && (old.generation is None
+            || (old.generation matches Some(prior) && prior < new)))
+        && (next.boot matches Some(boot) && !(old.boot matches Some(prior) && prior@ == boot@)));
+    let source = PublishedBinding { runtime: "same", image: "old", generation: Some(1), boot: None, bound_at: "at" };
+    let replacement = PublishedBinding { image: "new", generation: Some(2), boot: Some("fresh"), ..source };
+    let resumed = image_resumed_binding(Some(source), Some("new"), replacement);
+    let stale = image_resumed_binding(Some(source), Some("new"), source);
+    assert((valid <==> exact) && resumed && !stale); // checks image_resumed_binding_result with image_update_client::check_image_resumed_binding in fenced_timeout::image_update::replacement_binding_keeps_the_handle_and_changes_generation_and_boot
+}
+
+pub fn check_image_publication_target<P>(request: Option<(&str, P)>, installed: Option<&str>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_publication_target;
+    let ghost original = request;
+    let step = image_publication_target(request, installed);
+    let ghost exact = match step {
+        Ok(None) => original is None,
+        Ok(Some(pending)) => original matches Some((target, held)) && pending == held
+            && (installed matches Some(binding) && target@ == binding@),
+        Err(_) => original matches Some((target, _))
+            && !(installed matches Some(binding) && target@ == binding@),
+    };
+    let absent = image_publication_target::<u64>(None, None);
+    let found = image_publication_target(Some(("image", 4u64)), Some("image"));
+    let missing = image_publication_target(Some(("image", 4u64)), None);
+    assert(exact && absent == Ok(None) && found == Ok(Some(4u64)) && missing is Err); // checks image_publication_target_result with image_update_client::check_image_publication_target in fenced_timeout::image_update::publication_only_completes_the_request_for_the_installed_image
+}
+
+pub fn check_image_publication_policy(
+    transition: Option<(bool, u64)>,
+    observed: Option<(bool, u64, &str)>,
+    boot: Option<&str>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_publication_policy;
+    let valid = image_publication_policy(transition, observed, boot);
+    let ghost exact = transition is None || (transition matches Some((journal, generation))
+        && observed matches Some((actual, successor, expected)) && boot matches Some(bound)
+        && journal == actual && generation == successor && bound@ == expected@);
+    let ordinary = image_publication_policy(None, None, None);
+    let mismatch = image_publication_policy(Some((true, 2)), Some((false, 2, "b")), Some("b"));
+    assert((valid <==> exact) && ordinary && !mismatch); // checks image_publication_policy_result with image_update_client::check_image_publication_policy in fenced_timeout::image_update::publication_requires_the_approved_journal_generation_and_boot
+}
+
+pub fn check_image_memory_source<T, H, B>(target: Option<T>, home: Option<H>, binding: Option<B>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_memory_source;
+    let ghost before = (target, home, binding);
+    let selected = image_memory_source(target, home, binding);
+    let ghost exact = match selected {
+        Some((image, original, next)) => before == (Some(image), Some(original), Some(next)),
+        None => before.0 is None || before.1 is None || before.2 is None,
+    };
+    let complete = image_memory_source(Some(1u64), Some(2u64), Some(3u64));
+    let missing = image_memory_source(Some(1u64), None::<u64>, Some(3u64));
+    assert(exact && complete == Some((1, 2, 3)) && missing is None); // checks image_memory_source_result with image_update_client::check_image_memory_source in fenced_timeout::image_update::memory_publication_needs_all_three_original_inputs
+}
+
+pub fn check_image_quiescence_write(
+    lease: &cma_sandbox_domain::lease::ActiveOpLease, holder: &str, fence: u64, operation: &str,
+    now: u64, updated: Option<u64>, completed: Option<u64>, running: bool, suspended: bool,
+    provisioning: bool,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_write;
+    let valid = image_quiescence_write(lease, holder, fence, operation, now, updated, completed,
+        running, suspended, provisioning);
+    let ghost held = cma_sandbox_domain::lease::lease_facts(lease);
+    let ghost exact = held.1 is UpdateSandboxImage && held.7 is Executing
+        && held.4 == holder@ && held.2 == fence && held.0 == operation@
+        && (now as int) * 1000 < held.5 && (now as int) * 1000 < held.6
+        && !running && suspended && !provisioning
+        && (updated matches Some(at) && at <= now)
+        && (completed matches Some(at) && at <= now);
+    let too_late = image_quiescence_write(lease, holder, fence, operation, u64::MAX, Some(0),
+        Some(0), false, true, false);
+    assert((valid <==> exact) && !too_late); // checks image_quiescence_write_result with image_update_client::check_image_quiescence_write in fenced_timeout::image_update::recovery_quiescence_requires_both_live_clocks_and_the_exact_worker
+}
+
+pub fn check_image_quiescence_replay(exact: Option<bool>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_replay;
+    let valid = image_quiescence_replay(exact);
+    let fresh = image_quiescence_replay(None);
+    let replay = image_quiescence_replay(Some(true));
+    let changed = image_quiescence_replay(Some(false));
+    assert((valid <==> (exact is None || (exact matches Some(same) && same))) && fresh && replay && !changed); // checks image_quiescence_replay_result with image_update_client::check_image_quiescence_replay in fenced_timeout::image_update::known_quiescence_accepts_only_the_original_complete_receipt
+}
+
+pub fn check_image_recovery_retryable(origin: cma_operation_runner::fenced_timeout::image_update_rules::ImageFailureOrigin) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_recovery_retryable, ImageFailureOrigin};
+    let transient = image_recovery_retryable(origin);
+    let ghost exact = origin is AdapterNativeClaimNotReady || origin is AdapterRuntimeStartupHold
+        || origin is AdapterUnavailable || origin is AdapterRuntimeCapacity
+        || origin is AdapterTransactionCleanupCapacityExhausted || origin is AdapterAtCapacity
+        || origin is AdapterInputAuthorityUnavailable || origin is AdapterPromptNotWritten
+        || origin is AdapterRuntimeLedgerHold;
+    let unavailable = image_recovery_retryable(ImageFailureOrigin::AdapterUnavailable);
+    let rejected = image_recovery_retryable(ImageFailureOrigin::AdapterRejected);
+    assert((transient <==> exact) && unavailable && !rejected); // checks image_recovery_retryable_result with image_update_client::check_image_recovery_retryable in fenced_timeout::image_update::only_nine_provider_observations_are_transient_during_original_recovery
+}
+
+pub fn check_image_recovery_schedule(
+    origin: cma_operation_runner::fenced_timeout::image_update_rules::ImageFailureOrigin,
+    attempts: u32, base: u128,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_recovery_schedule, ImageFailureOrigin, ImageRecoverySchedule};
+    let schedule = image_recovery_schedule(origin, attempts, base);
+    let ghost exceeded = (origin is StoreCorrupt && attempts >= 3) || attempts >= 12;
+    let ghost factor = match attempts { 0 => 1int, 1 => 2int, 2 => 4int, 3 => 8int, _ => 16int };
+    let ghost scaled = (base as int) * factor;
+    let ghost exact = match schedule {
+        ImageRecoverySchedule::CustodyLost => origin is StoreConflict,
+        ImageRecoverySchedule::Hold => !(origin is StoreConflict) && exceeded,
+        ImageRecoverySchedule::Retry(delay) => !(origin is StoreConflict) && !exceeded
+            && (delay as int) == if base >= 300_000_000_000 { base as int }
+                else if scaled > 300_000_000_000 { 300_000_000_000int } else { scaled },
+    };
+    let boundary = image_recovery_schedule(ImageFailureOrigin::StoreCorrupt, 3, 1);
+    let live = image_recovery_schedule(ImageFailureOrigin::StoreUnavailable, 11, 1);
+    let lost = image_recovery_schedule(ImageFailureOrigin::StoreConflict, 12, 1);
+    assert(exact && boundary is Hold && (live matches ImageRecoverySchedule::Retry(16)) && lost is CustodyLost); // checks image_recovery_schedule_result with image_update_client::check_image_recovery_schedule in fenced_timeout::image_update::recovery_retry_respects_the_original_budgets_and_nanosecond_cap
+}
+
+pub fn check_image_quiescence_claim(
+    resource: bool, parent: &str, sandbox: &str,
+    expected: &cma_sandbox_domain::lease::ActiveOpLease,
+    current: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_claim;
+    use cma_sandbox_domain::lease::lease_facts;
+    let valid = image_quiescence_claim(resource, parent, sandbox, expected, current);
+    let ghost exact = resource && parent@ == sandbox@ && lease_facts(expected).1 is UpdateSandboxImage
+        && lease_facts(expected).7 is Executing && (current matches Some(held)
+            && lease_facts(held) == lease_facts(expected));
+    let missing = image_quiescence_claim(true, sandbox, sandbox, expected, None);
+    let foreign = image_quiescence_claim(false, sandbox, sandbox, expected, Some(expected));
+    assert((valid <==> exact) && !missing && !foreign); // checks image_quiescence_claim_result with image_update_client::check_image_quiescence_claim in fenced_timeout::image_update::original_quiescence_needs_the_exact_claim_before_the_provider_read
+}
+
+pub fn check_image_quiescence_source<R>(operation: &str, observed: Option<(&str, R)>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_source;
+    let ghost original = observed;
+    let selected = image_quiescence_source(operation, observed);
+    let ghost exact = match selected {
+        Some(saved) => original matches Some((id, value)) && operation@ == id@ && value == saved,
+        None => original is None || (original matches Some((id, _)) && id@ != operation@),
+    };
+    let missing = image_quiescence_source::<u64>("op", None);
+    let found = image_quiescence_source("op", Some(("op", 17u64)));
+    assert(exact && missing is None && found == Some(17)); // checks image_quiescence_source_result with image_update_client::check_image_quiescence_source in fenced_timeout::image_update::original_quiescence_needs_the_same_recovery_operation
+}
+
+pub fn check_image_request_terminal(completed: bool, failed: bool) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_request_terminal;
+    let terminal = image_request_terminal(completed, failed);
+    let ghost exact = completed || failed;
+    let absent = image_request_terminal(false, false);
+    let rolled_back = image_request_terminal(false, true);
+    assert((terminal <==> exact) && !absent && rolled_back); // checks image_request_terminal_result with image_update_client::check_image_request_terminal in fenced_timeout::image_update::a_runtime_request_is_terminal_on_either_recorded_outcome
+}
+
+pub fn check_image_native_source(
+    parent: &str, sandbox: &str,
+    binding: cma_operation_runner::fenced_timeout::image_update_rules::PublishedBinding<'_>,
+    requested: cma_operation_runner::fenced_timeout::image_update_rules::ReopenBinding<'_>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_native_source, ReopenBinding};
+    let ghost pin = requested;
+    let valid = image_native_source(parent, sandbox, binding, requested);
+    let ghost exact = binding.runtime@ == pin.runtime@ && binding.generation == Some(pin.generation)
+        && (binding.boot matches Some(boot) && boot@ == pin.boot@) && parent@ == sandbox@;
+    let absent = image_native_source(parent, sandbox, binding, ReopenBinding { runtime: "r", generation: 7, boot: "boot" });
+    assert((valid <==> exact) && (absent ==> binding.generation == Some(7))); // checks image_native_source_result with image_update_client::check_image_native_source in fenced_timeout::image_update::native_recovery_requires_the_retained_process_and_parent
+}
+
+pub fn check_image_native_inspection<S>(
+    runtime: &str, sandbox: &str, generation: u64,
+    observed: Option<(&str, &str, u64, bool, Option<S>)>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_native_inspection;
+    let ghost original = observed;
+    let selected = image_native_inspection(runtime, sandbox, generation, observed);
+    let ghost exact = match original {
+        Some((handle, parent, actual, running, status)) =>
+            if running && handle@ == runtime@ && parent@ == sandbox@ && actual == generation {
+                selected == status
+            } else { selected is None },
+        None => selected is None,
+    };
+    let missing = image_native_inspection::<u64>("r", "s", 1, None);
+    let live = image_native_inspection("r", "s", 1, Some(("r", "s", 1, true, Some(7u64))));
+    assert(exact && missing is None && live == Some(7)); // checks image_native_inspection_result with image_update_client::check_image_native_inspection in fenced_timeout::image_update::inspection_accepts_only_the_current_running_source_status
+}
+
+pub fn check_image_native_status(expected: &str, boot: &str, pending: bool) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_native_status, ImageNativeStatus};
+    let next = image_native_status(expected, boot, pending);
+    let ghost exact = match next {
+        ImageNativeStatus::WrongBoot => expected@ != boot@,
+        ImageNativeStatus::Restoring => expected@ == boot@ && pending,
+        ImageNativeStatus::VerifyHome => expected@ == boot@ && !pending,
+    };
+    let ready = image_native_status(boot, boot, false);
+    let waiting = image_native_status(boot, boot, true);
+    assert(exact && ready is VerifyHome && waiting is Restoring); // checks image_native_status_result with image_update_client::check_image_native_status in fenced_timeout::image_update::recovery_keeps_boot_mismatch_ahead_of_restore_pending
+}
+
+pub fn check_image_quiescence_path<T>(recorded: bool, current: Option<bool>, boot: Option<T>) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_quiescence_path, ImageQuiescencePath};
+    let ghost held = boot;
+    let path = image_quiescence_path(recorded, current, boot);
+    let ghost exact = match path {
+        ImageQuiescencePath::Refuse => recorded || (current matches Some(same) && !same),
+        ImageQuiescencePath::ReadParent => !recorded && current is None,
+        ImageQuiescencePath::Nonexecuting => !recorded && (current matches Some(same) && same) && held is None,
+        ImageQuiescencePath::Booted(process) => !recorded && (current matches Some(same) && same) && held == Some(process),
+    };
+    let prior = image_quiescence_path(true, None, Some(7u64));
+    let step = image_quiescence_path(false, None, Some(7u64));
+    let booted = image_quiescence_path(false, Some(true), Some(7u64));
+    assert(exact && prior is Refuse && step is ReadParent && booted matches ImageQuiescencePath::Booted(7)); // checks image_quiescence_path_result with image_update_client::check_image_quiescence_path in fenced_timeout::image_update::recovery_checks_prior_receipt_before_parent_and_boot
+}
+
+pub fn check_image_nonexecuting_verification(
+    booted: bool, absent: bool, count: usize, agents: Option<usize>, parent: Option<bool>,
+) {
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_nonexecuting_verification;
+    let step = image_nonexecuting_verification(booted, absent, count, agents, parent);
+    let ghost empty = !booted && absent && count == 0;
+    let ghost exact = (step is ReadAgents <==> empty && agents is None)
+        && (step is ReadParent <==> empty && agents == Some(0) && parent is None)
+        && (step is Verify <==> empty && agents == Some(0) && (parent matches Some(same) && same));
+    let first = image_nonexecuting_verification(false, true, 0, None, None);
+    let second = image_nonexecuting_verification(false, true, 0, Some(0), None);
+    let changed = image_nonexecuting_verification(false, true, 0, Some(0), Some(false));
+    assert(exact && first is ReadAgents && second is ReadParent && changed is Refuse); // checks image_nonexecuting_verification_result with image_update_client::check_image_nonexecuting_verification in fenced_timeout::image_update::nonexecuting_recovery_reads_agents_before_the_current_parent
+}
 }

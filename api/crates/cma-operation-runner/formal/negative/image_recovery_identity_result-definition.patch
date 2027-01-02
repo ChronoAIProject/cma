@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1193,3 +1193,3 @@
+ ) -> bool {
+-    same <==> recorded.sandbox@ == current.sandbox@ && recorded.owner@ == current.owner@
++    same ==> recorded.sandbox@ == current.sandbox@ && recorded.owner@ == current.owner@
+         && recorded.profile@ == current.profile@ && recorded.revision == current.revision

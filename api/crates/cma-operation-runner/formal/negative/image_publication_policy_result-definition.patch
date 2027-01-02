@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1305,3 +1305,3 @@
+ ) -> bool {
+-    valid <==> transition is None || (transition matches Some((journal, generation))
++    valid ==> transition is None || (transition matches Some((journal, generation))
+         && observed matches Some((actual, successor, expected)) && boot matches Some(bound)

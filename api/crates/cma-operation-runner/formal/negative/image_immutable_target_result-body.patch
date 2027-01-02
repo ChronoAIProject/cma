@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2506,3 +2506,3 @@
+     };
+-    if !digest_valid || name.is_empty() || name.len() > 2_048 {
++    if !digest_valid || name.is_empty() || name.len() > 2_049 {
+         return false;

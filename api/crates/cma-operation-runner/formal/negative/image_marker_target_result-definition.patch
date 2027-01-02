@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -875,3 +875,3 @@
+         ImageMarkerTarget::Matched => admitted matches Some(request)
+-            && (stored matches Some(target) && request@ == target@),
++            && stored is Some,
+         ImageMarkerTarget::Disagrees => admitted matches Some(request)

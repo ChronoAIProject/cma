@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2238,4 +2238,4 @@
+     equal: F,
+ ) -> bool {
+-    completed && equal(expected, proposed)
++    completed && !equal(expected, proposed)
+ }

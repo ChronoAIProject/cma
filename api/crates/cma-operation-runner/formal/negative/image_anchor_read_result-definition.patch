@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -895,3 +895,3 @@
+         ImageAnchorStep::ReadTarget => anchor && read is Scope,
+-        ImageAnchorStep::Corrupt => anchor && read matches ImageAnchorRead::Original(None),
++        ImageAnchorStep::Corrupt => anchor && read is Original,
+         ImageAnchorStep::ReadSandbox => anchor && read matches ImageAnchorRead::Original(Some(_)),

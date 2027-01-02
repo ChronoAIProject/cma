@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -936,7 +936,7 @@
+     stored: ImageDispatch<'_>, used: Option<ImageDispatch<'_>>, directories_match: bool, same: bool,
+ ) -> bool {
+-    same <==> (used matches Some(used)
++    same ==> (used matches Some(used)
+         && stored.runtime@ == used.runtime@
+         && stored.sandbox@ == used.sandbox@
+         && stored.generation == used.generation
+         && stored.home@ == used.home@

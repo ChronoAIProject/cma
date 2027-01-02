@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -929,3 +929,3 @@
+         Ok(ImageDirectorySource::Replay(list)) => stored == Ok(Some(list)),
+-        Ok(ImageDirectorySource::ReadPending) => stored == Ok(None),
++        Ok(ImageDirectorySource::ReadPending) => stored is Ok,
+         Err(error) => stored == Err(error),

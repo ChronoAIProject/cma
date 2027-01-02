@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2837,3 +2837,3 @@
+     match request {
+-        Some((target, true)) if active && matches!(status, SandboxStatus::Rotating) => Some(target),
++        Some((target, false)) if active && matches!(status, SandboxStatus::Rotating) => Some(target),
+         _ => None,

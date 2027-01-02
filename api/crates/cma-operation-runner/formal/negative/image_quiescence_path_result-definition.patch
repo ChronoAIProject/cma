@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1418,3 +1418,3 @@
+         ImageQuiescencePath::Nonexecuting => ready && boot is None,
+-        ImageQuiescencePath::Booted(process) => ready && boot == Some(process),
++        ImageQuiescencePath::Booted(_) => ready && boot is Some,
+     }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2626,3 +2626,3 @@
+     match (expected, authority) {
+-        (false, false) => !pool,
++        (false, false) => pool,
+         (true, true) => matches!(matched, Some(true)),
