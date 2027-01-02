@@ -1,4 +1,5 @@
 //! Decisions of the numbered operations over stored rows and what a transaction has seen so far.
+pub mod control_context_rules;
 pub mod control_lineage_rules;
 pub mod control_publication_rules;
 pub mod control_receipts_rules;
@@ -6,6 +7,7 @@ pub mod control_retry_rules;
 pub mod delete_settlement_rules;
 pub mod displaced_lease_rules;
 pub mod restart_pin_rules;
+pub mod restart_predecessor_rules;
 pub mod restart_ready_rules;
 pub mod restart_rollback_rules;
 pub mod startup_claim_rules;

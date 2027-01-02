@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_predecessor_rules.rs
++++ b/src/operation_rules/restart_predecessor_rules.rs
+@@ -156,5 +156,5 @@
+         || row.closed_incarnation.checked_add(1) != Some(row.restart_incarnation)
+         || matches!(stop, Some(receipt) if receipt.revision as i128 <= row.revision as i128 || receipt.operation == consumed)
+-        || matches!(delete, Some(receipt) if receipt.revision as i128 <= row.revision as i128 || receipt.operation == consumed)
++        || matches!(delete, Some(receipt) if (receipt.revision as i128) < row.revision as i128 || receipt.operation == consumed)
+     {
+         Refused

@@ -1,0 +1,8 @@
+--- a/src/operation_rules/restart_predecessor_rules.rs
++++ b/src/operation_rules/restart_predecessor_rules.rs
+@@ -200,5 +200,4 @@
+ ) -> bool {
+     matches!(status, AgentStatus::Restarting)
+-        && matches!(kind, MajorOpKind::RestartAgent)
+         && restart_source_matches(current, accepted.source)
+         && !accepted.trimmed_conversation.is_empty()

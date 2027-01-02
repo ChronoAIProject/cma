@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_context_rules_spec.rs
++++ b/src/operation_rules/control_context_rules_spec.rs
+@@ -80,5 +80,5 @@
+         WorkerContextHold::CheckRestoredConnection => status is Rotating && restored is None,
+         WorkerContextHold::RuntimeUpdate => status is Rotating && (restored matches Some(value) && !value),
+-        WorkerContextHold::Checkpoint => passes_rotation && checkpoint,
++        WorkerContextHold::Checkpoint => checkpoint,
+         WorkerContextHold::Ready => passes_rotation && !checkpoint,
+     }

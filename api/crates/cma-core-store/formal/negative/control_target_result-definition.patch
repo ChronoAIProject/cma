@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_context_rules_spec.rs
++++ b/src/operation_rules/control_context_rules_spec.rs
+@@ -14,5 +14,5 @@
+     match result {
+         ControlTargetCheck::WrongKey => !key,
+-        ControlTargetCheck::NotFound => key && !owner,
++        ControlTargetCheck::NotFound => !owner,
+         ControlTargetCheck::InvalidCounter => key && owner && !counters,
+         ControlTargetCheck::Conflict => key && owner && counters && !parents,

@@ -1,0 +1,12 @@
+--- a/src/operation_rules/control_context_rules.rs
++++ b/src/operation_rules/control_context_rules.rs
+@@ -100,5 +100,8 @@
+     let sandbox = match sandbox {
+         Ok(Some(value)) => value,
+-        Ok(None) => return Err(Missing),
++        Ok(None) => return match workspace {
++            Err(error) => Err(Read(error)),
++            _ => Err(Missing),
++        },
+         Err(error) => return Err(Read(error)),
+     };

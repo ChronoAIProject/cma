@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_context_rules_spec.rs
++++ b/src/operation_rules/control_context_rules_spec.rs
+@@ -67,5 +67,5 @@
+         })
+         &&& ((checkout.resolved_commit matches Some(commit) && commit@ == checkout.base_commit@)
+-            || (checkout.base_commit@.len() == 0 && checkout.no_runtime_effects
++            || (checkout.base_commit@.len() == 0
+                 && (checkout.agent_origin matches Some(agent) && checkout.sandbox_origin matches Some(sandbox)
+                     && agent@ == sandbox@)))

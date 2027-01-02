@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_predecessor_rules_spec.rs
++++ b/src/operation_rules/restart_predecessor_rules_spec.rs
+@@ -30,5 +30,5 @@
+                 &&& stop.fence > 0 && stop.operation@.len() > 0
+                 &&& (receipt_operation matches Some(operation) ==> operation@ == stop.operation@)
+-                &&& ((stopped_seconds, completed_seconds) matches (Some(stopped), Some(completed)) && completed <= stopped)
++                &&& ((stopped_seconds, completed_seconds) matches (Some(stopped), Some(completed)) && completed <= stopped + 1)
+             };
+             &&& (result is Some <==> valid)

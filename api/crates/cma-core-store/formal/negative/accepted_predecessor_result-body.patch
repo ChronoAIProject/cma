@@ -1,0 +1,8 @@
+--- a/src/operation_rules/restart_predecessor_rules.rs
++++ b/src/operation_rules/restart_predecessor_rules.rs
+@@ -229,5 +229,4 @@
+         && stop.runtime.generation == runtime.generation
+         && stop.runtime.home == runtime.home
+-        && stop.runtime.boot == runtime.boot
+         && stop.operation == accepted_source.stop_operation
+         && stop.fence == accepted_source.stop_fence

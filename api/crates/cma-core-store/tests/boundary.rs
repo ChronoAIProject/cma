@@ -1624,3 +1624,9 @@ mod startup_ready_rules;
 
 #[path = "boundary/delete_settlement_rules.rs"]
 mod delete_settlement_rules;
+
+#[path = "boundary/control_context_rules.rs"]
+mod control_context_rules;
+
+#[path = "boundary/restart_predecessor_rules.rs"]
+mod restart_predecessor_rules;
