@@ -100,13 +100,12 @@ pub open spec fn startup_purge_fence_result(pinned: u64, reserved: u64, accepted
 pub open spec fn startup_open_request_result(
     expected: &StartupOpenIdentity<'_>, submitted: &StartupOpenIdentity<'_>, result: bool,
 ) -> bool {
-    let same_target = (submitted.key@, submitted.agent_slot@, submitted.workspace@, submitted.worktree@)
-        == (expected.key@, expected.agent_slot@, expected.workspace@, expected.worktree@);
-    let same_worktree_operation = submitted.worktree_operation_id@ == expected.worktree_operation_id@;
-    let same_worktree_digest = submitted.worktree_request_sha256@ == expected.worktree_request_sha256@;
+    let same_location = (submitted.key@, submitted.agent_slot@, submitted.workspace@)
+        == (expected.key@, expected.agent_slot@, expected.workspace@);
+    let same_worktree = submitted.worktree@ == expected.worktree@;
     let same_base = submitted.base_commit@ == expected.base_commit@;
-    &&& (same_target && same_worktree_operation && same_worktree_digest && same_base ==> result)
-    &&& (result ==> same_target && same_worktree_operation && same_worktree_digest && same_base)
+    &&& (same_location && same_worktree && same_base ==> result)
+    &&& (result ==> same_location && same_worktree && same_base)
 }
 
 pub open spec fn startup_open_reply_result(
@@ -532,6 +531,87 @@ pub open spec fn startup_owner_write_confirmation_result<E>(
         StartupOwnerWrite::Conflict => result == Ok(Confirmed::Superseded),
         StartupOwnerWrite::Failed(error) => result == Err(error),
     }
+}
+
+pub open spec fn memory_startup_due_result<Stop>(
+    candidate: Option<&MemoryStartupCandidate<'_>>, row: MemoryStartupDue<'_, Stop>,
+    now: &str, now_ms: i64, due: bool,
+) -> bool {
+    let addressed = match candidate {
+        None => candidate is None,
+        Some(candidate) => candidate.sandbox@ == row.sandbox@
+            && (candidate.retry_revision is None || candidate.retry_revision == Some(row.revision)),
+    };
+    let time_due = !crate::writer::lexically_before(now.spec_bytes(), row.ready_at.spec_bytes());
+    let expired = row.lease_until_ms matches Some(until) && until <= now_ms;
+    let ready = addressed && row.status is Starting && row.stop is None && time_due;
+    &&& (ready && expired ==> due)
+    &&& (due ==> ready && expired)
+}
+
+pub open spec fn memory_startup_lease_result(
+    stored: Option<&ActiveOpLease>, recorded: Option<u64>, requested: Option<u64>,
+    member: &str, unclaimed: &str, worktree_base: &str, action: MemoryStartupLease<'_>,
+) -> bool {
+    let current = match recorded {
+        None => recorded is None,
+        Some(recorded) => requested matches Some(requested) && recorded <= requested,
+    };
+    let lease = cma_sandbox_domain::lease::lease_facts(stored->Some_0);
+    let assign = current && stored is Some && lease.4 == unclaimed@;
+    let existing = current && stored is Some && lease.4 != unclaimed@;
+    &&& (action is Refuse <==> !current || stored is None)
+    &&& (action is Assign <==> assign)
+    &&& (action is Reacquire <==> existing && lease.4 == member@)
+    &&& (action is TakeOver <==> existing && lease.4 != member@)
+    &&& (action matches MemoryStartupLease::Reacquire(previous) ==> stored == Some(previous))
+    &&& (action matches MemoryStartupLease::TakeOver(previous) ==> stored == Some(previous))
+    &&& (action matches MemoryStartupLease::Assign { previous, retained_deadline } ==>
+        stored == Some(previous) && (retained_deadline is None <==> worktree_base@.len() == 0)
+        && (retained_deadline is Some ==> retained_deadline == Some(lease.6)))
+}
+
+pub open spec fn memory_startup_checkout_result(
+    worktree_base: &str, revision: u64, resolved_commit: &str, action: MemoryStartupCheckout<'_>,
+) -> bool {
+    let bind = worktree_base@.len() == 0;
+    &&& (action is Retained <==> !bind)
+    &&& (action is Exhausted <==> bind && revision == u64::MAX)
+    &&& (action is Materialize <==> bind && revision < u64::MAX)
+    &&& (action matches MemoryStartupCheckout::Materialize { base, revision: next } ==>
+        base@ == resolved_commit@ && next as int == revision as int + 1)
+}
+
+pub open spec fn startup_open_lease_result(
+    lease: &LeaseObservation<'_>, action: StartupOpenLease,
+) -> bool {
+    let executing = lease.phase is Executing;
+    let original = 0 < lease.origin <= lease.fence;
+    &&& (action is Dormant <==> !executing)
+    &&& (action is InvalidOrigin <==> executing && !original)
+    &&& (action is Executing <==> executing && original)
+    &&& (action matches StartupOpenLease::Executing(origin) ==> origin == lease.origin)
+}
+
+pub open spec fn startup_published_identity_result(
+    observed: Option<StartupPublishedAgent<'_>>,
+    expected: StartupPublishedIdentity<'_>, exact: bool,
+) -> bool {
+    let identity = observed matches Some(observed)
+        && (observed.status is Ready || observed.status is Working || observed.status is WaitingApproval)
+        && (observed.created_at@, observed.owner@) == (expected.created_at@, expected.owner@)
+        && (observed.conversation matches Some(conversation) && conversation@ == expected.conversation@)
+        && observed.generation == Some(expected.generation);
+    let worktree = observed matches Some(observed) && observed.worktree@ == expected.worktree@;
+    &&& (identity && worktree ==> exact)
+    &&& (exact ==> identity && worktree)
+}
+
+pub open spec fn memory_ready_log_index_result(
+    sequence: u64, len: usize, index: Option<usize>,
+) -> bool {
+    &&& (index is None <==> !(1 <= sequence as int <= len as int))
+    &&& (index matches Some(index) ==> index as int + 1 == sequence as int && index < len)
 }
 
 }

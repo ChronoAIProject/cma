@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1283,1 +1283,1 @@
+-    if sequence == 0 || sequence as u128 > len as u128 {
++    if sequence == 0 || sequence as u128 >= len as u128 {

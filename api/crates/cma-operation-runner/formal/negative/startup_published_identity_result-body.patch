@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1275,1 +1275,0 @@
+-        && observed.worktree == expected.worktree

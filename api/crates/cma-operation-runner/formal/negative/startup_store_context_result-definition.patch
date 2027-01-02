@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -514,1 +514,2 @@
+@@ -513,1 +513,2 @@
 -    result <==> scope_current && addressed == admitted
 +    &&& (scope_current && addressed == admitted ==> result)
 +    &&& (result ==> scope_current && resource@ == agent@ && observed.id@ == claim.id@ && claim_epoch == Some(epoch))

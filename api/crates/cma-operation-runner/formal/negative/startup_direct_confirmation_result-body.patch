@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -271,3 +271,3 @@
+@@ -267,3 +267,3 @@
  ) -> bool {
 -    startup_lease_is_successor(lease) && reply.is_ok()
 +    startup_lease_is_successor(lease) && reply.is_err()

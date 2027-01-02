@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -152,3 +152,3 @@
+@@ -151,3 +151,3 @@
      let actual_placement = (observed.agent.0@, observed.sandbox.0@);
 -    let held_fence = work_lease matches Some((holder, fence)) && holder@ == member@ && fence > 0;
 +    let held_fence = work_lease matches Some((holder, _)) && holder@ == member@;

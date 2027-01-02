@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -121,3 +121,3 @@
+@@ -120,3 +120,3 @@
      &&& (target && valid_id && same_home ==> result)
 -    &&& (result ==> target && valid_id && same_home)
 +    &&& (result ==> target && valid_id)
