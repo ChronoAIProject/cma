@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -358,3 +358,3 @@
+     let shorter = match (retained, requested) {
+-        (Some(old), Some(new)) => new < old,
++        (Some(old), Some(new)) => new <= old,
+         (Some(_), None) => true,

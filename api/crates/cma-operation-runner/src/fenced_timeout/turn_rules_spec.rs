@@ -95,4 +95,40 @@ pub open spec fn turn_settlement_result<C>(
     }
 }
 
+pub open spec fn turn_renewal_result(
+    retained: Option<u64>, requested: Option<u64>, revision: u64, step: Renewal,
+) -> bool {
+    let admissible = retained is None || (requested is Some && requested.unwrap() >= retained.unwrap());
+    match step {
+        Renewal::Invalid => !admissible,
+        Renewal::Corrupt => admissible && revision == u64::MAX,
+        Renewal::Extend(next) => admissible && next as int == revision as int + 1,
+    }
+}
+
+pub open spec fn turn_selection_result(
+    observed: Option<SelectedCommand<'_>>, selected: SelectedCommand<'_>, allow: bool,
+) -> bool {
+    allow <==> (observed is None || (observed matches Some(prior)
+        && selected.revision == prior.revision && selected.id@ == prior.id@))
+}
+
+pub open spec fn turn_claim_receipt_result(
+    expected: ExpectedClaim<'_>, observed: ClaimedTurn<'_>, same_receipt: bool,
+    now: Option<u64>, queue_deadline: Option<u64>, step: ClaimReceipt,
+) -> bool {
+    let issued = same_receipt && !observed.dispatched
+        && observed.agent@ == expected.agent@ && observed.holder@ == expected.holder@
+        && observed.key@ == expected.key@ && observed.turn == expected.turn
+        && observed.revision as int == expected.revision as int + 1;
+    let expired = now matches Some(at) && queue_deadline matches Some(end) && at >= end;
+    let live = now matches Some(at) && observed.lease_until matches Some(end) && at < end;
+    match step {
+        ClaimReceipt::Corrupt => !issued,
+        ClaimReceipt::SettleTimeout => issued && expired,
+        ClaimReceipt::Stale => issued && !expired && !live,
+        ClaimReceipt::Drive => issued && !expired && live,
+    }
+}
+
 }

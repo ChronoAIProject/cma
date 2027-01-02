@@ -123,4 +123,47 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
     assert(exact); // checks turn_settlement_result with turn_client::check_turn_settlement in fenced_timeout::turn::lost_reply_and_takeover_preserve_dispatch_and_custody
 }
 
+pub fn check_turn_renewal(old: Option<u64>, next: Option<u64>, revision: u64) {
+    let selected = turn_renewal(old, next, revision);
+    let equal = turn_renewal(Some(105), Some(105), 7);
+    let stale = turn_renewal(Some(105), Some(104), u64::MAX);
+    let overflow = turn_renewal(Some(105), Some(106), u64::MAX);
+    let ghost exact = (selected is Invalid <==> old is Some && (next is None || next.unwrap() < old.unwrap()))
+        && (selected matches Renewal::Extend(n) ==> n as int == revision as int + 1)
+        && (equal matches Renewal::Extend(n) && n == 8) && stale is Invalid && overflow is Corrupt;
+    assert(exact); // checks turn_renewal_result with turn_client::check_turn_renewal in fenced_timeout::turn::renewal_never_shortens_a_claim
+}
+
+pub fn check_turn_selection(observed: Option<SelectedCommand<'_>>, selected: SelectedCommand<'_>) {
+    let allowed = turn_selection(observed, selected);
+    let item = SelectedCommand { id: "i", revision: 4 };
+    let current = turn_selection(Some(item), item);
+    let stale = turn_selection(Some(SelectedCommand { id: "i", revision: 3 }), item);
+    let first = turn_selection(None, item);
+    let ghost exact = (allowed == match observed {
+        None => true,
+        Some(prior) => selected.id@ == prior.id@ && selected.revision == prior.revision,
+    }) && current && !stale && first;
+    assert(exact); // checks turn_selection_result with turn_client::check_turn_selection in fenced_timeout::turn::observed_claim_cannot_take_a_successor
+}
+
+pub fn check_turn_claim_receipt(expected: ExpectedClaim<'_>, observed: ClaimedTurn<'_>, same: bool) {
+    let selected = turn_claim_receipt(expected, observed, same, Some(4), Some(5));
+    let claim = ExpectedClaim { agent: "a", holder: "h", key: "x", turn: Some(2), revision: 6 };
+    let receipt = ClaimedTurn {
+        agent: "a", holder: "h", key: "x", turn: Some(2), revision: 7, dispatched: false,
+        lease_until: Some(5),
+    };
+    let drive = turn_claim_receipt(claim, receipt, true, Some(4), Some(5));
+    let expired = turn_claim_receipt(claim, receipt, true, Some(5), Some(5));
+    let stale = turn_claim_receipt(claim, receipt, true, Some(5), Some(6));
+    let corrupt = turn_claim_receipt(claim, ClaimedTurn { revision: 6, ..receipt }, true, Some(5), Some(5));
+    let ghost exact = (selected is Drive ==> same && observed.lease_until is Some
+        && observed.lease_until.unwrap() > 4 && observed.revision as int == expected.revision as int + 1
+        && observed.agent@ == expected.agent@ && observed.holder@ == expected.holder@
+        && observed.key@ == expected.key@ && observed.turn == expected.turn && !observed.dispatched)
+        && drive is Drive && expired is SettleTimeout && stale is Stale && corrupt is Corrupt;
+    assert(exact); // checks turn_claim_receipt_result with turn_client::check_turn_claim_receipt in fenced_timeout::turn::claim_receipt_refuses_wrong_identity_before_deadline_equality
+}
+
 }

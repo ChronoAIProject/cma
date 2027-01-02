@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -103,3 +103,3 @@
+         Renewal::Invalid => !admissible,
+-        Renewal::Corrupt => admissible && revision == u64::MAX,
++        Renewal::Corrupt => revision == u64::MAX,
+         Renewal::Extend(next) => admissible && next as int == revision as int + 1,

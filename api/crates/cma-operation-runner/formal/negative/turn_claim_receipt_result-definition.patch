@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -127,3 +127,3 @@
+         ClaimReceipt::Corrupt => !issued,
+-        ClaimReceipt::SettleTimeout => issued && expired,
++        ClaimReceipt::SettleTimeout => issued,
+         ClaimReceipt::Stale => issued && !expired && !live,

@@ -482,3 +482,106 @@ fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
         Superseded
     );
 }
+
+#[test]
+fn renewal_never_shortens_a_claim() {
+    use Renewal::*;
+    assert_eq!(turn_renewal(Some(105), Some(105), 7), Extend(8));
+    assert_eq!(turn_renewal(Some(105), Some(106), 7), Extend(8));
+    assert_eq!(turn_renewal(Some(105), Some(104), u64::MAX), Invalid);
+    assert_eq!(turn_renewal(Some(105), None, 7), Invalid);
+    assert_eq!(turn_renewal(None, Some(105), 7), Extend(8));
+    assert_eq!(turn_renewal(Some(105), Some(106), u64::MAX), Corrupt);
+}
+
+#[test]
+fn observed_claim_cannot_take_a_successor() {
+    let selected = SelectedCommand {
+        id: "i",
+        revision: 4,
+    };
+    assert!(turn_selection(None, selected));
+    assert!(turn_selection(Some(selected), selected));
+    assert!(!turn_selection(
+        Some(SelectedCommand {
+            revision: 3,
+            ..selected
+        }),
+        selected
+    ));
+    assert!(!turn_selection(
+        Some(SelectedCommand {
+            id: "other",
+            ..selected
+        }),
+        selected
+    ));
+}
+
+#[test]
+fn claim_receipt_refuses_wrong_identity_before_deadline_equality() {
+    use ClaimReceipt::*;
+    let expected = ExpectedClaim {
+        agent: "agent",
+        holder: "holder",
+        key: "key",
+        turn: Some(2),
+        revision: 6,
+    };
+    let observed = ClaimedTurn {
+        agent: "agent",
+        holder: "holder",
+        key: "key",
+        turn: Some(2),
+        revision: 7,
+        dispatched: false,
+        lease_until: Some(5),
+    };
+    assert_eq!(
+        turn_claim_receipt(expected, observed, true, Some(4), Some(5)),
+        Drive
+    );
+    assert_eq!(
+        turn_claim_receipt(expected, observed, true, Some(5), Some(5)),
+        SettleTimeout
+    );
+    assert_eq!(
+        turn_claim_receipt(expected, observed, true, Some(5), Some(6)),
+        Stale
+    );
+    assert_eq!(
+        turn_claim_receipt(expected, observed, false, Some(5), Some(5)),
+        Corrupt
+    );
+    for changed in [
+        ClaimedTurn {
+            holder: "successor",
+            ..observed
+        },
+        ClaimedTurn {
+            agent: "other",
+            ..observed
+        },
+        ClaimedTurn {
+            key: "other",
+            ..observed
+        },
+        ClaimedTurn {
+            turn: Some(3),
+            ..observed
+        },
+        ClaimedTurn {
+            revision: 6,
+            ..observed
+        },
+        ClaimedTurn {
+            dispatched: true,
+            ..observed
+        },
+    ] {
+        assert_eq!(
+            turn_claim_receipt(expected, changed, true, Some(5), Some(5)),
+            Corrupt
+        );
+    }
+}

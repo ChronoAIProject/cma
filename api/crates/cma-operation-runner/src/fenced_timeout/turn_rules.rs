@@ -341,3 +341,116 @@ pub fn turn_settlement<C: Copy>(
         TurnAttempt::RetryAttachment => TurnSettlement::ReleaseForAttachment,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renewal {
+    Invalid,
+    Corrupt,
+    Extend(u64),
+}
+
+// Rule — After custody is checked, a shorter renewal loses before revision overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_renewal_result(retained, requested, revision, step),
+))]
+pub fn turn_renewal(retained: Option<u64>, requested: Option<u64>, revision: u64) -> Renewal {
+    let shorter = match (retained, requested) {
+        (Some(old), Some(new)) => new < old,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    if shorter {
+        return Renewal::Invalid;
+    }
+    match revision.checked_add(1) {
+        Some(next) => Renewal::Extend(next),
+        None => Renewal::Corrupt,
+    }
+}
+
+/// A claim selected by the store, after queue ordering and readiness checks.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SelectedCommand<'a> {
+    pub id: &'a str,
+    pub revision: u64,
+}
+
+// Rule — An observed claim may take only the same selected command and revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(allow =>
+    ensures turn_selection_result(observed, selected, allow),
+))]
+pub fn turn_selection(
+    observed: Option<SelectedCommand<'_>>,
+    selected: SelectedCommand<'_>,
+) -> bool {
+    match observed {
+        Some(prior) => prior.id == selected.id && prior.revision == selected.revision,
+        None => true,
+    }
+}
+
+/// Authority and immutable receipt fields returned by the claim write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ClaimedTurn<'a> {
+    pub agent: &'a str,
+    pub holder: &'a str,
+    pub key: &'a str,
+    pub turn: Option<u64>,
+    pub revision: u64,
+    pub dispatched: bool,
+    pub lease_until: Option<u64>,
+}
+
+/// Receipt expected from the discovered command and worker.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ExpectedClaim<'a> {
+    pub agent: &'a str,
+    pub holder: &'a str,
+    pub key: &'a str,
+    pub turn: Option<u64>,
+    pub revision: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimReceipt {
+    Corrupt,
+    SettleTimeout,
+    Stale,
+    Drive,
+}
+
+// Rule — Drive only a new exact claim, checking its receipt before expiry and expiry before live custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_claim_receipt_result(expected, observed, same_receipt, now, queue_deadline, step),
+))]
+pub fn turn_claim_receipt(
+    expected: ExpectedClaim<'_>,
+    observed: ClaimedTurn<'_>,
+    same_receipt: bool,
+    now: Option<u64>,
+    queue_deadline: Option<u64>,
+) -> ClaimReceipt {
+    if !same_receipt
+        || expected.agent != observed.agent
+        || expected.holder != observed.holder
+        || expected.key != observed.key
+        || expected.turn != observed.turn
+        || expected.revision.checked_add(1) != Some(observed.revision)
+        || observed.dispatched
+    {
+        return ClaimReceipt::Corrupt;
+    }
+    if matches!((now, queue_deadline), (Some(at), Some(end)) if at >= end) {
+        return ClaimReceipt::SettleTimeout;
+    }
+    if matches!((now, observed.lease_until), (Some(at), Some(end)) if at < end) {
+        ClaimReceipt::Drive
+    } else {
+        ClaimReceipt::Stale
+    }
+}
