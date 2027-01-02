@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator_spec.rs
++++ b/src/sandbox_storage/retirement_operator_spec.rs
+@@ -20,3 +20,3 @@
+             OperatorSealRoute::Conflict => !admitted,
+-            OperatorSealRoute::ReadSeal(lease) => admitted && has_seal
++            OperatorSealRoute::ReadSeal(lease) => admitted
+                 && (current matches Some((actual, _)) && lease == actual),

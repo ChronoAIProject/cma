@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator.rs
++++ b/src/sandbox_storage/retirement_operator.rs
+@@ -85,3 +85,3 @@
+         && evidence.admission_fence == evidence.lease_fence
+-        && !evidence.has_expected_debts
++        && (!evidence.has_expected_debts || evidence.admission_fence == evidence.lease_fence)
+         && !evidence.has_no_effect_proofs

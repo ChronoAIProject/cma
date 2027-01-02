@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator_spec.rs
++++ b/src/sandbox_storage/retirement_operator_spec.rs
+@@ -5,3 +5,3 @@
+         match read {
+-            OperatorRetirementRead::Missing => observed == Ok(None),
++            OperatorRetirementRead::Missing => observed == Ok(None) || observed is Err,
+             OperatorRetirementRead::Found(row) => observed == Ok(Some(row)),

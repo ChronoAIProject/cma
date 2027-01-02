@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator_spec.rs
++++ b/src/sandbox_storage/retirement_operator_spec.rs
+@@ -44,3 +44,3 @@
+     pub open spec fn operator_rebuilt_lease_matches_rule(rebuilt: OperatorRebuiltLease, matches: bool) -> bool {
+-        matches == (rebuilt matches OperatorRebuiltLease::Seal { exact } && exact)
++        matches ==> rebuilt is Seal
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator.rs
++++ b/src/sandbox_storage/retirement_operator.rs
+@@ -27,3 +27,3 @@
+         Ok(Some(row)) => OperatorRetirementRead::Found(row),
+-        Err(error) => OperatorRetirementRead::Failed(error),
++        Err(_) => OperatorRetirementRead::Missing,
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator_spec.rs
++++ b/src/sandbox_storage/retirement_operator_spec.rs
+@@ -34,3 +34,3 @@
+             && !evidence.has_expected_debts && !evidence.has_no_effect_proofs;
+-        valid == exact
++        (valid == exact) || (valid && evidence.has_expected_debts)
+     }
