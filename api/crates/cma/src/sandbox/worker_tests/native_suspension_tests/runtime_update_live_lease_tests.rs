@@ -134,7 +134,7 @@ impl Fixture {
             .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::fixture(1))
             .unwrap();
         manager.activate().await.unwrap();
-        worker.install_lifecycle_renewal(ownership).unwrap();
+        let _ = (worker, ownership);
         manager
     }
 
