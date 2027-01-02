@@ -56,11 +56,11 @@ impl MongoSandboxStore {
         };
         use layer2_core::resource_access::ResourceActor;
 
-        let document = match scope {
+        let fixture_document = match scope {
             Some(scope) => super::tests::settled_claimed_doc_with_home_scope(&parent, scope),
             None => super::tests::settled_claimed_doc_for_sandbox(&parent),
         };
-        let mut record = super::read(&document).unwrap();
+        let mut record = super::read(&fixture_document).unwrap();
         let ownership = record.ownership.as_mut().unwrap();
         ownership.owner.clone_from(&parent.owner);
         let database = self.client.database(&self.sandboxes.namespace().db);
