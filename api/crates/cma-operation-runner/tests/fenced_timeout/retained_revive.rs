@@ -1,6 +1,299 @@
 use cma_operation_runner::fenced_timeout::revive_rules::{revive_boot_allowed, ReviveBoot};
 
 #[test]
+fn revive_start_refuses_in_original_order() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        qualify_revive_start_admission, revive_start_source, ReviveStartAdmissionError,
+        ReviveStartRefusal,
+    };
+    use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus};
+
+    let original = Some(("image", "recorded source"));
+    let held = Some((MajorOpKind::ReviveSandbox, "stored lease"));
+    for (sandboxes, generations, image, home, lease, expected) in [
+        (("a", "b"), (8, 8, 8), "other", None, None, Err(ReviveStartRefusal::CustodyLost)),
+        (("a", "a"), (8, 8, 9), "other", None, held, Err(ReviveStartRefusal::CustodyLost)),
+        (("a", "a"), (8, 8, 8), "other", None, held, Err(ReviveStartRefusal::ChangedImage)),
+        (("a", "a"), (8, 8, 8), "image", None, None, Err(ReviveStartRefusal::MissingHome)),
+        (("a", "a"), (8, 8, 8), "image", Some("home"), Some((MajorOpKind::PauseSandbox, "stored lease")), Err(ReviveStartRefusal::CustodyLost)),
+        (("a", "a"), (8, 8, 8), "image", Some("home"), held, Ok(("recorded source", "home", "stored lease"))),
+    ] {
+        assert_eq!(revive_start_source(SandboxStatus::Reviving, sandboxes, generations, false, image, original, home, lease), expected);
+    }
+    assert_eq!(qualify_revive_start_admission(Err("original error"), "image", 8, 8), Err(ReviveStartAdmissionError::Home("original error")));
+    assert_eq!(qualify_revive_start_admission(Ok::<(), ()>(()), "", 9, 8), Err(ReviveStartAdmissionError::ChangedAdmission));
+    assert_eq!(qualify_revive_start_admission(Ok::<(), ()>(()), "image", 8, 8), Err(ReviveStartAdmissionError::ChangedAdmission));
+    assert_eq!(qualify_revive_start_admission(Ok::<(), ()>(()), "image", 9, 8), Ok(()));
+}
+
+#[test]
+fn revive_active_parent_binds_the_lease_and_successor() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{revive_active_parent_matches, service_access_floor, ReviveActiveParent};
+    use cma_sandbox_domain::{lease::{ActiveOpLease, MajorOpKind, OpExecPhase}, runtime_binding::RuntimeBinding, status::SandboxStatus};
+
+    let lease = ActiveOpLease::successor(None, "revive".into(), MajorOpKind::ReviveSandbox, "member".into(), 100).unwrap();
+    let prior = RuntimeBinding {
+        boot_id: Some("a".repeat(32)), runtime_id: "runtime".into(), runtime_version: "image".into(),
+        provision_generation: Some(7), bound_at: "2026-01-01T00:00:00Z".into(),
+    };
+    let binding = RuntimeBinding { boot_id: Some("b".repeat(32)), provision_generation: Some(8), ..prior.clone() };
+    let parent = ReviveActiveParent::<u64> {
+        status: SandboxStatus::Reviving, lease: Some(&lease), home_resume_pause: Some(None),
+        suspended: Some(&prior), generation: 8, scope_floor: Some(10), last_grant_floor: Some(12), credential_generation: Some(11),
+    };
+    let times = (Some(7), Some(7));
+    assert_eq!(service_access_floor(Some(0), Some(12)), 0);
+    assert_eq!(service_access_floor(None, Some(12)), 12);
+    assert_eq!(service_access_floor(None, None), 0);
+    assert!(revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, times));
+    let mut renewed = lease.clone();
+    renewed.lease_until_ms += 1;
+    let mut wrong_phase = lease.clone();
+    wrong_phase.phase = OpExecPhase::FencingRollback;
+    for different in [&renewed, &wrong_phase] {
+        assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, different, &binding, times));
+    }
+    assert!(!revive_active_parent_matches(ReviveActiveParent { home_resume_pause: Some(Some(&1)), ..parent }, &lease, &binding, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, &lease, &binding, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { scope_floor: None, ..parent }, &lease, &binding, times));
+    assert!(revive_active_parent_matches(ReviveActiveParent { scope_floor: Some(0), credential_generation: None, ..parent }, &lease, &binding, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, (Some(6), Some(7))));
+    for changed in [
+        RuntimeBinding { boot_id: prior.boot_id.clone(), ..binding.clone() },
+        RuntimeBinding { boot_id: Some("B".repeat(32)), ..binding.clone() },
+        RuntimeBinding { runtime_version: "foreign-image".into(), ..binding.clone() },
+        RuntimeBinding { provision_generation: Some(7), ..binding.clone() },
+    ] {
+        assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &changed, times));
+    }
+    let malformed = RuntimeBinding { runtime_id: " runtime".into(), ..binding.clone() };
+    let malformed_prior = RuntimeBinding { runtime_id: malformed.runtime_id.clone(), ..prior.clone() };
+    assert!(!revive_active_parent_matches(
+        ReviveActiveParent { suspended: Some(&malformed_prior), ..parent },
+        &lease, &malformed, times,
+    ));
+}
+
+#[test]
+fn revive_publication_prepares_only_the_original_verified_receipt() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication;
+    use std::cell::RefCell;
+
+    let calls = RefCell::new(Vec::new());
+    assert_eq!(revive_guarded_publication(false, "changed credential", || {
+        calls.borrow_mut().push("verify");
+        Ok(33)
+    }, |_| {
+        calls.borrow_mut().push("prepare");
+        Ok(())
+    }), Err("changed credential"));
+    assert!(calls.borrow().is_empty());
+
+    assert_eq!(revive_guarded_publication(true, "changed credential", || {
+        calls.borrow_mut().push("verify");
+        Err::<u64, _>("receipt refused")
+    }, |_| {
+        calls.borrow_mut().push("prepare");
+        Ok(())
+    }), Err("receipt refused"));
+    assert_eq!(*calls.borrow(), ["verify"]);
+    calls.borrow_mut().clear();
+
+    assert_eq!(revive_guarded_publication(true, "changed credential", || {
+        calls.borrow_mut().push("verify");
+        Ok(33)
+    }, |receipt| {
+        calls.borrow_mut().push("prepare");
+        Ok((receipt, "exact successor"))
+    }), Ok((33, "exact successor")));
+    assert_eq!(*calls.borrow(), ["verify", "prepare"]);
+}
+
+#[test]
+fn revive_rollback_allocation_keeps_both_provider_versions() {
+    use cma_operation_runner::fenced_timeout::{
+        revive_rules::revive_rollback_allocation_matches, OperationContext, OperationResource,
+        ProviderObjectVersion, QuiescenceTarget,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+
+    let recorded = OperationContext {
+        sandbox_id: cma_types::SandboxId("sandbox".into()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(None, "revive".into(), MajorOpKind::ReviveSandbox, "member".into(), 100).unwrap(),
+        owner_epoch: 4,
+        runtime_generation: 8,
+        attempt: 1,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "allocation".into(),
+            claim: Some(ProviderObjectVersion { uid: "claim".into(), resource_version: "1".into() }),
+            controller: Some(ProviderObjectVersion { uid: "controller".into(), resource_version: "2".into() }),
+        },
+    };
+    assert!(revive_rollback_allocation_matches(&recorded, &recorded));
+    for change_claim in [false, true] {
+        let mut changed = recorded.clone();
+        if let QuiescenceTarget::Allocation { claim, controller, .. } = &mut changed.quiescence_target {
+            let object = if change_claim { claim } else { controller };
+            object.as_mut().unwrap().resource_version = "new version".into();
+        }
+        assert!(!revive_rollback_allocation_matches(&recorded, &changed));
+    }
+    let mut stale = recorded.clone();
+    stale.lease.op_fence += 1;
+    assert!(!revive_rollback_allocation_matches(&recorded, &stale));
+}
+
+#[test]
+fn revive_rollback_failure_selects_the_exact_code_after_proof() {
+    use cma_operation_runner::fenced_timeout::{revive_rules::revive_rollback_failure, RollbackCause};
+
+    let codes = ("timeout", "unavailable");
+    for (proof, cause, expected) in [
+        (None, RollbackCause::Deadline, Ok(None)),
+        (None, RollbackCause::EffectRefused, Ok(None)),
+        (None, RollbackCause::CreateCredentialExpiry, Ok(None)),
+        (Some(13), RollbackCause::CreateCredentialExpiry, Err("conflict")),
+        (Some(13), RollbackCause::Deadline, Ok(Some((13, "timeout")))),
+        (Some(13), RollbackCause::EffectRefused, Ok(Some((13, "unavailable")))),
+    ] {
+        assert_eq!(revive_rollback_failure(proof, cause, codes, "conflict"), expected);
+    }
+}
+
+#[test]
+fn retained_reopen_custody_preserves_refusal_priority_and_time() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_custody, RetainedReopenAttempt, RetainedReopenClaim, RetainedReopenRefusal,
+        ReviveReceiverIdentity,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+    let mut lease = ActiveOpLease::successor(None, "reopen".into(), MajorOpKind::UpdateSandboxImage, "member".into(), 100).unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    let old = RetainedReopenClaim { lease: &lease, owner_epoch: 3, attempt: RetainedReopenAttempt::UpdateRollback(200) };
+    let receiver = ReviveReceiverIdentity { sandbox: "s", generation: 8, home: "home", boot: "boot" };
+    let identity = ((1, receiver), Some((1, receiver)));
+    assert_eq!(retained_reopen_custody(old, old, 199, identity), Ok(()));
+    assert_eq!(retained_reopen_custody(old, old, 200, identity), Err(RetainedReopenRefusal::LostAuthority));
+    let mut stale_lease = lease.clone();
+    stale_lease.op_fence += 1;
+    let stale = RetainedReopenClaim { lease: &stale_lease, owner_epoch: 9, ..old };
+    assert_eq!(retained_reopen_custody(old, stale, 200, ((1, receiver), None)), Err(RetainedReopenRefusal::StaleFence(stale_lease.op_fence)));
+    let changed = RetainedReopenClaim { attempt: RetainedReopenAttempt::UpdateRollback(201), ..old };
+    assert_eq!(retained_reopen_custody(old, changed, 199, identity), Err(RetainedReopenRefusal::LostAuthority));
+    let different_receiver = ReviveReceiverIdentity { boot: "another boot", ..receiver };
+    for wrong in [None, Some((2, receiver)), Some((1, different_receiver))] {
+        assert_eq!(retained_reopen_custody(old, old, 199, ((1, receiver), wrong)), Err(RetainedReopenRefusal::LostAuthority));
+    }
+}
+
+#[test]
+fn retained_reopen_position_rejects_duplicate_and_foreign_coordinates() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{retained_reopen_position_matches, ReviveParticipant};
+    use cma_sandbox_domain::status::AgentStatus::{Paused, Ready};
+
+    let position = ReviveParticipant {
+        id: "agent", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 9, conversation: Some("recorded"), sequence: 10, generation: Some(8),
+    };
+    for (parent, status, slot, conversation, prior, expected) in [
+        ("sandbox", Paused, "agent", "recorded", None, true),
+        ("sandbox", Paused, "agent", "recorded", Some("previous"), true),
+        ("sandbox", Paused, "agent", "recorded", Some("agent"), false),
+        ("foreign", Paused, "agent", "recorded", None, false),
+        ("sandbox", Ready, "agent", "recorded", None, false),
+        ("sandbox", Paused, "other", "recorded", None, false),
+        ("sandbox", Paused, "agent", "other", None, false),
+        ("sandbox", Paused, "agent", "", None, false),
+    ] {
+        assert_eq!(retained_reopen_position_matches((parent, "sandbox"), status, position, (slot, conversation), prior), expected);
+    }
+}
+
+#[test]
+fn revive_publication_orders_events_with_and_without_renewal() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_publication_events, RevivePublicationEvent::*,
+    };
+    use cma_sandbox_domain::status::AgentStatus::{Failed, Ready};
+
+    assert_eq!(
+        revive_publication_events(Some(11), &[(&"b", Failed), (&"a", Ready)]),
+        [BecameActive, Revived, CredentialChanged(11), AgentStatusChanged(&"b", Failed), AgentStatusChanged(&"a", Ready)],
+    );
+    assert_eq!(
+        revive_publication_events(None, &[(&"a", Ready)]),
+        [BecameActive, Revived, AgentStatusChanged(&"a", Ready)],
+    );
+    assert_eq!(revive_publication_events::<&str>(None, &[]), [BecameActive, Revived]);
+}
+
+#[test]
+fn revive_agent_publication_preserves_receipt_generation_and_log_tail() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_agent_publication, ReviveAgentPublication::{Conflict, Fault, Opened},
+        ReviveAgentPublicationState,
+    };
+    use cma_sandbox_domain::status::AgentStatus::{Paused, Ready};
+
+    let parked = ReviveAgentPublicationState {
+        status: Paused,
+        active_turn: None,
+        has_turn_timeout: false,
+        generation: Some(9),
+        revision: 4,
+        sequence: u64::MAX - 1,
+    };
+    let opened = Ok::<_, (&str, &str)>("exact conversation");
+    let fault = Err::<&str, _>(("fault", "detail"));
+    assert_eq!(revive_agent_publication(parked, 7, opened), Opened {
+        receipt: "exact conversation", generation: 10, sequence: None,
+    });
+    assert_eq!(revive_agent_publication(parked, 12, fault), Fault {
+        receipt: ("fault", "detail"), revision: 5, sequence: Some(u64::MAX),
+    });
+    assert_eq!(revive_agent_publication(ReviveAgentPublicationState { revision: u64::MAX, ..parked }, 7, fault), Conflict);
+    for refused in [
+        ReviveAgentPublicationState { status: Ready, ..parked },
+        ReviveAgentPublicationState { active_turn: Some(1), ..parked },
+        ReviveAgentPublicationState { has_turn_timeout: true, ..parked },
+        ReviveAgentPublicationState { generation: None, ..parked },
+        ReviveAgentPublicationState { generation: Some(0), ..parked },
+        ReviveAgentPublicationState { generation: Some(u64::MAX), ..parked },
+    ] {
+        assert_eq!(revive_agent_publication(refused, 7, opened), Conflict);
+        assert_eq!(revive_agent_publication(refused, 7, fault), Conflict);
+    }
+}
+
+#[test]
+fn revive_publication_checks_first_matching_agent_without_fallthrough() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        same_revive_participant_position, select_revive_publication_agent, ReviveParticipant,
+    };
+
+    let planned = ReviveParticipant {
+        id: "agent",
+        owner: "owner",
+        workspace: "workspace",
+        worktree: "worktree",
+        revision: 9,
+        conversation: Some("retained"),
+        sequence: 33,
+        generation: Some(4),
+    };
+    let stale = ReviveParticipant { sequence: 32, ..planned };
+    let unrelated = ReviveParticipant { id: "unrelated", ..planned };
+    assert!(same_revive_participant_position(planned, planned));
+    assert!(!same_revive_participant_position(planned, stale));
+    assert_eq!(select_revive_publication_agent(planned, &[(stale, &1), (planned, &2)]), None);
+    assert_eq!(select_revive_publication_agent(planned, &[(unrelated, &1), (planned, &2)]), Some(&2));
+    assert_eq!(select_revive_publication_agent(planned, &[(planned, &1), (planned, &2)]), Some(&1));
+    assert_eq!(select_revive_publication_agent(planned, &[(unrelated, &1)]), None);
+}
+
+#[test]
 fn revive_dispatch_refuses_missing_or_changed_payload_receiver() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_payload_receiver_matches, ReviveReceiverIdentity,
@@ -73,6 +366,47 @@ fn stopped_predecessor_requires_its_exact_provider_observation() {
             expected,
         );
     }
+}
+
+#[test]
+fn revive_active_publication_refuses_every_changed_source() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_active_source;
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Reviving};
+
+    let source = Some(("runtime", "recorded-image"));
+    for (status, source, handle, generations, at, pending, expected) in [
+        (Reviving, source, "runtime", (8, 8), Some(1), false, Some("recorded-image")),
+        (Active, source, "runtime", (8, 8), Some(1), false, None),
+        (Reviving, None, "runtime", (8, 8), Some(1), false, None),
+        (Reviving, source, "another", (8, 8), Some(1), false, None),
+        (Reviving, source, "runtime", (8, 9), Some(1), false, None),
+        (Reviving, source, "runtime", (8, 8), None, false, None),
+        (Reviving, source, "runtime", (8, 8), Some(1), true, None),
+    ] {
+        assert_eq!(revive_active_source(status, source, handle, generations, at, pending), expected);
+    }
+}
+
+#[test]
+fn revive_active_publication_preserves_credential_revoke_evidence() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_credential_publication, ReviveCredentialPublication::{Install, Keep, Refuse},
+    };
+    let renewed = "the exact renewed authority";
+    assert_eq!(revive_credential_publication::<&str>(Some("old"), None, &["old"]), Keep);
+    assert_eq!(revive_credential_publication(Some("same"), Some(("same", renewed)), &[]), Refuse);
+    assert_eq!(
+        revive_credential_publication(Some("old"), Some(("new", renewed)), &["unrelated"]),
+        Install { authority: renewed, revoke: Some("old") }
+    );
+    assert_eq!(
+        revive_credential_publication(Some("old"), Some(("new", renewed)), &["unrelated", "old"]),
+        Install { authority: renewed, revoke: None }
+    );
+    assert_eq!(
+        revive_credential_publication(None, Some(("new", renewed)), &[]),
+        Install { authority: renewed, revoke: None }
+    );
 }
 
 #[test]
@@ -1282,4 +1616,71 @@ fn revive_publication_refuses_a_foreign_agent_after_a_matching_one() {
     assert!(revive_roster_parent_matches(exact, &[exact, exact]));
     assert!(!revive_roster_parent_matches(exact, &[exact, ("foreign", "owner")]));
     assert!(!revive_roster_parent_matches(exact, &[exact, ("sandbox", "foreign")]));
+}
+
+#[test]
+fn revive_credential_selection_preserves_issue_and_reuse() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_credential_input, ReviveCredentialInput,
+    };
+
+    assert_eq!(
+        revive_credential_input(Some(u64::MAX), Some("issuer"), Some("authority"), true),
+        ReviveCredentialInput::Issue { manager: "issuer", generation: u64::MAX }
+    );
+    assert_eq!(
+        revive_credential_input(Some(8), None::<&str>, Some("authority"), false),
+        ReviveCredentialInput::Refuse
+    );
+    assert_eq!(
+        revive_credential_input(None, Some("issuer"), Some("authority"), false),
+        ReviveCredentialInput::Reuse("authority")
+    );
+    assert_eq!(
+        revive_credential_input(None, Some("issuer"), Some("authority"), true),
+        ReviveCredentialInput::Refuse
+    );
+    assert_eq!(
+        revive_credential_input(None, Some("issuer"), None::<&str>, false),
+        ReviveCredentialInput::Refuse
+    );
+}
+
+#[test]
+fn retained_reopen_initial_claim_requires_live_attempt_and_receiver() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_live_claim, RetainedReopenAttempt, RetainedReopenClaim, ReviveReceiverIdentity,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+    let mut lease = ActiveOpLease::successor(
+        None, "reopen".into(), MajorOpKind::UpdateSandboxImage, "member".into(), 1,
+    ).unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    lease.deadline_at_ms = 10;
+    lease.lease_until_ms = 20;
+    let boot = "ab".repeat(16);
+    let home = "a".repeat(43);
+    let receiver = ReviveReceiverIdentity { sandbox: "sandbox", generation: 8, home: &home, boot: &boot };
+    let rollback = RetainedReopenClaim { lease: &lease, owner_epoch: 3, attempt: RetainedReopenAttempt::UpdateRollback(15) };
+    let longer = RetainedReopenClaim { attempt: RetainedReopenAttempt::UpdateRollback(21), ..rollback };
+    assert!(retained_reopen_live_claim(rollback, receiver, 14));
+    assert!(!retained_reopen_live_claim(rollback, receiver, 15));
+    assert!(!retained_reopen_live_claim(longer, receiver, 20));
+    for wrong in [
+        ReviveReceiverIdentity { sandbox: "", ..receiver },
+        ReviveReceiverIdentity { generation: 0, ..receiver },
+        ReviveReceiverIdentity { home: "wrong", ..receiver },
+        ReviveReceiverIdentity { boot: "ab", ..receiver },
+        ReviveReceiverIdentity { boot: "ABABABABABABABABABABABABABABABAB", ..receiver },
+    ] {
+        assert!(!retained_reopen_live_claim(rollback, wrong, 14));
+    }
+    for wrong in [
+        RetainedReopenClaim { owner_epoch: 0, ..rollback },
+        RetainedReopenClaim { attempt: RetainedReopenAttempt::Revive, ..rollback },
+        RetainedReopenClaim { attempt: RetainedReopenAttempt::UpdateTarget, ..rollback },
+    ] {
+        assert!(!retained_reopen_live_claim(wrong, receiver, 14));
+    }
 }

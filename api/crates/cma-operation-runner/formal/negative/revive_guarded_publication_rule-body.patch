@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1132,3 +1132,6 @@
+     }
+-    let verified = verify()?;
++    let verified = match verify() {
++        Ok(verified) => verified,
++        Err(_) => return Err(conflict),
++    };
+     prepare(verified)

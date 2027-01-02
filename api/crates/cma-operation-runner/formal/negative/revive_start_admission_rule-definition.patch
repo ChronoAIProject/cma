@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -496,3 +496,3 @@
+     match verified_home {
+-        Err(error) => result == Err(ReviveStartAdmissionError::Home(error)),
++        Err(error) => result is Err,
+         Ok(()) => if image@.len() > 0 && source_generation < generation {

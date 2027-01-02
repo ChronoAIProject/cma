@@ -25,6 +25,299 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_publication_keeps_the_original_image(image: &str) {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_active_source;
+
+    let admitted = revive_active_source(SandboxStatus::Reviving, Some(("runtime", image)), "runtime", (8, 8), Some(1), false);
+    let changed = revive_active_source(SandboxStatus::Reviving, Some(("runtime", image)), "runtime", (8, 9), Some(1), false);
+    let pending = revive_active_source(SandboxStatus::Reviving, Some(("runtime", image)), "runtime", (8, 8), Some(1), true);
+    let absent = revive_active_source(SandboxStatus::Reviving, None, "runtime", (8, 8), Some(1), false);
+    assert(admitted == Some(image) && changed is None && pending is None && absent is None); // checks revive_active_source_rule with revive_client::revive_publication_keeps_the_original_image in fenced_timeout::retained_revive::revive_active_publication_refuses_every_changed_source
+}
+
+pub fn revive_start_prioritizes_custody_then_source_and_home(binding: u64, home: u64, lease: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{revive_start_source, ReviveStartRefusal};
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    proof! { reveal_strlit("image"); reveal_strlit("other"); }
+    let original = Some(("image", binding));
+    let held = Some((MajorOpKind::ReviveSandbox, lease));
+    let accepted = revive_start_source(SandboxStatus::Reviving, ("a", "a"), (8, 8, 8), false, "image", original, Some(home), held);
+    let stale = revive_start_source(SandboxStatus::Reviving, ("a", "a"), (8, 8, 9), false, "other", original, None::<u64>, held);
+    let wrong_image = revive_start_source(SandboxStatus::Reviving, ("a", "a"), (8, 8, 8), false, "other", original, None::<u64>, held);
+    let missing_home = revive_start_source(SandboxStatus::Reviving, ("a", "a"), (8, 8, 8), false, "image", original, None::<u64>, None::<(MajorOpKind, u64)>);
+    let ghost exact = accepted == Ok((binding, home, lease)) && stale == Err(ReviveStartRefusal::CustodyLost)
+        && wrong_image == Err(ReviveStartRefusal::ChangedImage) && missing_home == Err(ReviveStartRefusal::MissingHome);
+    assert(exact); // checks revive_start_source_rule with revive_client::revive_start_prioritizes_custody_then_source_and_home in fenced_timeout::retained_revive::revive_start_refuses_in_original_order
+}
+
+pub fn revive_start_preserves_home_error_before_generation(error: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{qualify_revive_start_admission, ReviveStartAdmissionError};
+
+    proof! { reveal_strlit("image"); }
+    let foreign_home = qualify_revive_start_admission(Err(error), "image", 8, 8);
+    let equal = qualify_revive_start_admission(Ok::<(), u64>(()), "image", 8, 8);
+    let newer = qualify_revive_start_admission(Ok::<(), u64>(()), "image", 9, 8);
+    assert(foreign_home == Err(ReviveStartAdmissionError::Home(error)) && equal == Err(ReviveStartAdmissionError::ChangedAdmission) && newer is Ok); // checks revive_start_admission_rule with revive_client::revive_start_preserves_home_error_before_generation in fenced_timeout::retained_revive::revive_start_refuses_in_original_order
+}
+
+pub fn revive_parent_requires_exact_lease_and_new_boot(
+    lease: &cma_sandbox_domain::lease::ActiveOpLease,
+    renewed: &cma_sandbox_domain::lease::ActiveOpLease,
+    prior: &cma_sandbox_domain::runtime_binding::RuntimeBinding,
+    binding: &cma_sandbox_domain::runtime_binding::RuntimeBinding,
+    repeated_boot: &cma_sandbox_domain::runtime_binding::RuntimeBinding,
+)
+    requires
+        cma_sandbox_domain::lease::lease_facts(lease).1 is ReviveSandbox,
+        cma_sandbox_domain::lease::lease_facts(lease).7 is Executing,
+        prior.provision_generation == Some(7),
+        binding.provision_generation == Some(8),
+        binding.runtime_id@ == prior.runtime_id@,
+        binding.runtime_version@ == prior.runtime_version@,
+        binding.boot_id is Some,
+        cma_sandbox_domain::runtime_binding::runtime_boot_id_shape_rule(binding, true),
+        cma_runtime_wire::provider_finality::provider_finality_identifier_rule(binding.runtime_id@),
+        cma_runtime_wire::provider_finality::provider_finality_identifier_rule(binding.runtime_version@),
+        cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(binding).0
+            != cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(prior).0,
+        cma_sandbox_domain::lease::lease_renews_rule(lease, renewed, true),
+        cma_sandbox_domain::lease::lease_facts(renewed).5 > cma_sandbox_domain::lease::lease_facts(lease).5,
+        repeated_boot.provision_generation == binding.provision_generation,
+        repeated_boot.runtime_id@ == binding.runtime_id@,
+        repeated_boot.runtime_version@ == binding.runtime_version@,
+        cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(repeated_boot).0
+            == cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(prior).0,
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::{revive_active_parent_matches, ReviveActiveParent};
+
+    let parent = ReviveActiveParent::<u64> {
+        status: SandboxStatus::Reviving, lease: Some(lease), home_resume_pause: Some(None),
+        suspended: Some(prior), generation: 8, scope_floor: Some(10), last_grant_floor: Some(12), credential_generation: Some(11),
+    };
+    let accepted = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, (Some(7), Some(7)));
+    let stale_lease = revive_active_parent_matches(ReviveActiveParent { lease: None, ..parent }, lease, binding, (Some(7), Some(7)));
+    let early_time = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, (Some(6), Some(7)));
+    let floor_equal = revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, lease, binding, (Some(7), Some(7)));
+    let grant_floor = revive_active_parent_matches(ReviveActiveParent { scope_floor: None, ..parent }, lease, binding, (Some(7), Some(7)));
+    let zero_floor = revive_active_parent_matches(ReviveActiveParent { scope_floor: Some(0), credential_generation: None, ..parent }, lease, binding, (Some(7), Some(7)));
+    let later_request = revive_active_parent_matches(ReviveActiveParent { ..parent }, renewed, binding, (Some(7), Some(7)));
+    let later_stored = revive_active_parent_matches(ReviveActiveParent { lease: Some(renewed), ..parent }, lease, binding, (Some(7), Some(7)));
+    let reused = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, repeated_boot, (Some(7), Some(7)));
+    let ghost exact = accepted && !stale_lease && !early_time && !floor_equal
+        && !grant_floor && zero_floor && !later_request && !later_stored && !reused;
+    assert(exact); // checks revive_active_parent_rule with revive_client::revive_parent_requires_exact_lease_and_new_boot in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor
+}
+
+pub fn service_scope_keeps_its_explicit_zero_floor(grant: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::service_access_floor;
+
+    let overridden = service_access_floor(Some(0), Some(grant));
+    let inherited = service_access_floor(None, Some(grant));
+    let absent = service_access_floor(None, None);
+    assert(overridden == 0 && inherited == grant && absent == 0); // checks service_access_floor_rule with revive_client::service_scope_keeps_its_explicit_zero_floor in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor
+}
+
+pub fn revive_publication_observes_only_the_reached_callbacks() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication;
+
+    let conflict = revive_guarded_publication(
+        false, 1u64,
+        || -> (answer: Result<u64, u64>) ensures answer == Ok(11) { Ok(11) },
+        |verified: u64| -> (answer: Result<u64, u64>) ensures answer == Ok(verified) { Ok(verified) },
+    );
+    let refused = revive_guarded_publication(
+        true, 1u64,
+        || -> (answer: Result<u64, u64>) ensures answer == Err(2) { Err(2) },
+        |verified: u64| -> (answer: Result<u64, u64>) ensures answer == Ok(verified) { Ok(verified) },
+    );
+    let prepared = revive_guarded_publication(
+        true, 1u64,
+        || -> (answer: Result<u64, u64>) ensures answer == Ok(11) { Ok(11) },
+        |verified: u64| -> (answer: Result<u64, u64>) ensures answer == Ok(verified) { Ok(verified) },
+    );
+    assert(conflict == Err(1) && refused == Err(2) && prepared == Ok(11)); // checks revive_guarded_publication_rule with revive_client::revive_publication_observes_only_the_reached_callbacks in fenced_timeout::retained_revive::revive_publication_prepares_only_the_original_verified_receipt
+}
+
+pub fn revive_rollback_allocation_compares_the_actual_fence(
+    recorded: &cma_operation_runner::fenced_timeout::OperationContext,
+    foreign: &cma_operation_runner::fenced_timeout::OperationContext,
+    changed_claim: &cma_operation_runner::fenced_timeout::OperationContext,
+    changed_controller: &cma_operation_runner::fenced_timeout::OperationContext,
+)
+    requires
+        recorded.quiescence_target is Allocation,
+        cma_sandbox_domain::lease::lease_facts(&recorded.lease).2
+            != cma_sandbox_domain::lease::lease_facts(&foreign.lease).2,
+        recorded.sandbox_id.0@ == changed_claim.sandbox_id.0@,
+        recorded.sandbox_id.0@ == changed_controller.sandbox_id.0@,
+        cma_sandbox_domain::lease::lease_facts(&recorded.lease) == cma_sandbox_domain::lease::lease_facts(&changed_claim.lease),
+        cma_sandbox_domain::lease::lease_facts(&recorded.lease) == cma_sandbox_domain::lease::lease_facts(&changed_controller.lease),
+        revive_one_provider_retagged(recorded, changed_claim, true),
+        revive_one_provider_retagged(recorded, changed_controller, false),
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_rollback_allocation_matches;
+
+    let matched = revive_rollback_allocation_matches(recorded, recorded);
+    let changed = revive_rollback_allocation_matches(recorded, foreign);
+    let claim_retagged = revive_rollback_allocation_matches(recorded, changed_claim);
+    let controller_retagged = revive_rollback_allocation_matches(recorded, changed_controller);
+    assert(matched && !changed && !claim_retagged && !controller_retagged); // checks revive_rollback_allocation_rule with revive_client::revive_rollback_allocation_compares_the_actual_fence in fenced_timeout::retained_revive::revive_rollback_allocation_keeps_both_provider_versions
+}
+
+pub fn revive_rollback_failure_prefers_missing_proof(proof: u64, timeout: u64, unavailable: u64) {
+    use cma_operation_runner::fenced_timeout::{revive_rules::revive_rollback_failure, RollbackCause};
+
+    let stale = revive_rollback_failure(None::<u64>, RollbackCause::CreateCredentialExpiry, (timeout, unavailable), 3u8);
+    let refused = revive_rollback_failure(Some(proof), RollbackCause::CreateCredentialExpiry, (timeout, unavailable), 3u8);
+    let deadline = revive_rollback_failure(Some(proof), RollbackCause::Deadline, (timeout, unavailable), 3u8);
+    let effect = revive_rollback_failure(Some(proof), RollbackCause::EffectRefused, (timeout, unavailable), 3u8);
+    assert(stale == Ok(None) && refused == Err(3u8) && deadline == Ok(Some((proof, timeout))) && effect == Ok(Some((proof, unavailable)))); // checks revive_rollback_failure_rule with revive_client::revive_rollback_failure_prefers_missing_proof in fenced_timeout::retained_revive::revive_rollback_failure_selects_the_exact_code_after_proof
+}
+
+pub fn retained_receipt_uses_current_fence_and_the_admitted_deadline(
+    lease: &cma_sandbox_domain::lease::ActiveOpLease,
+    different_fence: &cma_sandbox_domain::lease::ActiveOpLease,
+)
+    requires
+        cma_sandbox_domain::lease::lease_facts(lease).5 > 100,
+        cma_sandbox_domain::lease::lease_facts(lease).6 > 100,
+        cma_sandbox_domain::lease::lease_facts(lease).2 != cma_sandbox_domain::lease::lease_facts(different_fence).2,
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_custody, RetainedReopenAttempt, RetainedReopenClaim, RetainedReopenRefusal,
+        ReviveReceiverIdentity,
+    };
+
+    let receiver = ReviveReceiverIdentity { sandbox: "s", generation: 8, home: "home", boot: "boot" };
+    let old = RetainedReopenAttempt::UpdateRollback(100);
+    let admitted = RetainedReopenClaim { lease, owner_epoch: 3, attempt: old };
+    let observed = RetainedReopenClaim { lease, owner_epoch: 3, attempt: old };
+    let displaced = RetainedReopenClaim { lease: different_fence, owner_epoch: 9, attempt: RetainedReopenAttempt::Revive };
+    let accepted = retained_reopen_custody(admitted, observed, 99, ((2, receiver), Some((2, receiver))));
+    let expired = retained_reopen_custody(admitted, observed, 100, ((2, receiver), Some((2, receiver))));
+    let stale = retained_reopen_custody(admitted, displaced, 100, ((2, receiver), None));
+    let absent = retained_reopen_custody(admitted, observed, 99, ((2, receiver), None));
+    let ghost actual_fence = cma_sandbox_domain::lease::lease_facts(different_fence).2;
+    let ghost exact = accepted is Ok && expired == Err(RetainedReopenRefusal::LostAuthority)
+        && stale == Err(RetainedReopenRefusal::StaleFence(actual_fence)) && absent == Err(RetainedReopenRefusal::LostAuthority);
+    assert(exact); // checks retained_reopen_custody_rule with revive_client::retained_receipt_uses_current_fence_and_the_admitted_deadline in fenced_timeout::retained_revive::retained_reopen_custody_preserves_refusal_priority_and_time
+}
+
+pub open spec fn revive_one_provider_retagged(
+    original: &cma_operation_runner::fenced_timeout::OperationContext,
+    observed: &cma_operation_runner::fenced_timeout::OperationContext,
+    change_claim: bool,
+) -> bool {
+    use cma_operation_runner::fenced_timeout::QuiescenceTarget::Allocation;
+
+    original.quiescence_target matches Allocation { allocation_id: old, claim: Some(claim), controller: Some(controller) }
+        && observed.quiescence_target matches Allocation { allocation_id: new, claim: Some(new_claim), controller: Some(new_controller) }
+        && old@ == new@ && claim.uid@ == new_claim.uid@ && controller.uid@ == new_controller.uid@
+        && ((claim.resource_version@ != new_claim.resource_version@) == change_claim)
+        && ((controller.resource_version@ != new_controller.resource_version@) == !change_claim)
+}
+
+proof fn revive_guarded_publication_has_one_complete_answer<V, M, E, F, G>(
+    guarded: bool, conflict: E, verify: F, prepare: G, first: Result<M, E>, second: Result<M, E>,
+)
+    where F: FnOnce() -> Result<V, E>, G: FnOnce(V) -> Result<M, E>,
+    requires
+        cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication_one_answer(guarded, verify, prepare),
+        cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication_rule(guarded, conflict, verify, prepare, first),
+        cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication_rule(guarded, conflict, verify, prepare, second),
+    ensures first == second,
+{
+    if guarded {
+        let first_observed = choose|observed: Result<V, E>| verify.ensures((), observed)
+            && match observed {
+                Ok(verified) => prepare.ensures((verified,), first),
+                Err(error) => first == Err(error),
+            };
+        let second_observed = choose|observed: Result<V, E>| verify.ensures((), observed)
+            && match observed {
+                Ok(verified) => prepare.ensures((verified,), second),
+                Err(error) => second == Err(error),
+            };
+        assert(first_observed == second_observed);
+        if let Ok(verified) = first_observed {
+            assert(prepare.ensures((verified,), first));
+            assert(prepare.ensures((verified,), second));
+        }
+    }
+}
+
+pub fn revive_publication_installs_exact_renewed_authority(authority: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_credential_publication, ReviveCredentialPublication,
+    };
+
+    proof! { reveal_strlit("a"); reveal_strlit("b"); }
+    let kept = revive_credential_publication::<u64>(Some("a"), None, &["a"]);
+    let same = revive_credential_publication(Some("a"), Some(("a", authority)), &[]);
+    let changed = revive_credential_publication(Some("a"), Some(("b", authority)), &[]);
+    let queued = revive_credential_publication(Some("a"), Some(("b", authority)), &["b", "a"]);
+    let empty = revive_credential_publication(None, Some(("b", authority)), &[]);
+    let ghost exact = kept is Keep && same is Refuse
+        && changed == (ReviveCredentialPublication::Install { authority, revoke: Some("a") })
+        && queued == (ReviveCredentialPublication::Install { authority, revoke: None })
+        && empty == (ReviveCredentialPublication::Install { authority, revoke: None });
+    assert(exact); // checks revive_credential_publication_rule with revive_client::revive_publication_installs_exact_renewed_authority in fenced_timeout::retained_revive::revive_active_publication_preserves_credential_revoke_evidence
+}
+
+pub fn revive_publication_preserves_exact_event_order(first: &u64, second: &u64, generation: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_publication_event_prefix, revive_publication_events, RevivePublicationEvent,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+
+    let events = revive_publication_events(
+        Some(generation),
+        &[(second, AgentStatus::Failed), (first, AgentStatus::Ready)],
+    );
+    let without_renewal = revive_publication_events(None, &[(first, AgentStatus::Ready)]);
+    let empty = revive_publication_events::<u64>(None, &[]);
+    reveal_with_fuel(revive_publication_event_prefix, 3);
+    let ghost exact = events@ =~= seq![
+        RevivePublicationEvent::BecameActive,
+        RevivePublicationEvent::Revived,
+        RevivePublicationEvent::CredentialChanged(generation),
+        RevivePublicationEvent::AgentStatusChanged(second, AgentStatus::Failed),
+        RevivePublicationEvent::AgentStatusChanged(first, AgentStatus::Ready),
+    ] && without_renewal@ =~= seq![
+        RevivePublicationEvent::BecameActive,
+        RevivePublicationEvent::Revived,
+        RevivePublicationEvent::AgentStatusChanged(first, AgentStatus::Ready),
+    ] && empty@ =~= seq![RevivePublicationEvent::BecameActive, RevivePublicationEvent::Revived];
+    assert(exact); // checks revive_publication_events_rule with revive_client::revive_publication_preserves_exact_event_order in fenced_timeout::retained_revive::revive_publication_orders_events_with_and_without_renewal
+}
+
+pub fn revive_publication_keeps_the_distinct_agent_overflows(opened: u64, fault: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_agent_publication, ReviveAgentPublication, ReviveAgentPublicationState,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+
+    let parked = ReviveAgentPublicationState {
+        status: AgentStatus::Paused, active_turn: None, has_turn_timeout: false,
+        generation: Some(9), revision: 4, sequence: u64::MAX - 1,
+    };
+    let reopened = revive_agent_publication(parked, 7, Ok::<u64, u64>(opened));
+    let failed = revive_agent_publication(parked, 7, Err::<u64, u64>(fault));
+    let bad_revision = revive_agent_publication(
+        ReviveAgentPublicationState { revision: u64::MAX, ..parked },
+        7, Err::<u64, u64>(fault),
+    );
+    let live = revive_agent_publication(
+        ReviveAgentPublicationState { active_turn: Some(1), ..parked },
+        7, Ok::<u64, u64>(opened),
+    );
+    let ghost exact = reopened == (ReviveAgentPublication::Opened { receipt: opened, generation: 10, sequence: None })
+        && failed == (ReviveAgentPublication::Fault { receipt: fault, revision: 5, sequence: Some(u64::MAX) })
+        && bad_revision is Conflict && live is Conflict;
+    assert(exact); // checks revive_agent_publication_rule with revive_client::revive_publication_keeps_the_distinct_agent_overflows in fenced_timeout::retained_revive::revive_agent_publication_preserves_receipt_generation_and_log_tail
+}
+
 pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, current: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_participant_matches, ReviveParticipant,
@@ -37,7 +330,46 @@ pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, cur
     let actual = revive_participant_matches(
         "sandbox", planned, Some(("sandbox", ReviveParticipant { sequence: current, ..planned })),
     );
-    assert(actual <==> sequence == current); // checks revive_participant_matches_rule with revive_client::revive_publication_checks_the_exact_participant_cursor in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
+    proof! { reveal_strlit("sandbox"); reveal_strlit("foreign"); }
+    let wrong_parent = revive_participant_matches("sandbox", planned, Some(("foreign", planned)));
+    assert((actual <==> sequence == current) && !wrong_parent); // checks revive_participant_matches_rule with revive_client::revive_publication_checks_the_exact_participant_cursor in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
+}
+
+pub fn retained_position_rejects_a_repeated_id_and_changed_conversation() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{retained_reopen_position_matches, ReviveParticipant};
+    use cma_sandbox_domain::status::AgentStatus;
+
+    proof! { reveal_strlit("agent"); reveal_strlit("recorded"); reveal_strlit("other"); }
+    let position = ReviveParticipant {
+        id: "agent", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 9, conversation: Some("recorded"), sequence: 10, generation: Some(8),
+    };
+    let accepted = retained_reopen_position_matches(("sandbox", "sandbox"), AgentStatus::Paused, position, ("agent", "recorded"), None);
+    let repeated = retained_reopen_position_matches(("sandbox", "sandbox"), AgentStatus::Paused, position, ("agent", "recorded"), Some("agent"));
+    let changed = retained_reopen_position_matches(("sandbox", "sandbox"), AgentStatus::Paused, position, ("agent", "other"), None);
+    assert(accepted && !repeated && !changed); // checks retained_reopen_position_rule with revive_client::retained_position_rejects_a_repeated_id_and_changed_conversation in fenced_timeout::retained_revive::retained_reopen_position_rejects_duplicate_and_foreign_coordinates
+}
+
+pub fn revive_publication_selects_the_first_actual_agent(first: &u64, second: &u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        same_revive_participant_position, select_revive_publication_agent, ReviveParticipant,
+    };
+
+    proof! { reveal_strlit("one"); reveal_strlit("other"); }
+    let planned = ReviveParticipant {
+        id: "one", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 2, conversation: Some("conversation"), sequence: 3, generation: Some(8),
+    };
+    let stale = ReviveParticipant { sequence: 2, ..planned };
+    let foreign = ReviveParticipant { id: "other", ..planned };
+    let same = same_revive_participant_position(planned, planned);
+    let changed = same_revive_participant_position(planned, stale);
+    assert(same && !changed); // checks revive_participant_position_rule with revive_client::revive_publication_selects_the_first_actual_agent in fenced_timeout::retained_revive::revive_publication_checks_first_matching_agent_without_fallthrough
+
+    let refused = select_revive_publication_agent(planned, &[(stale, first), (planned, second)]);
+    let accepted = select_revive_publication_agent(planned, &[(foreign, first), (planned, second)]);
+    let duplicate = select_revive_publication_agent(planned, &[(planned, first), (planned, second)]);
+    assert(refused is None && accepted == Some(second) && duplicate == Some(first)); // checks revive_publication_agent_rule with revive_client::revive_publication_selects_the_first_actual_agent in fenced_timeout::retained_revive::revive_publication_checks_first_matching_agent_without_fallthrough
 }
 
 pub fn revive_publication_checks_the_final_participant_and_count() {
@@ -121,6 +453,14 @@ pub fn revive_successor_preserves_wire_refusal(error: u8, observed: ReviveBoot<'
     assert((accepted is Ok) <==> (observed.installation_ready && !observed.restore_pending));
     let old_boot = qualify_revive_successor::<u8>(Ok(()), Some(observed.id), None, observed);
     assert(old_boot == Err(ReviveSuccessorRefusal::Boot));
+
+    proof! { reveal_strlit("old"); reveal_strlit("new"); }
+    let ready = ReviveBoot { id: "new", installation_ready: true, restore_pending: false };
+    let predecessor = Some("old");
+    let dispatched = Some("new");
+    let fresh = qualify_revive_successor::<u8>(Ok(()), predecessor, dispatched, ready);
+    let wrong_status = qualify_revive_successor(Err(error), predecessor, dispatched, ready);
+    assert(fresh == Ok(()) && wrong_status == Err(ReviveSuccessorRefusal::Status(error)));
 }
 
 pub fn revive_dispatch_requires_the_exact_payload_receiver<'a>(
@@ -252,7 +592,9 @@ pub fn check_revive_predecessor_inspection(
     expected: &str, observed: &str, state: &RuntimeLifecycle, previous: &str, boot: &str,
 ) {
     let accepted = revive_predecessor_inspection(expected, observed, state, previous, boot);
-    assert(accepted ==> expected@ == observed@ && previous@ != boot@); // checks revive_predecessor_inspection_result with revive_client::check_revive_predecessor_inspection in fenced_timeout::retained_revive::revive_suspends_only_a_running_replacement_boot
+    let ghost exact = expected@ == observed@ && previous@ != boot@
+        && cma_sandbox_contract::runtime::runtime_state_is_running(vstd::utf8::encode_utf8(state.state@));
+    assert(accepted <==> exact); // checks revive_predecessor_inspection_result with revive_client::check_revive_predecessor_inspection in fenced_timeout::retained_revive::revive_suspends_only_a_running_replacement_boot
     let same = revive_predecessor_inspection(expected, expected, state, boot, boot);
     assert(!same);
 }
@@ -617,6 +959,74 @@ pub fn check_revive_predecessor_controller(permit: &str, retained: &str) {
     let other = revive_predecessor_controller_matches("controller", "controller-2");
     let agrees = revive_predecessor_controller_matches(permit, retained);
     assert(exact && !other && (agrees <==> permit@ == retained@)); // checks revive_predecessor_controller_result with revive_client::check_revive_predecessor_controller in fenced_timeout::retained_revive::revive_predecessor_permit_must_name_the_retained_controller
+}
+
+pub fn revive_credential_input_keeps_the_selected_authority(manager: u64, authority: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_credential_input, ReviveCredentialInput,
+    };
+
+    let issue = revive_credential_input(Some(u64::MAX), Some(manager), Some(authority), true);
+    let no_issuer = revive_credential_input(Some(8), None::<u64>, Some(authority), false);
+    let reuse = revive_credential_input(None, Some(manager), Some(authority), false);
+    let pending = revive_credential_input(None, Some(manager), Some(authority), true);
+    let missing = revive_credential_input(None, Some(manager), None::<u64>, false);
+    let ghost exact = issue == (ReviveCredentialInput::Issue { manager, generation: u64::MAX })
+        && no_issuer is Refuse && reuse == ReviveCredentialInput::Reuse(authority)
+        && pending is Refuse && missing is Refuse;
+    assert(exact); // checks revive_credential_input_rule with revive_client::revive_credential_input_keeps_the_selected_authority in fenced_timeout::retained_revive::revive_credential_selection_preserves_issue_and_reuse
+}
+
+pub fn retained_reopen_live_claim_refuses_each_deadline(
+    lease: &cma_sandbox_domain::lease::ActiveOpLease,
+    forward: &cma_sandbox_domain::lease::ActiveOpLease,
+    target: &cma_sandbox_domain::lease::ActiveOpLease,
+    receiver: cma_operation_runner::fenced_timeout::revive_rules::ReviveReceiverIdentity<'_>,
+    malformed_boot: &str,
+)
+    requires
+        cma_sandbox_domain::lease::lease_facts(lease).1 is UpdateSandboxImage,
+        cma_sandbox_domain::lease::lease_facts(lease).7 is FencingRollback,
+        cma_sandbox_domain::lease::lease_facts(lease).5 == 20,
+        cma_sandbox_domain::lease::lease_facts(lease).6 == 10,
+        cma_sandbox_domain::lease::lease_facts(forward).1 is ReviveSandbox,
+        cma_sandbox_domain::lease::lease_facts(forward).7 is Executing,
+        cma_sandbox_domain::lease::lease_facts(forward).5 > 10,
+        cma_sandbox_domain::lease::lease_facts(forward).6 == 10,
+        cma_sandbox_domain::lease::lease_facts(target).1 is UpdateSandboxImage,
+        cma_sandbox_domain::lease::lease_facts(target).7 is Executing,
+        cma_sandbox_domain::lease::lease_facts(target).5 > 10,
+        cma_sandbox_domain::lease::lease_facts(target).6 == 10,
+        vstd::utf8::encode_utf8(malformed_boot@).len() != 32,
+        receiver.sandbox@.len() > 0,
+        receiver.generation != 0,
+        cma_runtime_wire::runtime_ledger_maintenance::ledger_hex_rule(
+            vstd::utf8::encode_utf8(receiver.boot@), 32),
+        cma_runtime_wire::runtime_status::home_identity_rule(
+            vstd::utf8::encode_utf8(receiver.home@)),
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_live_claim, RetainedReopenAttempt, RetainedReopenClaim, ReviveReceiverIdentity,
+    };
+
+    let rollback = RetainedReopenClaim { lease, owner_epoch: 3, attempt: RetainedReopenAttempt::UpdateRollback(15) };
+    let longer = RetainedReopenClaim { attempt: RetainedReopenAttempt::UpdateRollback(21), ..rollback };
+    let wrong_phase = RetainedReopenClaim { attempt: RetainedReopenAttempt::UpdateTarget, ..rollback };
+    let accepted = retained_reopen_live_claim(rollback, receiver, 14);
+    let expired_attempt = retained_reopen_live_claim(rollback, receiver, 15);
+    let expired_lease = retained_reopen_live_claim(longer, receiver, 20);
+    let missing_owner = retained_reopen_live_claim(RetainedReopenClaim { owner_epoch: 0, ..rollback }, receiver, 14);
+    let refused_phase = retained_reopen_live_claim(wrong_phase, receiver, 14);
+    let malformed = retained_reopen_live_claim(rollback, ReviveReceiverIdentity { boot: malformed_boot, ..receiver }, 14);
+    let revive = RetainedReopenClaim { lease: forward, owner_epoch: 3, attempt: RetainedReopenAttempt::Revive };
+    let update = RetainedReopenClaim { lease: target, owner_epoch: 3, attempt: RetainedReopenAttempt::UpdateTarget };
+    let revive_live = retained_reopen_live_claim(revive, receiver, 9);
+    let revive_late = retained_reopen_live_claim(revive, receiver, 10);
+    let update_live = retained_reopen_live_claim(update, receiver, 9);
+    let update_late = retained_reopen_live_claim(update, receiver, 10);
+    let ghost exact = accepted && !expired_attempt && !expired_lease && !missing_owner && !refused_phase
+        && !malformed && revive_live && !revive_late && update_live && !update_late;
+    assert(exact); // checks retained_reopen_live_claim_rule with revive_client::retained_reopen_live_claim_refuses_each_deadline in fenced_timeout::retained_revive::retained_reopen_initial_claim_requires_live_attempt_and_receiver
 }
 
 }
