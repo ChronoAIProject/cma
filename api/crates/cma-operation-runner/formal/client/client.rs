@@ -1072,3 +1072,6 @@ mod start_agent_memory_order_client;
 mod start_agent_memory_records_client;
 
 
+mod agent_model_validation_client;
+
+mod prepared_workspace_proof_client;
