@@ -5,8 +5,8 @@ use crate::home_recovery::has_control_character;
 verus! {
 
 pub open spec fn attachment_evidence_rule<T, E>(observed: Result<T, E>, evidence: Option<T>) -> bool {
-    &&& (evidence is Some) == (observed is Ok)
-    &&& evidence is Some ==> evidence->0 == observed->0
+    (observed matches Ok(value) && evidence == Some(value))
+        || (observed is Err && evidence is None)
 }
 
 pub open spec fn restore_identifier_rule(value: &str) -> bool {
