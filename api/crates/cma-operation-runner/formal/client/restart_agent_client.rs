@@ -83,4 +83,30 @@ pub fn check_restart_skew() {
     assert(result_22 == Some(2));
 }
 
+pub fn check_restart_attachment() {
+    let refused = restart_attachment_step(Some(8), Some(false), Some(Ok::<u8, u8>(13)));
+    assert(refused is ReserveRollback); // checks restart_attachment_rule with restart_agent_client::check_restart_attachment in fenced_timeout::restart_agent::restart_requires_capability_then_fresh_attachment_custody
+    let missing = restart_attachment_step(None, Some(false), None::<Result<u8, u8>>);
+    assert(missing is GenerationConflict);
+    let gated = restart_attachment_step(Some(8), None, Some(Ok::<u8, u8>(13)));
+    assert(gated is CheckCapability);
+    let read = restart_attachment_step(Some(8), Some(true), None::<Result<u8, u8>>);
+    assert(read is ReadCustody);
+    let lost = restart_attachment_step(Some(8), Some(true), Some(Err::<u8, u8>(9)));
+    assert(lost == RestartAttachmentStep::RefuseCustody(9));
+    let stage = restart_attachment_step(Some(8), Some(true), Some(Ok::<u8, u8>(13)));
+    assert(stage == RestartAttachmentStep::Stage { generation: 8, lease: 13 });
+}
+
+pub fn check_restart_entry() {
+    let equality = restart_entry(false, 45_000, Some(Ok::<_, u8>(41_000)));
+    assert(equality is ReserveRollback); // checks restart_entry_rule with restart_agent_client::check_restart_entry in fenced_timeout::restart_agent::restart_resume_skips_clock_and_equality_reserves
+    let before = restart_entry(false, 45_000, Some(Ok::<_, u8>(40_999)));
+    assert(before is Execute);
+    let resume = restart_entry(true, 45_000, Some(Err::<i64, u8>(17)));
+    assert(resume is ResumeRollback);
+    let bad_clock = restart_entry(false, 45_000, Some(Err::<i64, u8>(17)));
+    assert(bad_clock == RestartEntry::InvalidClock(17));
+}
+
 }
