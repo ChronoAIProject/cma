@@ -1,5 +1,6 @@
 //! Guarded observations and dispatch markers for a cold create.
 use super::*;
+use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::prepared_workspace_authority;
 
 #[path = "progress/save.rs"]
 mod save;
@@ -271,16 +272,16 @@ pub(in crate::store) fn matches_prepared_workspace(
     ctx: &OperationContext,
     lease: &ActiveOpLease,
 ) -> bool {
-    let expected_fence = prepared_workspace_predecessor(ctx);
-    lease.op_id
-        == ctx
-            .keys()
-            .supervisor_operation_key("prepared-workspace")
-            .as_str()
-        && lease.op_kind == MajorOpKind::CreateWorkspace
-        && lease.op_fence == expected_fence
-        && lease.originating_fence() == expected_fence
-        && lease.phase == OpExecPhase::Executing
+    let expected = ctx.keys().supervisor_operation_key("prepared-workspace");
+    prepared_workspace_authority(
+        &lease.op_id,
+        expected.as_str(),
+        lease.op_kind,
+        lease.op_fence,
+        lease.originating_fence(),
+        prepared_workspace_predecessor(ctx),
+        lease.phase,
+    )
 }
 
 use cma_core_store::create_rollback::matches_prepared_agent;

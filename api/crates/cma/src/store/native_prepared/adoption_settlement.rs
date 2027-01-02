@@ -4,6 +4,7 @@ use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::prepared_child_fence;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{Agent, SandboxStoreError, Workspace};
 use mongodb::{
@@ -16,9 +17,14 @@ pub(super) fn workspace_fence(
     initialization_fence: Option<u64>,
     workspace: &mut Workspace,
 ) -> Result<u64, ApplyError> {
-    let floor = lease.op_fence.max(initialization_fence.unwrap_or_default());
-    workspace.work.next_fence = workspace.work.next_fence.max(successor_fence(floor)?);
-    Ok(floor)
+    let plan = prepared_child_fence(
+        lease.op_fence,
+        initialization_fence.unwrap_or_default(),
+        workspace.work.next_fence,
+    )
+    .ok_or_else(conflict)?;
+    workspace.work.next_fence = plan.next;
+    Ok(plan.receiver)
 }
 
 pub(super) fn agent_fence(
@@ -26,16 +32,10 @@ pub(super) fn agent_fence(
     prepare_fence: u64,
     agent: &mut Agent,
 ) -> Result<u64, ApplyError> {
-    let floor = lease.op_fence.max(prepare_fence);
-    agent.work.next_fence = agent.work.next_fence.max(successor_fence(floor)?);
-    Ok(floor)
-}
-
-fn successor_fence(floor: u64) -> Result<u64, ApplyError> {
-    floor
-        .checked_add(1)
-        .filter(|fence| *fence <= i64::MAX as u64)
-        .ok_or_else(conflict)
+    let plan = prepared_child_fence(lease.op_fence, prepare_fence, agent.work.next_fence)
+        .ok_or_else(conflict)?;
+    agent.work.next_fence = plan.next;
+    Ok(plan.receiver)
 }
 
 pub(super) async fn settle_agent(

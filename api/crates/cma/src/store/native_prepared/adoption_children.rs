@@ -13,10 +13,11 @@ use crate::store::sandbox_admission::atomic_create::{
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, TransitionOutcome};
+use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::prepared_ready_sequence;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
-    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, SandboxEventKind, SandboxStoreError,
-    WorkspaceStatus, WorktreeStatus,
+    prepared_lineage_matches, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus,
+    SandboxEventKind, SandboxStoreError, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -40,7 +41,8 @@ impl MongoSandboxStore {
                 other => ApplyError::Domain(other.into_store_error(unavailable)),
             })?
             .ok_or_else(conflict)?;
-        if prepared_create_lineage(current).map_err(ApplyError::Domain)? != completed.lineage {
+        let held = prepared_create_lineage(current).map_err(ApplyError::Domain)?;
+        if !prepared_lineage_matches(completed.lineage.retained(), Some(held.retained())) {
             return Err(conflict());
         }
         let reserved = &completed.lineage.reserved.workspaces[0];
@@ -132,16 +134,12 @@ impl MongoSandboxStore {
         agent
             .transition(AgentStatus::Ready, at.to_owned(), None)
             .map_err(create_corrupt)?;
-        let opened_sequence = previous_agent
-            .conversation
-            .last_seq
-            .checked_add(1)
-            .ok_or_else(conflict)?;
-        let ready_sequence = opened_sequence.checked_add(1).ok_or_else(conflict)?;
+        let sequence =
+            prepared_ready_sequence(previous_agent.conversation.last_seq).ok_or_else(conflict)?;
         let logs = [
             AgentLogEntry {
                 agent_id: agent.id.clone(),
-                seq: opened_sequence,
+                seq: sequence.opened,
                 appended_at: at.to_owned(),
                 kind: AgentLogKind::ConversationOpened {
                     conversation_id: conversation.to_owned(),
@@ -150,7 +148,7 @@ impl MongoSandboxStore {
             },
             AgentLogEntry {
                 agent_id: agent.id.clone(),
-                seq: ready_sequence,
+                seq: sequence.ready,
                 appended_at: at.to_owned(),
                 kind: AgentLogKind::StatusChanged {
                     from: AgentStatus::Starting,
@@ -158,7 +156,7 @@ impl MongoSandboxStore {
                 },
             },
         ];
-        agent.conversation.last_seq = ready_sequence;
+        agent.conversation.last_seq = sequence.ready;
         let mut agent_fields =
             crate::store::agents::agent_replacement_fields(&agent).map_err(ApplyError::Domain)?;
         agent_fields.insert(
