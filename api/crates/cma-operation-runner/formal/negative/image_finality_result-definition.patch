@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/image_update_rules_spec.rs
 +++ b/src/fenced_timeout/image_update_rules_spec.rs
 @@ -126,3 +126,3 @@
-         &&& (suspended_generation == original_generation
+         && (suspended_generation == original_generation
 -            || (closed_launch is Some && suspended_generation == stopped.target_generation))
 +            || (suspended_generation == stopped.target_generation))
-     }
+     )
