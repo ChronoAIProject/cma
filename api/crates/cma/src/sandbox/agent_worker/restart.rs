@@ -587,6 +587,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn restart_request_refuses_invalid_custody_before_rendering() {
+        use layer2_core::sandbox::store::AgentStopReceipt;
+        let sandbox = crate::store::agent_access_fixtures::sandbox("request");
+        let workspace = crate::store::agent_access_fixtures::workspace(&sandbox, "request");
+        let created = crate::store::agent_access_fixtures::admission(&workspace, "request")
+            .materialize(&workspace)
+            .unwrap();
+        let agent = &created.agent;
+        let source = AgentRestartSource {
+            conversation_id: "retained-conversation".into(),
+            stop: AgentStopReceipt {
+                agent_id: agent.id.clone(),
+                workspace_id: workspace.id.clone(),
+                runtime: AgentRuntimeLineage {
+                    sandbox_id: sandbox.id.clone(),
+                    generation: 1,
+                    boot_id: "retained-boot".into(),
+                    home_identity: "retained-home".into(),
+                },
+                operation_id: "stop".into(),
+                originating_fence: 1,
+                completed_at: "2026-09-05T00:00:00Z".into(),
+            },
+            qualified_runtime: None,
+            worktree_revision: created.worktree.revision,
+            workspace_revision: workspace.revision,
+            sandbox_revision: sandbox.revision,
+        };
+        let mut options = runtime_options(agent, &sandbox, &created.worktree);
+        options.home_directory = "wrong-home".into();
+        let open = AgentOpenRequest::new("restart", options, Some(source.conversation_id.clone()));
+        for (kind, phase, fence) in [
+            (MajorOpKind::StopAgent, OpExecPhase::Executing, 1),
+            (MajorOpKind::RestartAgent, OpExecPhase::FencingRollback, 1),
+            (MajorOpKind::RestartAgent, OpExecPhase::Executing, 0),
+        ] {
+            let mut lease =
+                ActiveOpLease::successor(None, "restart".into(), kind, "worker".into(), 0).unwrap();
+            lease.phase = phase;
+            lease.op_fence = fence;
+            assert!(matches!(
+                restart_request(agent, &source, &lease, &open),
+                Err(AdapterError::Rejected(detail)) if detail == "invalid admitted Agent Restart fence"
+            ));
+        }
+        let lease = ActiveOpLease::successor(
+            None,
+            "restart".into(),
+            MajorOpKind::RestartAgent,
+            "worker".into(),
+            0,
+        )
+        .unwrap();
+        assert!(matches!(
+            restart_request(agent, &source, &lease, &open),
+            Err(AdapterError::Rejected(detail)) if detail == "Codex agent requires its own home and a worktree cwd"
+        ));
+    }
+
+    #[test]
     fn restart_retry_cannot_extend_the_original_deadline() {
         let mut lease = ActiveOpLease::successor(
             None,

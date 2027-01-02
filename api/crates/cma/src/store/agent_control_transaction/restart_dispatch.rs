@@ -635,3 +635,128 @@ fn log_error(error: TransactionLogError) -> DispatchError {
 fn driver_domain(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
+
+#[cfg(test)]
+mod claimed_work_tests {
+    use super::*;
+
+    #[test]
+    fn claimed_restart_reads_malformed_acceptance_only_for_an_eligible_agent() {
+        let sandbox = crate::store::agent_access_fixtures::sandbox("restart-read");
+        let workspace = crate::store::agent_access_fixtures::workspace(&sandbox, "restart-read");
+        let mut agent = crate::store::agent_access_fixtures::admission(&workspace, "restart-read")
+            .materialize(&workspace)
+            .unwrap()
+            .agent;
+        let row = doc! {(ACTIVE_RESTART_FIELD): "malformed"};
+        assert!(matches!(
+            read_claimed_work(&row, &agent),
+            Err(SandboxStoreError::Conflict)
+        ));
+        agent.status = AgentStatus::Restarting;
+        assert!(matches!(
+            read_claimed_work(&row, &agent),
+            Err(SandboxStoreError::Corrupt(detail)) if detail == "stored restart and its Agent work disagree"
+        ));
+        agent.requested_stop_reason = Some(layer2_core::sandbox::AgentStopReason::Owner);
+        assert!(matches!(
+            read_claimed_work(&row, &agent),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+
+    #[test]
+    fn claimed_restart_requires_the_exact_ordered_stop_predecessor() {
+        use crate::store::agent_control_receipt::RESTART_PREDECESSOR_FIELD;
+        use layer2_core::sandbox::{
+            lifecycle::MajorOpKind,
+            store::{AgentRuntimeLineage, AgentStopReceipt},
+        };
+        let sandbox = crate::store::agent_access_fixtures::sandbox("predecessor");
+        let workspace = crate::store::agent_access_fixtures::workspace(&sandbox, "predecessor");
+        let created = crate::store::agent_access_fixtures::admission(&workspace, "predecessor")
+            .materialize(&workspace)
+            .unwrap();
+        let mut agent = created.agent;
+        agent.status = AgentStatus::Restarting;
+        agent.conversation.conversation_id = Some("original".into());
+        agent.conversation.runtime_generation = Some(1);
+        agent.work.cleanup_debt.clear();
+        let stop_lease = ActiveOpLease::successor(
+            None,
+            "stop".into(),
+            MajorOpKind::StopAgent,
+            "worker".into(),
+            0,
+        )
+        .unwrap();
+        let lease = ActiveOpLease::successor(
+            Some(&stop_lease),
+            "restart".into(),
+            MajorOpKind::RestartAgent,
+            "worker".into(),
+            1,
+        )
+        .unwrap();
+        let source = AgentRestartSource {
+            conversation_id: "original".into(),
+            stop: AgentStopReceipt {
+                agent_id: agent.id.clone(),
+                workspace_id: workspace.id.clone(),
+                runtime: AgentRuntimeLineage {
+                    sandbox_id: sandbox.id.clone(),
+                    generation: 1,
+                    boot_id: "retained-boot".into(),
+                    home_identity: "retained-home".into(),
+                },
+                operation_id: stop_lease.op_id,
+                originating_fence: 1,
+                completed_at: "2026-09-05T00:00:00Z".into(),
+            },
+            qualified_runtime: None,
+            worktree_revision: created.worktree.revision,
+            workspace_revision: workspace.revision,
+            sandbox_revision: sandbox.revision,
+        };
+        let accepted = AgentRestartAcceptance {
+            operation_id: lease.op_id.clone(),
+            agent_id: agent.id.clone(),
+            worktree_id: agent.worktree_id.clone(),
+            revision: agent.revision,
+            accepted_at: "2026-09-05T00:00:02Z".into(),
+            source: Some(source.clone()),
+            next_incarnation: 2,
+            predecessor_stop_operation: source.stop.operation_id.clone(),
+        };
+        let mut row = doc! {
+            (ACTIVE_RESTART_FIELD): record_bson(&accepted).unwrap(),
+            "op_lease": record_bson(&lease).unwrap(),
+            (RESTART_PREDECESSOR_FIELD): {
+                "restart_revision": i64::try_from(accepted.revision).unwrap(),
+                "conversation_id": "original", "provision_generation": 1_i64,
+                "closed_incarnation": 1_i64, "restart_incarnation": 2_i64,
+                "stop_evidence": record_bson(&source.stop).unwrap(), "stopped_at": "2026-09-05T00:00:01Z",
+            },
+        };
+        assert_eq!(
+            qualified_claimed_restart_source(&row, &agent, &lease, &accepted),
+            Some(&source)
+        );
+        assert_eq!(
+            read_claimed_work(&row, &agent).unwrap(),
+            AgentRestartWork {
+                acceptance: accepted.clone(),
+                lease: lease.clone(),
+                dispatched_open: None,
+            }
+        );
+        row.get_document_mut(RESTART_PREDECESSOR_FIELD)
+            .unwrap()
+            .insert("stopped_at", "2026-09-05T00:00:03Z");
+        assert!(qualified_claimed_restart_source(&row, &agent, &lease, &accepted).is_none());
+        assert!(matches!(
+            read_claimed_work(&row, &agent),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+}
