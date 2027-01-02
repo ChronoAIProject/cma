@@ -88,7 +88,7 @@ fn each_source_names_its_own_receiver() {
         assert_eq!(grant_subject_named(5, active), recorded);
     }
     for (phase, accepted) in [(run, [1, 4, 5].as_slice()), (fence, [1, 4, 6].as_slice())] {
-        let create = operation(MajorOpKind::CreateSandbox, phase, GrantSource::Allocation);
+        let create = operation(MajorOpKind::ProvisionSandbox, phase, GrantSource::Allocation);
         let update = operation(
             MajorOpKind::UpdateSandboxImage,
             phase,
