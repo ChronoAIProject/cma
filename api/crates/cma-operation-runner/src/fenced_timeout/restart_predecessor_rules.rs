@@ -50,8 +50,9 @@ pub enum RestartPredecessorStep<'a> {
 
 // Rule — Require the original saved Stop and its exact retained acceptance before reading ordered timestamps.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires saved matches Some(record) && record.evidence matches Some(evidence)
-        ==> control_comparison((evidence, accepted.evidence), same),
+    requires saved matches Some(record)
+        ==> (record.evidence matches Some(evidence)
+            ==> control_comparison((evidence, accepted.evidence), same)),
     ensures restart_predecessor_rule(accepted, saved, times, same, step)
 ))]
 pub fn restart_predecessor<'a, E, F: FnOnce(&'a E, &'a E) -> bool>(

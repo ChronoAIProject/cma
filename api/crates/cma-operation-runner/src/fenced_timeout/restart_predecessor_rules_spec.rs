@@ -29,8 +29,8 @@ pub open spec fn restart_predecessor_rule<'a, E, F: FnOnce(&'a E, &'a E) -> bool
     let matched = saved matches Some(record) && saved_stop_matches(accepted, record, same)
         && record.stopped_at is Some;
     let ordered = times matches Some(t)
-        && (t.stopped, t.completed, t.accepted) matches (Some(stopped), Some(completed), Some(accepted))
-        && completed <= stopped && stopped <= accepted;
+        && ((t.stopped, t.completed, t.accepted) matches (Some(stopped), Some(completed), Some(accepted))
+            && completed <= stopped && stopped <= accepted);
     &&& (step is ReadTimes <==> matched && times is None)
     &&& (step matches RestartPredecessorStep::ReadTimes(at)
         ==> (saved matches Some(record) && record.stopped_at == Some(at)))

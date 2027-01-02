@@ -40,8 +40,9 @@ proof fn restart_predecessor_has_one_answer<'a, E, F: FnOnce(&'a E, &'a E) -> bo
     times: Option<PredecessorTimes>, same: F, one: RestartPredecessorStep<'a>, other: RestartPredecessorStep<'a>,
 )
     requires
-        saved matches Some(record) && record.evidence matches Some(evidence)
-            ==> control_comparison((evidence, accepted.evidence), same),
+        saved matches Some(record)
+            ==> (record.evidence matches Some(evidence)
+                ==> control_comparison((evidence, accepted.evidence), same)),
         restart_predecessor_rule(accepted, saved, times, same, one),
         restart_predecessor_rule(accepted, saved, times, same, other),
     ensures one == other,
