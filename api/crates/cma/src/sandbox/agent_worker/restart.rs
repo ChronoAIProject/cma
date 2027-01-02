@@ -14,6 +14,7 @@ use cma_operation_runner::fenced_timeout::{
         restart_timer, RestartAction, RestartAttachmentStep, RestartObservation, RestartPending,
         RestartReady, RestartRecovery, RestartTimer,
     },
+    timeout_observation_rules::{custody_clock, CustodyClock},
 };
 use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -223,12 +224,19 @@ fn restart_request(
     ))
 }
 
+// formal: no decision — Keep a failed system clock sample distinct from a timestamp.
 fn current_time_ms() -> Result<i64, SandboxStoreError> {
-    SystemTime::now()
+    time_ms(SystemTime::now())
+}
+
+fn time_ms(now: SystemTime) -> Result<i64, SandboxStoreError> {
+    let unreadable = |error: &dyn std::fmt::Display| {
+        SandboxStoreError::Unavailable(format!("Restart wall clock could not be read: {error}"))
+    };
+    let elapsed = now
         .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-        .ok_or(SandboxStoreError::Conflict)
+        .map_err(|error| unreadable(&error))?;
+    i64::try_from(elapsed.as_millis()).map_err(|error| unreadable(&error))
 }
 
 // Use the latest confirmed expiry for each transaction's local time budget.
@@ -263,17 +271,20 @@ fn restart_deadline_remaining(lease: &ActiveOpLease, now_ms: i64) -> Duration {
 }
 
 // formal: blocked — Wait for the current control lease to expire or be withdrawn. | Tokio time and watch | Sample the observed expiry, respond to each renewal and end immediately for a withdrawn watch. | sandbox::agent_worker::restart::tests::restart_custody_wait_expires_when_untracked
-pub(super) async fn wait_for_control_custody_loss(
+pub(super) async fn wait_for_control_custody_loss<E>(
     tracked: Option<&TrackedLifecycleLease>,
     lease: &ActiveOpLease,
-    clock: &(dyn Fn() -> i64 + Sync),
-) -> CustodyLoss {
+    clock: &(dyn Fn() -> Result<i64, E> + Sync),
+) -> Result<CustodyLoss, ()> {
     let Some(tracked) = tracked else {
-        let remaining = lease.lease_until_ms.saturating_sub(clock());
-        if remaining > 0 {
-            tokio::time::sleep(Duration::from_millis(remaining as u64)).await;
+        match custody_clock(clock(), lease.lease_until_ms) {
+            CustodyClock::Wait(remaining) => {
+                tokio::time::sleep(Duration::from_millis(remaining)).await
+            }
+            CustodyClock::Expired => {}
+            CustodyClock::LookAgain => return Err(()),
         }
-        return CustodyLoss::Expired;
+        return Ok(CustodyLoss::Expired);
     };
     let mut watch = tracked.subscribe();
     loop {
@@ -282,19 +293,20 @@ pub(super) async fn wait_for_control_custody_loss(
             .as_ref()
             .map(|claim| claim.lease.lease_until_ms)
         else {
-            return CustodyLoss::Withdrawn;
+            return Ok(CustodyLoss::Withdrawn);
         };
-        let remaining = expires_at.saturating_sub(clock());
-        if remaining <= 0 {
-            return CustodyLoss::Expired;
-        }
+        let remaining = match custody_clock(clock(), expires_at) {
+            CustodyClock::Wait(remaining) => remaining,
+            CustodyClock::Expired => return Ok(CustodyLoss::Expired),
+            CustodyClock::LookAgain => return Err(()),
+        };
         tokio::select! {
             changed = watch.changed() => {
                 if changed.is_err() {
-                    return CustodyLoss::Withdrawn;
+                    return Ok(CustodyLoss::Withdrawn);
                 }
             }
-            () = tokio::time::sleep(Duration::from_millis(remaining as u64)) => {}
+            () = tokio::time::sleep(Duration::from_millis(remaining)) => {}
         }
     }
 }
@@ -303,14 +315,14 @@ pub(super) async fn wait_for_control_custody_loss(
 async fn restart_effect_race<R, E>(
     timeout: impl std::future::Future<Output = ()>,
     timer: RestartObservation<R, E>,
-    custody: impl std::future::Future<Output = CustodyLoss>,
+    custody: impl std::future::Future<Output = Result<CustodyLoss, ()>>,
     effect: impl std::future::Future<Output = RestartObservation<R, E>>,
-) -> RestartObservation<R, E> {
+) -> Result<RestartObservation<R, E>, ()> {
     tokio::select! {
         biased;
-        () = timeout => timer,
-        loss = custody => RestartObservation::Custody(loss),
-        observed = effect => observed,
+        () = timeout => Ok(timer),
+        loss = custody => loss.map(RestartObservation::Custody),
+        observed = effect => Ok(observed),
     }
 }
 
@@ -402,11 +414,10 @@ impl AgentWorker {
             )
             .await
         };
-        let wall_clock = || current_time_ms().unwrap_or(i64::MAX);
         let observed = restart_effect_race(
             tokio::time::sleep(deadline_timeout),
             timer,
-            wait_for_control_custody_loss(tracked_lease.as_deref(), lease, &wall_clock),
+            wait_for_control_custody_loss(tracked_lease.as_deref(), lease, &current_time_ms),
             async {
                 match effect.await {
                     Ok(result) => RestartObservation::Attached(result),
@@ -417,6 +428,9 @@ impl AgentWorker {
             },
         )
         .await;
+        let Ok(observed) = observed else {
+            return Ok(Outcome::AwaitingQuiescence);
+        };
         let (acknowledgement, channel) = match restart_observation(observed) {
             RestartAction::Continue(result) => result,
             RestartAction::StaleFence => return Ok(Outcome::StaleFence),
@@ -559,18 +573,18 @@ mod tests {
         let custody = CustodyLoss::Withdrawn;
         let reply = RestartObservation::<u8, u8>::Attached(7);
         assert_eq!(
-            restart_effect_race(ready(()), timer, ready(custody), ready(reply)).await,
-            RestartObservation::CutoffTimer,
+            restart_effect_race(ready(()), timer, ready(Ok(custody)), ready(reply)).await,
+            Ok(RestartObservation::CutoffTimer),
         );
         assert_eq!(
             restart_effect_race(
                 pending(),
                 RestartObservation::OpenTimer,
-                ready(custody),
+                ready(Ok(custody)),
                 ready(RestartObservation::<u8, u8>::Attached(7)),
             )
             .await,
-            RestartObservation::Custody(custody),
+            Ok(RestartObservation::Custody(custody)),
         );
         assert_eq!(
             restart_effect_race(
@@ -580,7 +594,17 @@ mod tests {
                 ready(RestartObservation::<u8, u8>::Attached(7)),
             )
             .await,
-            RestartObservation::Attached(7),
+            Ok(RestartObservation::Attached(7)),
+        );
+        assert_eq!(
+            restart_effect_race(
+                pending(),
+                RestartObservation::OpenTimer,
+                ready(Err(())),
+                ready(RestartObservation::<u8, u8>::Attached(7)),
+            )
+            .await,
+            Err(())
         );
     }
 
@@ -617,7 +641,16 @@ mod tests {
         )
         .unwrap();
         lease.lease_until_ms = 5_000;
-        let loss = wait_for_control_custody_loss(None, &lease, &|| 5_000).await;
-        assert_eq!(loss, CustodyLoss::Expired);
+        let loss = wait_for_control_custody_loss(None, &lease, &|| Ok::<_, ()>(5_000)).await;
+        assert_eq!(loss, Ok(CustodyLoss::Expired));
+        let unreadable = || time_ms(SystemTime::UNIX_EPOCH - Duration::from_millis(1));
+        assert!(matches!(
+            unreadable(),
+            Err(SandboxStoreError::Unavailable(_))
+        ));
+        assert_eq!(
+            wait_for_control_custody_loss(None, &lease, &unreadable).await,
+            Err(())
+        );
     }
 }

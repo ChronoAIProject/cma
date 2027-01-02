@@ -48,7 +48,8 @@ impl StopAgentPort for StopAttempt<'_> {
     type Error = ExecError;
 
     async fn dispatch(&self) -> StopDispatch<Self::Reply, Self::Failure> {
-        let clock = || mongodb::bson::DateTime::now().timestamp_millis();
+        let clock =
+            || Ok::<_, std::convert::Infallible>(mongodb::bson::DateTime::now().timestamp_millis());
         let Some(result) = stop_custody_race(
             wait_for_control_custody_loss(self.tracked, self.lease, &clock),
             tokio::time::timeout(
