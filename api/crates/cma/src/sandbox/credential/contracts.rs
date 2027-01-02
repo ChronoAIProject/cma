@@ -231,7 +231,19 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
     ) -> Result<(Option<SecretValue>, Option<&AuthState>), String> {
         Ok((self.token_for_sandbox(sandbox).await?, None))
     }
-    async fn return_access_for_erasure(&self, _owner: &SubjectId) {}
+    async fn retirement_access(
+        &self,
+        _owner: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        None
+    }
+
+    async fn return_access_for_erasure(
+        &self,
+        _deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<(), String> {
+        Err("access return unavailable".into())
+    }
     async fn retirement_baseline(
         &self,
         _sandbox: &Sandbox,
@@ -287,8 +299,20 @@ impl OwnerTokenSource for AuthState {
     ) -> Result<(Option<SecretValue>, Option<&AuthState>), String> {
         Ok((self.token_for(&sandbox.owner).await?, Some(self)))
     }
-    async fn return_access_for_erasure(&self, owner: &SubjectId) {
-        AuthState::return_access_for_erasure(self, owner).await;
+    async fn retirement_access(
+        &self,
+        owner: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        AuthState::retirement_access(self, owner).await
+    }
+
+    async fn return_access_for_erasure(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<(), String> {
+        AuthState::return_access_for_erasure(self, deletion)
+            .await
+            .map_err(|_| "cannot prepare access return".to_owned())
     }
     async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String> {
         self.delegated_credential_for(owner)

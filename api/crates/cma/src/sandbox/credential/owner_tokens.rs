@@ -20,8 +20,18 @@ impl ServiceAccessOwnerTokens {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for ServiceAccessOwnerTokens {
-    async fn return_access_for_erasure(&self, owner: &SubjectId) {
-        self.auth.return_access_for_erasure(owner).await;
+    async fn retirement_access(
+        &self,
+        owner: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        self.auth.retirement_access(owner).await
+    }
+
+    async fn return_access_for_erasure(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<(), String> {
+        OwnerTokenSource::return_access_for_erasure(self.auth.as_ref(), deletion).await
     }
 
     async fn retirement_baseline(

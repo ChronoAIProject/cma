@@ -71,13 +71,11 @@ struct StartupCustody {
     source: StartupSource,
 }
 
-#[derive(PartialEq, Eq)]
 struct StartupSource {
     incarnation: String,
     credential: StartupCredential,
 }
 
-#[derive(PartialEq, Eq)]
 enum StartupCredential {
     Binding {
         id: SecretDigest,
@@ -89,7 +87,39 @@ enum StartupCredential {
     },
 }
 
+impl StartupCredential {
+    // formal: no decision — Borrow the binding or token digests for comparison.
+    fn identity(&self) -> crate::person_access::AccessIdentity<'_> {
+        use crate::person_access::AccessIdentity;
+        match self {
+            Self::Binding { id, key } => AccessIdentity::Binding {
+                id: id.as_bytes(),
+                key: key.as_bytes(),
+            },
+            Self::Token { generation, access } => AccessIdentity::Token {
+                generation: *generation,
+                access: access.as_bytes(),
+            },
+        }
+    }
+}
+
 impl StartupSource {
+    // formal: core — Compare the original credential with the owner's newly captured source. | person_access::same_access
+    fn still_matches(&self, owner: &SubjectId, row: &SubjectAuthState, now: SystemTime) -> bool {
+        let Some(current) = Self::capture(row, now) else {
+            return false;
+        };
+        crate::person_access::same_access(
+            owner.as_str(),
+            row.subject.as_str(),
+            &self.incarnation,
+            &current.incarnation,
+            self.credential.identity(),
+            current.credential.identity(),
+        )
+    }
+
     // formal: core — Follow the same binding across ordinary renewals and pin all other credentials to their exact token. | person_access::renewal
     fn capture(row: &SubjectAuthState, now: SystemTime) -> Option<Self> {
         row.validate().ok()?;
@@ -137,8 +167,9 @@ impl CommandSourceGuard for StartupCustody {
             .await
             .map_err(|_| CommandAuthorizationError::Unavailable)?
             .ok_or(CommandAuthorizationError::Revoked)?;
-        if current.subject != self.owner
-            || StartupSource::capture(&current, SystemTime::now()).as_ref() != Some(&self.source)
+        if !self
+            .source
+            .still_matches(&self.owner, &current, SystemTime::now())
         {
             return Err(CommandAuthorizationError::Revoked);
         }
@@ -178,22 +209,26 @@ mod tests {
                 expires_at: now + Duration::from_secs(300),
             }),
         );
+        let owner = row.subject.clone();
         let ordinary = StartupSource::capture(&row, now).unwrap();
+        assert!(ordinary.still_matches(&owner, &row, now));
+        assert!(!ordinary.still_matches(&SubjectId::new("other"), &row, now));
+        let mut other_generation = row.clone();
+        other_generation.token_generation += 1;
+        assert!(!ordinary.still_matches(&owner, &other_generation, now));
         assert!(StartupSource::capture(&row, later).is_none());
         row.access_handle = Some(AccessHandle {
             binding_id: SecretValue::new("binding".into()),
             signing_key: SecretValue::new("proof".into()),
         });
         let source = StartupSource::capture(&row, now).unwrap();
-        assert!(StartupSource::capture(&row, later).as_ref() == Some(&source));
+        assert!(source.still_matches(&owner, &row, later));
         row.token_generation += 1;
         row.revision += 2;
         let tokens = row.tokens.as_mut().unwrap();
         tokens.access_token = SecretValue::new("renewed".into());
         tokens.expires_at = later + Duration::from_secs(299);
-        let check = |current: &SubjectAuthState| {
-            StartupSource::capture(current, later).as_ref() == Some(&source)
-        };
+        let check = |current: &SubjectAuthState| source.still_matches(&owner, current, later);
         assert!(check(&row));
         let mut changed = row.clone();
         changed.incarnation.push('x');
@@ -207,9 +242,9 @@ mod tests {
         assert!(!check(&changed));
         row.access_handle = None;
         assert!(!check(&row));
-        assert!(StartupSource::capture(&row, later).unwrap() != ordinary);
+        assert!(!ordinary.still_matches(&owner, &row, later));
         row.token_generation = 1;
-        assert!(StartupSource::capture(&row, later).unwrap() != ordinary);
+        assert!(!ordinary.still_matches(&owner, &row, later));
         row.tokens = None;
         assert!(!check(&row));
     }

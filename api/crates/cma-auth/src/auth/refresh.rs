@@ -17,7 +17,7 @@ const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
 #[path = "refresh_lease.rs"]
 mod lease;
 
-// formal: core — At most one handover can follow the first lease, and only from sign-in to a due binding. | person_access::ended_source
+// formal: core — Check the resulting row after the first lease, including a concurrent handover. | person_access::renew_again
 pub async fn refresh_if_needed(
     auth: &AuthState,
     state: &mut SubjectAuthState,
@@ -28,22 +28,17 @@ pub async fn refresh_if_needed(
     renew_current(auth, state, false).await
 }
 
-// formal: core — Renew the observed generation under the existing lease and continue only with its retained handle. | person_access::ended_source
+// formal: core — Renew the observed generation under the existing lease, then check the resulting row once, including a concurrent handover. | person_access::renew_again
 pub(super) async fn renew_current(
     auth: &AuthState,
     state: &mut SubjectAuthState,
     force: bool,
 ) -> Result<(), StoreError> {
-    let source = state.renewal();
-    if force && source == crate::person_access::Renewal::Absent {
+    if force && state.renewal() == crate::person_access::Renewal::Absent {
         return Ok(());
     }
     refresh(auth, state, force).await?;
-    if crate::person_access::ended_source(source, state.access_handle.is_some())
-        == crate::person_access::EndedSource::UseHandle
-        && state.renewal() == crate::person_access::Renewal::Handle
-        && due(state)
-    {
+    if crate::person_access::renew_again(state.renewal(), due(state)) {
         refresh(auth, state, false).await?;
     }
     Ok(())

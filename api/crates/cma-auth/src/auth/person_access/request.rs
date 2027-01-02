@@ -287,6 +287,17 @@ impl AccessCall {
         {
             return None;
         }
+        let mark = match auth.store.access_mark(subject).await {
+            Ok(Some(mark)) => mark,
+            Ok(None) => {
+                self.refusal = Some(auth.deletion_problem());
+                return None;
+            }
+            Err(_) => {
+                self.refusal = (!read).then(account_standing::unavailable);
+                return None;
+            }
+        };
         let standing = match OpeningAccountStanding::check(&auth.standing, subject).await {
             Ok(Some(opening)) => {
                 self.opening = Some(opening);
@@ -307,7 +318,7 @@ impl AccessCall {
             }
             AccessStep::Fetch => {}
         }
-        let reply = ask(auth, subject, evidence).await;
+        let reply = ask(auth, subject, evidence, mark).await;
         let action = after_fetch(operation, reply.answer);
         self.refusal = match action {
             AfterFetch::Publish => {

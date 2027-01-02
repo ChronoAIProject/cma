@@ -1,0 +1,7 @@
+--- a/src/retirement_expiry_evidence.rs
++++ b/src/retirement_expiry_evidence.rs
+@@ -235,3 +235,3 @@
+             ExpiryTarget::Key { .. } => Some(0),
+-            ExpiryTarget::Mint { .. } => None,
++            ExpiryTarget::Mint { .. } => Some(0),
+         };

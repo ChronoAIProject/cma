@@ -178,7 +178,19 @@ async fn reconcile(
     if identity.expires_at <= SystemTime::now() {
         return Err(denied());
     }
-    let reply = ask(auth, &owner, Evidence::Identity(token)).await;
+    // Take the mark first, then read the standing again. Only an account that
+    // is open after the mark can receive the access it asks for.
+    let mark = auth
+        .store
+        .access_mark(&owner)
+        .await
+        .map_err(|_| identity_failure())?
+        .ok_or_else(|| auth.deletion_problem())?;
+    let _marked = OpeningAccountStanding::check(&auth.standing, &owner)
+        .await
+        .map_err(|_| identity_failure())?
+        .ok_or_else(|| auth.deletion_problem())?;
+    let reply = ask(auth, &owner, Evidence::Identity(token), mark).await;
     let Some(fetched) = reply.access else {
         return Err(match reply.answer {
             FetchAnswer::AccountClosed => auth.deletion_problem(),

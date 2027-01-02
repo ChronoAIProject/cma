@@ -337,7 +337,12 @@ async fn a_delayed_first_binding_cannot_restore_the_subject_after_removal() {
         binding_id: SecretValue::new("offered".into()),
         signing_key: SecretValue::new("fixture-signing".into()),
     });
-    let task = tokio::spawn(async move { first.insert_subject(delayed).await });
+    let mark = second.access_mark(&owner).await.unwrap().unwrap();
+    let task = tokio::spawn(async move {
+        first
+            .publish_fetched_access(&mark, cma_auth::SignInSubject::Absent, delayed)
+            .await
+    });
     tokio::time::timeout(Duration::from_secs(15), notice.notified())
         .await
         .unwrap();
@@ -376,3 +381,6 @@ async fn a_delayed_first_binding_cannot_restore_the_subject_after_removal() {
     assert!(second.subject(&owner).await.unwrap().is_none());
     other.drop().await.unwrap();
 }
+
+#[path = "access_race_tests.rs"]
+mod access;

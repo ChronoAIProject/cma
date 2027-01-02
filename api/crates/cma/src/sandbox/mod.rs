@@ -9,6 +9,8 @@ pub(crate) use agent_worker::support::lifecycle_failure::AgentStartupWrites;
 mod capacity_scheduler;
 mod composition;
 mod credential;
+#[cfg(test)]
+pub(crate) use credential::BetweenRenewals;
 pub(crate) mod funding;
 pub(crate) mod lifecycle_diagnostics;
 mod lifecycle_failure;

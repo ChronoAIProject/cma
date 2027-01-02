@@ -149,6 +149,18 @@ struct Callback {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for Callback {
+    async fn retirement_access(
+        &self,
+        _: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        use cma_auth::person_access::StoredAccess;
+        Some(if self.granted.load(Ordering::SeqCst) {
+            StoredAccess::Working
+        } else {
+            StoredAccess::Absent
+        })
+    }
+
     async fn token_for(&self, _: &SubjectId) -> Result<Option<SecretValue>, String> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         Ok(self
@@ -743,4 +755,55 @@ async fn parked_live_app_key_retires_without_an_owner_session() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn parked_key_ended_by_withdrawal_settles_with_the_same_client_answer() {
     settle_as_client(sealed("sbx_withdrawn_retirement").await, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn sealed_debt_waits_between_renewals_on_unreadable_access_and_on_claim_loss() {
+    use crate::outbox::credential::{deliver_with_schedule, CredentialFailure};
+    use crate::store::outbox_debts::AttemptError;
+    let f = sealed("sbx_handover").await;
+    let owner = crate::sandbox::BetweenRenewals::new(&f.credential.owner_id).await;
+    let issuer = Arc::new(
+        KeyIssuer::new(reqwest::Client::new(), &f.base, "fixture")
+            .with_client_retirement("client", "fixture"),
+    );
+    let DebtPayload::Credentials(targets) = &f.credential.payload else {
+        unreachable!()
+    };
+    let store = f.store.outbox_debts();
+    let effects = super::credential_effects(issuer.clone(), owner.clone(), false, false);
+    for unreadable in [false, true] {
+        owner.store.set_unavailable(unreadable);
+        let result = deliver_with_schedule(
+            Some(&effects),
+            &store,
+            &f.credential,
+            targets,
+            &|| true,
+            Default::default(),
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(CredentialFailure::Retry(AttemptError::Unavailable))
+        ));
+    }
+    assert_eq!(owner.observed.load(Ordering::SeqCst), 2);
+    let effects = super::credential_effects(issuer, Arc::new(Callback::default()), false, false);
+    let checks = AtomicUsize::new(0);
+    let result = deliver_with_schedule(
+        Some(&effects),
+        &store,
+        &f.credential,
+        targets,
+        &|| checks.fetch_add(1, Ordering::SeqCst) < 2,
+        Default::default(),
+    )
+    .await;
+    assert!(matches!(result, Err(CredentialFailure::CustodyLost)));
+    assert_eq!(f.ledger.requests.load(Ordering::SeqCst), 0);
+    assert!(f.ledger.deletes.lock().unwrap().is_empty());
+    f.server.abort();
+    f.database.drop().await.unwrap();
 }

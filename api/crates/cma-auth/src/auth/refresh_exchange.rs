@@ -2,7 +2,7 @@ use crate::auth::{
     persistence::{DurableSubjectTokens, SecretValue, SubjectAuthState},
     AuthMode, AuthState,
 };
-use crate::person_access::{handle_answer, HandleAnswer, Renewal};
+use crate::person_access::{handle_answer, token_evidence, HandleAnswer, Renewal};
 use crate::provider::{
     identity_http::MAX_BYTES,
     identity_throttle::RetryAfter,
@@ -217,7 +217,7 @@ struct BindingResponse {
     error: Option<String>,
 }
 
-// formal: core — Supply only complete OAuth evidence to the handle rule. Keep uncertain replies retryable. | person_access::handle_answer
+// formal: core — Decode bounded HTTP and JSON replies before classifying the issuer answer. | person_access::handle_answer
 async fn binding_response(
     response: reqwest::Response,
     deadline: Instant,
@@ -227,7 +227,7 @@ async fn binding_response(
     if !matches!(status, 200 | 400) {
         return Err(unclear());
     }
-    let body = {
+    let mut body = {
         let bytes = timeout_at(deadline, bounded_body(response))
             .await
             .map_err(|_| incomplete(IncompleteReason::BodyTimeout))?
@@ -242,29 +242,8 @@ async fn binding_response(
         }
         serde_json::from_slice::<BindingResponse>(&bytes).map_err(|_| unclear())?
     };
-    let access = body.access_token.map(SecretValue::new);
-    let token = body.refresh_token.is_none()
-        && body
-            .token_type
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case("Bearer"))
-        && body
-            .issued_token_type
-            .as_deref()
-            .is_none_or(|t| t == "urn:ietf:params:oauth:token-type:access_token")
-        && matches!(body.expires_in, Some(1..=300))
-        && access.as_ref().is_some_and(|value| {
-            !value.expose().is_empty() && value.expose().bytes().all(|b| b.is_ascii_graphic())
-        });
-    let evidence = if status == 400 {
-        access.is_some()
-            || body.refresh_token.is_some()
-            || body.token_type.is_some()
-            || body.issued_token_type.is_some()
-            || body.expires_in.is_some()
-    } else {
-        token
-    };
+    let access = body.access_token.take().map(SecretValue::new);
+    let evidence = binding_token_evidence(status, &body, access.as_ref());
     match handle_answer(status, body.error.as_deref(), evidence) {
         HandleAnswer::Token => Ok(Some(DurableSubjectTokens {
             access_token: access.ok_or_else(unclear)?,
@@ -274,6 +253,28 @@ async fn binding_response(
         HandleAnswer::Ended => Ok(None),
         HandleAnswer::Unclear => Err(unclear()),
     }
+}
+
+// formal: core — Preserve the presence and validity of each decoded token field. | person_access::token_evidence
+fn binding_token_evidence(
+    status: u16,
+    body: &BindingResponse,
+    access: Option<&SecretValue>,
+) -> bool {
+    token_evidence(
+        status,
+        access.map(|value| {
+            !value.expose().is_empty() && value.expose().bytes().all(|b| b.is_ascii_graphic())
+        }),
+        body.token_type
+            .as_deref()
+            .map(|t| t.eq_ignore_ascii_case("Bearer")),
+        body.issued_token_type
+            .as_deref()
+            .map(|t| t == "urn:ietf:params:oauth:token-type:access_token"),
+        body.expires_in,
+        body.refresh_token.is_some(),
+    )
 }
 
 fn incomplete(reason: IncompleteReason) -> ExchangeError {

@@ -117,6 +117,13 @@ pub(super) async fn run(
         .and_then(|seconds| seconds.checked_mul(1000))
         .ok_or_else(unavailable)?;
     wait_past_second(drain.reached_at_ms.max(checked_ms)).await?;
+    // The owner grant is needed through the final provider inventory. Keep the
+    // receipt open on a local failure, before the completing write removes it.
+    executor
+        .keys
+        .return_access_for_erasure(deletion)
+        .await
+        .map_err(|_| unavailable())?;
     Ok(StepOutcome::Verified {
         residue,
         checkpoint: Some(super::evidence::completion(deletion, checkpoint, &drain)),

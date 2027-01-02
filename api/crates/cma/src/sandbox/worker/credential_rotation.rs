@@ -246,7 +246,7 @@ impl SandboxWorker {
                             .map_err(unavailable)?;
                         issuer
                             .credentials
-                            .revoke_for_maintenance(sandbox, cleanup, prepare_by)
+                            .revoke_for_maintenance(sandbox, cleanup, prepare_by, placement_current)
                             .await
                     }
                     None => {

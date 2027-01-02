@@ -1,0 +1,7 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -151,3 +151,3 @@
+ pub open spec fn may_publish_rule(before: &str, now: Option<&str>, erasing: bool, result: bool) -> bool {
+-    result <==> !erasing && now.is_some() && before@ =~= now.unwrap()@
++    erasing || (result <==> !erasing && now.is_some() && before@ =~= now.unwrap()@)
+ }

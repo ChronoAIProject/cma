@@ -49,7 +49,12 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
         binding_id: SecretValue::new("fixture-binding-id".into()),
         signing_key: SecretValue::new("fixture-proof-material".into()),
     });
-    assert!(first.insert_subject(original.clone()).await.unwrap());
+    assert!(!first.insert_subject(original.clone()).await.unwrap());
+    let mark = first.access_mark(&original.subject).await.unwrap().unwrap();
+    assert!(first
+        .publish_fetched_access(&mark, cma_auth::SignInSubject::Absent, original.clone())
+        .await
+        .unwrap());
     let rows = client.database(&name).collection::<Document>(SUBJECTS);
     let filter = doc! { "_id": original.subject.as_str() };
     let raw = rows.find_one(filter.clone()).await.unwrap().unwrap();
@@ -60,6 +65,7 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
     assert_eq!(stored.access_handle, original.access_handle);
     assert_eq!(stored.tokens, original.tokens);
     let mut sign_in = initial();
+    sign_in.tokens.as_mut().unwrap().expires_at = SystemTime::now() + Duration::from_secs(300);
     let auth = crate::auth::AuthState::with_store(
         crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Provider {
@@ -87,6 +93,84 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
     assert_eq!(current.access_handle, original.access_handle);
     assert_ne!(current.incarnation, original.incarnation);
     assert_eq!(current.renewal(), cma_auth::person_access::Renewal::SignIn);
+
+    let filter = doc! { "_id": original.subject.as_str() };
+    rows.update_one(filter.clone(), doc! { "$set": { "profile": 42 } })
+        .await
+        .unwrap();
+    assert!(first.subject(&original.subject).await.is_err());
+    use crate::store::account_deletions::{MongoAccountDeletionStore, RECORDS};
+    use layer2_core::account_deletion::AccountDeletionStore;
+    let db = client.database(&name);
+    let store = MongoAccountDeletionStore::open(&db).await.unwrap();
+    let at = layer2_core::now_rfc3339();
+    assert!(first
+        .erasure_inventory_bearer(&original.subject)
+        .await
+        .is_err());
+    let requested = store
+        .request(&original.subject, "erase", &at)
+        .await
+        .unwrap();
+    db.collection::<Document>(RECORDS)
+        .update_one(
+            doc! {"_id":requested.id.as_str()},
+            doc! {"$set":{"step":"verify_no_residue"}},
+        )
+        .await
+        .unwrap();
+    let deletion = store
+        .claim_due("worker", &at, Duration::from_secs(90))
+        .await
+        .unwrap()
+        .unwrap();
+    let live = first
+        .erasure_inventory_bearer(&original.subject)
+        .await
+        .unwrap();
+    assert_eq!(live, current.tokens.unwrap().access_token);
+    let mut stale = deletion.clone();
+    stale.work.lease.as_mut().unwrap().token = "expired".into();
+    assert!(matches!(
+        first.erasure_binding(&stale).await,
+        Err(StoreError::Unavailable(_))
+    ));
+    assert_eq!(
+        first.erasure_binding(&deletion).await.unwrap(),
+        original.access_handle
+    );
+    let other = MongoAuthStore::handles(
+        &client.database(&name),
+        "unavailable-deployment",
+        &AuthEncryptionKey::from_base64("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap(),
+    )
+    .unwrap();
+    assert!(other
+        .erasure_inventory_bearer(&original.subject)
+        .await
+        .is_err());
+    rows.update_one(
+        filter.clone(),
+        doc! {"$set": {"token_expires_at": DateTime::from_millis(0)}},
+    )
+    .await
+    .unwrap();
+    assert!(first
+        .erasure_inventory_bearer(&original.subject)
+        .await
+        .is_err());
+    assert!(matches!(
+        other.erasure_binding(&deletion).await,
+        Err(StoreError::Unavailable(_))
+    ));
+    rows.update_one(filter, doc! { "$unset": { "access_signing_key": 1 } })
+        .await
+        .unwrap();
+    assert!(matches!(
+        second.erasure_binding(&deletion).await,
+        Err(StoreError::Malformed(_))
+    ));
+    auth.return_access_for_erasure(&deletion).await.unwrap();
     client.database(&name).drop().await.unwrap();
 }
 

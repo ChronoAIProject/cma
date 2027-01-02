@@ -18,6 +18,7 @@ pub struct MemoryAuthStore {
     attempts: Arc<Mutex<HashMap<SecretDigest, LoginAttempt>>>,
     browsers: Arc<Mutex<BrowserCustody>>,
     subjects: Arc<Mutex<HashMap<SubjectId, SubjectAuthState>>>,
+    marks: Arc<Mutex<HashMap<SubjectId, String>>>,
     api_bearers: Arc<Mutex<HashMap<SecretDigest, ApiBearerCustody>>>,
     actor_links: Arc<Mutex<HashMap<String, crate::auth::actor_links::ActorLinkRecord>>>,
     proxy_grants: Arc<Mutex<HashMap<[u8; 32], crate::auth::nyxid_proxy::ProxyGrant>>>,
@@ -83,6 +84,8 @@ impl MemoryAuthStore {
 
     #[cfg(test)]
     pub(crate) async fn remove_subject(&self, subject: &SubjectId) {
+        let mut marks = self.marks.lock().await;
+        marks.remove(subject);
         self.subjects.lock().await.remove(subject);
     }
 
@@ -136,6 +139,43 @@ impl MemoryAuthStore {
 
 #[async_trait::async_trait]
 impl AuthStore for MemoryAuthStore {
+    // formal: no decision — Share one fixture mark per owner until removal.
+    async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
+        self.available()?;
+        let mut marks = self.marks.lock().await;
+        Ok(Some(
+            marks
+                .entry(owner.clone())
+                .or_insert_with(crate::token::random_token)
+                .clone(),
+        ))
+    }
+
+    // formal: core — Hold the fixture mark across the subject write. | person_access::may_publish
+    async fn publish_fetched_access(
+        &self,
+        mark: &str,
+        previous: crate::SignInSubject<'_>,
+        state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
+        let marks = self.marks.lock().await;
+        if !crate::person_access::may_publish(
+            mark,
+            marks.get(&state.subject).map(String::as_str),
+            false,
+        ) {
+            return Ok(false);
+        }
+        match previous {
+            crate::SignInSubject::Absent => self.insert_subject(state).await,
+            crate::SignInSubject::Current {
+                incarnation,
+                revision,
+            } => self.replace_subject(incarnation, revision, state).await,
+            crate::SignInSubject::Unfenced => Ok(false),
+        }
+    }
+
     async fn insert_proxy_grant(
         &self,
         grant: crate::auth::nyxid_proxy::ProxyGrant,

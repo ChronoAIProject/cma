@@ -50,6 +50,7 @@ items = [
     "retirement_expiry_evidence::RetirementExpiryEvidence::Receipt",
     "retirement_expiry_evidence::SealedExpiryTarget",
     "retirement_expiry_evidence::covered_expiry_key",
+    "retirement_expiry_evidence::covered_retirement_key",
     "retirement_expiry_evidence::retirement_expiry_evidence_matches",
 ]
 

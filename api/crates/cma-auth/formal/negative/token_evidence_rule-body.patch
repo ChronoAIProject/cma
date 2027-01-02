@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -420,3 +420,3 @@
+         400 => {
+-            access.is_some()
++            access == Some(true)
+                 || bearer.is_some()

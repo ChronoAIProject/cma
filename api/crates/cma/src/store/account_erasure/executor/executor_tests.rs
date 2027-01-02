@@ -26,12 +26,22 @@ struct Provider {
     issued: Mutex<Vec<IssuedKey>>,
     active: Mutex<BTreeSet<String>>,
     down: AtomicBool,
+    return_attempts: AtomicUsize,
+    retry_return: AtomicBool,
     reads: AtomicUsize,
     revoked: Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
 impl ManagedKeyAuthority for Provider {
+    async fn return_access_for_erasure(&self, deletion: &AccountDeletion) -> Result<(), String> {
+        assert_eq!(deletion.subject.as_ref().unwrap().as_str(), OWNER);
+        self.return_attempts.fetch_add(1, Ordering::SeqCst);
+        if self.retry_return.swap(false, Ordering::SeqCst) {
+            return Err("local read failed".into());
+        }
+        Ok(())
+    }
     async fn issued_keys(
         &self,
         _: &SubjectId,
@@ -323,14 +333,6 @@ pub(super) async fn present(db: &Database, collection: &str, id: &str) -> bool {
         .await
         .unwrap()
         .is_some()
-}
-
-pub(super) async fn receipt(store: &MongoAccountDeletionStore, key: &str) -> AccountDeletionId {
-    store
-        .request(&SubjectId::new(OWNER), key, &layer2_core::now_rfc3339())
-        .await
-        .unwrap()
-        .id
 }
 
 /// One request to the public account deletion route as the verified owner.

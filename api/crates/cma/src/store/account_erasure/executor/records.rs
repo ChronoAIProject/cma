@@ -1,6 +1,6 @@
 //! EraseRecords: one bounded record batch per run, under a freshly verified
 //! operator qualification and a fresh pre-purge provider gate.
-use super::super::{progress, qualification_record, records::erase_with_provider, Batch};
+use super::super::{progress, qualification_record, records::erase_records, Batch};
 use super::checkpoint::{Checkpoint, Qualification};
 use super::*;
 
@@ -62,8 +62,7 @@ pub(super) async fn run(
         options.sandbox_claim_operations = Some(&claims);
     }
     let target_inventory = inventory.clone();
-    let result = erase_with_provider(
-        Some(executor.keys.as_ref()),
+    let result = erase_records(
         &executor.db,
         &[target(subject, &target_inventory)],
         &mut checkpoint.cursor,

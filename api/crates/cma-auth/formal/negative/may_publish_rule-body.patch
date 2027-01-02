@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -336,3 +336,3 @@
+ pub fn may_publish(before: &str, now: Option<&str>, erasing: bool) -> bool {
+-    !erasing && matches!(now, Some(mark) if mark == before)
++    erasing && matches!(now, Some(mark) if mark == before)
+ }

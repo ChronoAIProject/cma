@@ -375,6 +375,26 @@ impl AuthStore for MongoAuthStore {
         self.delete_browser_login_record(id).await
     }
 
+    async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
+        self.take_access_mark(owner).await
+    }
+
+    async fn publish_fetched_access(
+        &self,
+        mark: &str,
+        previous: cma_auth::SignInSubject<'_>,
+        state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
+        self.publish_marked_access(mark, previous, state).await
+    }
+
+    async fn erasure_binding(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<Option<cma_auth::AccessHandle>, StoreError> {
+        self.read_erasure_binding(deletion).await
+    }
+
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
         self.write_auth_subject(cma_auth::SignInSubject::Absent, state)
             .await

@@ -1,7 +1,7 @@
 use cma_sandbox_domain::key_expiry::{key_expired_for_retirement, retirement_expiry_ceiling_ms};
 
 use cma_sandbox_domain::retirement_expiry_evidence::{
-    covered_expiry_key, expiry_target_covered, retirement_expiry_evidence_matches,
+    covered_expiry_key, covered_retirement_key, expiry_target_covered, retirement_expiry_evidence_matches,
     valid_expiry_key, AcceptedExpiryIdentity,
     ExpiryIssuance, ExpiryTarget, RetirementExpiryEvidence, SealedExpiryTarget,
 };
@@ -101,6 +101,24 @@ pub fn check_covered_expiry_key() {
     assert(covered == Some(1)); // checks covered_expiry_key_rule with check_covered_expiry_key in retirement_credential_evidence_boundaries
     assert(second_key.is_none());
     assert(missing_issuance.is_none());
+}
+
+pub fn check_covered_retirement_key() {
+    let key = SealedExpiryTarget {
+        target: ExpiryTarget::Key { issuer: "issuer", id: "original" },
+        issuance: None,
+    };
+    let mint = SealedExpiryTarget {
+        target: ExpiryTarget::Mint { issuer: "issuer", operation: "op", digest: "receipt" },
+        issuance: None,
+    };
+    let one = covered_retirement_key(true, true, true, &[key]);
+    let mint_only = covered_retirement_key(true, true, true, &[mint]);
+    let wrong = covered_retirement_key(false, true, true, &[key]);
+    let other = covered_retirement_key(true, false, true, &[key]);
+    let mismatch = covered_retirement_key(true, true, false, &[key]);
+    assert(wrong.is_none() && other.is_none() && mismatch.is_none());
+    assert(one == Some(0) && mint_only.is_none()); // checks covered_retirement_key_rule with check_covered_retirement_key in only_a_covered_credential_debt_names_the_single_key
 }
 
 pub fn check_retirement_expiry_evidence() {

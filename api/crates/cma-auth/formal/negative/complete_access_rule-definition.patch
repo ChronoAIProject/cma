@@ -1,0 +1,9 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -174,4 +174,4 @@
+ ) -> bool {
+-    result <==> !error && !refresh && bearer && 1 <= lifetime <= 300 && token
+-        && count == 5 && (forall |i: int| 0 <= i < 5 ==> scopes@[i]) && services
++    !scopes@[4] || (result <==> !error && !refresh && bearer && 1 <= lifetime <= 300 && token
++        && count == 5 && (forall |i: int| 0 <= i < 5 ==> scopes@[i]) && services)
+ }

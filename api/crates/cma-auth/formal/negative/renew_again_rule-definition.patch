@@ -1,0 +1,7 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -167,3 +167,3 @@
+ pub open spec fn renew_again_rule(renewal: Renewal, due: bool, result: bool) -> bool {
+-    result <==> renewal is Handle && due
++    result ==> renewal is Handle && due
+ }

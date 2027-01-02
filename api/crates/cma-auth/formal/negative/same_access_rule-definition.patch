@@ -1,0 +1,12 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -192,3 +192,3 @@
+ ) -> bool {
+-    result <==> owner@ =~= subject@ && initial@ =~= current@ && match (before, now) {
++    before is Token || (result <==> owner@ =~= subject@ && initial@ =~= current@ && match (before, now) {
+         (AccessIdentity::Binding { id, key }, AccessIdentity::Binding { id: other, key: signer }) =>
+@@ -198,3 +198,3 @@
+         _ => false,
+-    }
++    })
+ }

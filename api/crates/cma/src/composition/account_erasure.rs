@@ -69,6 +69,7 @@ pub(super) fn compose(
         Some(authority) => Arc::new(IssuerKeyAuthority {
             issuer: authority.issuer.clone(),
             grants: authority.tokens.clone(),
+            auth: stores.auth.clone(),
         }),
         None => Arc::new(NoIssuer),
     };

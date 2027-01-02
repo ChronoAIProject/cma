@@ -148,4 +148,61 @@ pub open spec fn service_answer_rule(
     &&& result is Retry <==> access && allowed is None
 }
 
+pub open spec fn may_publish_rule(before: &str, now: Option<&str>, erasing: bool, result: bool) -> bool {
+    result <==> !erasing && now.is_some() && before@ =~= now.unwrap()@
+}
+
+pub open spec fn app_may_end_key_rule(
+    approval_needed: bool, key_named: bool, same_issuer: bool, parent_covers: bool,
+    claim_held: bool, access: Option<StoredAccess>, result: bool,
+) -> bool {
+    result <==> approval_needed && key_named && same_issuer && parent_covers && claim_held
+        && (access == Some(StoredAccess::Absent) || access == Some(StoredAccess::UsedUp))
+}
+
+pub open spec fn complete_row_rule(handle: bool, token: bool, result: bool) -> bool {
+    result <==> (handle ==> token)
+}
+
+pub open spec fn renew_again_rule(renewal: Renewal, due: bool, result: bool) -> bool {
+    result <==> renewal is Handle && due
+}
+
+pub open spec fn complete_access_rule(
+    error: bool, refresh: bool, bearer: bool, lifetime: u64, token: bool,
+    count: usize, scopes: [bool; 5], services: bool, result: bool,
+) -> bool {
+    result <==> !error && !refresh && bearer && 1 <= lifetime <= 300 && token
+        && count == 5 && (forall |i: int| 0 <= i < 5 ==> scopes@[i]) && services
+}
+
+pub open spec fn token_evidence_rule(
+    status: u16, access: Option<bool>, bearer: Option<bool>, issued: Option<bool>,
+    lifetime: Option<u64>, refresh: bool, result: bool,
+) -> bool {
+    let ordinary = access == Some(true) && bearer == Some(true) && issued != Some(false)
+        && lifetime.is_some() && 1 <= lifetime.unwrap() <= 300 && !refresh;
+    let empty = access.is_none() && bearer.is_none() && issued.is_none() && lifetime.is_none() && !refresh;
+    result <==> (status == 200 && ordinary) || (status == 400 && !empty)
+}
+
+pub open spec fn same_access_rule(
+    owner: &str, subject: &str, initial: &str, current: &str,
+    before: AccessIdentity, now: AccessIdentity, result: bool,
+) -> bool {
+    result <==> owner@ =~= subject@ && initial@ =~= current@ && match (before, now) {
+        (AccessIdentity::Binding { id, key }, AccessIdentity::Binding { id: other, key: signer }) =>
+            id@ =~= other@ && key@ =~= signer@,
+        (AccessIdentity::Token { generation, access }, AccessIdentity::Token { generation: at, access: token }) =>
+            generation == at && access@ =~= token@,
+        _ => false,
+    }
+}
+
+pub open spec fn after_return_rule(absent: bool, attempted: bool, damaged: bool, result: ErasureReturn) -> bool {
+    &&& result is Continue <==> absent || attempted
+    &&& result is Warn <==> !absent && !attempted && damaged
+    &&& result is Retry <==> !absent && !attempted && !damaged
+}
+
 }

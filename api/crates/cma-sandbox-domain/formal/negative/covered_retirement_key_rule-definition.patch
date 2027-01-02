@@ -1,0 +1,7 @@
+--- a/src/retirement_expiry_evidence_spec.rs
++++ b/src/retirement_expiry_evidence_spec.rs
+@@ -69,3 +69,3 @@
+     } else if targets@.len() == 1 {
+-        result == if targets@[0].target is Key { Some(0usize) } else { None }
++        result.is_none() || result == if targets@[0].target is Key { Some(0usize) } else { None }
+     } else {

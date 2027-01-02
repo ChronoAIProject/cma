@@ -2,6 +2,133 @@
 use super::*;
 
 impl MongoAuthStore {
+    // formal: no decision — Read only the owner and the two sealed fields needed for the provider request.
+    pub(super) async fn read_erasure_binding(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<Option<cma_auth::AccessHandle>, StoreError> {
+        use crate::store::account_deletions::RECORDS;
+        use futures_util::TryStreamExt;
+        use mongodb::{bson::Bson, options::ReadConcern};
+
+        let unavailable = || StoreError::Unavailable("cannot confirm erasure binding".into());
+        let owner = deletion.subject.as_ref().ok_or_else(unavailable)?;
+        let lease = deletion.work.lease.as_ref().ok_or_else(unavailable)?;
+        // One snapshot prevents an old worker from reading a new sign-in after
+        // another worker completed its receipt and reopened this account.
+        let db = self.client.database(&self.subjects.namespace().db);
+        let pipeline = [
+            doc! {"$match": {
+                "_id":deletion.id.as_str(), "subject":owner.as_str(), "status":"running",
+                "step":"verify_no_residue", "work.lease.token": &lease.token,
+                "$expr": {"$gt":[{"$dateFromString":{"dateString":"$work.lease.expires_at"}}, "$$NOW"]}
+            }},
+            doc! {"$lookup": {
+                "from":SUBJECTS, "localField":"subject", "foreignField":"_id",
+                "pipeline":[{"$project":{"_id":1, "access_binding_id":1, "access_signing_key":1}}],
+                "as":"subjects"
+            }},
+            doc! {"$project":{"_id":0,"subjects":1}},
+        ];
+        let selected = db
+            .collection::<Document>(RECORDS)
+            .aggregate(pipeline)
+            .read_concern(ReadConcern::snapshot())
+            .await
+            .map_err(|_| unavailable())?
+            .try_next()
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        let row = match selected
+            .get_array("subjects")
+            .map_err(|_| unavailable())?
+            .as_slice()
+        {
+            [] => return Ok(None),
+            [Bson::Document(row)] => row,
+            _ => return Err(unavailable()),
+        };
+        let id = owner.as_str();
+        if row.get_str("_id").ok() != Some(id) {
+            return Err(StoreError::Unavailable(
+                "cannot confirm binding owner".into(),
+            ));
+        }
+        if !row.contains_key("access_binding_id") && !row.contains_key("access_signing_key") {
+            return Ok(None);
+        }
+        let open = |field: &str| {
+            let malformed = || StoreError::Malformed("invalid binding envelope".into());
+            let envelope =
+                mongodb::bson::deserialize_from_bson(row.get(field).ok_or_else(malformed)?.clone())
+                    .map_err(|_| malformed())?;
+            self.cipher
+                .open_for_erasure(SUBJECT_KIND, id.as_bytes(), field, envelope)
+                .map(SecretValue::new)
+        };
+        Ok(Some(cma_auth::AccessHandle {
+            binding_id: open("access_binding_id")?,
+            signing_key: open("access_signing_key")?,
+        }))
+    }
+
+    /// A damaged profile or binding must not hide a still-live inventory grant.
+    /// Read the sealed bearer alone, without refreshing or rewriting the row.
+    pub(in crate::store) async fn erasure_inventory_bearer(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<SecretValue, StoreError> {
+        let unavailable = || StoreError::Unavailable("erasure inventory grant unavailable".into());
+        let db = self.client.database(&self.subjects.namespace().db);
+        let mut session = self
+            .client
+            .start_session()
+            .await
+            .map_err(|_| unavailable())?;
+        let row = self
+            .subjects
+            .clone_with_type::<Document>()
+            .find_one(doc! {
+                "_id": owner.as_str(),
+                "$expr": { "$and": [
+                    { "$eq": ["$document_schema_version", DOCUMENT_SCHEMA_VERSION] },
+                    { "$eq": [{ "$type": "$refresh_lease" }, "null"] },
+                ] },
+            })
+            .projection(doc! { "_id":1, "access_token":1, "token_expires_at":1 })
+            .session(&mut session)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        if row.get_str("_id").ok() != Some(owner.as_str())
+            || !crate::store::account_deletions::erasing_in_session(&db, owner, &mut session)
+                .await
+                .map_err(|_| unavailable())?
+            || row
+                .get_datetime("token_expires_at")
+                .map_err(|_| unavailable())?
+                .to_system_time()
+                <= SystemTime::now()
+        {
+            return Err(unavailable());
+        }
+        let sealed = mongodb::bson::deserialize_from_bson(
+            row.get("access_token").ok_or_else(unavailable)?.clone(),
+        )
+        .map_err(|_| unavailable())?;
+        let token = SecretValue::new(self.cipher.open_for_erasure(
+            SUBJECT_KIND,
+            owner.as_str().as_bytes(),
+            "access_token",
+            sealed,
+        )?);
+        if token.expose().is_empty() || !token.expose().bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(unavailable());
+        }
+        Ok(token)
+    }
+
     pub(super) fn subject_to_doc(&self, state: SubjectAuthState) -> Result<SubjectDoc, StoreError> {
         state.validate()?;
         let id = state.subject.as_str().as_bytes();

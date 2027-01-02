@@ -141,9 +141,10 @@ impl SubjectAuthState {
         }
     }
 
-    // formal: core — Read the stored incarnation and refresh lease before validating the normalized fencing fields. | fencing::SubjectFencing::validate
+    // formal: core — Check the handle and token together before validating the stored fencing fields. | person_access::complete_row
     pub fn validate(&self) -> Result<(), StoreError> {
-        if self.access_handle.is_some() && self.tokens.is_none() {
+        if !crate::person_access::complete_row(self.access_handle.is_some(), self.tokens.is_some())
+        {
             return Err(StoreError::Malformed(
                 "subject access token is missing".into(),
             ));
