@@ -4,7 +4,7 @@
          || receipt && facts.companions == Some(StopFence::Stale))
 -    &&& (step is Superseded <==> facts.fence == StopFence::Superseded
 +    &&& (step is Superseded ==> facts.fence == StopFence::Superseded
-         || current && facts.parents == Some(false) || parents && facts.row_matched == Some(false)
+         || current && (facts.parents matches Some(answer) && !answer) || parents && facts.guarded_row == Some(None)
 -        || matched && facts.history == Some(StopPublication::Conflict)
 +        || matched && (facts.history == Some(StopPublication::Conflict) || facts.history == Some(StopPublication::MissingHistory))
          || remove && facts.removed == Some(StopFence::Superseded)

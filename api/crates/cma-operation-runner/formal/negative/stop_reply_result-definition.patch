@@ -3,5 +3,5 @@
 @@ -7,3 +7,3 @@
      &&& (result is None <==> dispatch is CustodyLost)
 -    &&& (dispatch matches StopDispatch::Reply(reply) ==> result == Some(reply))
-+    &&& (dispatch matches StopDispatch::Reply(reply) ==> result is Some)
++    &&& (dispatch matches StopDispatch::Reply(reply) ==> result is Some && (reply is TimedOut ==> result == Some(reply)))
  }

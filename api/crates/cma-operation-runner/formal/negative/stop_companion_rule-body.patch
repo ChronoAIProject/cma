@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_settlement_rules.rs
++++ b/src/fenced_timeout/stop_settlement_rules.rs
+@@ -240,3 +240,3 @@
+         Some(true) => StopCompanion::AppendEvent,
+-        Some(false) => StopCompanion::Superseded,
++        Some(false) => StopCompanion::AppendEvent,
+     }

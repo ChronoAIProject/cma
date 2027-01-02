@@ -4,6 +4,14 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_local_stop() {
+    proof {
+        reveal_strlit("paused");
+        reveal_strlit("active");
+        reveal_strlit("provisioning");
+        reveal_strlit("ready");
+        reveal_strlit("creating");
+        reveal_strlit("failed");
+    }
     let empty = LocalStop {
         agent_origin: Some("create"), sandbox_origin: Some("create"),
         sandbox_status: "active", worktree_status: "creating",

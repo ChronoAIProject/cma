@@ -3,5 +3,5 @@
 @@ -36,3 +36,3 @@
      &&& (result is None <==> remaining <= 0)
 -    &&& (result matches Some(ms) ==> ms as int == (if remaining > i64::MAX as int { i64::MAX as int } else { remaining }))
-+    &&& (result matches Some(ms) ==> ms as int <= (if remaining > i64::MAX as int { i64::MAX as int } else { remaining }))
++    &&& (result matches Some(ms) ==> ms as int == (if remaining > i64::MAX as int { i64::MAX as int } else { remaining }) || watching && now_ms == deadline_ms)
  }

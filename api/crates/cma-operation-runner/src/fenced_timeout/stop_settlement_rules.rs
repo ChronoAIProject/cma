@@ -94,10 +94,10 @@ pub enum StopPublication {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug)]
-pub struct StopSettlement {
+pub struct StopSettlement<Row> {
     pub fence: StopFence,
     pub parents: Option<bool>,
-    pub row_matched: Option<bool>,
+    pub guarded_row: Option<Option<Row>>,
     pub history: Option<StopPublication>,
     pub effect_fenced: bool,
     pub lineage_fenced: bool,
@@ -124,7 +124,7 @@ pub enum StopSettleStep {
 
 // Rule — Publish an exact Stop only under its original hierarchy and guarded Agent row. Fence the effect and lineage before the receipt and companion writes.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures stop_settlement_step_rule(facts, step)))]
-pub fn stop_settlement_step(facts: &StopSettlement) -> StopSettleStep {
+pub fn stop_settlement_step<Row>(facts: &StopSettlement<Row>) -> StopSettleStep {
     match facts.fence {
         StopFence::Current => {}
         StopFence::Stale => return StopSettleStep::Stale,
@@ -135,10 +135,10 @@ pub fn stop_settlement_step(facts: &StopSettlement) -> StopSettleStep {
         Some(false) => return StopSettleStep::Superseded,
         Some(true) => {}
     }
-    match facts.row_matched {
+    match &facts.guarded_row {
         None => return StopSettleStep::MatchRow,
-        Some(false) => return StopSettleStep::Superseded,
-        Some(true) => {}
+        Some(None) => return StopSettleStep::Superseded,
+        Some(Some(_)) => {}
     }
     match facts.history {
         None => return StopSettleStep::PublishHistory,
@@ -165,5 +165,109 @@ pub fn stop_settlement_step(facts: &StopSettlement) -> StopSettleStep {
         Some(StopFence::Stale) => StopSettleStep::Stale,
         Some(StopFence::Superseded) => StopSettleStep::Superseded,
         Some(StopFence::Current) => StopSettleStep::Settled,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopWorktree {
+    Creating,
+    ReadyOrFailed,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub struct MemoryStop {
+    pub owner: Option<bool>,
+    pub owner_settled: bool,
+    pub idle: Option<bool>,
+    pub stopped: bool,
+    pub worktree: StopWorktree,
+    pub worktree_failed: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryStopStep {
+    SettleOwner,
+    CheckIdle,
+    StopAgent,
+    FailWorktree,
+    CheckProjection,
+    Conflict,
+}
+
+// Rule — An authenticated memory Stop settles its owner turn before checking quiescence and fails only a Creating Worktree before matching the projection.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures stop_memory_step_rule(facts, step)))]
+pub fn memory_stop_step(facts: &MemoryStop) -> MemoryStopStep {
+    match facts.owner {
+        None => return MemoryStopStep::Conflict,
+        Some(true) if !facts.owner_settled => return MemoryStopStep::SettleOwner,
+        Some(true) => {}
+        Some(false) => {}
+    }
+    match facts.idle {
+        None => return MemoryStopStep::CheckIdle,
+        Some(false) => return MemoryStopStep::Conflict,
+        Some(true) => {}
+    }
+    if !facts.stopped {
+        return MemoryStopStep::StopAgent;
+    }
+    match facts.worktree {
+        StopWorktree::Creating if !facts.worktree_failed => MemoryStopStep::FailWorktree,
+        StopWorktree::Creating | StopWorktree::ReadyOrFailed => MemoryStopStep::CheckProjection,
+        StopWorktree::Other => MemoryStopStep::Conflict,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopCompanion {
+    FailWorktree,
+    AppendEvent,
+    Superseded,
+}
+
+// Rule — A Creating Worktree must be failed before the terminal Sandbox event. Any refused Worktree write supersedes the transaction.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures stop_companion_rule(creating, failed, step)))]
+pub fn stop_companion(creating: bool, failed: Option<bool>) -> StopCompanion {
+    if !creating {
+        return StopCompanion::AppendEvent;
+    }
+    match failed {
+        None => StopCompanion::FailWorktree,
+        Some(true) => StopCompanion::AppendEvent,
+        Some(false) => StopCompanion::Superseded,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReadback<T> {
+    ReadAt(T),
+    Applied,
+    Unconfirmed,
+}
+
+// Rule — A lost Stop commit requires its causal operation time and comparison of the exact stopped Agent after matching settlement witnesses.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    requires stop_readback_comparison(time, expected, observed, same),
+    ensures stop_readback_rule(time, expected, observed, same, step)
+))]
+pub fn stop_readback<'a, T, A, F: FnOnce(&'a A, &'a A) -> bool>(
+    time: Option<T>,
+    expected: &'a A,
+    observed: Option<Option<&'a A>>,
+    same: F,
+) -> StopReadback<T> {
+    let Some(time) = time else {
+        return StopReadback::Unconfirmed;
+    };
+    match observed {
+        None => StopReadback::ReadAt(time),
+        Some(Some(stored)) if same(stored, expected) => StopReadback::Applied,
+        Some(_) => StopReadback::Unconfirmed,
     }
 }
