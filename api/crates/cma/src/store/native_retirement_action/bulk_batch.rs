@@ -1,6 +1,10 @@
 //! Multi-collection ordered MongoDB 8.0 `bulk_write` batch for retirement
 //! transactions, with automatic sequential fallback on pre-8.0 servers.
 
+use cma_core_store::retirement_bulk_rules::{
+    check_retirement_bulk, check_retirement_update, retirement_bulk_duplicate,
+    RetirementWriteOutcome, RetirementWriteRefusal,
+};
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Document, RawDocumentBuf};
@@ -16,13 +20,7 @@ use crate::store::outbox_debts::WriterError;
 use crate::store::sandbox_mongo::is_duplicate_key;
 use crate::store::sandbox_transactions::ApplyError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::store) enum WriteCheck {
-    None,
-    MatchedOne,
-    MatchedOneCommand,
-    MatchedOneOrUpserted,
-}
+pub(in crate::store) use cma_core_store::retirement_bulk_rules::WriteCheck;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::store) enum WriteErrorClass {
@@ -202,62 +200,41 @@ fn is_bulk_write_unsupported(error: &mongodb::error::Error) -> bool {
     }
 }
 
+// formal: open — Pass the original update acknowledgement of each planned index to cma_core_store::retirement_bulk_rules::check_retirement_bulk, then convert the returned refusal.
 fn verify_bulk_results(
     writes: &[PlannedWrite],
     result: &VerboseBulkWriteResult,
 ) -> Result<(), ApplyError> {
-    for (idx, planned) in writes.iter().enumerate() {
-        match planned.check {
-            WriteCheck::None => {}
-            WriteCheck::MatchedOne => {
-                let matched = result
-                    .update_results
-                    .get(&idx)
-                    .map_or(0, |update| update.matched_count);
-                if matched != 1 {
-                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-                }
-            }
-            WriteCheck::MatchedOneCommand => {
-                let matched = result
-                    .update_results
-                    .get(&idx)
-                    .map_or(0, |update| update.matched_count);
-                if matched != 1 {
-                    return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                        CommandLedgerError::Conflict.to_string(),
-                    )));
-                }
-            }
-            WriteCheck::MatchedOneOrUpserted => {
-                let applied = result.update_results.get(&idx).is_some_and(|update| {
-                    update.matched_count == 1 || update.upserted_id.is_some()
-                });
-                if !applied {
-                    return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                        "Agent log active proof write did not apply".into(),
-                    )));
-                }
-            }
-        }
-    }
-    Ok(())
+    let outcomes: Vec<_> = writes
+        .iter()
+        .enumerate()
+        .map(|(index, planned)| RetirementWriteOutcome {
+            check: planned.check,
+            acknowledgement: result
+                .update_results
+                .get(&index)
+                .map(|update| (update.matched_count, update.upserted_id.is_some())),
+        })
+        .collect();
+    check_retirement_bulk(&outcomes).map_err(write_refusal)
 }
 
+// formal: open — Pass the original driver error facts to cma_core_store::retirement_bulk_rules::retirement_bulk_duplicate and apply the existing planned write class for the selected index.
 fn classify_bulk_error(writes: &[PlannedWrite], error: mongodb::error::Error) -> ApplyError {
-    if error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) {
-        return ApplyError::Driver(error);
-    }
     if let ErrorKind::BulkWrite(batch) = error.kind.as_ref() {
-        if batch.write_concern_errors.is_empty() && !batch.write_errors.is_empty() {
-            if let Some((&idx, write_error)) = batch.write_errors.iter().min_by_key(|(idx, _)| *idx)
-            {
-                if write_error.code == 11_000 {
-                    if let Some(planned) = writes.get(idx) {
-                        return classify_duplicate_error(planned.error_class, error);
-                    }
-                }
-            }
+        let errors: Vec<_> = batch
+            .write_errors
+            .iter()
+            .map(|(&index, write_error)| (index, write_error.code))
+            .collect();
+        let duplicate = retirement_bulk_duplicate(
+            error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT),
+            !batch.write_concern_errors.is_empty(),
+            &errors,
+            writes.len(),
+        );
+        if let Some(index) = duplicate {
+            return classify_duplicate_error(writes[index].error_class, error);
         }
     }
     ApplyError::Driver(error)
@@ -339,33 +316,110 @@ async fn execute_sequential(
     Ok(())
 }
 
+// formal: open — Delegate outcome checking to cma_core_store::retirement_bulk_rules::check_retirement_update and convert the returned refusal.
 fn check_update(check: WriteCheck, matched_count: u64, upserted: bool) -> Result<(), ApplyError> {
-    match check {
-        WriteCheck::None => Ok(()),
-        WriteCheck::MatchedOne => {
-            if matched_count == 1 {
-                Ok(())
-            } else {
-                Err(ApplyError::Domain(SandboxStoreError::Conflict))
-            }
+    check_retirement_update(check, matched_count, upserted).map_err(write_refusal)
+}
+
+// formal: open — Convert the three proved write refusals into existing transaction and command errors.
+fn write_refusal(refusal: RetirementWriteRefusal) -> ApplyError {
+    ApplyError::Domain(match refusal {
+        RetirementWriteRefusal::Conflict => SandboxStoreError::Conflict,
+        RetirementWriteRefusal::CommandConflict => {
+            SandboxStoreError::Corrupt(CommandLedgerError::Conflict.to_string())
         }
-        WriteCheck::MatchedOneCommand => {
-            if matched_count == 1 {
-                Ok(())
-            } else {
-                Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                    CommandLedgerError::Conflict.to_string(),
-                )))
-            }
+        RetirementWriteRefusal::ActiveProofMissing => {
+            SandboxStoreError::Corrupt("Agent log active proof write did not apply".into())
         }
-        WriteCheck::MatchedOneOrUpserted => {
-            if matched_count == 1 || upserted {
-                Ok(())
-            } else {
-                Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                    "Agent log active proof write did not apply".into(),
-                )))
-            }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::bson::{doc, Bson};
+    use mongodb::error::{BulkWriteError, WriteError};
+    use mongodb::results::UpdateResult;
+
+    fn plan(check: WriteCheck, error_class: WriteErrorClass) -> PlannedWrite {
+        let model = InsertOneModel::builder()
+            .namespace(Namespace::new("retirement", "children"))
+            .document(doc! {})
+            .build();
+        PlannedWrite {
+            model: WriteModel::InsertOne(model),
+            check,
+            error_class,
         }
+    }
+
+    #[test]
+    fn actual_bulk_and_single_acknowledgements_preserve_the_first_refusal() {
+        let mut result = VerboseBulkWriteResult::default();
+        let mut matched = UpdateResult::default();
+        matched.matched_count = 1;
+        result.update_results.insert(1, matched);
+        let mut upserted = UpdateResult::default();
+        upserted.upserted_id = Some(Bson::String("active-proof".into()));
+        result.update_results.insert(2, upserted);
+        let mut writes = [
+            plan(WriteCheck::None, WriteErrorClass::SandboxEvent),
+            plan(WriteCheck::MatchedOne, WriteErrorClass::Default),
+            plan(WriteCheck::MatchedOneOrUpserted, WriteErrorClass::Default),
+            plan(WriteCheck::MatchedOneCommand, WriteErrorClass::Default),
+        ];
+
+        assert!(matches!(
+            verify_bulk_results(&writes, &result),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                if message == CommandLedgerError::Conflict.to_string()
+        ));
+        writes[2].check = WriteCheck::MatchedOne;
+        assert!(matches!(
+            verify_bulk_results(&writes, &result),
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        ));
+        writes[2].check = WriteCheck::MatchedOneOrUpserted;
+        assert!(verify_bulk_results(&writes[..3], &result).is_ok());
+        assert!(matches!(
+            check_update(WriteCheck::MatchedOneCommand, 0, true),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                if message == CommandLedgerError::Conflict.to_string()
+        ));
+        assert!(check_update(WriteCheck::MatchedOneOrUpserted, 0, true).is_ok());
+    }
+
+    #[test]
+    fn actual_bulk_error_uses_only_the_earliest_planned_write() {
+        let writes = [
+            plan(WriteCheck::None, WriteErrorClass::Default),
+            plan(WriteCheck::None, WriteErrorClass::SandboxEvent),
+            plan(WriteCheck::None, WriteErrorClass::SegmentedLog),
+        ];
+        let write_error = |code| -> WriteError {
+            mongodb::bson::deserialize_from_document(
+                doc! { "code": code, "errmsg": "write failed" },
+            )
+            .expect("valid synthetic write error")
+        };
+        let mut batch = BulkWriteError::default();
+        batch.write_errors.insert(2, write_error(11_000));
+        batch.write_errors.insert(1, write_error(6));
+        assert!(matches!(
+            classify_bulk_error(&writes, ErrorKind::BulkWrite(batch.clone()).into()),
+            ApplyError::Driver(error) if matches!(
+                error.kind.as_ref(), ErrorKind::BulkWrite(actual)
+                    if actual.write_errors[&1].code == 6 && actual.write_errors[&2].code == 11_000
+            )
+        ));
+        batch.write_errors.insert(1, write_error(11_000));
+        assert!(matches!(
+            classify_bulk_error(&writes, ErrorKind::BulkWrite(batch.clone()).into()),
+            ApplyError::Domain(SandboxStoreError::SequenceConflict)
+        ));
+        assert!(matches!(
+            classify_bulk_error(&writes[..1], ErrorKind::BulkWrite(batch).into()),
+            ApplyError::Driver(_)
+        ));
     }
 }
