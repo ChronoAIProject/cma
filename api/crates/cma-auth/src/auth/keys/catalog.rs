@@ -75,6 +75,7 @@ impl KeyIssuer {
         wanted: &'a [ServiceId],
         scope_plan: bool,
     ) -> Result<Vec<ServiceSelection<'a>>, KeyIssuerError> {
+        let unavailable = || KeyIssuerError::Unavailable("owner access changed".into());
         let listed: Vec<_> = rows.iter().map(listing).collect();
         let names: Vec<_> = wanted.iter().map(|service| service.as_str()).collect();
         let mut catalog: Option<Vec<ServiceRow>> = None;
@@ -87,17 +88,18 @@ impl KeyIssuer {
                     catalog = Some(self.service_rows(SERVICES_PATH, owner_token).await?);
                 }
                 Err(GrantStop::Refused(i)) => {
-                    return Err(KeyIssuerError::ServiceNotGranted(wanted[i].clone()));
+                    let service = wanted.get(i).ok_or_else(unavailable)?;
+                    return Err(KeyIssuerError::ServiceNotGranted(service.clone()));
                 }
                 Err(GrantStop::Empty) => return Err(KeyIssuerError::EmptyGrant),
                 Ok(routes) => {
-                    return Ok(routes
+                    return routes
                         .into_iter()
-                        .map(|(index, route_slug)| ServiceSelection {
-                            row: &rows[index],
-                            route_slug,
+                        .map(|(index, route_slug)| {
+                            let row = rows.get(index).ok_or_else(unavailable)?;
+                            Ok(ServiceSelection { row, route_slug })
                         })
-                        .collect());
+                        .collect();
                 }
             }
         }

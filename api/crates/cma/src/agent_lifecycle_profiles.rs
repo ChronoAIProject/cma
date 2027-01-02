@@ -190,16 +190,10 @@ pub(crate) fn inline_service_scopes(
     let source = inline_scope(InlineStep::Permissions {
         provided: request.profile.is_some(),
     });
-    let permissions = match source {
-        ScopeChange::Default => &defaults,
-        ScopeChange::Provided => {
-            &request
-                .profile
-                .as_ref()
-                .expect("supplied profile")
-                .permissions
-        }
-        _ => unreachable!("inline permissions"),
+    let permissions = match (source, request.profile.as_ref()) {
+        (ScopeChange::Default, None) => &defaults,
+        (ScopeChange::Provided, Some(profile)) => &profile.permissions,
+        _ => return Err(AgentLifecycleProvisioningError::Unavailable),
     };
     let mut permissions = validation::services_for(permissions, behavior)?;
     let services: Vec<_> = permissions.iter().map(|id| id.as_str()).collect();
@@ -214,8 +208,10 @@ pub(crate) fn inline_service_scopes(
             .and_then(|repo| repo.operation)
             .is_some(),
     });
-    if change == ScopeChange::Append {
-        permissions.push(layer2_core::ServiceId::new("api-github"));
+    match change {
+        ScopeChange::Append => permissions.push(layer2_core::ServiceId::new("api-github")),
+        ScopeChange::Keep => {}
+        _ => return Err(AgentLifecycleProvisioningError::Unavailable),
     }
     Ok(permissions)
 }

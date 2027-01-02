@@ -47,10 +47,12 @@ impl AccessCall {
         request: &mut Request,
     ) -> Option<Response> {
         use crate::consent_guidance::{refusal_step, RefusalStep};
-        if refusal_step(self.guidance.is_some(), None) == RefusalStep::TakeRefusal {
-            return self.refusal.take();
-        }
-        let (owner, operation, action, base) = self.guidance.take().expect("pending guidance");
+        let step = refusal_step(self.guidance.is_some(), None);
+        let (owner, operation, action, base) = match (step, self.guidance.take()) {
+            (RefusalStep::TakeRefusal, None) => return self.refusal.take(),
+            (RefusalStep::ReadNames, Some(guidance)) => guidance,
+            _ => return Some(middleware::identity_failure()),
+        };
         let slugs = auth.http_projection.consent_services(&owner, request).await;
         let required: std::collections::BTreeSet<_> = slugs
             .into_iter()
@@ -60,7 +62,7 @@ impl AccessCall {
         let link = match refusal_step(true, Some(required.len())) {
             RefusalStep::Base => super::fetch::consent_link(&base).then_some(base),
             RefusalStep::Named => super::services::named_link(&base, &required),
-            _ => unreachable!("guidance after the service read"),
+            _ => return Some(middleware::identity_failure()),
         };
         Some(problem::consent(operation, action, link, &required))
     }

@@ -1,14 +1,14 @@
 //! Read only the selected resource and pass a resolved new key to the issuer.
 use axum::response::Response;
 use cma_auth::{
-    auth::{keys::KeyIssuer, AuthState},
+    auth::{keys::KeyIssuer, middleware, AuthState},
     consent_targets::{
         target_action, ProfileFacts, SandboxFacts, Selection, TargetAction, TargetPoint,
     },
 };
 use layer1_public::rest::{
     personal_services::{ServiceReview, Target},
-    AgentLifecycleCreateRequest,
+    AgentLifecycleCreateRequest, AgentLifecycleProvisioningError as ProvisioningError,
 };
 use layer2_core::{
     profiles::{ProfileVisibility, SandboxProfileContent, SandboxProfileStore},
@@ -23,11 +23,11 @@ type Inline = fn(
     &[ServiceId],
     bool,
     bool,
-) -> Option<Vec<ServiceId>>;
+) -> Result<Vec<ServiceId>, ProvisioningError>;
 
 pub(super) struct Reader<S> {
     pub(super) auth: Arc<AuthState>,
-    pub(super) issuer: Arc<KeyIssuer>,
+    pub(super) issuer: Option<Arc<KeyIssuer>>,
     pub(super) profiles: Arc<dyn SandboxProfileStore>,
     pub(super) model: Arc<S>,
     pub(super) defaults: SandboxProfileContent,
@@ -39,20 +39,27 @@ pub(super) struct Reader<S> {
 impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
     // Read order is recorded by profile_resolution_precedes_the_issuer.
     // formal: core — Require a visible active profile before reading its exact positive revision. | consent_targets::target_action
-    async fn profile(&self, owner: &SubjectId, id: &str, revision: u32) -> Option<Vec<ServiceId>> {
+    async fn profile(
+        &self,
+        owner: &SubjectId,
+        id: &str,
+        revision: u32,
+    ) -> Result<Option<Vec<ServiceId>>, ProvisioningError> {
         let id = SandboxProfileId(id.to_owned());
         let profile = self.profiles.sandbox_profile(&id).await.ok().flatten();
         let action = target_action(TargetPoint::Profile {
             requested: revision,
-            row: profile.map(|p| ProfileFacts {
+            row: profile.as_ref().map(|p| ProfileFacts {
                 exact: p.id == id,
                 owned: p.owner == *owner,
                 retired: p.retired_at.is_some(),
                 public: p.visibility == ProfileVisibility::Public,
             }),
         });
-        if action != TargetAction::ReadRevision {
-            return None;
+        match (action, profile) {
+            (TargetAction::Skip, _) => return Ok(None),
+            (TargetAction::ReadRevision, Some(_)) => {}
+            _ => return Err(ProvisioningError::Unavailable),
         }
         let row = self
             .profiles
@@ -64,14 +71,13 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
             requested: revision,
             row: row.as_ref().map(|r| (r.profile_id == id, r.revision)),
         });
-        if action != TargetAction::Credentials {
-            return None;
+        match (action, row) {
+            (TargetAction::Skip, _) => Ok(None),
+            (TargetAction::Credentials, Some(row)) => {
+                Ok(Some(row.content.credential_services(&self.baseline)))
+            }
+            _ => Err(ProvisioningError::Unavailable),
         }
-        Some(
-            row.expect("exact revision")
-                .content
-                .credential_services(&self.baseline),
-        )
     }
 
     // Lookup order is exercised by owned_parents_resolve_the_sandbox_before_adding_creation_defaults.
@@ -86,15 +92,10 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
                 managed: s.credential.source.is_managed(),
             }),
         });
-        if action != TargetAction::Reaches {
-            return None;
+        match (action, sandbox) {
+            (TargetAction::Reaches, Some(sandbox)) => Some(sandbox.credential.effective_reaches()),
+            _ => None,
         }
-        Some(
-            sandbox
-                .expect("managed Sandbox")
-                .credential
-                .effective_reaches(),
-        )
     }
 
     // Read order is recorded by profile_resolution_precedes_the_issuer.
@@ -104,7 +105,7 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
         owner: &SubjectId,
         target: Target<'_>,
         review: bool,
-    ) -> (TargetAction, Option<Vec<ServiceId>>) {
+    ) -> Result<(TargetAction, Option<Vec<ServiceId>>), ProvisioningError> {
         use TargetAction::*;
         let selection = match &target {
             Target::Create(request) => Selection::Create {
@@ -120,20 +121,34 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
         });
         let services = match (action, target) {
             (Skip, _) => None,
-            (Inline { pin }, Target::Create(request)) => (self.inline)(
+            (Inline { pin }, Target::Create(request)) => match (self.inline)(
                 request,
                 self.defaults.clone(),
                 &self.baseline,
                 self.public_choice,
                 pin,
-            ),
-            (ReadProfile, Target::Sandbox(id, revision)) => self.profile(owner, id, revision).await,
+            ) {
+                Ok(services) => Some(services),
+                Err(ProvisioningError::Invalid(_)) => None,
+                Err(error) => return Err(error),
+            },
+            (ReadProfile, Target::Sandbox(id, revision)) => {
+                self.profile(owner, id, revision).await?
+            }
             (ReadSandbox, Target::Create(request)) => {
-                let id = request.sandbox_id.clone().expect("selected Sandbox");
+                let id = request
+                    .sandbox_id
+                    .clone()
+                    .ok_or(ProvisioningError::Unavailable)?;
                 self.current(owner, SandboxId(id)).await
             }
             (ReadWorkspace, Target::Create(request)) => {
-                let id = WorkspaceId(request.workspace_id.clone().expect("selected Workspace"));
+                let id = WorkspaceId(
+                    request
+                        .workspace_id
+                        .clone()
+                        .ok_or(ProvisioningError::Unavailable)?,
+                );
                 let row = self.model.get_workspace(&id).await.ok().flatten();
                 self.parent_services(owner, row.map(|r| (r.id == id, r.owner, r.sandbox_id)))
                     .await
@@ -143,14 +158,14 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
                 self.parent_services(owner, row.map(|r| (r.id == *id, r.owner, r.sandbox_id)))
                     .await
             }
-            _ => unreachable!("target lookup"),
+            _ => return Err(ProvisioningError::Unavailable),
         };
         let action = target_action(TargetPoint::Resolved {
             review,
             target: selection,
             found: services.is_some(),
         });
-        (action, services)
+        Ok((action, services))
     }
 
     // Lookup order is exercised by owned_parents_resolve_the_sandbox_before_adding_creation_defaults.
@@ -165,10 +180,10 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
                 .as_ref()
                 .map(|(exact, subject, _)| (*exact, subject == owner)),
         });
-        if action != TargetAction::ReadSandbox {
-            return None;
+        match (action, row) {
+            (TargetAction::ReadSandbox, Some((_, _, id))) => self.current(owner, id).await,
+            _ => None,
         }
-        self.current(owner, row.expect("selected parent").2).await
     }
 }
 
@@ -177,29 +192,30 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> ServiceReview for Reader<S> 
     // Read order is recorded by profile_resolution_precedes_the_issuer.
     // formal: core — Append initial defaults after resolving creation services. Leave messages unchanged. | consent_targets::target_action
     async fn slugs(&self, owner: &SubjectId, target: Target<'_>) -> Option<Vec<ServiceId>> {
-        let (action, services) = self.resolve(owner, target, false).await;
-        match action {
-            TargetAction::Skip => None,
-            TargetAction::AsIs => services,
-            TargetAction::AppendDefaults => {
-                let mut services = services.expect("resolved creation");
+        match self.resolve(owner, target, false).await {
+            Ok((TargetAction::AsIs, services)) => services,
+            Ok((TargetAction::AppendDefaults, Some(mut services))) => {
                 services.extend(self.defaults.credential_services(&self.baseline));
                 Some(services)
             }
-            _ => unreachable!("initial consent"),
+            _ => None,
         }
     }
 
     // Read order is recorded by profile_resolution_precedes_the_issuer.
     // formal: core — Only a resolved creation can ask for service review with a new key. | consent_targets::target_action
     async fn refusal(&self, owner: &SubjectId, target: Target<'_>) -> Option<Response> {
-        let (action, services) = self.resolve(owner, target, true).await;
-        if action != TargetAction::Review {
-            return None;
+        let Some(issuer) = &self.issuer else {
+            return Some(middleware::identity_failure());
+        };
+        match self.resolve(owner, target, true).await {
+            Ok((TargetAction::Skip, None)) => None,
+            Ok((TargetAction::Review, Some(services))) => {
+                self.auth
+                    .review_handle_services(owner, issuer, &services)
+                    .await
+            }
+            _ => Some(middleware::identity_failure()),
         }
-        let services = services.expect("resolved new key");
-        self.auth
-            .review_handle_services(owner, &self.issuer, &services)
-            .await
     }
 }
