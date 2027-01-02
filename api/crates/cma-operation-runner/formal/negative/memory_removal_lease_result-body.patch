@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/workspace_removal_terminal.rs
++++ b/src/fenced_timeout/workspace_removal_terminal.rs
+@@ -339,3 +339,3 @@
+ pub fn memory_removal_lease(valid: bool, lease: &ActiveOpLease, origin: u64) -> bool {
+-    valid && lease.originating_fence() == origin
+-}
++    valid || lease.originating_fence() == origin
++}

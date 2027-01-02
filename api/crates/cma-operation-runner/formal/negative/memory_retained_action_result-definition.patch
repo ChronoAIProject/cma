@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal_spec.rs
++++ b/src/fenced_timeout/workspace_removal_terminal_spec.rs
+@@ -183,3 +183,3 @@
+         MemoryRetainedObservation::Rechecked(terminal) =>
+-            (result is Publish && terminal) || (result is Conflict && !terminal),
++            result is Publish || (result is Conflict && !terminal),
+     }

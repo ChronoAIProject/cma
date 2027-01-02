@@ -796,6 +796,8 @@ include!("workspace_client.rs");
 include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
+mod workspace_removal_terminal_client;
+mod workspace_memory_renewal_client;
 include!("fenced_timeout_client.rs");
 include!("operation_context_client.rs");
 include!("fenced_driver_client.rs");

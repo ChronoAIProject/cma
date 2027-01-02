@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal_spec.rs
++++ b/src/fenced_timeout/workspace_removal_terminal_spec.rs
+@@ -128,3 +128,3 @@
+     &&& (result is Corrupt <==> !sound)
+-    &&& (result is Conflict <==> sound && !exact)
++    &&& (result is Conflict <==> !exact)
+     &&& (result is Matched <==> sound && exact)

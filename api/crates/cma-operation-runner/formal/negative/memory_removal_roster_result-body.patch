@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal.rs
++++ b/src/fenced_timeout/workspace_removal_terminal.rs
+@@ -134,3 +134,3 @@
+             }
+-            return MemoryRemovalRoster::Corrupt;
++            return MemoryRemovalRoster::Conflict;
+         }

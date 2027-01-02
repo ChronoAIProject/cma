@@ -1,0 +1,7 @@
+--- a/src/memory_write_spec.rs
++++ b/src/memory_write_spec.rs
+@@ -73,3 +73,3 @@
+         None => result@ == ordinary@,
+-        Some(bound) => expiry_result(ordinary, bound, result),
++        Some(bound) => result@ == ordinary@ || expiry_result(ordinary, bound, result),
+     }

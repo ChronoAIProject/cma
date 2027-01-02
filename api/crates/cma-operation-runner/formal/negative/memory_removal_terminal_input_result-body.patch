@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal.rs
++++ b/src/fenced_timeout/workspace_removal_terminal.rs
+@@ -211,3 +211,3 @@
+ pub fn memory_removal_terminal_input(valid: bool) -> MemoryRemovalEvidence {
+-    if valid {
++    if !valid {
+         MemoryRemovalEvidence::Read

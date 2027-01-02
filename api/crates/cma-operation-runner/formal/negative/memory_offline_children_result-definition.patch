@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal_spec.rs
++++ b/src/fenced_timeout/workspace_removal_terminal_spec.rs
+@@ -167,3 +167,3 @@
+ ) -> bool {
+-    eligible == offline_worktree_prefix(worktrees, worktrees.len() as int)
++    eligible == offline_worktree_prefix(worktrees, worktrees.len() as int - 1)
+ }

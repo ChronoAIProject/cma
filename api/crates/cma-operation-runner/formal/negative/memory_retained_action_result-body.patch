@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal.rs
++++ b/src/fenced_timeout/workspace_removal_terminal.rs
+@@ -325,3 +325,3 @@
+         MemoryRetainedObservation::Rechecked(terminal) => {
+-            if terminal {
++            if !terminal {
+                 Action::Publish
