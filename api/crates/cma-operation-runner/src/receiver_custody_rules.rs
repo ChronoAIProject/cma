@@ -41,7 +41,7 @@ pub enum GrantSubject {
     Active { committed: bool },
 }
 
-/// Rule — A Revive accepts a replacement at its own generation. Another operation on a retained runtime accepts only that runtime. An image update also accepts its original generation, and any other allocation only its own. An Agent slot lends no receiver.
+/// Rule — A Revive accepts a replacement at its own generation. Another operation on a retained runtime accepts only that runtime. An image update also accepts every earlier nonzero generation, and its rollback the next one instead of its own. Any other allocation accepts only its own. An Agent slot lends no receiver.
 #[cfg_attr(verus_keep_ghost, verus_spec(named => ensures grant_subject_result(observed, subject, named)))]
 pub fn grant_subject_named(observed: u64, subject: GrantSubject) -> bool {
     match subject {
