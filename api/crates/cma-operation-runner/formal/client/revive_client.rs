@@ -90,18 +90,29 @@ pub fn revive_parent_requires_exact_lease_and_new_boot(
 
     let parent = ReviveActiveParent::<u64> {
         status: SandboxStatus::Reviving, lease: Some(lease), home_resume_pause: Some(None),
-        suspended: Some(prior), generation: 8, credential_floor: 10, credential_generation: Some(11),
+        suspended: Some(prior), generation: 8, scope_floor: Some(10), last_grant_floor: Some(12), credential_generation: Some(11),
     };
     let accepted = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, true, (Some(7), Some(7)));
     let stale_lease = revive_active_parent_matches(ReviveActiveParent { lease: None, ..parent }, lease, binding, true, (Some(7), Some(7)));
     let early_time = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, true, (Some(6), Some(7)));
     let floor_equal = revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, lease, binding, true, (Some(7), Some(7)));
+    let grant_floor = revive_active_parent_matches(ReviveActiveParent { scope_floor: None, ..parent }, lease, binding, true, (Some(7), Some(7)));
+    let zero_floor = revive_active_parent_matches(ReviveActiveParent { scope_floor: Some(0), credential_generation: None, ..parent }, lease, binding, true, (Some(7), Some(7)));
     let later_request = revive_active_parent_matches(ReviveActiveParent { ..parent }, renewed, binding, true, (Some(7), Some(7)));
     let later_stored = revive_active_parent_matches(ReviveActiveParent { lease: Some(renewed), ..parent }, lease, binding, true, (Some(7), Some(7)));
     let reused = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, repeated_boot, true, (Some(7), Some(7)));
     let ghost exact = accepted && !stale_lease && !early_time && !floor_equal
-        && !later_request && !later_stored && !reused;
+        && !grant_floor && zero_floor && !later_request && !later_stored && !reused;
     assert(exact); // checks revive_active_parent_rule with revive_client::revive_parent_requires_exact_lease_and_new_boot in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor
+}
+
+pub fn service_scope_keeps_its_explicit_zero_floor(grant: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::service_access_floor;
+
+    let overridden = service_access_floor(Some(0), Some(grant));
+    let inherited = service_access_floor(None, Some(grant));
+    let absent = service_access_floor(None, None);
+    assert(overridden == 0 && inherited == grant && absent == 0); // checks service_access_floor_rule with revive_client::service_scope_keeps_its_explicit_zero_floor in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor
 }
 
 pub fn revive_publication_observes_only_the_reached_callbacks() {

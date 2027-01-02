@@ -1046,8 +1046,17 @@ pub struct ReviveActiveParent<'a, Pause> {
     pub home_resume_pause: Option<Option<&'a Pause>>,
     pub suspended: Option<&'a RuntimeBinding>,
     pub generation: u64,
-    pub credential_floor: u64,
+    pub scope_floor: Option<u64>,
+    pub last_grant_floor: Option<u64>,
     pub credential_generation: Option<u64>,
+}
+
+/// Rule — A stored scope overrides the last grant's credential generation floor, including an explicit zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(floor =>
+    ensures service_access_floor_rule(scope, last_grant, floor),
+))]
+pub fn service_access_floor(scope: Option<u64>, last_grant: Option<u64>) -> u64 {
+    scope.or(last_grant).unwrap_or(0)
 }
 
 /// Rule — Allow the exact held Revive to publish the same suspended image and a newer boot with its recorded credential and time bounds.
@@ -1080,8 +1089,9 @@ pub fn revive_active_parent_matches<Pause>(
         Some(previous) => parent.generation > previous,
         None => true,
     };
-    let credential_ready = parent.credential_floor == 0
-        || matches!(parent.credential_generation, Some(current) if current > parent.credential_floor);
+    let floor = service_access_floor(parent.scope_floor, parent.last_grant_floor);
+    let credential_ready = floor == 0
+        || matches!(parent.credential_generation, Some(current) if current > floor);
     matches!(parent.status, SandboxStatus::Reviving)
         && matches!(requested_fields.kind, MajorOpKind::ReviveSandbox)
         && matches!(requested_fields.phase, OpExecPhase::Executing)

@@ -40,7 +40,7 @@ impl Sandbox {
 
     /// Apply the parent publication from a verified same-image reopen batch.
     /// The store commits the matching receipt and Agent outcomes in the same write.
-    // formal: open — The held parent, runtime and time pair use the Revive rule; credential floor selection, runtime representation and the validated aggregate write still need coverage.
+    // formal: open — The held parent, runtime, time pair and credential floor use the Revive rule; runtime representation and the validated aggregate write still need coverage.
     pub fn publish_same_image_revival(
         &mut self,
         lease: &ActiveOpLease,
@@ -61,7 +61,16 @@ impl Sandbox {
                     .map(|home| home.resume_pause.as_ref()),
                 suspended: self.lifecycle.suspended_runtime.as_deref(),
                 generation: self.lifecycle.runtime_generation_high_water,
-                credential_floor: self.credential.service_access_generation_floor(),
+                scope_floor: self
+                    .credential
+                    .service_scope
+                    .as_ref()
+                    .map(|scope| scope.credential_generation_floor),
+                last_grant_floor: self
+                    .credential
+                    .service_grants
+                    .last()
+                    .map(|grant| grant.credential_generation_floor),
                 credential_generation: self
                     .credential
                     .current

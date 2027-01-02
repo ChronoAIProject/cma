@@ -28,7 +28,7 @@ fn revive_start_refuses_in_original_order() {
 
 #[test]
 fn revive_active_parent_binds_the_lease_and_successor() {
-    use cma_operation_runner::fenced_timeout::revive_rules::{revive_active_parent_matches, ReviveActiveParent};
+    use cma_operation_runner::fenced_timeout::revive_rules::{revive_active_parent_matches, service_access_floor, ReviveActiveParent};
     use cma_sandbox_domain::{lease::{ActiveOpLease, MajorOpKind, OpExecPhase}, runtime_binding::RuntimeBinding, status::SandboxStatus};
 
     let lease = ActiveOpLease::successor(None, "revive".into(), MajorOpKind::ReviveSandbox, "member".into(), 100).unwrap();
@@ -39,9 +39,12 @@ fn revive_active_parent_binds_the_lease_and_successor() {
     let binding = RuntimeBinding { boot_id: Some("b".repeat(32)), provision_generation: Some(8), ..prior.clone() };
     let parent = ReviveActiveParent::<u64> {
         status: SandboxStatus::Reviving, lease: Some(&lease), home_resume_pause: Some(None),
-        suspended: Some(&prior), generation: 8, credential_floor: 10, credential_generation: Some(11),
+        suspended: Some(&prior), generation: 8, scope_floor: Some(10), last_grant_floor: Some(12), credential_generation: Some(11),
     };
     let times = (Some(7), Some(7));
+    assert_eq!(service_access_floor(Some(0), Some(12)), 0);
+    assert_eq!(service_access_floor(None, Some(12)), 12);
+    assert_eq!(service_access_floor(None, None), 0);
     assert!(revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, true, times));
     let mut renewed = lease.clone();
     renewed.lease_until_ms += 1;
@@ -52,6 +55,8 @@ fn revive_active_parent_binds_the_lease_and_successor() {
     }
     assert!(!revive_active_parent_matches(ReviveActiveParent { home_resume_pause: Some(Some(&1)), ..parent }, &lease, &binding, true, times));
     assert!(!revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, &lease, &binding, true, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { scope_floor: None, ..parent }, &lease, &binding, true, times));
+    assert!(revive_active_parent_matches(ReviveActiveParent { scope_floor: Some(0), credential_generation: None, ..parent }, &lease, &binding, true, times));
     assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, true, (Some(6), Some(7))));
     for changed in [
         RuntimeBinding { boot_id: prior.boot_id.clone(), ..binding.clone() },

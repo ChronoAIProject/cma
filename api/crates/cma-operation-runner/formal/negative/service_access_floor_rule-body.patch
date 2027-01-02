@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1058,3 +1058,3 @@
+ pub fn service_access_floor(scope: Option<u64>, last_grant: Option<u64>) -> u64 {
+-    scope.or(last_grant).unwrap_or(0)
++    last_grant.or(scope).unwrap_or(0)
+ }

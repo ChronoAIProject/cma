@@ -573,6 +573,14 @@ pub open spec fn revive_start_admission_rule<E>(
     }
 }
 
+pub open spec fn service_access_floor_rule(scope: Option<u64>, last_grant: Option<u64>, floor: u64) -> bool {
+    floor == match (scope, last_grant) {
+        (Some(scope), _) => scope,
+        (None, Some(grant)) => grant,
+        _ => 0,
+    }
+}
+
 pub open spec fn revive_active_parent_rule<Pause>(
     parent: ReviveActiveParent<Pause>, requested: &ActiveOpLease, binding: &RuntimeBinding,
     valid_binding_representation: bool, times: (Option<u64>, Option<u64>), accepted: bool,
@@ -581,10 +589,15 @@ pub open spec fn revive_active_parent_rule<Pause>(
     let current = cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(binding);
     let held = parent.status is Reviving && requested.1 is ReviveSandbox && requested.7 is Executing
         && (parent.lease matches Some(stored) && cma_sandbox_domain::lease::lease_facts(stored) == requested);
+    let floor = match (parent.scope_floor, parent.last_grant_floor) {
+        (Some(scope), _) => scope,
+        (None, Some(grant)) => grant,
+        _ => 0,
+    };
     let ready = parent.home_resume_pause == Some(None) && valid_binding_representation
         && current.3 == Some(parent.generation)
-        && (parent.credential_floor > 0 ==> (parent.credential_generation matches Some(generation)
-            && generation > parent.credential_floor));
+        && (floor > 0 ==> (parent.credential_generation matches Some(generation)
+            && generation > floor));
     let clock = times.0 matches Some(at) && times.1 matches Some(bound) && at >= bound;
     let retained = parent.suspended matches Some(previous) && {
         let previous = cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(previous);

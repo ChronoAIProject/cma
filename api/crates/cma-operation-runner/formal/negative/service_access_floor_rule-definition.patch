@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -576,3 +576,3 @@
+ pub open spec fn service_access_floor_rule(scope: Option<u64>, last_grant: Option<u64>, floor: u64) -> bool {
+-    floor == match (scope, last_grant) {
++    floor <= match (scope, last_grant) {
+         (Some(scope), _) => scope,
