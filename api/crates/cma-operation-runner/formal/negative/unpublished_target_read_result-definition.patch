@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -45,5 +45,5 @@
+ 
+ pub open spec fn unpublished_target_read_result(replayed: bool, result: bool) -> bool {
+-    result <==> !replayed
++    result ==> !replayed
+ }
+ 

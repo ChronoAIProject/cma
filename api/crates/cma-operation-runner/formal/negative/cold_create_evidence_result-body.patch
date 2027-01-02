@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -386,5 +386,5 @@
+ pub fn cold_create_evidence<P>(parent: Option<P>) -> ColdCreateEvidence<P> {
+     match parent {
+-        Some(parent) => ColdCreateEvidence::BoundNative(parent),
++        Some(_) => ColdCreateEvidence::AllocatedRow,
+         None => ColdCreateEvidence::AllocatedRow,
+     }

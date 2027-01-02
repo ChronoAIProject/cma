@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -321,5 +321,5 @@
+     match status {
+         SandboxStatus::Active => ReceiverParent::Active,
+-        SandboxStatus::Provisioning => ReceiverParent::Creating,
++        SandboxStatus::Provisioning => ReceiverParent::Active,
+         _ => ReceiverParent::NoReceiver,
+     }

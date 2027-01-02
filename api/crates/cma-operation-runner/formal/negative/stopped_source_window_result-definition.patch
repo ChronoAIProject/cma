@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -50,5 +50,5 @@
+ pub open spec fn stopped_source_window_result<T>(until: Option<T>, unpublished: bool, result: Option<T>) -> bool {
+     &&& (unpublished ==> result is None)
+-    &&& (!unpublished ==> result == until)
++    &&& (!unpublished && until is None ==> result == until)
+ }
+ 

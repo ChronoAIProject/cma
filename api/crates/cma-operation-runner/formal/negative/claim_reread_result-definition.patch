@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -65,5 +65,5 @@
+ 
+ pub open spec fn claim_reread_result(renewed: bool, placement_extension_ns: u128, result: bool) -> bool {
+-    result <==> renewed || placement_extension_ns > 0
++    result ==> renewed || placement_extension_ns > 0
+ }
+ 

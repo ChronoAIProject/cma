@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -89,5 +89,5 @@
+     match recorded {
+         Some(entry) => {
+-            &&& (entry.0 == wanted ==> result == Some(entry.1))
++            &&& (entry.0 == wanted ==> result is Some)
+             &&& (entry.0 != wanted ==> result is None)
+         },

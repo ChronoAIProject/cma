@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -330,5 +330,5 @@
+ pub fn created_generation(recorded: Option<u64>, admitted: u64) -> bool {
+     match recorded {
+-        Some(recorded) => recorded == admitted,
++        Some(recorded) => recorded <= admitted,
+         None => false,
+     }

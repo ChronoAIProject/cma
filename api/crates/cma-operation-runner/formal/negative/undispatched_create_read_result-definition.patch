@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -134,5 +134,5 @@
+ 
+ pub open spec fn undispatched_create_read_result(phase: OpExecPhase, result: UndispatchedCreateRead) -> bool {
+-    result is Unbound <==> phase is Executing
++    result is Unbound ==> phase is Executing
+ }
+ 

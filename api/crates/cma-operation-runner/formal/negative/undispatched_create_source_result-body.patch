@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -285,5 +285,5 @@
+             claim_present,
+             controller_present,
+-        } => matches!(kind, MajorOpKind::ProvisionSandbox) && !claim_present && !controller_present,
++        } => matches!(kind, MajorOpKind::ProvisionSandbox) && !claim_present,
+         TakeoverTarget::RetainedRuntime | TakeoverTarget::AgentSlot => false,
+     }

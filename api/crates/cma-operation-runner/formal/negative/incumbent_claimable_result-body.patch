@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -40,5 +40,5 @@
+         }
+     }
+-    supported && !matches!(kind, MajorOpKind::RetireSandbox)
++    supported
+ }
+ 

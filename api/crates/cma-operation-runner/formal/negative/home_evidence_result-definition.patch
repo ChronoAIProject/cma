@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -153,5 +153,5 @@
+ pub open spec fn home_evidence_result(claim: bool, authority: bool, pool: bool, result: HomeEvidence) -> bool {
+     &&& (result is CompareClaim <==> claim && authority)
+-    &&& (result is Unclaimed <==> !claim && !authority && !pool)
++    &&& (result is Unclaimed ==> !claim && !authority && !pool)
+ }
+ 

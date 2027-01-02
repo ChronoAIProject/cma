@@ -1,0 +1,13 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -121,9 +121,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stopped_source_window_result(until, unpublished, result)))]
+ pub fn stopped_source_window<T>(until: Option<T>, unpublished: bool) -> Option<T> {
+-    if unpublished {
+-        None
+-    } else {
+-        until
+-    }
++    until
+ }
+ 

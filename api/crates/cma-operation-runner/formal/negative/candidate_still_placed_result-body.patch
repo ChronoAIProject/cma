@@ -1,0 +1,10 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -139,6 +139,5 @@
+     match current {
+         Some(scope) => {
+-            scope.placement_revision == scanned
+-                && scope.accepts_placement(revision, shard, canonical)
++            scope.accepts_placement(revision, shard, canonical)
+         }
+         None => false,

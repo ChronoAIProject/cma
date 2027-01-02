@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -5,5 +5,5 @@
+ pub open spec fn candidate_admitted_result(scope: &WorkScope<'_>, id: &str, sandbox: &str, revision: u64,
+     shard: u16, canonical: u16, result: bool) -> bool {
+-    &&& (id@ == sandbox@ ==> observed_scope_result(scope, revision, shard, canonical, result))
++    &&& (id@ == sandbox@ && result ==> observed_scope_result(scope, revision, shard, canonical, result))
+     &&& (id@ != sandbox@ ==> !result)
+ }
