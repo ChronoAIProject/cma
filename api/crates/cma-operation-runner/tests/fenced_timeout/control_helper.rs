@@ -221,9 +221,13 @@ fn owner_stop_settles_only_the_captured_turn_and_orders_logs() {
             interrupted: 11
         }
     ));
-    assert!(
-        matches!(owner_stop_logs(Some((3, 11u8)), Some(Some(15))), OwnerStopLogs::Publish(logs) if logs == [11, 15])
-    );
+    assert!(matches!(
+        owner_stop_logs(Some((3, 11u8)), Some(Some(15))),
+        OwnerStopLogs::Publish {
+            interruption: 11,
+            following_message: Some(15)
+        }
+    ));
     assert!(matches!(
         owner_stop_logs(None, Some(Some(15u8))),
         OwnerStopLogs::Empty

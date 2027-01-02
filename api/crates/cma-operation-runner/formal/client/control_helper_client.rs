@@ -103,7 +103,7 @@ pub fn check_interrupted_first_message() {
 
 pub fn check_owner_stop_logs() {
     let publish = owner_stop_logs(Some((3, 11u8)), Some(Some(15u8)));
-    assert(publish matches OwnerStopLogs::Publish(logs) && logs@ == seq![11u8, 15u8]); // checks owner_stop_logs_rule with control_helper_client::check_owner_stop_logs in fenced_timeout::control_helper::owner_stop_settles_only_the_captured_turn_and_orders_logs
+    assert(publish matches OwnerStopLogs::Publish { interruption, following_message } && interruption == 11u8 && following_message == Some(15u8)); // checks owner_stop_logs_rule with control_helper_client::check_owner_stop_logs in fenced_timeout::control_helper::owner_stop_settles_only_the_captured_turn_and_orders_logs
     let settle = owner_stop_logs(Some((3, 11u8)), None);
     assert(settle matches OwnerStopLogs::SettleFirst { turn, interrupted } && turn == 3 && interrupted == 11u8);
 }

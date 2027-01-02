@@ -31,7 +31,7 @@ pub fn control_claim_matches(
         && expected.sandbox == observed.sandbox
         && expected.workspace == observed.workspace
         && expected.worktree == observed.worktree
-        && expected.status == observed.status
+        && expected.status as u8 == observed.status as u8
         && matches!(
             (observed.status, kind),
             (AgentStatus::Stopping, MajorOpKind::StopAgent)
@@ -232,8 +232,14 @@ pub fn interrupted_first_message(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum OwnerStopLogs<T> {
     Empty,
-    SettleFirst { turn: u64, interrupted: T },
-    Publish(Vec<T>),
+    SettleFirst {
+        turn: u64,
+        interrupted: T,
+    },
+    Publish {
+        interruption: T,
+        following_message: Option<T>,
+    },
 }
 
 // Rule — Settle the first message for the captured turn and publish the interruption before that message.
@@ -245,14 +251,10 @@ pub fn owner_stop_logs<T>(
     match (interruption, first) {
         (None, _) => OwnerStopLogs::Empty,
         (Some((turn, interrupted)), None) => OwnerStopLogs::SettleFirst { turn, interrupted },
-        (Some((_, interrupted)), Some(first)) => {
-            let mut logs = Vec::new();
-            logs.push(interrupted);
-            if let Some(first) = first {
-                logs.push(first);
-            }
-            OwnerStopLogs::Publish(logs)
-        }
+        (Some((_, interrupted)), Some(first)) => OwnerStopLogs::Publish {
+            interruption: interrupted,
+            following_message: first,
+        },
     }
 }
 

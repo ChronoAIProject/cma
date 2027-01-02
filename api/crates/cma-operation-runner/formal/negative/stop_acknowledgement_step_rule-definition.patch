@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/control_helper_rules_spec.rs
 +++ b/src/fenced_timeout/control_helper_rules_spec.rs
-@@ -142,6 +142,6 @@
+@@ -140,6 +140,6 @@
      &&& (step is ReadConversation <==> answered && conversation is None)
 -    &&& (step is Retain <==> answered && nonblank)
 +    &&& (step is Retain ==> answered && conversation is Some)

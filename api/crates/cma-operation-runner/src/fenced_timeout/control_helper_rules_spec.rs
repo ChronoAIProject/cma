@@ -6,8 +6,8 @@ pub open spec fn control_claim_matches_rule(
     expected: ControlAgentIdentity<'_>, observed: ControlAgentIdentity<'_>, kind: MajorOpKind,
     valid: bool,
 ) -> bool {
-    let identity = (expected.owner@, expected.sandbox@, expected.workspace@, expected.worktree@, expected.status)
-        == (observed.owner@, observed.sandbox@, observed.workspace@, observed.worktree@, observed.status);
+    let identity = (expected.owner@, expected.sandbox@, expected.workspace@, expected.worktree@, expected.status as u8)
+        == (observed.owner@, observed.sandbox@, observed.workspace@, observed.worktree@, observed.status as u8);
     valid <==> identity && (
         kind is StopAgent && observed.status is Stopping
         || kind is RestartAgent && observed.status is Restarting
@@ -124,11 +124,9 @@ pub open spec fn owner_stop_logs_rule<T>(
     &&& (plan matches OwnerStopLogs::SettleFirst { turn, interrupted }
         ==> interruption == Some((turn, interrupted)))
     &&& (plan is Publish <==> interruption is Some && first is Some)
-    &&& (plan matches OwnerStopLogs::Publish(logs) ==>
-        (interruption matches Some((_, log)) && {
-            &&& (first == Some(None) ==> logs@ == seq![log])
-            &&& (first matches Some(Some(message)) ==> logs@ == seq![log, message])
-        }))
+    &&& (plan matches OwnerStopLogs::Publish { interruption: log, following_message }
+        ==> (interruption matches Some((_, captured))
+            && log == captured && first == Some(following_message)))
 }
 
 pub open spec fn stop_acknowledgement_step_rule<T>(
