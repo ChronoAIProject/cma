@@ -1,0 +1,7 @@
+--- a/src/prerequisite_rules.rs
++++ b/src/prerequisite_rules.rs
+@@ -22,3 +22,3 @@
+         Some(repository) => match broker {
+-            None => Err(MissingRepositoryBroker),
++            None => Ok(None),
+             Some(broker) => Ok(Some((repository, broker))),
