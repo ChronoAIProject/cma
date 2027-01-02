@@ -34,4 +34,10 @@ pub fn check_sandbox_tail(status: SandboxStatus, runtime: Option<&u8>, retired: 
         ==> (checked matches Err(SandboxTailRefusal::Purge)));
 }
 
+pub fn check_rotation_sandbox_header(sandbox: &str, owner: &str, profile: &str, revision: u32, digest: &str) {
+    let valid = rotation_sandbox_header(sandbox, owner, profile, revision, digest);
+    assert(revision == 0 ==> !valid); // checks rotation_sandbox_header_result with check_rotation_sandbox_header in sandbox_validation::rotation_header_requires_original_sandbox_owner_and_profile
+    assert(digest.spec_bytes().len() != 64 ==> !valid);
+}
+
 }

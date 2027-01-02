@@ -26,6 +26,31 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate stored service grants and owner scope revisions."
+items = [
+    "sandbox_service_validation",
+    "sandbox_service_validation::ServiceGrant",
+    "sandbox_service_validation::ServiceGrant::owner",
+    "sandbox_service_validation::ServiceGrant::author",
+    "sandbox_service_validation::ServiceGrant::authorized_at",
+    "sandbox_service_validation::ServiceGrant::previous_at",
+    "sandbox_service_validation::ServiceGrant::updated_at",
+    "sandbox_service_validation::ServiceGrant::count",
+    "sandbox_service_validation::ServiceGrant::floor",
+    "sandbox_service_validation::ServiceGrant::previous_floor",
+    "sandbox_service_validation::ServiceGrant::reserved",
+    "sandbox_service_validation::sandbox_service_grant",
+    "sandbox_service_validation::sandbox_additional_service",
+    "sandbox_service_validation::sandbox_runtime_service",
+    "sandbox_service_validation::sandbox_service_pair",
+    "sandbox_service_validation::sandbox_service_count",
+    "sandbox_service_validation::sandbox_service_scope_identity",
+    "sandbox_service_validation::sandbox_service_scope_stamps",
+    "sandbox_service_validation::sandbox_service_scope_floor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate stored Sandbox credential and retirement authority without secret material."
 items = [
     "sandbox_credential_validation",
@@ -119,6 +144,7 @@ items = [
     "sandbox_validation::provisioning_execution_bounds",
     "sandbox_validation::sandbox_header",
     "sandbox_validation::sandbox_tail",
+    "sandbox_validation::rotation_sandbox_header",
 ]
 
 [[package.metadata.cma.does]]

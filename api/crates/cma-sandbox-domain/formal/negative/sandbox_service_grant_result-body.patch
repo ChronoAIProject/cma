@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_validation.rs
++++ b/src/sandbox_service_validation.rs
+@@ -35,3 +35,3 @@
+         || grant.count == 0
+-        || grant.floor <= grant.previous_floor
++        || grant.floor < grant.previous_floor
+         || grant.floor > grant.reserved

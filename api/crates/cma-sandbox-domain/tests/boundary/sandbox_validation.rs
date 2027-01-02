@@ -77,3 +77,26 @@ fn sandbox_tail_keeps_error_precedence() {
         Ok(())
     );
 }
+
+#[test]
+fn rotation_header_requires_original_sandbox_owner_and_profile() {
+    use cma_sandbox_domain::sandbox_validation::rotation_sandbox_header;
+
+    let digest = "0".repeat(64);
+    assert!(rotation_sandbox_header(
+        "sandbox", "owner", "profile", 1, &digest
+    ));
+    assert!(!rotation_sandbox_header(
+        "sandbox", "\u{2003}", "profile", 1, &digest
+    ));
+    assert!(!rotation_sandbox_header(
+        "sandbox", "owner", "profile", 0, &digest
+    ));
+    assert!(!rotation_sandbox_header(
+        "sandbox",
+        "owner",
+        "profile",
+        1,
+        &"A".repeat(64)
+    ));
+}

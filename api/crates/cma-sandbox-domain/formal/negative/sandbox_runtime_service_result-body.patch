@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_validation.rs
++++ b/src/sandbox_service_validation.rs
+@@ -56,3 +56,3 @@
+ pub fn sandbox_runtime_service(value: &str) -> bool {
+-    !value.as_bytes().is_empty() && value.as_bytes().len() <= 512 && !contains_control(value)
++    !value.as_bytes().is_empty() && value.as_bytes().len() < 512 && !contains_control(value)
+ }

@@ -86,3 +86,21 @@ pub fn sandbox_tail<R>(
     }
     Ok(())
 }
+
+// Rule — Rotation custody starts with the original Sandbox, owner and profile identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures rotation_sandbox_header_result(sandbox, owner, profile, revision, digest, valid),
+))]
+pub fn rotation_sandbox_header(
+    sandbox: &str,
+    owner: &str,
+    profile: &str,
+    revision: u32,
+    digest: &str,
+) -> bool {
+    nonblank(sandbox)
+        && nonblank(owner)
+        && nonblank(profile)
+        && revision > 0
+        && cma_types::resource_access::digest_valid(digest)
+}

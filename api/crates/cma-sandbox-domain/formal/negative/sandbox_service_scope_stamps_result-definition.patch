@@ -1,0 +1,11 @@
+--- a/src/sandbox_service_validation_spec.rs
++++ b/src/sandbox_service_validation_spec.rs
+@@ -51,6 +51,6 @@
+     };
+-    valid <==> !utc_text_result(bound, None) && !utc_text_result(authorized, None)
++    (!utc_text_result(bound, None) && !utc_text_result(authorized, None)
+         && !utc_text_result(created, None) && !utc_text_result(updated, None)
+         && interpreted(bound) <= interpreted(authorized)
+-        && interpreted(created) <= interpreted(authorized) <= interpreted(updated)
++        && interpreted(created) <= interpreted(authorized) <= interpreted(updated)) ==> valid
+ }

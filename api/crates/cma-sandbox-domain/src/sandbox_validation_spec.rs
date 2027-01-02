@@ -1,3 +1,4 @@
+use cma_types::resource_access::{digest_rule, has_non_whitespace};
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -36,6 +37,13 @@ pub open spec fn sandbox_tail_result<R>(
     &&& ((result matches Err(SandboxTailRefusal::Purge)) <==>
         runtime_valid && retirement_valid && !purge_valid)
     &&& (result is Ok <==> runtime_valid && retirement_valid && purge_valid)
+}
+
+pub open spec fn rotation_sandbox_header_result(
+    sandbox: &str, owner: &str, profile: &str, revision: u32, digest: &str, valid: bool,
+) -> bool {
+    valid <==> has_non_whitespace(sandbox@) && has_non_whitespace(owner@)
+        && has_non_whitespace(profile@) && revision > 0 && digest_rule(digest.spec_bytes())
 }
 
 }

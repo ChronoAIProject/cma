@@ -11,6 +11,8 @@ mod sandbox_credential_validation;
 mod sandbox_lifecycle_validation;
 #[path = "boundary/sandbox_runtime_validation.rs"]
 mod sandbox_runtime_validation;
+#[path = "boundary/sandbox_service_validation.rs"]
+mod sandbox_service_validation;
 #[path = "boundary/sandbox_validation.rs"]
 mod sandbox_validation;
 

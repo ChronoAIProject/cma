@@ -13,6 +13,22 @@ pub open spec fn first_difference(a: Seq<u8>, b: Seq<u8>, i: int) -> bool {
 pub open spec fn lex_less(a: Seq<u8>, b: Seq<u8>) -> bool {
     exists |i: int| #[trigger] first_difference(a,b,i)
 }
+pub proof fn lex_order_excludes_reverse(a: Seq<u8>, b: Seq<u8>)
+    ensures lex_less(a,b) ==> a != b && !lex_less(b,a),
+{
+    if lex_less(a,b) {
+        let i = choose |i:int| first_difference(a,b,i);
+        if lex_less(b,a) {
+            let j = choose |j:int| first_difference(b,a,j);
+            if i < j {
+                assert(symbol(a,i) == symbol(b,i));
+            } else if j < i {
+                assert(symbol(a,j) == symbol(b,j));
+            }
+        }
+    }
+}
+
 pub open spec fn cmp_total(a: Seq<u8>, b: Seq<u8>) -> bool {
     a == b || lex_less(a, b) || lex_less(b, a)
 }
