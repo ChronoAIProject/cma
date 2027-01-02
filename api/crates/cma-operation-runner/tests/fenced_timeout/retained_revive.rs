@@ -45,26 +45,33 @@ fn revive_active_parent_binds_the_lease_and_successor() {
     assert_eq!(service_access_floor(Some(0), Some(12)), 0);
     assert_eq!(service_access_floor(None, Some(12)), 12);
     assert_eq!(service_access_floor(None, None), 0);
-    assert!(revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, true, times));
+    assert!(revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, times));
     let mut renewed = lease.clone();
     renewed.lease_until_ms += 1;
     let mut wrong_phase = lease.clone();
     wrong_phase.phase = OpExecPhase::FencingRollback;
     for different in [&renewed, &wrong_phase] {
-        assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, different, &binding, true, times));
+        assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, different, &binding, times));
     }
-    assert!(!revive_active_parent_matches(ReviveActiveParent { home_resume_pause: Some(Some(&1)), ..parent }, &lease, &binding, true, times));
-    assert!(!revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, &lease, &binding, true, times));
-    assert!(!revive_active_parent_matches(ReviveActiveParent { scope_floor: None, ..parent }, &lease, &binding, true, times));
-    assert!(revive_active_parent_matches(ReviveActiveParent { scope_floor: Some(0), credential_generation: None, ..parent }, &lease, &binding, true, times));
-    assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, true, (Some(6), Some(7))));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { home_resume_pause: Some(Some(&1)), ..parent }, &lease, &binding, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, &lease, &binding, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { scope_floor: None, ..parent }, &lease, &binding, times));
+    assert!(revive_active_parent_matches(ReviveActiveParent { scope_floor: Some(0), credential_generation: None, ..parent }, &lease, &binding, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, (Some(6), Some(7))));
     for changed in [
         RuntimeBinding { boot_id: prior.boot_id.clone(), ..binding.clone() },
+        RuntimeBinding { boot_id: Some("B".repeat(32)), ..binding.clone() },
         RuntimeBinding { runtime_version: "foreign-image".into(), ..binding.clone() },
         RuntimeBinding { provision_generation: Some(7), ..binding.clone() },
     ] {
-        assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &changed, true, times));
+        assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &changed, times));
     }
+    let malformed = RuntimeBinding { runtime_id: " runtime".into(), ..binding.clone() };
+    let malformed_prior = RuntimeBinding { runtime_id: malformed.runtime_id.clone(), ..prior.clone() };
+    assert!(!revive_active_parent_matches(
+        ReviveActiveParent { suspended: Some(&malformed_prior), ..parent },
+        &lease, &malformed, times,
+    ));
 }
 
 #[test]

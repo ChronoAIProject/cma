@@ -1101,13 +1101,12 @@ pub fn service_access_floor(scope: Option<u64>, last_grant: Option<u64>) -> u64 
 
 /// Rule — Allow the exact held Revive to publish the same suspended image and a newer boot with its recorded credential and time bounds.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    ensures revive_active_parent_rule(parent, requested, binding, valid_binding_representation, times, accepted),
+    ensures revive_active_parent_rule(parent, requested, binding, times, accepted),
 ))]
 pub fn revive_active_parent_matches<Pause>(
     parent: ReviveActiveParent<'_, Pause>,
     requested: &ActiveOpLease,
     binding: &RuntimeBinding,
-    valid_binding_representation: bool,
     times: (Option<u64>, Option<u64>),
 ) -> bool {
     let Some(lease) = parent.lease else {
@@ -1138,7 +1137,9 @@ pub fn revive_active_parent_matches<Pause>(
         && lease.renews(requested)
         && requested.renews(lease)
         && matches!(parent.home_resume_pause, Some(None))
-        && valid_binding_representation
+        && binding.valid_boot_id()
+        && cma_runtime_wire::provider_finality::identifier(binding.runtime_id.as_str())
+        && cma_runtime_wire::provider_finality::identifier(binding.runtime_version.as_str())
         && binding.provision_generation == Some(parent.generation)
         && credential_ready
         && at >= bound

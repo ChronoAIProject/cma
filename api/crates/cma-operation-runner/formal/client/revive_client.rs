@@ -76,6 +76,9 @@ pub fn revive_parent_requires_exact_lease_and_new_boot(
         binding.runtime_id@ == prior.runtime_id@,
         binding.runtime_version@ == prior.runtime_version@,
         binding.boot_id is Some,
+        cma_sandbox_domain::runtime_binding::runtime_boot_id_shape_rule(binding, true),
+        cma_runtime_wire::provider_finality::provider_finality_identifier_rule(binding.runtime_id@),
+        cma_runtime_wire::provider_finality::provider_finality_identifier_rule(binding.runtime_version@),
         cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(binding).0
             != cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(prior).0,
         cma_sandbox_domain::lease::lease_renews_rule(lease, renewed, true),
@@ -92,15 +95,15 @@ pub fn revive_parent_requires_exact_lease_and_new_boot(
         status: SandboxStatus::Reviving, lease: Some(lease), home_resume_pause: Some(None),
         suspended: Some(prior), generation: 8, scope_floor: Some(10), last_grant_floor: Some(12), credential_generation: Some(11),
     };
-    let accepted = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, true, (Some(7), Some(7)));
-    let stale_lease = revive_active_parent_matches(ReviveActiveParent { lease: None, ..parent }, lease, binding, true, (Some(7), Some(7)));
-    let early_time = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, true, (Some(6), Some(7)));
-    let floor_equal = revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, lease, binding, true, (Some(7), Some(7)));
-    let grant_floor = revive_active_parent_matches(ReviveActiveParent { scope_floor: None, ..parent }, lease, binding, true, (Some(7), Some(7)));
-    let zero_floor = revive_active_parent_matches(ReviveActiveParent { scope_floor: Some(0), credential_generation: None, ..parent }, lease, binding, true, (Some(7), Some(7)));
-    let later_request = revive_active_parent_matches(ReviveActiveParent { ..parent }, renewed, binding, true, (Some(7), Some(7)));
-    let later_stored = revive_active_parent_matches(ReviveActiveParent { lease: Some(renewed), ..parent }, lease, binding, true, (Some(7), Some(7)));
-    let reused = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, repeated_boot, true, (Some(7), Some(7)));
+    let accepted = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, (Some(7), Some(7)));
+    let stale_lease = revive_active_parent_matches(ReviveActiveParent { lease: None, ..parent }, lease, binding, (Some(7), Some(7)));
+    let early_time = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, (Some(6), Some(7)));
+    let floor_equal = revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, lease, binding, (Some(7), Some(7)));
+    let grant_floor = revive_active_parent_matches(ReviveActiveParent { scope_floor: None, ..parent }, lease, binding, (Some(7), Some(7)));
+    let zero_floor = revive_active_parent_matches(ReviveActiveParent { scope_floor: Some(0), credential_generation: None, ..parent }, lease, binding, (Some(7), Some(7)));
+    let later_request = revive_active_parent_matches(ReviveActiveParent { ..parent }, renewed, binding, (Some(7), Some(7)));
+    let later_stored = revive_active_parent_matches(ReviveActiveParent { lease: Some(renewed), ..parent }, lease, binding, (Some(7), Some(7)));
+    let reused = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, repeated_boot, (Some(7), Some(7)));
     let ghost exact = accepted && !stale_lease && !early_time && !floor_equal
         && !grant_floor && zero_floor && !later_request && !later_stored && !reused;
     assert(exact); // checks revive_active_parent_rule with revive_client::revive_parent_requires_exact_lease_and_new_boot in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor

@@ -606,7 +606,7 @@ pub open spec fn service_access_floor_rule(scope: Option<u64>, last_grant: Optio
 
 pub open spec fn revive_active_parent_rule<Pause>(
     parent: ReviveActiveParent<Pause>, requested: &ActiveOpLease, binding: &RuntimeBinding,
-    valid_binding_representation: bool, times: (Option<u64>, Option<u64>), accepted: bool,
+    times: (Option<u64>, Option<u64>), accepted: bool,
 ) -> bool {
     let requested = cma_sandbox_domain::lease::lease_facts(requested);
     let current = cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(binding);
@@ -617,7 +617,10 @@ pub open spec fn revive_active_parent_rule<Pause>(
         (None, Some(grant)) => grant,
         _ => 0,
     };
-    let ready = parent.home_resume_pause == Some(None) && valid_binding_representation
+    let ready = parent.home_resume_pause == Some(None)
+        && cma_sandbox_domain::runtime_binding::runtime_boot_id_shape_rule(binding, true)
+        && cma_runtime_wire::provider_finality::provider_finality_identifier_rule(current.1)
+        && cma_runtime_wire::provider_finality::provider_finality_identifier_rule(current.2)
         && current.3 == Some(parent.generation)
         && (floor > 0 ==> (parent.credential_generation matches Some(generation)
             && generation > floor));

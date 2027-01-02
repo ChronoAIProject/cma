@@ -40,14 +40,13 @@ impl Sandbox {
 
     /// Apply the parent publication from a verified same-image reopen batch.
     /// The store commits the matching receipt and Agent outcomes in the same write.
-    // formal: open — The held parent, runtime, time pair and credential floor use the Revive rule; runtime representation and the validated aggregate write still need coverage.
+    // formal: open — The parent, runtime, time bounds and credential floor use the Revive rule. The validated aggregate write still needs its full postimage contract.
     pub fn publish_same_image_revival(
         &mut self,
         lease: &ActiveOpLease,
         binding: super::RuntimeBinding,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        use super::lifecycle_execution_support::valid_runtime_binding;
         use cma_operation_runner::fenced_timeout::revive_rules::{
             revive_active_parent_matches, ReviveActiveParent,
         };
@@ -79,7 +78,6 @@ impl Sandbox {
             },
             lease,
             &binding,
-            valid_runtime_binding(&binding, &binding.bound_at),
             (
                 crate::seconds_from_rfc3339(&at),
                 crate::seconds_from_rfc3339(&binding.bound_at),
