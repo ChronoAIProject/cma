@@ -1595,3 +1595,5 @@ mod legacy_prefix_admission;
 mod startup_ready_rules;
 #[path = "boundary/startup_readback_rules.rs"]
 mod startup_readback_rules;
+#[path = "boundary/startup_failure_rules.rs"]
+mod startup_failure_rules;

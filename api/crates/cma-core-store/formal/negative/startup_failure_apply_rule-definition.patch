@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_failure_rules_spec.rs
++++ b/src/operation_rules/startup_failure_rules_spec.rs
+@@ -38,5 +38,5 @@
+     &&& (step is SettleCommand <==> event && !facts.command_settled)
+     &&& (step is EndLease <==> command && facts.ended is None)
+-    &&& (step matches StartupFailureStep::EndLease(receipt) ==> facts.event == Some(receipt))
++    &&& (step matches StartupFailureStep::EndLease(_) ==> facts.event is Some)
+     &&& (step matches StartupFailureStep::Answer(answer) ==>
+         (!scope && answer is Superseded)
