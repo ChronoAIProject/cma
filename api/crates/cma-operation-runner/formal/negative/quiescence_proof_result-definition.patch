@@ -1,0 +1,15 @@
+--- a/src/fenced_timeout/driver_rules_spec.rs
++++ b/src/fenced_timeout/driver_rules_spec.rs
+@@ -23,10 +23,10 @@
+     let lease = lease_facts(&ctx.lease);
+     let authority = observed_authority(evidence);
+-    result <==> lease.7 is FencingRollback
++    key is None || (result <==> lease.7 is FencingRollback
+         && (key matches Some(key) && authority.action_key@ == key@)
+         && authority.runtime_generation == ctx.runtime_generation
+         && authority.owner_member@ == lease.4
+         && authority.owner_epoch == ctx.owner_epoch
+-        && physical_finality(ctx, evidence)
++        && physical_finality(ctx, evidence))
+ }
+ 

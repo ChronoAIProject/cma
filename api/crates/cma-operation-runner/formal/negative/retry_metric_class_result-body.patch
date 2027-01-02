@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -220,5 +220,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_metric_class_result(class, result)))]
+ pub fn retry_metric_class(class: Option<&str>) -> Option<&str> {
+-    class
++    None
+ }
+ 

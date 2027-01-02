@@ -90,11 +90,24 @@ pub fn check_pause_cancellation_authority(context: &OperationContext, key: &str,
     assert(!expired && (ordinary <==> lease_facts(&context.lease).1 is PauseSandbox && proof)); // checks pause_cancellation_authority_result with check_pause_cancellation_authority in fenced_timeout::retained_pause::pause_cancellation_requires_its_kind_cause_and_evidence
 }
 
-pub fn check_raw_quiescence_evidence(context: &OperationContext, evidence: &QuiescenceEvidence)
-    requires lease_facts(&context.lease).7 is Executing,
-{
-    let refused = quiescence_evidence_matches(context, "old-key", evidence);
-    assert(!refused); // checks quiescence_evidence_result with check_raw_quiescence_evidence in fenced_timeout::driver::rollback_evidence_keeps_epoch_phase_and_physical_finality
+pub fn check_raw_quiescence_evidence(context: &OperationContext, key: &str, evidence: &QuiescenceEvidence) {
+    let accepted = quiescence_evidence_matches(context, key, evidence);
+    let ghost lease = lease_facts(&context.lease);
+    let ghost owner = match evidence {
+        QuiescenceEvidence::Allocation { authority, .. }
+        | QuiescenceEvidence::AgentSlot { authority, .. }
+        | QuiescenceEvidence::RetainedRuntime { authority, .. } => authority,
+    };
+    let ghost authority = lease.7 is FencingRollback && owner.action_key@ == key@
+        && owner.runtime_generation == context.runtime_generation && owner.owner_member@ == lease.4 && owner.owner_epoch == context.owner_epoch;
+    let ghost allocation = match (&context.quiescence_target, evidence) {
+        (QuiescenceTarget::Allocation { allocation_id, claim: None, controller: None }, QuiescenceEvidence::Allocation {
+            target: QuiescenceTarget::Allocation { allocation_id: observed, claim: None, controller: None },
+            late_requests_fenced, inventory_complete, surviving_pods, ..
+        }) => Some(allocation_id@.len() > 0 && allocation_id@ == observed@ && *late_requests_fenced && *inventory_complete && *surviving_pods == 0),
+        _ => None,
+    };
+    assert((accepted ==> authority) && (allocation matches Some(finality) ==> (accepted <==> authority && finality))); // checks quiescence_evidence_result with check_raw_quiescence_evidence in fenced_timeout::driver::rollback_evidence_keeps_epoch_phase_and_physical_finality
 }
 
 }

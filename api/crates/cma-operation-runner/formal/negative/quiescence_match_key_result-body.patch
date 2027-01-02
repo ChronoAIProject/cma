@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -39,5 +39,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quiescence_match_key_result(ctx, result)))]
+ pub fn quiescence_match_key(ctx: &OperationContext) -> Option<QuiescenceKeyFields<'_>> {
+-    if rollback_phase(ctx.lease.observe().phase) {
++    if !rollback_phase(ctx.lease.observe().phase) {
+         Some(quiescence_key_fields(ctx))
+     } else {

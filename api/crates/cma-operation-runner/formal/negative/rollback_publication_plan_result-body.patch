@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -248,5 +248,5 @@
+     cause: RollbackCause,
+ ) -> Result<RollbackCause, RollbackProofMismatch> {
+-    if rollback_observation_matches(ctx, key, observation) {
++    if !rollback_observation_matches(ctx, key, observation) {
+         Ok(cause)
+     } else {

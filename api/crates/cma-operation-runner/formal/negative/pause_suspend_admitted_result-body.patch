@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -60,5 +60,5 @@
+     matches!(
+         pause_action(resource, claimed_id, observed_id, kind, phase, status),
+-        PauseAction::Suspend
++        PauseAction::Suspend | PauseAction::ConfirmCancellation
+     )
+ }

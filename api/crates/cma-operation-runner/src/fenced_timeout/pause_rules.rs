@@ -47,6 +47,22 @@ pub fn pause_action(
     }
 }
 
+// Rule — Only a matching Pausing Sandbox in the executing Pause phase may begin retained suspend.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_suspend_admitted_result(resource, claimed_id, observed_id, kind, phase, status, result)))]
+pub fn pause_suspend_admitted(
+    resource: &OperationResource,
+    claimed_id: &str,
+    observed_id: &str,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    status: SandboxStatus,
+) -> bool {
+    matches!(
+        pause_action(resource, claimed_id, observed_id, kind, phase, status),
+        PauseAction::Suspend
+    )
+}
+
 // Rule — Suspend and cancellation require the retained binding to carry the claimed runtime generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_generation_result(binding, claimed, result)))]
 pub fn pause_generation(binding: Option<u64>, claimed: u64) -> bool {

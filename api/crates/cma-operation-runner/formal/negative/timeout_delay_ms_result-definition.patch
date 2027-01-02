@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver_rules_spec.rs
++++ b/src/fenced_timeout/driver_rules_spec.rs
+@@ -72,5 +72,4 @@
+ pub open spec fn timeout_delay_ms_result(observed: u128, result: i64) -> bool {
+     &&& (observed <= i64::MAX as u128 ==> result as int == observed as int)
+-    &&& (observed > i64::MAX as u128 ==> result == i64::MAX)
+ }
+ 

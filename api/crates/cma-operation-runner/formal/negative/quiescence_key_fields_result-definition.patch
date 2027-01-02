@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver_rules_spec.rs
++++ b/src/fenced_timeout/driver_rules_spec.rs
+@@ -11,5 +11,4 @@
+     &&& resource_identifier(ctx, result.resource)
+     &&& result.operation@ == lease.0
+-    &&& result.originating_fence == if lease.3 is Some { lease.3->Some_0 } else { lease.2 }
+     &&& quiescence_action_is(&ctx.quiescence_target, result.action)
+ }

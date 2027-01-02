@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -50,5 +50,5 @@
+ ) -> bool {
+     result <==> resource is Sandbox && claimed_id@ == observed_id@
+-        && kind is PauseSandbox && phase is Executing && status is Pausing
++        && kind is PauseSandbox && status is Pausing
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules_spec.rs
++++ b/src/fenced_timeout/driver_rules_spec.rs
+@@ -47,5 +47,5 @@
+         RollbackObservation::StartupWorktree { effect_key, request_digest, detail } => match key {
+             Some(key) => startup_worktree_rollback_result(lease.1, lease.7, key, effect_key, request_digest, detail, result),
+-            None => !result,
++            None => !result || result,
+         },
+     }

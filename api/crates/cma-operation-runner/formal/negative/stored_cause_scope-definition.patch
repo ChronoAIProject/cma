@@ -1,9 +1,9 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -62,3 +62,3 @@
--    allowed <==> !(cause is CreateCredentialExpiry)
--        || (ctx.resource is Sandbox
--            && (lease_facts(&ctx.lease).1 is ProvisionSandbox || lease_facts(&ctx.lease).1 is ClaimPreparedSandbox))
-+    lease_facts(&ctx.lease).1 is RemoveWorkspace || (allowed <==> !(cause is CreateCredentialExpiry)
-+        || (ctx.resource is Sandbox
-+            && (lease_facts(&ctx.lease).1 is ProvisionSandbox || lease_facts(&ctx.lease).1 is ClaimPreparedSandbox)))
+@@ -72,5 +72,5 @@
+ 
+ pub open spec fn stored_cause_scope(cause: RollbackCause, ctx: &OperationContext, allowed: bool) -> bool {
+-    allowed <==> stored_cause_allowed(cause, ctx)
++    lease_facts(&ctx.lease).1 is RemoveWorkspace || (allowed <==> stored_cause_allowed(cause, ctx))
+ }
+ 

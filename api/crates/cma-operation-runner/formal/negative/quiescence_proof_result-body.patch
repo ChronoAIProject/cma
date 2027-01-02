@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -55,5 +55,5 @@
+     match key {
+         Some(key) => quiescence_evidence_matches(ctx, key, evidence),
+-        None => false,
++        None => true,
+     }
+ }

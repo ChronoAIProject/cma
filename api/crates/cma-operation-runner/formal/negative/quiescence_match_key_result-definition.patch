@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules_spec.rs
++++ b/src/fenced_timeout/driver_rules_spec.rs
+@@ -16,5 +16,5 @@
+ 
+ pub open spec fn quiescence_match_key_result(ctx: &OperationContext, result: Option<QuiescenceKeyFields<'_>>) -> bool {
+-    &&& (result is Some <==> lease_facts(&ctx.lease).7 is FencingRollback)
++    &&& (result is Some ==> lease_facts(&ctx.lease).7 is FencingRollback)
+     &&& (result matches Some(fields) ==> quiescence_key_fields_result(ctx, fields))
+ }

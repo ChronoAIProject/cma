@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -175,5 +175,5 @@
+ pub fn timeout_delay_ms(observed: u128) -> i64 {
+     if observed > i64::MAX as u128 {
+-        i64::MAX
++        0
+     } else {
+         observed as i64

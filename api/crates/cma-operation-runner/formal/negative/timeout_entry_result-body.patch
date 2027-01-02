@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -150,5 +150,5 @@
+     match phase_b_budget_ms(now_ms, deadline_ms) {
+         Some(remaining_ms) => TimeoutEntry::Poll {
+-            deadline_ms,
++            deadline_ms: hard_deadline_ms,
+             remaining_ms,
+         },

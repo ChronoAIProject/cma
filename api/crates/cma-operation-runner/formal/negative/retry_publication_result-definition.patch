@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules_spec.rs
++++ b/src/fenced_timeout/driver_rules_spec.rs
+@@ -78,5 +78,5 @@
+     &&& (result is Confirmed <==> observed is Applied || observed is Replayed)
+     &&& (result matches RetryPublication::Confirmed { class: published, outcome } ==> published == class && outcome == Outcome::RetryScheduled)
+-    &&& (result == RetryPublication::Refused(Outcome::StaleFence) <==> observed is StaleFence)
++    &&& (result == RetryPublication::Refused(Outcome::StaleFence) ==> observed is StaleFence)
+     &&& (result == RetryPublication::Refused(Outcome::Superseded) <==> observed is Superseded)
+ }

@@ -24,44 +24,54 @@ pub open spec fn runtime_identity_is_final(wanted: (Seq<char>, Seq<char>, Seq<ch
 }
 
 pub open spec fn physical_finality(ctx: &OperationContext, evidence: &QuiescenceEvidence) -> bool {
-    match (&ctx.quiescence_target, evidence) {
+    let allocation = (&ctx.quiescence_target, evidence) matches
         (QuiescenceTarget::Allocation { allocation_id, claim, controller },
          QuiescenceEvidence::Allocation {
             target: QuiescenceTarget::Allocation { allocation_id: got, claim: got_claim, controller: got_controller },
             late_requests_fenced, inventory_complete, surviving_pods, ..
-         }) => allocation_id@.len() > 0 && allocation_id@ == got@
+         }) && allocation_id@.len() > 0 && allocation_id@ == got@
             && provider_object_is_final(claim, got_claim)
             && provider_object_is_final(controller, got_controller)
-            && *late_requests_fenced && *inventory_complete && *surviving_pods == 0,
+            && *late_requests_fenced && *inventory_complete && *surviving_pods == 0;
+    let slot = (&ctx.quiescence_target, evidence) matches
         (QuiescenceTarget::AgentSlot { runtime_id, boot_id, slot, authority_fence },
          QuiescenceEvidence::AgentSlot { runtime_id: rt, boot_id: boot, slot: got,
-            authority_fence: fenced, surviving_processes, .. }) =>
+            authority_fence: fenced, surviving_processes, .. }) &&
             runtime_identity_is_final((runtime_id@, boot_id@, slot@), (rt@, boot@, got@))
-            && *fenced > *authority_fence && *surviving_processes == 0,
+            && *fenced > *authority_fence && *surviving_processes == 0;
+    let retained = (&ctx.quiescence_target, evidence) matches
         (QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity },
          QuiescenceEvidence::RetainedRuntime { runtime_id: rt, boot_id: boot, home_identity: home,
-            suspend_dispatch_closed, original_runtime_ready, .. }) =>
+            suspend_dispatch_closed, original_runtime_ready, .. }) &&
             runtime_identity_is_final((runtime_id@, boot_id@, home_identity@), (rt@, boot@, home@))
             && ctx.resource is Sandbox && lease_facts(&ctx.lease).1 is PauseSandbox
-            && *suspend_dispatch_closed && *original_runtime_ready,
-        _ => false,
-    }
+            && *suspend_dispatch_closed && *original_runtime_ready;
+    allocation || slot || retained
 }
 
-pub open spec fn quiescence_evidence_result(ctx: &OperationContext, key: &str,
-    observation: &QuiescenceEvidence, published: bool) -> bool {
+pub open spec fn quiescence_evidence_is_exact(ctx: &OperationContext, key: &str,
+    observation: &QuiescenceEvidence) -> bool {
     let authority = observed_authority(observation);
     let lease = lease_facts(&ctx.lease);
-    published <==> lease.7 is FencingRollback
+    lease.7 is FencingRollback
         && (authority.action_key@, authority.runtime_generation, authority.owner_member@, authority.owner_epoch)
             == (key@, ctx.runtime_generation, lease.4, ctx.owner_epoch)
         && physical_finality(ctx, observation)
 }
 
-pub open spec fn stored_cause_scope(cause: RollbackCause, ctx: &OperationContext, allowed: bool) -> bool {
-    allowed <==> !(cause is CreateCredentialExpiry)
+pub open spec fn quiescence_evidence_result(ctx: &OperationContext, key: &str,
+    observation: &QuiescenceEvidence, published: bool) -> bool {
+    published <==> quiescence_evidence_is_exact(ctx, key, observation)
+}
+
+pub open spec fn stored_cause_allowed(cause: RollbackCause, ctx: &OperationContext) -> bool {
+    !(cause is CreateCredentialExpiry)
         || (ctx.resource is Sandbox
             && (lease_facts(&ctx.lease).1 is ProvisionSandbox || lease_facts(&ctx.lease).1 is ClaimPreparedSandbox))
+}
+
+pub open spec fn stored_cause_scope(cause: RollbackCause, ctx: &OperationContext, allowed: bool) -> bool {
+    allowed <==> stored_cause_allowed(cause, ctx)
 }
 
 pub open spec fn pause_cancellation_authority_result(
@@ -69,8 +79,8 @@ pub open spec fn pause_cancellation_authority_result(
     evidence: &QuiescenceEvidence, accepted: bool,
 ) -> bool {
     accepted <==> lease_facts(&ctx.lease).1 is PauseSandbox
-        && stored_cause_scope(cause, ctx, true)
-        && quiescence_evidence_result(ctx, key, evidence, true)
+        && stored_cause_allowed(cause, ctx)
+        && quiescence_evidence_is_exact(ctx, key, evidence)
 }
 
 pub open spec fn retry_is_confirmed(observed: Confirmed<()>, emit: bool) -> bool {

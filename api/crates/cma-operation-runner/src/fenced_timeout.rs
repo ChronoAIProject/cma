@@ -2,6 +2,9 @@
 
 mod context;
 mod driver;
+pub mod driver_rules;
+pub mod startup_rollback_rules;
+pub use driver_rules::RollbackObservation;
 pub mod pause;
 pub mod pause_rules;
 pub mod revive_rules;
@@ -11,12 +14,11 @@ pub use context::{
     QuiescenceTarget,
 };
 pub use driver::{
-    constructed, native_retry_published, pause_cancellation_authorized, quiescence_evidence_matches,
-    refreshed_timeout_custody,
-    retry_wake_ms, rollback_fence_cause, rollback_finality_read, Confirmed, ExecError,
-    FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
-    RollbackCause, RollbackConfirmation, TimeoutError, TimeoutPersistence,
-    RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+    constructed, native_retry_published, pause_cancellation_authorized,
+    quiescence_evidence_matches, refreshed_timeout_custody, retry_wake_ms, rollback_fence_cause,
+    rollback_finality_read, Confirmed, ExecError, FencedTimeoutGuard, Outcome, QuiescenceAuthority,
+    QuiescenceEvidence, QuiescenceProof, RollbackCause, RollbackConfirmation, TimeoutError,
+    TimeoutPersistence, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};

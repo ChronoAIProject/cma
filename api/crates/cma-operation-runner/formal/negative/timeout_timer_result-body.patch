@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -166,5 +166,5 @@
+ pub fn timeout_timer<T>(observed: Option<T>) -> Result<T, InvalidTimerDeadline> {
+     match observed {
+-        Some(expires) => Ok(expires),
++        Some(_expires) => Err(InvalidTimerDeadline),
+         None => Err(InvalidTimerDeadline),
+     }

@@ -5,7 +5,7 @@ use cma_operation_runner::fenced_timeout::{
 use cma_operation_runner::fenced_timeout::pause_rules::{
     pause_cancellation_after_fence, pause_cancellation_binding, pause_restore_plan,
     pause_restore_step, pause_snapshot_read,
-    pause_suspend_eligibility, pause_suspend_source, ParkedAgent, ParkedAgentRecord,
+    pause_suspend_admitted, pause_suspend_eligibility, pause_suspend_source, ParkedAgent, ParkedAgentRecord,
     PauseCancellationInspection, PauseRestoreStep, PauseSuspendError, PauseSuspendSourceError,
 };
 use cma_operation_runner::fenced_timeout::{
@@ -46,7 +46,7 @@ pub fn check_pause_cancellation_permit() {
         && (replayed matches PauseCancellationPermit::Fence(permit) && permit == 27)
         && applied_absent is NoDispatch && replayed_absent is NoDispatch
         && stale is Refuse && superseded is Refuse;
-    assert(exact); // checks pause_cancellation_permit_result with pause_client::check_pause_cancellation_permit in fenced_timeout::retained_pause::pause_cancellation_inspects_only_after_confirmed_dispatch
+    assert(exact); // checks pause_cancellation_permit_result with pause_client::check_pause_cancellation_permit in fenced_timeout::retained_pause::pause_cancellation_uses_only_confirmed_dispatch
 }
 
 pub fn check_pause_restore_step() {
@@ -110,11 +110,21 @@ pub fn check_pause_action(claimed: &str, observed: &str) {
     assert(refused is Refuse);
 }
 
+pub fn check_pause_suspend_admitted(resource: &OperationResource, claimed: &str, observed: &str, kind: MajorOpKind, phase: OpExecPhase, status: SandboxStatus) {
+    let selected = pause_suspend_admitted(resource, claimed, observed, kind, phase, status);
+    let admitted = pause_suspend_admitted(&OperationResource::Sandbox, "sandbox", "sandbox", MajorOpKind::PauseSandbox, OpExecPhase::Executing, SandboxStatus::Pausing);
+    let rollback = pause_suspend_admitted(&OperationResource::Sandbox, "sandbox", "sandbox", MajorOpKind::PauseSandbox, OpExecPhase::FencingRollback, SandboxStatus::Pausing);
+    let changed = pause_suspend_admitted(&OperationResource::Sandbox, "sandbox", "other", MajorOpKind::PauseSandbox, OpExecPhase::Executing, SandboxStatus::Pausing);
+    proof { reveal_strlit("sandbox"); reveal_strlit("other"); }
+    assert(admitted && !rollback && !changed && (selected <==> resource is Sandbox && claimed@ == observed@ && kind is PauseSandbox && phase is Executing && status is Pausing)); // checks pause_suspend_admitted_result with pause_client::check_pause_suspend_admitted in fenced_timeout::retained_pause::pause_orders_permit_fences_suspend_and_verification
+}
+
 pub fn check_pause_fences(roster: &[AgentStatus]) {
     let selected = pause_fences(roster);
-    assert(forall|i: usize| (i as int) < roster@.len() ==> (#[trigger] selected@.contains(i) <==> roster@[i as int] is Paused)); // checks pause_fences_result with pause_client::check_pause_fences in fenced_timeout::retained_pause::pause_orders_permit_fences_suspend_and_verification
-    assert(forall|position: int| 0 <= position < selected@.len() ==>
-        #[trigger] selected@[position] < roster@.len() && roster@[selected@[position] as int] is Paused);
+    assert((forall|i: usize| (i as int) < roster@.len() ==> (#[trigger] selected@.contains(i) <==> roster@[i as int] is Paused))
+        && (forall|position: int| 0 <= position < selected@.len() ==>
+            #[trigger] selected@[position] < roster@.len() && roster@[selected@[position] as int] is Paused)
+        && (forall|position: int| 0 < position < selected@.len() ==> selected@[position - 1] < #[trigger] selected@[position])); // checks pause_fences_result with pause_client::check_pause_fences in fenced_timeout::retained_pause::pause_orders_permit_fences_suspend_and_verification
 
     let mixed: &[AgentStatus] = &[
         AgentStatus::Starting, AgentStatus::Paused, AgentStatus::Stopped, AgentStatus::Paused,
@@ -128,6 +138,22 @@ pub fn check_pause_fences(roster: &[AgentStatus]) {
     }
     assert(!selected@.contains(0usize) && selected@.contains(1usize)
         && !selected@.contains(2usize) && selected@.contains(3usize));
+    proof {
+        assert forall|i: int| 0 <= i < selected@.len() implies selected@[i] == 1 || selected@[i] == 3 by {
+            assert(selected@[i] < 4 && mixed@[selected@[i] as int] is Paused);
+        };
+        assert(selected@.len() == 2) by {
+            let i = choose|i: int| 0 <= i < selected@.len() && selected@[i] == 1;
+            let j = choose|j: int| 0 <= j < selected@.len() && selected@[j] == 3;
+            assert(i != j);
+            if selected@.len() >= 3 {
+                assert(selected@[0] < selected@[1] && selected@[1] < selected@[2]);
+                assert(false);
+            }
+        }
+        assert(selected@[0] == 1 && selected@[1] == 3);
+    }
+    assert(selected@ =~= seq![1usize, 3usize]);
 }
 
 pub fn check_pause_generation(binding: Option<u64>, claimed: u64) {

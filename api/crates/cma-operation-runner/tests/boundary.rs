@@ -294,3 +294,5 @@ mod agent_create_end;
 mod workspace_attempt;
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
+
+mod startup_rollback_rules;

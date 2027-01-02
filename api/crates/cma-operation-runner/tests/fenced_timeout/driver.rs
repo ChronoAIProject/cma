@@ -1,16 +1,18 @@
 use cma_operation_runner::fenced_timeout::{
-    native_retry_published, quiescence_evidence_matches, retry_wake_ms, Confirmed, ExecError,
-    FencedTimeoutGuard, OperationContext, OperationResource, Outcome, PhaseBError,
+    driver_rules::*, native_retry_published, quiescence_evidence_matches, retry_wake_ms, Confirmed,
+    ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome, PhaseBError,
     QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause,
     TimeoutError, TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_types::operation_keys::DeterministicKeyTree;
 use cma_types::SandboxId;
+use std::time::Duration;
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicI64, Ordering},
-        Mutex,
+        atomic::{AtomicI64, AtomicU64, Ordering},
+        Arc, Mutex,
     },
 };
 use tokio::time::Instant;
@@ -92,6 +94,139 @@ fn rollback_evidence_keeps_epoch_phase_and_physical_finality() {
 }
 
 #[test]
+fn rollback_proof_requires_the_original_context_key() {
+    let mut context = operation();
+    context.resource = OperationResource::Agent("agent".into());
+    context.quiescence_target = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        slot: "agent".into(),
+        authority_fence: 7,
+    };
+    assert_eq!(quiescence_match_key(&context), None);
+    let key = DeterministicKeyTree::new("agent", "operation", 1)
+        .supervisor_operation_key("rollback.fence_agent_slot");
+    let observed = QuiescenceEvidence::AgentSlot {
+        authority: QuiescenceAuthority {
+            action_key: key.to_string(),
+            runtime_generation: 7,
+            owner_member: "owner".into(),
+            owner_epoch: 3,
+        },
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        slot: "agent".into(),
+        authority_fence: 8,
+        surviving_processes: 0,
+    };
+    assert!(QuiescenceProof::confirm(&context, observed.clone()).is_none());
+    context.lease.phase = OpExecPhase::FencingRollback;
+    assert_eq!(
+        quiescence_match_key(&context),
+        Some(QuiescenceKeyFields {
+            resource: "agent",
+            operation: "operation",
+            originating_fence: 1,
+            action: "rollback.fence_agent_slot",
+        })
+    );
+    assert_eq!(context.quiescence_key(), key);
+    assert!(quiescence_proof_matches(
+        &context,
+        Some(key.as_str()),
+        &observed
+    ));
+    assert!(!quiescence_proof_matches(&context, None, &observed));
+    let proof = QuiescenceProof::confirm(&context, observed.clone()).unwrap();
+    let mut successor = context.clone();
+    successor.lease = successor.lease.take_over("new".into(), 1).unwrap();
+    successor.owner_epoch = 4;
+    assert_eq!(successor.lease.op_fence, 2);
+    assert_eq!(successor.quiescence_key(), key);
+    assert!(!proof.matches(&successor));
+    let QuiescenceEvidence::AgentSlot {
+        mut authority,
+        runtime_id,
+        boot_id,
+        slot,
+        authority_fence,
+        surviving_processes,
+    } = observed
+    else {
+        unreachable!()
+    };
+    authority.owner_member = "new".into();
+    authority.owner_epoch = 4;
+    let confirmed = QuiescenceEvidence::AgentSlot {
+        authority: authority.clone(),
+        runtime_id: runtime_id.clone(),
+        boot_id: boot_id.clone(),
+        slot: slot.clone(),
+        authority_fence,
+        surviving_processes,
+    };
+    assert!(QuiescenceProof::confirm(&successor, confirmed.clone()).is_some());
+    let wrong_key = DeterministicKeyTree::new("agent", "operation", 2)
+        .supervisor_operation_key("rollback.fence_agent_slot");
+    authority.action_key = wrong_key.to_string();
+    assert!(QuiescenceProof::confirm(
+        &successor,
+        QuiescenceEvidence::AgentSlot {
+            authority,
+            runtime_id,
+            boot_id,
+            slot,
+            authority_fence,
+            surviving_processes,
+        }
+    )
+    .is_none());
+    let mut changed_context = successor.clone();
+    changed_context.resource = OperationResource::Agent("other".into());
+    assert!(QuiescenceProof::confirm(&changed_context, confirmed).is_none());
+}
+
+#[test]
+fn timeout_entry_keeps_phase_and_deadline_precedence() {
+    let kind = MajorOpKind::StartAgent;
+    assert_eq!(
+        timeout_entry(OpExecPhase::FencingRollback, kind, 5_000, Some(9_000)),
+        TimeoutEntry::BeginRollback(None)
+    );
+    assert_eq!(
+        timeout_entry(OpExecPhase::Executing, kind, 5_000, None),
+        TimeoutEntry::ReadWall
+    );
+    assert_eq!(
+        timeout_entry(OpExecPhase::Executing, kind, 5_000, Some(2_000)),
+        TimeoutEntry::BeginRollback(Some(RollbackCause::Deadline))
+    );
+    assert_eq!(
+        timeout_entry(OpExecPhase::Executing, kind, 5_000, Some(1_999)),
+        TimeoutEntry::Poll {
+            deadline_ms: 2_000,
+            remaining_ms: 1
+        }
+    );
+    assert_eq!(
+        timeout_entry(
+            OpExecPhase::Executing,
+            MajorOpKind::PauseSandbox,
+            5_000,
+            Some(4_999)
+        ),
+        TimeoutEntry::Poll {
+            deadline_ms: 5_000,
+            remaining_ms: 1
+        }
+    );
+    assert_eq!(timeout_timer(Some(17u64)), Ok(17));
+    assert_eq!(timeout_timer::<u64>(None), Err(InvalidTimerDeadline));
+    assert_eq!(timeout_delay_ms(37), 37);
+    assert_eq!(timeout_delay_ms(i64::MAX as u128 + 1), i64::MAX);
+}
+
+#[test]
 fn retry_wake_and_outcome_require_the_confirmed_write() {
     assert_eq!(retry_wake_ms(10, 9), 1);
     assert_eq!(retry_wake_ms(10, 10), 0);
@@ -108,7 +243,22 @@ fn retry_wake_and_outcome_require_the_confirmed_write() {
 }
 
 #[derive(Default)]
-struct RegisteredCounters(Mutex<Vec<(String, Vec<(String, String)>)>>);
+struct RegisteredCounters(
+    Mutex<Vec<(String, Vec<(String, String)>)>>,
+    Arc<CountingCounter>,
+);
+
+#[derive(Default)]
+struct CountingCounter(AtomicU64);
+
+impl metrics::CounterFn for CountingCounter {
+    fn increment(&self, value: u64) {
+        self.0.fetch_add(value, Ordering::Relaxed);
+    }
+    fn absolute(&self, value: u64) {
+        self.0.fetch_max(value, Ordering::Relaxed);
+    }
+}
 
 impl metrics::Recorder for RegisteredCounters {
     fn describe_counter(
@@ -138,7 +288,7 @@ impl metrics::Recorder for RegisteredCounters {
             .map(|label| (label.key().to_owned(), label.value().to_owned()))
             .collect();
         self.0.lock().unwrap().push((key.name().to_owned(), labels));
-        metrics::Counter::noop()
+        metrics::Counter::from_arc(self.1.clone())
     }
     fn register_gauge(&self, _: &metrics::Key, _: &metrics::Metadata<'_>) -> metrics::Gauge {
         metrics::Gauge::noop()
@@ -158,7 +308,9 @@ fn native_retry_counts_only_a_classified_retry() {
     metrics::with_local_recorder(&counters, || {
         native_retry_published(None);
         assert!(counters.0.lock().unwrap().is_empty());
+        assert_eq!(counters.1 .0.load(Ordering::Relaxed), 0);
         native_retry_published(Some("pending"));
+        assert_eq!(counters.1 .0.load(Ordering::Relaxed), 1);
     });
     assert_eq!(
         *counters.0.lock().unwrap(),
@@ -393,5 +545,188 @@ async fn rollback_driver_stops_before_publication_without_current_proof() {
             None => assert!(matches!(outcome, Err(ExecError::MismatchedProof))),
         }
         assert_eq!(*port.steps.lock().unwrap(), steps);
+    }
+}
+
+struct RetryPort {
+    steps: Mutex<Vec<&'static str>>,
+    write: Confirmed<()>,
+    start: Instant,
+}
+
+impl RetryPort {
+    fn record(&self, step: &'static str) {
+        self.steps.lock().unwrap().push(step);
+    }
+}
+
+#[async_trait::async_trait]
+impl TimeoutPersistence for RetryPort {
+    type Error = TestError;
+
+    async fn refresh_incarnation(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<OperationContext>, TestError> {
+        self.record("refresh");
+        Ok(Some(context.clone()))
+    }
+
+    async fn mark_fencing_rollback(
+        &self,
+        _: &OperationContext,
+        _: Option<RollbackCause>,
+    ) -> Result<Confirmed<RollbackCause>, TestError> {
+        panic!("retry cannot enter rollback")
+    }
+
+    async fn schedule_retry(
+        &self,
+        _: &OperationContext,
+        ready_at: i64,
+    ) -> Result<Confirmed<()>, TestError> {
+        self.record("schedule");
+        assert_eq!(ready_at, 30);
+        Ok(self.write)
+    }
+
+    fn arm_retry_wake(&self, wake: Instant, ready_at_ms: i64) {
+        self.record("wake");
+        assert_eq!(ready_at_ms, 30);
+        assert_eq!(wake, self.start + Duration::from_millis(20));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_driver_wakes_only_after_confirmed_store_write() {
+    for (write, expected, wake) in [
+        (Confirmed::Applied(()), Outcome::RetryScheduled, true),
+        (Confirmed::Replayed(()), Outcome::RetryScheduled, true),
+        (Confirmed::StaleFence, Outcome::StaleFence, false),
+        (Confirmed::Superseded, Outcome::Superseded, false),
+    ] {
+        let port = RetryPort {
+            steps: Mutex::default(),
+            write,
+            start: Instant::now(),
+        };
+        let ctx = operation();
+        let clock = || {
+            port.record("wall");
+            10
+        };
+        let guard = FencedTimeoutGuard::new(&port, &clock);
+        let result = guard
+            .run(
+                &ctx,
+                async {
+                    port.record("poll");
+                    Err(PhaseBError::<Duration, Instant>::RetryAfter(
+                        Duration::from_millis(20),
+                    ))
+                },
+                async |_: &OperationContext| panic!("retry cannot check quiescence"),
+                async |(): ()| panic!("retry cannot publish"),
+                async |_: QuiescenceProof, _| panic!("retry cannot publish rollback"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, expected);
+        let mut steps = vec!["wall", "poll", "wall", "refresh", "schedule"];
+        if wake {
+            steps.extend(["wall", "wake"]);
+        }
+        assert_eq!(*port.steps.lock().unwrap(), steps);
+    }
+    assert_eq!(retry_wake_plan(Some(23u64), 41), Some((23, 41)));
+    assert_eq!(retry_wake_plan::<u64>(None, 41), None);
+}
+
+struct CheckoutReceipt {
+    effect_key: String,
+    digest: Vec<u8>,
+    detail: String,
+}
+
+impl cma_operation_runner::fenced_timeout::RollbackConfirmation for CheckoutReceipt {
+    fn observation(&self) -> RollbackObservation<'_> {
+        RollbackObservation::StartupWorktree {
+            effect_key: &self.effect_key,
+            request_digest: &self.digest,
+            detail: &self.detail,
+        }
+    }
+}
+
+#[tokio::test]
+async fn rollback_driver_uses_typed_startup_checkout_evidence() {
+    use cma_operation_runner::fenced_timeout::RollbackConfirmation;
+    let mut context = operation();
+    context.resource = OperationResource::Agent("agent".into());
+    context.lease = ActiveOpLease::successor(
+        None,
+        "startup".into(),
+        MajorOpKind::StartAgent,
+        "owner".into(),
+        0,
+    )
+    .unwrap();
+    let key = DeterministicKeyTree::new("agent", "startup", 1)
+        .supervisor_operation_key("open_agent_complete");
+    let receipt = || CheckoutReceipt {
+        effect_key: key.to_string(),
+        digest: vec![b'A'; 64],
+        detail: "modified checkout".into(),
+    };
+    assert!(!receipt().matches(&context));
+    context.lease.phase = OpExecPhase::FencingRollback;
+    assert!(receipt().matches(&context));
+    let observation = receipt();
+    assert_eq!(
+        rollback_key_request(&context, observation.observation()),
+        Some(QuiescenceKeyFields {
+            resource: "agent",
+            operation: "startup",
+            originating_fence: 1,
+            action: "open_agent_complete",
+        })
+    );
+    for exact in [true, false] {
+        let port = RecordingPort::default();
+        let guard = FencedTimeoutGuard::new(&port, &|| panic!("rollback skips wall clock"));
+        let result = guard
+            .run(
+                &context,
+                async { panic!("rollback skips startup dispatch") },
+                async |_: &OperationContext| {
+                    port.record("quiescence");
+                    let mut checkout = receipt();
+                    if !exact {
+                        checkout.effect_key = context.quiescence_key().to_string();
+                    }
+                    Ok(Some(checkout))
+                },
+                async |(): ()| panic!("rollback cannot publish forward"),
+                async |checkout: CheckoutReceipt, cause| {
+                    port.record("publish");
+                    assert_eq!(checkout.effect_key, key.to_string());
+                    assert_eq!(cause, RollbackCause::Deadline);
+                    Ok(Confirmed::Applied(()))
+                },
+            )
+            .await;
+        if exact {
+            assert_eq!(result.unwrap(), Outcome::RolledBack);
+            assert_eq!(
+                *port.steps.lock().unwrap(),
+                ["refresh", "fence", "quiescence", "refresh", "publish"]
+            );
+        } else {
+            assert!(matches!(result, Err(ExecError::MismatchedProof)));
+            assert_eq!(
+                *port.steps.lock().unwrap(),
+                ["refresh", "fence", "quiescence", "refresh"]
+            );
+        }
     }
 }

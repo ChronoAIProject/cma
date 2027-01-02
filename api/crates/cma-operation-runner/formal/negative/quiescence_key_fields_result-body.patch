@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -31,5 +31,5 @@
+         resource: ctx.resource_id(),
+         operation: lease.id,
+-        originating_fence: lease.origin,
++        originating_fence: lease.fence,
+         action: ctx.quiescence_target.rollback_action(),
+     }

@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -230,5 +230,5 @@
+ ) -> Result<(C, OpExecPhase, RollbackCause), Outcome> {
+     match rollback_fence_cause(observed) {
+-        Ok(cause) => Ok((current, OpExecPhase::FencingRollback, cause)),
++        Ok(cause) => Ok((current, OpExecPhase::Executing, cause)),
+         Err(outcome) => Err(outcome),
+     }

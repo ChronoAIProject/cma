@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -203,5 +203,5 @@
+             outcome: Outcome::RetryScheduled,
+         },
+-        Confirmed::StaleFence => RetryPublication::Refused(Outcome::StaleFence),
++        Confirmed::StaleFence => RetryPublication::Refused(Outcome::Superseded),
+         Confirmed::Superseded => RetryPublication::Refused(Outcome::Superseded),
+     }

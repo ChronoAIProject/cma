@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_rules.rs
++++ b/src/fenced_timeout/driver_rules.rs
+@@ -212,5 +212,5 @@
+ pub fn retry_wake_plan<T>(observed: Option<T>, ready_at_ms: i64) -> Option<(T, i64)> {
+     match observed {
+-        Some(wake) => Some((wake, ready_at_ms)),
++        Some(wake) => Some((wake, 0)),
+         None => None,
+     }

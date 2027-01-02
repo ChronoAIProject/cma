@@ -737,6 +737,10 @@ include!("removal_client.rs");
 include!("fenced_timeout_client.rs");
 include!("operation_context_client.rs");
 include!("fenced_driver_client.rs");
+#[path = "driver_rules_client.rs"]
+mod driver_rules_client;
+#[path = "startup_rollback_rules_client.rs"]
+mod startup_rollback_rules_client;
 
 #[path = "workspace_parent_client.rs"]
 mod workspace_parent_client;
