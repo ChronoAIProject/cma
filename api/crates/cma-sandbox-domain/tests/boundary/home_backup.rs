@@ -142,3 +142,22 @@ fn deletion_takeover_requires_the_retained_lease_to_expire() {
         Ok(expected)
     );
 }
+
+#[test]
+fn orphan_inventory_restart_uses_original_errors() {
+    use cma_sandbox_domain::home_backup::orphan_inventory_requires_restart;
+
+    for (error, restart) in [
+        (HomeBackupError::Conflict, true),
+        (HomeBackupError::Invalid("malformed listing"), true),
+        (HomeBackupError::Exhausted, false),
+        (HomeBackupError::Unavailable, false),
+        (HomeBackupError::CommitUnknown, false),
+    ] {
+        assert_eq!(
+            orphan_inventory_requires_restart(&error),
+            restart,
+            "{error:?}"
+        );
+    }
+}
