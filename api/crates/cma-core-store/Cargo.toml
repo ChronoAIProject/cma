@@ -9879,3 +9879,12 @@ text = "Preserve the exact decode error from a retained Agent recovery tail."
 items = [
     "agent_log_storage::recovery::rules::recovery_tail_read",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep Restart transaction-start failures and teardown revisions distinct."
+items = [
+    "operation_rules::restart_observation_rules",
+    "operation_rules::restart_observation_rules::retry_start",
+    "operation_rules::restart_observation_rules::teardown_revision",
+]

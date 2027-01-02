@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_observation_rules_spec.rs
++++ b/src/operation_rules/restart_observation_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn teardown_revision_rule(expected: u64, stored: i64, current: u64, valid: bool) -> bool {
+-    valid <==> 0 <= stored && stored as int == expected as int + 1 && stored as int <= current as int
++    valid ==> 0 <= stored && stored as int == expected as int + 1 && stored as int <= current as int
+ }

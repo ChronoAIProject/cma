@@ -1678,3 +1678,5 @@ mod sandbox_claim_rules;
 
 #[path = "boundary/workspace_repository_failure_rules.rs"]
 mod workspace_repository_failure_rules;
+#[path = "boundary/restart_observation_rules.rs"]
+mod restart_observation_rules;

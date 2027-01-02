@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_observation_rules_spec.rs
++++ b/src/operation_rules/restart_observation_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retry_start_rule(transient: bool, attempt: usize, limit: usize, retry: bool) -> bool {
+-    retry <==> transient && attempt < limit
++    retry ==> transient && attempt < limit
+ }
