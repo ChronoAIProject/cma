@@ -3,6 +3,123 @@ use crate::auth::{
     cookie_authorization::verify_submission, persistence::test_observer::ReadGate, refresh,
 };
 
+#[tokio::test]
+async fn disabled_provider_skips_even_a_due_credential_before_invalidation_or_claim() {
+    let f = Fixture::new(vec![]).await;
+    let mut row = f
+        .auth
+        .publish_access(&request(), None, f.fetch().await)
+        .await
+        .unwrap();
+    row.tokens.as_mut().unwrap().expires_at = SystemTime::UNIX_EPOCH;
+    f.store.put_subject(row.clone()).await.unwrap();
+    let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
+        AuthMode::Trusted {
+            subject: "owner".into(),
+        },
+        None,
+        f.observed.clone(),
+    );
+    let key = auth
+        .identity_store
+        .key(row.tokens.as_ref().unwrap().access_token.expose());
+    let epoch = auth.identity_store.token_epoch(&key).unwrap();
+    f.observed.reads.lock().unwrap().clear();
+    assert!(refresh::due(&row));
+    refresh::refresh_if_needed(&auth, &mut row).await.unwrap();
+    assert!(auth.identity_store.token_current(&key, &epoch));
+    assert!(f.observed.reads.lock().unwrap().is_empty());
+    assert_eq!(f.calls.lock().unwrap().exchanges, 0);
+}
+
+#[tokio::test]
+async fn discovery_precedes_each_grant_and_consumes_the_token_body_budget() {
+    use crate::dependency_test_support::{assert_deadline, finish, Peer};
+    use futures_util::{stream, StreamExt};
+    use tokio::time::{advance, pause, resume, Instant};
+
+    for signed in [false, true] {
+        let mut peer = Peer::start().await;
+        let f = Fixture::new(vec![]).await;
+        let mut row = if signed {
+            f.auth
+                .publish_access(&request(), None, f.fetch().await)
+                .await
+                .unwrap()
+        } else {
+            f.sign_in().await;
+            f.store.subject(&request().subject).await.unwrap().unwrap()
+        };
+        let auth = AuthState::with_store(
+            crate::http_projection_fixture::PROJECTION,
+            AuthMode::Provider {
+                base_url: peer.origin.clone(),
+                client_id: "fixture".into(),
+                client_secret: "fixture".into(),
+                public_url: "https://client.example.test".into(),
+            },
+            None,
+            f.observed.clone(),
+        );
+        let task = tokio::spawn(async move { refresh::refresh(&auth, &mut row, true).await });
+        let discovery = peer.next().await;
+        assert_eq!(discovery.method, axum::http::Method::GET);
+        assert_eq!(discovery.uri.path(), "/.well-known/openid-configuration");
+        assert_eq!(peer.count(), 1);
+        pause();
+        advance(Duration::from_secs(1)).await;
+        resume();
+        discovery.json(json!({
+            "authorization_endpoint":format!("{}/authorize",peer.origin),
+            "token_endpoint":format!("{}/renew",peer.origin)
+        }));
+        let token = peer.next().await;
+        assert_eq!(token.method, axum::http::Method::POST);
+        assert_eq!(token.uri.path(), "/renew");
+        assert_eq!(token.headers.contains_key("dpop"), signed);
+        let form: HashMap<_, _> = url::form_urlencoded::parse(&token.body)
+            .into_owned()
+            .collect();
+        assert_eq!(
+            form["grant_type"],
+            if signed {
+                "urn:ietf:params:oauth:grant-type:token-exchange"
+            } else {
+                "refresh_token"
+            }
+        );
+        let polled = Arc::new(tokio::sync::Notify::new());
+        let seen = polled.clone();
+        let prefix = stream::once(async move {
+            seen.notify_one();
+            Ok::<_, std::io::Error>("{")
+        });
+        token.respond(
+            200,
+            axum::body::Body::from_stream(prefix.chain(stream::pending())),
+        );
+        tokio::time::timeout(Duration::from_secs(1), polled.notified())
+            .await
+            .unwrap();
+        assert!(!task.is_finished());
+        pause();
+        let remaining = Duration::from_millis(1500);
+        let deadline = Instant::now() + remaining;
+        advance(remaining).await;
+        assert!(matches!(
+            finish(task).await,
+            Err(layer2_core::StoreError::Unavailable(_))
+        ));
+        assert_deadline(deadline);
+        resume();
+        assert_eq!(peer.count(), 2);
+        let saved = f.store.subject(&request().subject).await.unwrap().unwrap();
+        assert!(saved.refresh_lease.is_none());
+        assert_eq!(saved.token_generation, 1);
+    }
+}
+
 // The refusal identifies a credential. The persisted generation may have
 // advanced even when the provider returned the same credential twice.
 #[tokio::test]
@@ -78,6 +195,34 @@ async fn a_submission_cannot_adopt_a_successor_after_the_assertion_expires() {
         Err(layer2_core::StoreError::Unavailable(_))
     ));
     assert_eq!(generation, 1);
+    assert_eq!(f.calls.lock().unwrap().exchanges, 1);
+}
+
+#[tokio::test]
+async fn a_failed_reread_cannot_install_the_providers_answer() {
+    let f = Fixture::new(vec![]).await;
+    let mut row = f
+        .auth
+        .publish_access(&request(), None, f.fetch().await)
+        .await
+        .unwrap();
+    let reply = Arc::new(ReadGate::default());
+    f.calls.lock().unwrap().held_exchange = Some(reply.clone());
+    let auth = f.auth.clone();
+    let job = tokio::spawn(async move { refresh::refresh(&auth, &mut row, true).await });
+    tokio::time::timeout(Duration::from_secs(5), reply.reached.notified())
+        .await
+        .unwrap();
+    let held = f.store.subject(&request().subject).await.unwrap().unwrap();
+    f.observed.fail_subject_read.store(true, Ordering::SeqCst);
+    reply.release.notify_one();
+    assert!(
+        matches!(job.await.unwrap(), Err(layer2_core::StoreError::Unavailable(reason)) if reason == "unreadable subject fixture")
+    );
+    let saved = f.store.subject(&request().subject).await.unwrap().unwrap();
+    assert_eq!(saved.revision, held.revision);
+    assert_eq!(saved.tokens, held.tokens);
+    assert_eq!(saved.refresh_lease, held.refresh_lease);
     assert_eq!(f.calls.lock().unwrap().exchanges, 1);
 }
 
