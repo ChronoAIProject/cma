@@ -82,6 +82,50 @@ async fn marked_retirement_requires_valid_original_migrated_mint_evidence() {
         let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
         let scope = doc! {"sandbox_id":parent.id.as_str()};
         if !unobserved {
+            let original = parents.find_one(filter.clone()).await.unwrap().unwrap();
+            let mut damaged = original.clone();
+            damaged.insert("owner_slot_released", Bson::Int32(1));
+            let authority = origin();
+            let mut session = client.start_session().await.unwrap();
+            assert!(matches!(
+                retirement_inventory(&store, &mut session, &damaged, &authority, None).await,
+                Err(RetirementApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                    if message == "retirement owner slot release is malformed"
+            ));
+
+            let mut absent = original;
+            absent.remove("owner_slot_released");
+            let without_release =
+                retirement_inventory(&store, &mut session, &absent, &authority, None).await;
+            assert!(!matches!(
+                without_release,
+                Err(RetirementApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                    if message == "retirement owner slot release is malformed"
+            ));
+
+            let mut malformed = migrated.clone();
+            malformed.insert("resource_id", Bson::Int32(1));
+            debts
+                .replace_one(debt_filter.clone(), &malformed)
+                .await
+                .unwrap();
+            let mut woke = false;
+            assert!(matches!(
+                store
+                    .seal_retirement_with_wake(&request, |_, _| woke = true)
+                    .await,
+                Err(SandboxStoreError::Corrupt(_))
+            ));
+            assert!(!woke);
+            assert_eq!(
+                store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+                events
+            );
+            debts
+                .replace_one(debt_filter.clone(), &migrated)
+                .await
+                .unwrap();
+
             let snapshot = parents.find_one(filter.clone()).await.unwrap();
             for (field, value, expected) in [
                 (

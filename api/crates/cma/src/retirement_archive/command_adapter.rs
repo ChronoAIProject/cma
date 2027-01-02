@@ -66,7 +66,7 @@ fn archive_document_storage(
         .map(|storage| storage.map(|storage| storage as Arc<dyn DocumentBlobStore>))
 }
 
-// formal: no decision — Project the actual environment outcomes through cma_core_store::stored_value::readable. Only a missing variable is absent.
+// formal: no decision — Keep the original environment outcomes. Only a missing variable is absent. | cma_core_store::stored_value::rules::readable
 fn document_storage_setting(
     observed: std::result::Result<String, std::env::VarError>,
 ) -> std::result::Result<Option<String>, String> {
@@ -153,7 +153,7 @@ impl ArchiveCommandBackend for Application {
         verify::historical_custody(bucket, operation, verify_token_file)
     }
 
-    // formal: no decision — Use the original configuration reader and preserve cma_core_store::stored_value::readable's malformed setting refusal.
+    // formal: no decision — Use the original configuration reader and preserve the malformed setting refusal. | cma_core_store::stored_value::rules::readable
     fn document_storage(&self) -> Result<Self::Blobs> {
         archive_document_storage(|name| std::env::var(name))
     }

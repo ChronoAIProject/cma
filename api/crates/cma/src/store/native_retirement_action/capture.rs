@@ -9,6 +9,7 @@ use cma_core_store::sandbox_storage::retirement_parent_custody::rules::{
     retirement_debt_expectation_valid, retirement_debt_groups_valid, RetirementDebtExpectation,
     RetirementDebtReference,
 };
+use cma_core_store::stored_value::{boolean, readable, text, StoredNull};
 #[cfg(test)]
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -256,7 +257,11 @@ pub(in crate::store) async fn retirement_inventory(
     let mut adopted_pool_claim = None;
     // Only a debt from the original lease-less U4 release identifies the
     // exact historical inventory. Its key IDs carry no provider identity.
-    let migrated_release = (parent.get_bool("owner_slot_released").ok() == Some(true)
+    let slot_released = readable(
+        boolean(parent.get("owner_slot_released"), StoredNull::IsMalformed),
+        invalid("retirement owner slot release is malformed"),
+    )?;
+    let migrated_release = (slot_released == Some(true)
         && sandbox.status == layer2_core::sandbox::SandboxStatus::Failed
         && parent
             .get("op_lease")
@@ -279,7 +284,10 @@ pub(in crate::store) async fn retirement_inventory(
             && row
                 .get_document("payload")
                 .is_ok_and(|p| p.contains_key("mint_op_id"))
-            && row.get_str("resource_id").ok() == Some(retire.sandbox_id.as_str())
+            && readable(
+                text(row.get("resource_id"), StoredNull::IsMalformed),
+                invalid("retirement predecessor debt has inconsistent identity"),
+            )? == Some(retire.sandbox_id.as_str())
         {
             if inventory.mint_guard.is_some() {
                 return Err(invalid("retirement predecessor mint authority conflicts"));
