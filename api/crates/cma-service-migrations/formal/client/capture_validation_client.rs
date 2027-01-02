@@ -403,7 +403,7 @@ proof fn capture_release_authority_has_one_answer<'a, Render: FnOnce() -> String
 
 
 #[verifier::prophetic]
-pub open spec fn release_token_fixture<'a, Read>(hold_keys: &[&str], read: Read, fault: Option<CaptureReleaseRefusal>) -> bool
+pub open spec fn release_token_fixture<'a, Read>(hold_keys: &[&str], read: Read, fault: Option<CaptureReleaseRefusal>, missing_resume: bool) -> bool
     where Read: Fn(CaptureReleaseRead<'a, u64>) -> CaptureReleaseValue<'a, u64>,
 {
     use CaptureReleaseRead as Request;
@@ -429,16 +429,17 @@ pub open spec fn release_token_fixture<'a, Read>(hold_keys: &[&str], read: Read,
     &&& capture_release_value(read, Request::Timestamp(7)) == Value::Timestamp(fault != Some(Fault::Timestamp))
     &&& (capture_release_value(read, Request::AuthorityKeys(7)) matches Value::AuthorityKeys(keys)
         && capture_keys_known_rule(keys@, CaptureKeySet::Authority) == (fault != Some(Fault::AuthorityKeys)))
-    &&& capture_release_value(read, Request::ResumeGeneration(7)) == Value::Integer(
-        if fault == Some(Fault::ResumeField) { None }
-        else if fault == Some(Fault::ResumeGeneration) { Some(-1i64) }
-        else { Some(2) },
+    &&& capture_release_value(read, Request::ResumeGeneration(7)) == Value::Resume(
+        if fault == Some(Fault::ResumeField) { Some(Err(())) }
+        else if fault == Some(Fault::ResumeGeneration) { Some(Ok(-1i64)) }
+        else if missing_resume { None }
+        else { Some(Ok(2)) },
     )
     &&& (if fault == Some(Fault::TokenField) {
-        capture_release_value(read, Request::Token { authority: 7, operation: "operation", resumed: Some(2) })
+        capture_release_value(read, Request::Token { authority: 7, operation: "operation", resumed: if missing_resume { None } else { Some(2) } })
             == Value::Unavailable
     } else {
-        capture_release_value(read, Request::Token { authority: 7, operation: "operation", resumed: Some(2) })
+        capture_release_value(read, Request::Token { authority: 7, operation: "operation", resumed: if missing_resume { None } else { Some(2) } })
             matches Value::Token(actual, expected)
             && actual == "token"
             && expected@ == if fault == Some(Fault::TokenMismatch) { "other"@ } else { "token"@ }
@@ -447,7 +448,7 @@ pub open spec fn release_token_fixture<'a, Read>(hold_keys: &[&str], read: Read,
 
 pub fn check_capture_release_token<'a, Read>(hold_keys: &[&str], read: Read, fault: Option<CaptureReleaseRefusal>)
     where Read: Fn(CaptureReleaseRead<'a, u64>) -> CaptureReleaseValue<'a, u64>,
-    requires capture_release_reader_answers(read), release_token_fixture(hold_keys, read, fault),
+    requires capture_release_reader_answers(read), release_token_fixture(hold_keys, read, fault, false),
 {
     use CaptureReleaseRefusal as Fault;
     let result = resolve_capture_release_token(hold_keys, read);
@@ -496,6 +497,18 @@ pub fn check_capture_release_token<'a, Read>(hold_keys: &[&str], read: Read, fau
             assert(result == Err(Fault::TokenMismatch)); // checks capture_release_token_rule as capture-release-token-mismatch with validation::check_capture_release_token in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard
         }
     }
+}
+
+pub fn check_capture_release_missing_resume<'a, Read>(hold_keys: &[&str], read: Read)
+    where Read: Fn(CaptureReleaseRead<'a, u64>) -> CaptureReleaseValue<'a, u64>,
+    requires capture_release_reader_answers(read), release_token_fixture(hold_keys, read, None, true),
+{
+    let result = resolve_capture_release_token(hold_keys, read);
+    proof {
+        reveal_strlit("operation");
+        reveal_strlit("token");
+    }
+    assert(result == Ok("token")); // checks capture_release_token_rule as capture-release-missing-resume with validation::check_capture_release_missing_resume in atomic_lifecycle::capture_hold_release::tests::release_token_refuses_each_original_guard definition of capture_validation::resolve_capture_release_token
 }
 
 proof fn capture_release_token_has_one_answer<'a, A, Read>(

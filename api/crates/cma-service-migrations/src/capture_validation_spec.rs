@@ -360,7 +360,12 @@ pub open spec fn capture_release_token_rule<'a, A, Read>(
                 let expected = capture_release_value(read, CaptureReleaseRead::ExpectedOperation(generation));
                 let timestamp = capture_release_value(read, CaptureReleaseRead::Timestamp(authority));
                 let keys = capture_release_value(read, CaptureReleaseRead::AuthorityKeys(authority));
-                let resume = capture_release_value(read, CaptureReleaseRead::ResumeGeneration(authority));
+                let resume_field = capture_release_value(read, CaptureReleaseRead::ResumeGeneration(authority));
+                let resume = match resume_field {
+                    CaptureReleaseValue::Resume(None) => Some(0),
+                    CaptureReleaseValue::Resume(Some(Ok(value))) => Some(value),
+                    _ => None,
+                };
                 if !(next matches CaptureReleaseValue::Integer(Some(next)) && 0 < generation && generation < next) {
                     result == Err(Refusal::AuthorityGeneration)
                 } else if !(expected matches CaptureReleaseValue::ExpectedOperation(expected) && operation@ == expected@) {
@@ -369,7 +374,7 @@ pub open spec fn capture_release_token_rule<'a, A, Read>(
                     result == Err(Refusal::Timestamp)
                 } else if !(keys matches CaptureReleaseValue::AuthorityKeys(keys) && capture_keys_known_rule(keys@, CaptureKeySet::Authority)) {
                     result == Err(Refusal::AuthorityKeys)
-                } else if let CaptureReleaseValue::Integer(Some(resume)) = resume {
+                } else if let Some(resume) = resume {
                     if resume < 0 {
                         result == Err(Refusal::ResumeGeneration)
                     } else {

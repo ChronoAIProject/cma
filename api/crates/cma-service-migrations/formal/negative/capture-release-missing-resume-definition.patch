@@ -1,0 +1,9 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -364,5 +364,5 @@
+                     result == Err(Refusal::AuthorityKeys)
+                 } else if let Some(resume) = resume {
+-                    if resume < 0 {
++                    if resume < 0 || (resume_field == CaptureReleaseValue::Resume(None) && result == Err(Refusal::ResumeGeneration)) {
+                         result == Err(Refusal::ResumeGeneration)
+                     } else {

@@ -4,4 +4,4 @@
                  } else if !(keys matches CaptureReleaseValue::AuthorityKeys(keys) && capture_keys_known_rule(keys@, CaptureKeySet::Authority)) {
 -                    result == Err(Refusal::AuthorityKeys)
 +                    true
-                 } else if let CaptureReleaseValue::Integer(Some(resume)) = resume {
+                 } else if let Some(resume) = resume {

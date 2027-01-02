@@ -360,9 +360,9 @@ fn release_token_stops_reading_at_the_first_refusal() {
                 (5, Read::Timestamp(7)) => Value::Timestamp(fault != Refusal::Timestamp),
                 (6, Read::AuthorityKeys(7)) if fault == Refusal::AuthorityKeys => Value::AuthorityKeys(vec!["foreign"]),
                 (6, Read::AuthorityKeys(7)) => Value::AuthorityKeys(vec!["operation_id"]),
-                (7, Read::ResumeGeneration(7)) if fault == Refusal::ResumeField => Value::Integer(None),
-                (7, Read::ResumeGeneration(7)) if fault == Refusal::ResumeGeneration => Value::Integer(Some(-1)),
-                (7, Read::ResumeGeneration(7)) => Value::Integer(Some(2)),
+                (7, Read::ResumeGeneration(7)) if fault == Refusal::ResumeField => Value::Resume(Some(Err(()))),
+                (7, Read::ResumeGeneration(7)) if fault == Refusal::ResumeGeneration => Value::Resume(Some(Ok(-1))),
+                (7, Read::ResumeGeneration(7)) => Value::Resume(Some(Ok(2))),
                 (8, Read::Token { authority: 7, operation: "operation", resumed: Some(2) }) => {
                     if fault == Refusal::TokenField {
                         Value::Unavailable

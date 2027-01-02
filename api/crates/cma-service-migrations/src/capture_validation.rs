@@ -492,6 +492,7 @@ pub enum CaptureReleaseRead<'a, A> {
 pub enum CaptureReleaseValue<'a, A> {
     Authority(A),
     Integer(Option<i64>),
+    Resume(Option<Result<i64, ()>>),
     Text(Option<&'a str>),
     ExpectedOperation(String),
     Timestamp(bool),
@@ -585,10 +586,10 @@ where
         CaptureReleaseValue::AuthorityKeys(keys) if capture_keys_known(&keys, CaptureKeySet::Authority) => {}
         _ => return Err(Refusal::AuthorityKeys),
     }
-    let CaptureReleaseValue::Integer(Some(resume)) =
-        observe!(CaptureReleaseRead::ResumeGeneration(authority))
-    else {
-        return Err(Refusal::ResumeField);
+    let resume = match observe!(CaptureReleaseRead::ResumeGeneration(authority)) {
+        CaptureReleaseValue::Resume(None) => 0,
+        CaptureReleaseValue::Resume(Some(Ok(value))) => value,
+        _ => return Err(Refusal::ResumeField),
     };
     let resumed = match resume_generation_plan(resume) {
         ResumeGeneration::Initial => None,

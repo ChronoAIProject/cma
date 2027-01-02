@@ -339,11 +339,10 @@ fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Resu
             CaptureReleaseRead::AuthorityKeys(authority) => {
                 Value::AuthorityKeys(authority.keys().map(String::as_str).collect())
             }
-            CaptureReleaseRead::ResumeGeneration(authority) => Value::Integer(
+            CaptureReleaseRead::ResumeGeneration(authority) => Value::Resume(
                 authority
                     .get("writer_resume_generation")
-                    .map_or(Ok(0), |_| int(authority, "writer_resume_generation"))
-                    .ok(),
+                    .map(|_| int(authority, "writer_resume_generation").map_err(|_| ())),
             ),
             CaptureReleaseRead::Token {
                 authority,
