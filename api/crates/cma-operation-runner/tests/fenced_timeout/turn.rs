@@ -1806,6 +1806,7 @@ fn task_binding_preserves_the_exact_requirements_and_delivery_evidence() {
     let delivery = TaskPart::Delivery { id: "report", answer: "a", delivery: "b", verified_at: "at" };
     let row = [header, requirement, step, delivery];
     assert!(turn_task_matches(&[], &[]));
+    assert!(turn_task_matches(&[header], &[header]));
     assert!(turn_task_matches(&row, &row));
     assert!(!turn_task_matches(&row, &[]));
     assert!(!turn_task_matches(&row, &[header, step, requirement, delivery]));

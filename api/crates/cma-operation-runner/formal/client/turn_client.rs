@@ -1385,6 +1385,8 @@ pub fn check_turn_task(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) {
     let step = TaskPart::Step { id: "a" };
     let delivery = TaskPart::Delivery { id: "report", answer: "a", delivery: "b", verified_at: "at" };
     let row = [header, requirement, step, delivery];
+    let singleton = [header];
+    let single = turn_task_matches(&singleton, &singleton);
     let same = turn_task_matches(&row, &row);
     let absent = turn_task_matches(&[], &[]);
     let missing = turn_task_matches(&row, &[]);
@@ -1399,6 +1401,7 @@ pub fn check_turn_task(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) {
     }];
     let foreign = turn_task_matches(&row, &changed);
     proof {
+        assert(turn_task_at(singleton@, singleton@, 0));
         assert forall |i: int| 0 <= i < row@.len() implies #[trigger] turn_task_at(row@, row@, i) by {
             assert(i == 0 || i == 1 || i == 2 || i == 3);
         }
@@ -1406,8 +1409,27 @@ pub fn check_turn_task(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) {
         assert(!turn_task_at(row@, reordered@, 1));
         assert(!turn_task_at(row@, changed@, 3));
     }
-    let ghost exact = (equal ==> expected@.len() == proposed@.len())
-        && same && absent && !missing && !replaced && !moved && !foreign;
+    let different_task = [TaskPart::Header {
+        task: "b", version: 1, turn: 7, verdict: "live", reason: None, history_incomplete: false,
+    }];
+    let different_step = [TaskPart::Step { id: "b" }];
+    let different_key = [TaskPart::Delivery {
+        id: "other", answer: "a", delivery: "b", verified_at: "at",
+    }];
+    let task_changed = turn_task_matches(&singleton, &different_task);
+    let step_changed = turn_task_matches(&[step], &different_step);
+    let key_changed = turn_task_matches(&[delivery], &different_key);
+    proof {
+        reveal_strlit("report");
+        reveal_strlit("other");
+        assert(!turn_task_at(singleton@, different_task@, 0));
+        assert(!turn_task_at([step]@, different_step@, 0));
+        assert(!turn_task_at([delivery]@, different_key@, 0));
+    }
+    let ghost exact = (equal <==> expected@.len() == proposed@.len()
+        && (forall |i: int| 0 <= i < expected@.len() ==> #[trigger] turn_task_at(expected@, proposed@, i)))
+        && !task_changed && !step_changed && !key_changed
+        && single && same && absent && !missing && !replaced && !moved && !foreign;
     assert(exact); // checks turn_task_result with turn_client::check_turn_task in fenced_timeout::turn::task_binding_preserves_the_exact_requirements_and_delivery_evidence
 }
 }

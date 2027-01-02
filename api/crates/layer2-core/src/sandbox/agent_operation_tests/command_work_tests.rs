@@ -338,6 +338,104 @@ async fn substituted_input_or_metadata_rolls_back_both_agent_and_ledger() {
 }
 
 #[tokio::test]
+async fn changed_task_alone_refuses_the_guarded_dispatch_without_any_write() {
+    use crate::ids::AgentCommandId;
+    use crate::sandbox::answer_deliverables::DeliverableResource;
+    use crate::sandbox::store::{
+        AgentConversationMutation, AgentConversationStore, SandboxMutationGuard, SandboxStoreError,
+    };
+    use crate::sandbox::task_acceptance::{
+        TaskAcceptance, TaskAcceptanceAction, TaskAcceptanceIntent, TaskRequirement,
+        TaskRequirementEvidence,
+    };
+
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    let intent = TaskAcceptanceIntent {
+        version: 1,
+        action: TaskAcceptanceAction::Declare {
+            requirements: vec![TaskRequirement {
+                id: "report".into(),
+                required: true,
+                evidence: TaskRequirementEvidence::Deliverable {
+                    resource: DeliverableResource::LiveFile { path: "out/report.csv".into() },
+                },
+            }],
+        },
+    };
+    let mut command = AgentCommand::message("Prepare the report");
+    let AgentCommand::Message { input, .. } = &mut command else {
+        unreachable!();
+    };
+    input.task_acceptance = Some(intent.clone());
+    admit(&store, &agent, &parent, "task", command).await;
+    let at = crate::now_rfc3339();
+    let claimed = store
+        .claim_next_command(request(&agent, "worker", &at))
+        .await
+        .unwrap()
+        .unwrap();
+    let claim = &claimed.work.lease.as_ref().unwrap().claim;
+    let generation = agent.conversation.runtime_generation.unwrap();
+    let sequence = agent.conversation.last_seq + 1;
+    let turn = sequence + 1;
+    let mut next = agent.clone();
+    next.conversation.operation = Some(AgentOperationRecord::new(
+        sequence,
+        generation,
+        turn,
+        AgentOperationIntent::send_message("Prepare the report"),
+        at.clone(),
+    ).unwrap());
+    next.conversation.active_turn = Some(turn);
+    next.conversation.observations.task_acceptance =
+        Some(TaskAcceptance::bind(None, &intent, &claim.command_id, turn).unwrap());
+    next.transition(AgentStatus::Working, at.clone(), None).unwrap();
+    let logs = vec![
+        AgentLogKind::OperationDeliveryChanged {
+            operation_sequence: sequence,
+            operation: AgentOperationKind::SendMessage,
+            state: AgentOperationDelivery::DispatchFenced,
+        },
+        AgentLogKind::TurnStarted {
+            model: Some(agent.settings().model),
+            turn_sequence: turn,
+            origin_key: Some(format!("command:{}", claim.command_id.as_str())),
+        },
+        AgentLogKind::OwnerMessage { content: "Prepare the report".into() },
+        AgentLogKind::StatusChanged { from: AgentStatus::Ready, to: AgentStatus::Working },
+    ];
+    next.conversation.last_seq += logs.len() as u64;
+    let exact = AgentConversationMutation {
+        settings_fence: None,
+        command_claim: Some(claim.clone()),
+        execution_fence: None,
+        trigger_execution_fence: None,
+        admission_guard: Some(SandboxMutationGuard::capture(&parent)),
+        expected_agent_revision: agent.revision,
+        expected_last_seq: agent.conversation.last_seq,
+        runtime_generation: generation,
+        agent: next,
+        appended_at: at,
+        agent_logs: logs,
+    };
+    let mut changed = exact.clone();
+    changed.agent.conversation.observations.task_acceptance.as_mut().unwrap().task_id =
+        AgentCommandId::generate();
+    changed.agent.validate_conversation().unwrap();
+    assert_eq!(store.commit_agent_conversation(changed).await, Err(SandboxStoreError::Conflict));
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().as_ref(), Some(&agent));
+    assert_eq!(store.get_command(&claim.command_id).await.unwrap().as_ref(), Some(&claimed));
+    assert!(store.agent_log(&agent.id, 0, 20).await.unwrap().is_empty());
+
+    let appended = store.commit_agent_conversation(exact.clone()).await.unwrap();
+    assert_eq!(appended.len(), exact.agent_logs.len());
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(exact.agent));
+    let stored = store.get_command(&claim.command_id).await.unwrap().unwrap();
+    assert_eq!(stored.receipt, claimed.receipt);
+    assert!(stored.work.dispatch.is_some());
+}
+
+#[tokio::test]
 async fn changed_turn_rejects_a_claimed_control_without_touching_the_new_turn() {
     let (store, agent, parent) = fixture(AgentStatus::Working).await;
     admit(&store, &agent, &parent, "one", AgentCommand::Interrupt).await;

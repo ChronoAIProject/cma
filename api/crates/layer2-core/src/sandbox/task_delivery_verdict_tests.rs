@@ -66,13 +66,28 @@ fn task_binding_compares_every_retained_task_field() {
     assert!(!TaskAcceptance::binding_matches(None, Some(&task)));
     assert!(!TaskAcceptance::binding_matches(Some(&task), None));
     assert!(TaskAcceptance::binding_matches(Some(&task), Some(&task.clone())));
-    let changes: [fn(&mut TaskAcceptance); 13] = [
+    let changes: [fn(&mut TaskAcceptance); 19] = [
         |actual| actual.version += 1,
         |actual| actual.task_id = AgentCommandId("other".into()),
         |actual| actual.turn_sequence += 1,
         |actual| actual.verdict = TaskAcceptanceVerdict::Indeterminate(TaskAcceptanceReason::RequiredStepsIncomplete),
         |actual| actual.verdict = TaskAcceptanceVerdict::NeedsAttention(TaskAcceptanceReason::RequiredDeliverablesMissing),
         |actual| actual.requirements.swap(0, 1),
+        |actual| actual.requirements[0].id.push('x'),
+        |actual| actual.requirements[0].evidence = TaskRequirementEvidence::PlanStep {
+            title: "out/result.csv".into(),
+        },
+        |actual| actual.requirements[0].evidence = TaskRequirementEvidence::Deliverable {
+            resource: DeliverableResource::AgentArtifact { id: "out/result.csv".into() },
+        },
+        |actual| actual.requirements[0].evidence = TaskRequirementEvidence::Deliverable {
+            resource: DeliverableResource::LiveFile { path: "out/results.csv".into() },
+        },
+        |actual| actual.completed_steps = BTreeSet::from(["next".into()]),
+        |actual| {
+            let record = actual.deliveries.remove("file").unwrap();
+            actual.deliveries.insert("step".into(), record);
+        },
         |actual| actual.requirements[1].required = true,
         |actual| if let TaskRequirementEvidence::Deliverable { resource: DeliverableResource::Document { revision, .. } } =
             &mut actual.requirements[1].evidence { *revision += 1; },
@@ -87,5 +102,29 @@ fn task_binding_compares_every_retained_task_field() {
         mutate(&mut actual);
         assert_ne!(task, actual);
         assert!(!TaskAcceptance::binding_matches(Some(&task), Some(&actual)));
+    }
+
+    let mut verdicts = vec![TaskAcceptanceVerdict::InProgress, TaskAcceptanceVerdict::Succeeded];
+    for reason in [
+        TaskAcceptanceReason::RequiredStepsIncomplete,
+        TaskAcceptanceReason::RequiredDeliverablesMissing,
+        TaskAcceptanceReason::Interrupted,
+        TaskAcceptanceReason::ExecutionFailed,
+        TaskAcceptanceReason::HistoryIncomplete,
+    ] {
+        verdicts.push(TaskAcceptanceVerdict::NeedsAttention(reason));
+        verdicts.push(TaskAcceptanceVerdict::Indeterminate(reason));
+    }
+    for &left in &verdicts {
+        for &right in &verdicts {
+            let mut expected = task.clone();
+            expected.verdict = left;
+            let mut proposed = task.clone();
+            proposed.verdict = right;
+            assert_eq!(
+                TaskAcceptance::binding_matches(Some(&expected), Some(&proposed)),
+                expected == proposed
+            );
+        }
     }
 }
