@@ -7,12 +7,14 @@ pub open spec fn delete_receipt_subject_result(
     row: DeleteReceiptIdentity<Option<&str>>,
     result: bool,
 ) -> bool {
-    result == (status is Deleted && deleted_at is Some
+    let same_workspace = row.workspace matches Some(workspace) && workspace@ == expected.workspace@;
+    let current_subject = status is Deleted && deleted_at is Some
         && (row.agent matches Some(agent) && agent@ == expected.agent@)
         && (row.owner matches Some(owner) && owner@ == expected.owner@)
         && (row.sandbox matches Some(sandbox) && sandbox@ == expected.sandbox@)
-        && (row.workspace matches Some(workspace) && workspace@ == expected.workspace@)
-        && (row.worktree matches Some(worktree) && worktree@ == expected.worktree@))
+        && (row.worktree matches Some(worktree) && worktree@ == expected.worktree@);
+    &&& (current_subject && same_workspace ==> result)
+    &&& (result ==> current_subject && same_workspace)
 }
 
 pub open spec fn delete_receipt_marker_result(
@@ -21,12 +23,15 @@ pub open spec fn delete_receipt_marker_result(
     marker: DeleteReceiptMarker,
     result: bool,
 ) -> bool {
-    result == (lease.kind is DeleteAgent && lease.phase is Executing
+    let same_settled_revision = marker.settled_revision matches Some(settled)
+        && settled as int == revision as int;
+    let current_marker = lease.kind is DeleteAgent && lease.phase is Executing
         && lease.id@.len() > 0 && 0 < lease.origin <= lease.fence
         && (marker.operation matches Some(operation) && operation@ == lease.id@)
         && (marker.write_fence matches Some(fence) && fence as int == lease.fence as int)
-        && (marker.row_revision matches Some(row) && row as int == revision as int)
-        && (marker.settled_revision matches Some(settled) && settled as int == revision as int))
+        && (marker.row_revision matches Some(row) && row as int == revision as int);
+    &&& (current_marker && same_settled_revision ==> result)
+    &&& (result ==> current_marker && same_settled_revision)
 }
 
 pub open spec fn delete_receipt_next_result(

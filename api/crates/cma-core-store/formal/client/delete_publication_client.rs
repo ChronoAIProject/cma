@@ -78,7 +78,10 @@ verus! {
     }
 
     fn terminal_subject() {
-        proof { reveal_strlit("workspace"); reveal_strlit("moved"); }
+        proof {
+            reveal_strlit("agent"); reveal_strlit("owner"); reveal_strlit("sandbox");
+            reveal_strlit("workspace"); reveal_strlit("worktree"); reveal_strlit("moved");
+        }
         let subject = DeleteReceiptIdentity {
             agent: "agent", owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "worktree",
         };
@@ -90,11 +93,21 @@ verus! {
         let moved = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject,
             DeleteReceiptIdentity { workspace: Some("moved"), ..row });
         let undated = delete_receipt_subject(AgentStatus::Deleted, None, subject, row);
+        let deleting = delete_receipt_subject(AgentStatus::Deleting, Some(0), subject, row);
+        let wrong_agent = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject,
+            DeleteReceiptIdentity { agent: Some("moved"), ..row });
+        let wrong_owner = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject,
+            DeleteReceiptIdentity { owner: Some("moved"), ..row });
+        let wrong_sandbox = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject,
+            DeleteReceiptIdentity { sandbox: Some("moved"), ..row });
+        let wrong_worktree = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject,
+            DeleteReceiptIdentity { worktree: Some("moved"), ..row });
+        assert(!deleting && !wrong_agent && !wrong_owner && !wrong_sandbox && !wrong_worktree);
         assert(accepted && !moved && !undated); // checks delete_receipt_subject_result with delete_publication_client::terminal_subject in delete_publication::delete_receipt_requires_exact_subject_and_valid_time
     }
 
     fn terminal_marker() {
-        proof { reveal_strlit("delete"); }
+        proof { reveal_strlit("delete"); reveal_strlit("stop"); reveal_strlit(""); }
         let lease = LeaseObservation {
             id: "delete", kind: MajorOpKind::DeleteAgent, fence: 12, origin: 10,
             owner: "member", until_ms: 46000, deadline_ms: 45000, phase: OpExecPhase::Executing,
@@ -105,6 +118,16 @@ verus! {
         let current = delete_receipt_marker(&lease, 8, marker);
         let older = delete_receipt_marker(&lease, 8, DeleteReceiptMarker { write_fence: Some(10), ..marker });
         let stale_revision = delete_receipt_marker(&lease, 8, DeleteReceiptMarker { settled_revision: Some(7), ..marker });
+        let wrong_kind = delete_receipt_marker(&LeaseObservation { kind: MajorOpKind::StopAgent, ..lease }, 8, marker);
+        let rollback = delete_receipt_marker(&LeaseObservation { phase: OpExecPhase::FencingRollback, ..lease }, 8, marker);
+        let empty_id = delete_receipt_marker(&LeaseObservation { id: "", ..lease }, 8, DeleteReceiptMarker { operation: Some(""), ..marker });
+        let zero_origin = delete_receipt_marker(&LeaseObservation { origin: 0, ..lease }, 8, marker);
+        let future_origin = delete_receipt_marker(&LeaseObservation { origin: 13, ..lease }, 8, marker);
+        let wrong_row = delete_receipt_marker(&lease, 8, DeleteReceiptMarker { row_revision: Some(7), ..marker });
+        let wrong_operation = delete_receipt_marker(&lease, 8, DeleteReceiptMarker { operation: Some("stop"), ..marker });
+        let large_revision = delete_receipt_marker(&lease, i64::MAX as u64 + 1, marker);
+        let large_fence = delete_receipt_marker(&LeaseObservation { fence: i64::MAX as u64 + 1, ..lease }, 8, marker);
+        assert(!wrong_kind && !rollback && !empty_id && !zero_origin && !future_origin && !wrong_row && !wrong_operation && !large_revision && !large_fence);
         assert(current && !older && !stale_revision); // checks delete_receipt_marker_result with delete_publication_client::terminal_marker in delete_publication::delete_receipt_marker_rejects_the_origin_fence_and_stale_revision
     }
 
@@ -113,6 +136,14 @@ verus! {
         let stale = delete_receipt_next(DeleteReceiptEvidence::Purged { fence: 4, slot: agent, operation }, agent, 5);
         let local = delete_receipt_next(DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: Some(2) }, agent, 5);
         let empty = delete_receipt_next(DeleteReceiptEvidence::Undispatched { fields: 1 }, agent, 5);
+        proof { reveal_strlit("agent-a"); reveal_strlit("agent-b"); }
+        let wrong_slot = delete_receipt_next(DeleteReceiptEvidence::Purged { fence: 5, slot: "agent-b", operation }, "agent-a", 5);
+        let extra_undispatched = delete_receipt_next(DeleteReceiptEvidence::Undispatched { fields: 2 }, agent, 5);
+        let extra_offline = delete_receipt_next(DeleteReceiptEvidence::Offline { fields: 3, sandbox_fence: Some(2) }, agent, 5);
+        let zero_fence = delete_receipt_next(DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: Some(0) }, agent, 5);
+        let negative_fence = delete_receipt_next(DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: Some(-1) }, agent, 5);
+        let missing_fence = delete_receipt_next(DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: None }, agent, 5);
+        assert(wrong_slot is Refuse && extra_undispatched is Refuse && extra_offline is Refuse && zero_fence is Refuse && negative_fence is Refuse && missing_fence is Refuse);
         assert((current matches DeleteReceiptNext::VerifyPurgeKey(key) && key@ == operation@) && stale is Refuse && local is Accept && empty is VerifyEmptyJournal); // checks delete_receipt_next_result with delete_publication_client::terminal_finality in delete_publication::delete_receipt_finality_preserves_the_key_and_refuses_stale_or_extra_fields
     }
 }

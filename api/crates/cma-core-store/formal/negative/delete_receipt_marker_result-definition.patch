@@ -1,7 +1,7 @@
 --- a/src/delete_publication/terminal_receipt_spec.rs
 +++ b/src/delete_publication/terminal_receipt_spec.rs
-@@ -28,3 +28,3 @@
-         && (marker.row_revision matches Some(row) && row as int == revision as int)
--        && (marker.settled_revision matches Some(settled) && settled as int == revision as int))
-+        && (marker.settled_revision is Some))
+@@ -33,3 +33,3 @@
+     &&& (current_marker && same_settled_revision ==> result)
+-    &&& (result ==> current_marker && same_settled_revision)
++    &&& (result ==> current_marker && marker.settled_revision is Some)
  }
