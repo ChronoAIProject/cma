@@ -1,0 +1,7 @@
+--- a/src/access_receipt_spec.rs
++++ b/src/access_receipt_spec.rs
+@@ -4,3 +4,3 @@
+     &&& ready ==> result is NoContent
+-    &&& !ready ==> result is SessionRequired
++    &&& result is SessionRequired ==> !ready
+ }

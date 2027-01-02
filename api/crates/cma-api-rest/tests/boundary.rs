@@ -1901,3 +1901,38 @@ fn sandbox_renewal_expiry_follows_the_notice() {
     assert_eq!(sandbox_renewal_expiry(false, Some(27)), None);
     assert_eq!(sandbox_renewal_expiry::<u64>(true, None), None);
 }
+
+#[tokio::test]
+async fn only_a_reconciled_request_can_confirm_access() {
+    use axum::{body::Body, http::Request, Extension};
+    use cma_api_rest::rest::account_quota::{self, AccessReady, AccountQuota, AccountQuotaReader};
+    use tower::ServiceExt;
+
+    struct Unused;
+    #[async_trait::async_trait]
+    impl AccountQuotaReader for Unused {
+        async fn read(&self, _: &cma_types::Caller) -> AccountQuota {
+            panic!("access confirmation does not read quota")
+        }
+    }
+    let route = account_quota::router(std::sync::Arc::new(Unused));
+    for (router, expected) in [
+        (route.clone(), 401),
+        (route.layer(Extension(AccessReady)), 204),
+    ] {
+        let request = Request::post("/api/v1/nyxid-access")
+            .body(Body::empty())
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        if expected == 204 {
+            assert!(bytes.is_empty());
+        } else {
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["code"], "nyxid_session_required");
+        }
+    }
+}
