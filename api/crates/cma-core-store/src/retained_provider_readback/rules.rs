@@ -146,6 +146,21 @@ pub fn revive_resume_permit_matches(
         && stored.resource_version == outgoing.resource_version
 }
 
+// Rule — A fresh Resume must satisfy both the held provider identity and the exact outgoing permit, with neither dispatch nor rollback already recorded.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures fresh_revive_resume_rule(stored, expected, outgoing, dispatched, rollback, accepted)
+))]
+pub fn fresh_revive_resume(
+    stored: &ProviderPermit<'_>,
+    expected: &ExpectedProviderPermit<'_>,
+    outgoing: &ProviderPermit<'_>,
+    dispatched: bool,
+    rollback: bool,
+) -> bool {
+    provider_permit_matches(stored, expected)
+        && revive_resume_permit_matches(stored, outgoing, dispatched, rollback)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RevivePublication<'a> {
     pub payload: &'a str,

@@ -299,6 +299,24 @@ fn only_an_unknown_commit_is_read_back() {
 }
 
 #[test]
+fn a_readback_replays_only_the_original_confirmed_value() {
+    use cma_core_store::retained_provider_readback::settlement_rules::retained_readback_replay;
+
+    for evidence in [None, Some((true, None)), Some((true, Some(true)))] {
+        assert_eq!(
+            retained_readback_replay(evidence, "original value", "commit unavailable"),
+            Ok(Confirmed::Replayed("original value"))
+        );
+    }
+    for evidence in [(false, None), (false, Some(true)), (true, Some(false))] {
+        assert_eq!(
+            retained_readback_replay(Some(evidence), "original value", "commit unavailable"),
+            Err("commit unavailable")
+        );
+    }
+}
+
+#[test]
 fn retained_forward_permit_binds_provider_authority() {
     use cma_core_store::retained_provider_readback::rules::{
         provider_permit_matches, ExpectedProviderPermit, PermitAction, ProviderPermit,

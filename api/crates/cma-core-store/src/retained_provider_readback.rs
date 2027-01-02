@@ -380,15 +380,16 @@ pub fn check_provider_permit(
 }
 
 /// Check the exact permit and stored effect slots immediately before Resume.
-// formal: core — Decode the original permit from this row, then check the outgoing request and the same row's dispatch and rollback fields. | retained_provider_readback::rules::revive_resume_permit_matches
+// formal: core — Qualify the decoded permit against the held provider and outgoing request, with both slots of the same row empty. | BSON permit decoder | The decoder preserves the missing and malformed row errors. | retained_provider_readback::rules::fresh_revive_resume
 pub fn check_revive_resume_slot(
     row: &Document,
     expected: &ExpectedProviderPermit<'_>,
     outgoing: &RuntimeTransitionPermit,
 ) -> Result<(), SandboxStoreError> {
-    let stored = read_forward_provider_permit(row, expected)?;
-    if !rules::revive_resume_permit_matches(
+    let stored = decode_forward_provider_permit(row)?;
+    if !rules::fresh_revive_resume(
         &provider_permit_view(&stored),
+        expected,
         &provider_permit_view(outgoing),
         row.contains_key("op_revive_dispatch"),
         row.contains_key("op_revive_rollback_suspend_permit"),
@@ -404,12 +405,19 @@ pub fn read_forward_provider_permit(
     row: &Document,
     expected: &ExpectedProviderPermit<'_>,
 ) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
-    let permit = bson::deserialize_from_document(
+    let permit = decode_forward_provider_permit(row)?;
+    check_provider_permit(&permit, expected)?;
+    Ok(permit)
+}
+
+// formal: blocked — Decode the exact field and preserve its typed errors. | BSON and Serde codecs | Missing or wrong BSON shape has the existing Conflict conversion. Invalid document fields have the existing Corrupt conversion. | retained_provider_readback::fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch
+fn decode_forward_provider_permit(
+    row: &Document,
+) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
+    bson::deserialize_from_document(
         row.get_document("op_runtime_transition_permit")
             .map_err(|_| SandboxStoreError::Conflict)?
             .clone(),
     )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    check_provider_permit(&permit, expected)?;
-    Ok(permit)
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }

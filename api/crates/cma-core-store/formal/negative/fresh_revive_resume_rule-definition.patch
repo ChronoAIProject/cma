@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -83,3 +83,3 @@
+     ) -> bool {
+-        accepted == (provider_permit_binding(stored, expected, true)
++        accepted ==> (provider_permit_binding(stored, expected, true)
+             && revive_resume_permit_matches_result(stored, outgoing, dispatched, rollback, true))

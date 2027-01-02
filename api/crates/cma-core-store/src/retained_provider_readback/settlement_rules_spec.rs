@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn retained_readback_replay_rule<T, E>(
+    compared: Option<(bool, Option<bool>)>, value: T, original_error: E,
+    result: Result<Confirmed<T>, E>,
+) -> bool {
+    let confirmed = retained_permit_commit_rule(compared, true);
+    result == if confirmed { Ok(Confirmed::Replayed(value)) } else { Err(original_error) }
+}
+
 pub open spec fn staged_write_rule<T, E>(
     staged: Result<Confirmed<T>, E>, step: StagedWrite<T, E>,
 ) -> bool {

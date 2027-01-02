@@ -73,6 +73,18 @@ verus! {
             && stored.resource_version@ == outgoing.resource_version@)
     }
 
+    pub open spec fn fresh_revive_resume_rule(
+        stored: &ProviderPermit<'_>,
+        expected: &ExpectedProviderPermit<'_>,
+        outgoing: &ProviderPermit<'_>,
+        dispatched: bool,
+        rollback: bool,
+        accepted: bool,
+    ) -> bool {
+        accepted == (provider_permit_binding(stored, expected, true)
+            && revive_resume_permit_matches_result(stored, outgoing, dispatched, rollback, true))
+    }
+
     pub open spec fn revive_publication_rule(
         observed: &RevivePublication<'_>,
         expected: &ExpectedRevivePublication<'_>,

@@ -73,3 +73,19 @@ pub fn retained_permit_commit_matches(compared: Option<(bool, Option<bool>)>) ->
         None => true,
     }
 }
+
+// Rule — An unanswered commit becomes a replay of its original result only when the returned row confirms all required evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_readback_replay_rule(compared, value, original_error, result)
+))]
+pub fn retained_readback_replay<T, E>(
+    compared: Option<(bool, Option<bool>)>,
+    value: T,
+    original_error: E,
+) -> Result<Confirmed<T>, E> {
+    if retained_permit_commit_matches(compared) {
+        Ok(Confirmed::Replayed(value))
+    } else {
+        Err(original_error)
+    }
+}

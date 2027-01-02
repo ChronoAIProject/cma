@@ -6706,6 +6706,7 @@ check = "exports"
 text = "Qualify the retained Revive attempt and its confirmed outcome."
 items = [
     "retained_provider_readback::settlement_rules::retained_permit_commit_matches",
+    "retained_provider_readback::settlement_rules::retained_readback_replay",
     "retained_provider_readback::settlement_rules::staged_terminal",
     "retained_provider_readback::settlement_rules::StagedTerminal",
     "retained_provider_readback::settlement_rules::StagedTerminal::Abort",
@@ -6739,6 +6740,7 @@ items = [
     "retained_provider_readback::revive_readback_rules::revive_worktree_assignment_matches",
     "retained_provider_readback::rules::expected_forward_permit",
     "retained_provider_readback::rules::revive_resume_permit_matches",
+    "retained_provider_readback::rules::fresh_revive_resume",
     "retained_provider_readback::check_revive_resume_slot",
     "legacy_sandbox::rules::require_ordinary_credentials",
     "retained_provider_readback::rules::issued_revive_credential_matches",
