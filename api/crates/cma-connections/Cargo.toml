@@ -59,3 +59,8 @@ crates = ["cma"]
 check = "other_callers"
 text = "Use the domain connection broker contract when projecting other operations."
 instead = ["layer2-core", "cma"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require the configured broker for the original retained repository selection."
+items = ["prerequisite_rules", "prerequisite_rules::repository_probe", "prerequisite_rules::MissingRepositoryBroker"]
