@@ -35,17 +35,23 @@ pub open spec fn agent_delete_claim_park_rule<T>(
 pub open spec fn agent_delete_undispatched_rule(
     snapshot: DeleteUndispatched<'_>, eligible: bool,
 ) -> bool {
+    let profile = snapshot.workspace_slot matches Some(index)
+        && index < snapshot.parent_profiles@.len()
+        && (snapshot.parent_profiles@[index as int].id.0@,
+            snapshot.parent_profiles@[index as int].revision)
+            == (snapshot.workspace_profile@, snapshot.workspace_profile_revision);
+    let empty_journal =
+        (forall |i: int| 0 <= i < snapshot.markers@.len() ==> !#[trigger] snapshot.markers@[i])
+        && (forall |i: int| 0 <= i < snapshot.arrays@.len()
+            ==> #[trigger] snapshot.arrays@[i] == Some(0usize));
     eligible == (
         (snapshot.agent_origin matches Some(agent)
             && snapshot.sandbox_origin matches Some(parent) && agent@ == parent@)
         && (snapshot.sandbox_status is Provisioning || snapshot.sandbox_status is Active)
-        && snapshot.workspace_slot is Some
-        && cma_sandbox_domain::workspace_bootstrap::workspace_profile_slot_rule(
-            snapshot.parent_profiles, snapshot.workspace_slot,
-            snapshot.workspace_profile, snapshot.workspace_profile_revision, true)
+        && profile
         && (snapshot.worktree_status is Creating || snapshot.worktree_status is Failed)
         && snapshot.no_runtime_effects
-        && crate::rules::empty_effect_journal_evidence(snapshot.markers@, snapshot.arrays@, true)
+        && empty_journal
     )
 }
 
@@ -102,21 +108,25 @@ pub open spec fn agent_delete_claim_attempt_rule<T, E>(
 pub open spec fn agent_delete_local_commit_rule<T, C, E>(
     commit: DeleteClaimCommit<T, C, E>, action: DeleteClaimCommitAction<T, C, E>,
 ) -> bool {
-    &&& (action is ReturnClaim <==> (commit matches DeleteClaimCommit::Committed { settled_locally: false }))
-    &&& (action is NoClaim <==> commit is Retry
-        || (commit matches DeleteClaimCommit::Committed { settled_locally: true })
-        || (commit matches DeleteClaimCommit::Readback { exact: true, .. }))
-    &&& (action is Readback <==> (commit matches DeleteClaimCommit::Unknown { local: Some(_), time: Some(_), .. }))
-    &&& (action is Unavailable <==> commit is Failed
-        || (commit matches DeleteClaimCommit::Readback { exact: false, .. })
-        || (commit matches DeleteClaimCommit::Unknown { local, time, .. }
-            && (local is None || time is None)))
-    &&& (action matches DeleteClaimCommitAction::Readback { local, time, error } ==>
-        commit == (DeleteClaimCommit::Unknown { local: Some(local), time: Some(time), error }))
-    &&& (action matches DeleteClaimCommitAction::Unavailable(error) ==>
-        commit == DeleteClaimCommit::Failed(error)
-        || commit == (DeleteClaimCommit::Readback { exact: false, error })
-        || (commit matches DeleteClaimCommit::Unknown { error: original, .. } && error == original))
+    match commit {
+        DeleteClaimCommit::Committed { settled_locally } =>
+            (action is NoClaim <==> settled_locally)
+            && (action is ReturnClaim <==> !settled_locally),
+        DeleteClaimCommit::Retry => action is NoClaim,
+        DeleteClaimCommit::Unknown { local, time, error } => match (local, time) {
+            (Some(history), Some(at)) =>
+                action matches DeleteClaimCommitAction::Readback {
+                    local: carried_history, time: carried_time, error: carried_error,
+                } && (carried_history, carried_time, carried_error) == (history, at, error),
+            _ => action matches DeleteClaimCommitAction::Unavailable(carried) && carried == error,
+        },
+        DeleteClaimCommit::Readback { exact, error } =>
+            exact && action is NoClaim
+            || (!exact && action matches DeleteClaimCommitAction::Unavailable(carried)
+                && carried == error),
+        DeleteClaimCommit::Failed(error) =>
+            action matches DeleteClaimCommitAction::Unavailable(carried) && carried == error,
+    }
 }
 
 pub open spec fn delete_paused_label(supplied: Option<&str>, expected: &str) -> bool {

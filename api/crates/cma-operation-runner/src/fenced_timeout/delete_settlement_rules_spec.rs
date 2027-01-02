@@ -101,7 +101,10 @@ where
     E: Fn(&'a T, &'a T) -> bool,
     V: Fn(&'a T) -> bool,
 {
-    accepted <==> equal.ensures((observed, expected), true) && valid.ensures((expected,), true)
+    accepted <==> exists |same: bool, well_formed: bool|
+        #[trigger] equal.ensures((observed, expected), same)
+        && #[trigger] valid.ensures((expected,), well_formed)
+        && same && well_formed
 }
 
 pub open spec fn agent_delete_memory_witness_rule(current: AgentStatus, next: AgentStatus, record: bool) -> bool {
