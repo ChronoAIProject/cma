@@ -955,3 +955,6 @@ mod provision_reserved_home_release_client;
 
 #[path = "turn_publication_client.rs"]
 mod turn_publication_client;
+
+#[path = "turn_binding_authority_client.rs"]
+mod turn_binding_authority_client;

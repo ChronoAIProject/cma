@@ -7,9 +7,11 @@ use crate::sandbox::agent_io::{
     CommandLedgerError, CommandReservation,
 };
 use crate::sandbox::store::SandboxStoreError;
-use cma_sandbox_domain::command_parent::{
-    binding_command_matches, BindingAdmission, BindingCommandIdentity,
+use cma_operation_runner::fenced_timeout::turn_binding_authority::{
+    turn_binding_ancestry, turn_binding_check, turn_binding_source, BindingAncestry, BindingCheck,
+    BindingCoordinates, BindingDecision, BindingPhase, BindingRoute, BindingSource,
 };
+use cma_sandbox_domain::command_parent::{BindingAdmission, BindingCommandIdentity};
 
 impl BindingPrincipal {
     pub fn command_authority(&self) -> AgentAuthorizationRevision {
@@ -23,32 +25,60 @@ impl BindingConversationAuthority {
     }
     /// The store supplies both records from its locked state/transaction. The
     /// parent write serializes this observation with all conversation changes.
+    // formal: open — Provider and conversation model validation precede cma_operation_runner::fenced_timeout::turn_binding_authority::turn_binding_ancestry. The full model validators remain separate decisions.
     pub fn require_current(
         &self,
         binding: &ProviderBinding,
         conversation: &BindingConversation,
     ) -> Result<(), SandboxStoreError> {
-        binding.validate().map_err(SandboxStoreError::Corrupt)?;
-        conversation
-            .validate()
-            .map_err(SandboxStoreError::Corrupt)?;
-        if binding != &self.binding
-            || conversation != &self.conversation
-            || !(binding.state == BindingState::Ready
-                || binding.state == BindingState::Provisioning
-                    && binding.work == BindingWork::DeliverCredential)
-            || conversation.state != BindingConversationState::Ready
-            || conversation.binding_id != binding.binding_id
-            || conversation.generation != binding.generation
-            || conversation.owner != binding.owner
-            || conversation.sandbox_id != binding.sandbox_id
-            || conversation.workspace_id != binding.workspace_id
-        {
-            return Err(SandboxStoreError::Conflict);
+        match turn_binding_check(BindingCheck::Provider(binding.validate())) {
+            BindingDecision::CheckConversation => {}
+            BindingDecision::Corrupt(error) => return Err(SandboxStoreError::Corrupt(error)),
+            _ => unreachable!("only the provider was validated"),
         }
-        Ok(())
+        match turn_binding_check(BindingCheck::Conversation(conversation.validate())) {
+            BindingDecision::CompareRecords => {}
+            BindingDecision::Corrupt(error) => return Err(SandboxStoreError::Corrupt(error)),
+            _ => unreachable!("only the conversation was validated"),
+        }
+        let current = turn_binding_ancestry(
+            BindingAncestry {
+                provider: (binding, &self.binding),
+                conversation: (conversation, &self.conversation),
+                phase: match &binding.state {
+                    BindingState::Ready => BindingPhase::Ready,
+                    BindingState::Provisioning => BindingPhase::Provisioning,
+                    BindingState::Failed { .. } => BindingPhase::Failed,
+                    BindingState::Retired => BindingPhase::Retired,
+                },
+                delivering_credential: binding.work == BindingWork::DeliverCredential,
+                conversation_ready: conversation.state == BindingConversationState::Ready,
+                parent: BindingCoordinates {
+                    binding: &binding.binding_id,
+                    generation: binding.generation,
+                    owner: binding.owner.as_str(),
+                    sandbox: binding.sandbox_id.as_str(),
+                    workspace: binding.workspace_id.as_str(),
+                },
+                child: BindingCoordinates {
+                    binding: &conversation.binding_id,
+                    generation: conversation.generation,
+                    owner: conversation.owner.as_str(),
+                    sandbox: conversation.sandbox_id.as_str(),
+                    workspace: conversation.workspace_id.as_str(),
+                },
+            },
+            |observed, retained| observed == retained,
+            |observed, retained| observed == retained,
+        );
+        match turn_binding_check::<String>(BindingCheck::Current(current)) {
+            BindingDecision::Current => Ok(()),
+            BindingDecision::Conflict => Err(SandboxStoreError::Conflict),
+            _ => unreachable!("both retained records were compared"),
+        }
     }
 
+    // formal: no decision — Supply the current authority and original command fields to cma_operation_runner::fenced_timeout::turn_binding_authority::turn_binding_check.
     pub fn require_command(
         &self,
         envelope: &AgentCommandEnvelope,
@@ -84,33 +114,35 @@ impl BindingConversationAuthority {
             },
             api_source: envelope.source.kind == AgentSourceKind::Api,
         };
-        if !binding_command_matches(
+        match turn_binding_check::<String>(BindingCheck::Command(
             expected,
             observed,
             envelope.owner == self.binding.resource_owner(),
-        ) {
-            return Err(CommandLedgerError::Invalid);
+        )) {
+            BindingDecision::Accepted => Ok(()),
+            BindingDecision::Invalid => Err(CommandLedgerError::Invalid),
+            _ => unreachable!("the command was just checked"),
         }
-        Ok(())
     }
 }
 
 impl CommandReservation {
+    // formal: no decision — Supply the retained proof, authority and event to cma_operation_runner::fenced_timeout::turn_binding_authority::turn_binding_source.
     pub(crate) fn validate_binding(&self) -> Result<(), CommandLedgerError> {
-        match &self.binding {
-            Some(proof) => proof.require_command(&self.envelope),
-            None if self
-                .envelope
-                .authorization
-                .authority_id
-                .starts_with("binding:") =>
-            {
-                Err(CommandLedgerError::Invalid)
-            }
-            None if self.envelope.command.external_event().is_some() => {
-                Err(CommandLedgerError::Invalid)
-            }
-            None => Ok(()),
+        let route = turn_binding_source(BindingSource::Reservation {
+            proof: self.binding.is_some(),
+            authority: self.envelope.authorization.authority_id.as_bytes(),
+            external_event: self.envelope.command.external_event().is_some(),
+        });
+        match route {
+            BindingRoute::CheckProof => self
+                .binding
+                .as_ref()
+                .expect("the reservation supplies a binding proof")
+                .require_command(&self.envelope),
+            BindingRoute::Invalid => Err(CommandLedgerError::Invalid),
+            BindingRoute::Unbound => Ok(()),
+            _ => unreachable!("the source is a reservation"),
         }
     }
 }

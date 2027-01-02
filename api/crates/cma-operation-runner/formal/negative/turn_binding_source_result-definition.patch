@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority_spec.rs
++++ b/src/fenced_timeout/turn_binding_authority_spec.rs
+@@ -67,3 +67,3 @@
+         BindingSource::Retry(authority) => {
+-            &&& (route == BindingRoute::ReadBinding(8) <==> binding_authority_prefix(authority))
++            &&& (route is ReadBinding <==> binding_authority_prefix(authority))
+             &&& (route is NoRetry <==> !binding_authority_prefix(authority))

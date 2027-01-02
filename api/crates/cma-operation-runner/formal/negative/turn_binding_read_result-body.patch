@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority.rs
++++ b/src/fenced_timeout/turn_binding_authority.rs
+@@ -212,3 +212,3 @@
+         BindingRead::Provider(Err(error)) | BindingRead::Conversation(Err(error)) => Error(error),
+-        BindingRead::Proof(proof, Ok(())) => Retry(proof),
++        BindingRead::Proof(_, Ok(())) => NoRetry,
+         BindingRead::Proof(_, Err(_)) => NoRetry,

@@ -1,4 +1,8 @@
 use super::*;
+use cma_operation_runner::fenced_timeout::turn_binding_authority::{
+    turn_binding_fence, turn_binding_first, turn_binding_read, turn_binding_source, BindingFence,
+    BindingFenceStep, BindingRead, BindingReadStep, BindingRoute, BindingSlot, BindingSource,
+};
 use crate::sandbox::binding::store::{
     binding_has_work, conversation_has_work, conversation_storage_key, validate_binding_write,
     validate_conversation_write, validate_page_limit,
@@ -321,43 +325,77 @@ pub(super) fn retire_workspace_delete_bindings(
     Ok(())
 }
 
+// formal: no decision — Observe the exact locked binding and conversation in the order selected by cma_operation_runner::fenced_timeout::turn_binding_authority::turn_binding_fence.
 pub(super) fn require_conversation_authority(
     state: &super::State,
     proof: Option<&crate::sandbox::binding::BindingConversationAuthority>,
 ) -> Result<(), SandboxStoreError> {
-    let Some(proof) = proof else { return Ok(()) };
-    let binding = state
-        .bindings
-        .get(&proof.binding.binding_id)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let conversation = state
-        .binding_conversations
-        .get(&conversation_storage_key(&proof.conversation))
-        .ok_or(SandboxStoreError::Conflict)?;
-    proof.require_current(binding, conversation)
+    let route = turn_binding_fence(BindingFence::Proof { supplied: proof.is_some() });
+    if route == BindingFenceStep::Skip {
+        return Ok(());
+    }
+    let proof = proof.expect("a binding proof is present");
+    let binding = state.bindings.get(&proof.binding.binding_id);
+    if turn_binding_fence(BindingFence::Provider { found: binding.is_some() })
+        != BindingFenceStep::ReadConversation
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let conversation = state.binding_conversations.get(&conversation_storage_key(&proof.conversation));
+    if turn_binding_fence(BindingFence::Conversation { found: conversation.is_some() })
+        != BindingFenceStep::Validate
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    proof.require_current(
+        binding.expect("the retained binding was read"),
+        conversation.expect("the retained conversation was read"),
+    )
 }
 
+// formal: no decision — Supply the active binding and ordered stored keys to cma_operation_runner::fenced_timeout::turn_binding_authority::turn_binding_first and turn_binding_read.
 pub(super) fn continuation_retry_authority(
     state: &super::State,
     envelope: &crate::sandbox::agent_io::AgentCommandEnvelope,
 ) -> bool {
-    let Some(id) = envelope.authorization.authority_id.strip_prefix("binding:") else {
+    let authority = &envelope.authorization.authority_id;
+    let BindingRoute::ReadBinding(offset) =
+        turn_binding_source(BindingSource::Retry(authority.as_bytes()))
+    else {
         return false;
     };
-    let Some(binding) = state.bindings.get(id) else {
+    let id = &authority[offset..];
+    let BindingReadStep::ReadConversation(binding) = turn_binding_read::<_, ()>(
+        BindingRead::Provider(Ok(state.bindings.get(id))),
+    ) else {
         return false;
     };
-    let Some(conversation) = state.binding_conversations.values().find(|conversation| {
-        conversation.binding_id == id
-            && conversation.generation == binding.generation
-            && conversation.agent_id == envelope.agent_id
-    }) else {
+    let rows = state.binding_conversations.values().collect::<Vec<_>>();
+    let keys = rows
+        .iter()
+        .map(|row| BindingSlot {
+            binding: &row.binding_id,
+            generation: row.generation,
+            agent: row.agent_id.as_str(),
+        })
+        .collect::<Vec<_>>();
+    let selected = turn_binding_first(
+        BindingSlot {
+            binding: id,
+            generation: binding.generation,
+            agent: envelope.agent_id.as_str(),
+        },
+        &keys,
+    );
+    let BindingReadStep::CheckCommand(conversation) = turn_binding_read::<_, ()>(
+        BindingRead::Conversation(Ok(selected.map(|index| rows[index]))),
+    ) else {
         return false;
     };
-    crate::sandbox::binding::BindingConversationAuthority {
+    let proof = crate::sandbox::binding::BindingConversationAuthority {
         binding: binding.clone(),
         conversation: conversation.clone(),
-    }
-    .require_command(envelope)
-    .is_ok()
+    };
+    let checked = proof.require_command(envelope);
+    matches!(turn_binding_read(BindingRead::Proof(proof, checked)), BindingReadStep::Retry(_))
 }

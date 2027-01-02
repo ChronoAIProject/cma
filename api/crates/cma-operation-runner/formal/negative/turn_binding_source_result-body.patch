@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority.rs
++++ b/src/fenced_timeout/turn_binding_authority.rs
+@@ -144,3 +144,3 @@
+             if authority.starts_with(&prefix) {
+-                BindingRoute::ReadBinding(prefix.len())
++                BindingRoute::ReadBinding(prefix.len() - 1)
+             } else {

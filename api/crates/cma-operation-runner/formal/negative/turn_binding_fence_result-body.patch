@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority.rs
++++ b/src/fenced_timeout/turn_binding_authority.rs
+@@ -247,3 +247,3 @@
+         BindingFence::Proof { supplied: false } => Skip,
+-        BindingFence::ParentWrite(1) => ReadProvider,
++        BindingFence::ParentWrite(1) => Conflict,
+         BindingFence::Provider { found: true } => ReadConversation,

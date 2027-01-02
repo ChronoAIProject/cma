@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority_spec.rs
++++ b/src/fenced_timeout/turn_binding_authority_spec.rs
+@@ -97,3 +97,3 @@
+         BindingRead::Proof(proof, outcome) => {
+-            &&& (step == BindingReadStep::Retry(proof) <==> outcome is Ok)
++            &&& (step is Retry <==> outcome is Ok)
+             &&& (step is NoRetry <==> outcome is Err)

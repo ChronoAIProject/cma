@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority.rs
++++ b/src/fenced_timeout/turn_binding_authority.rs
+@@ -65,3 +65,3 @@
+         && facts.child.sandbox == facts.parent.sandbox
+-        && facts.child.workspace == facts.parent.workspace
++        && facts.child.workspace != facts.parent.workspace
+ }

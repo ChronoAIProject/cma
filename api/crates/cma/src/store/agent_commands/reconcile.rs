@@ -4,6 +4,9 @@ use cma_core_store::credit_standing::owner_pause::source_terminal::{
     credit_source_custody_matches, credit_source_dispatch_matches, credit_source_terminal_result,
     CreditSourceCustody, CreditSourceEvidenceError,
 };
+use cma_operation_runner::fenced_timeout::turn_binding_authority::{
+    turn_binding_reconcile, DeferredBinding, DeferredBindingStep,
+};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentResponseStatus, CommandEvidence, CommandLedgerError,
@@ -295,22 +298,30 @@ async fn reconcile_record(
         }
     }
     let source_deferred = evidence.has_source_deferred();
-    let retry_proof = if source_deferred {
-        // The ledger fold can run anywhere. Only this branch writes the Agent,
-        // so tell the scheduler when the durable evidence needs an owner.
-        if store.agent_ownership.is_some()
-            && layer2_core::agent_ownership::execution_owner().is_none()
-        {
-            return Err(CommandLedgerError::StaleClaim.into());
-        }
-        match store
+    let ownership = store.agent_ownership.is_some();
+    let retry_route = turn_binding_reconcile(DeferredBinding::Observe {
+        deferred: source_deferred,
+        ownership,
+        owner: source_deferred && ownership
+            && layer2_core::agent_ownership::execution_owner().is_some(),
+    });
+    let retry_proof = match retry_route {
+        DeferredBindingStep::Skip => None,
+        DeferredBindingStep::StaleClaim => return Err(CommandLedgerError::StaleClaim.into()),
+        DeferredBindingStep::ReadProof => match store
             .bindings
             .continuation_retry_proof(&command.receipt.envelope, session)
             .await
             .map_err(crate::store::bindings::command_fence_error)
         {
             Ok(proof) => proof,
-            Err(ApplyError::Domain(CommandLedgerError::Corrupt)) => {
+            Err(error) => {
+                if turn_binding_reconcile(DeferredBinding::ReadFailure {
+                    corrupt: matches!(&error, ApplyError::Domain(CommandLedgerError::Corrupt)),
+                }) != DeferredBindingStep::ParkCorrupt
+                {
+                    return Err(error);
+                }
                 let block = reconcile_park::block(
                     store,
                     &document,
@@ -322,10 +333,8 @@ async fn reconcile_record(
                 .await?;
                 return Ok((command, Outcome::Blocked(block)));
             }
-            Err(error) => return Err(error),
-        }
-    } else {
-        None
+        },
+        _ => unreachable!("the deferred observation only selects a proof read or refusal"),
     };
     let revision = command.revision;
     let original_lane = lane.clone();
@@ -336,7 +345,8 @@ async fn reconcile_record(
             &mut command,
             &mut lane,
             &agent,
-            retry_proof.is_some(),
+            turn_binding_reconcile(DeferredBinding::Proof { present: retry_proof.is_some() })
+                == DeferredBindingStep::Retry,
         )
     };
     let written = match applied {
@@ -397,8 +407,11 @@ async fn reconcile_record(
             return Ok((records::read(&document)?, Outcome::Blocked(block)));
         }
     }
-    if source_deferred {
-        if !worker_apply::write_parent_fence(store, &agent, session).await? {
+    if retry_route == DeferredBindingStep::ReadProof {
+        let parent_matched = worker_apply::write_parent_fence(store, &agent, session).await?;
+        if turn_binding_reconcile(DeferredBinding::ParentFence { matched: parent_matched })
+            != DeferredBindingStep::FenceOwner
+        {
             return Err(CommandLedgerError::Conflict.into());
         }
         store
@@ -421,7 +434,9 @@ async fn reconcile_record(
             doc! {"_id":agent.id.as_str(),"revision":i64::try_from(agent.revision).map_err(|_|CommandLedgerError::Corrupt)?},
             doc! {"$inc":{"agent_command_admission_fence":1_i64}},
         ).session(&mut *session).await?;
-        if fenced.matched_count != 1 {
+        if turn_binding_reconcile(DeferredBinding::AgentFence(fenced.matched_count))
+            != DeferredBindingStep::Publish
+        {
             return Err(CommandLedgerError::Conflict.into());
         }
     }

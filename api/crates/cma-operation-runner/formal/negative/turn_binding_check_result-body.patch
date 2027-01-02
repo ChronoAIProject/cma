@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority.rs
++++ b/src/fenced_timeout/turn_binding_authority.rs
+@@ -98,3 +98,3 @@
+         BindingCheck::Current(true) => Current,
+-        BindingCheck::Current(false) => Conflict,
++        BindingCheck::Current(false) => Current,
+         BindingCheck::Command(expected, observed, owner) => {
