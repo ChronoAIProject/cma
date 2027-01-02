@@ -1,9 +1,10 @@
 //! Confirm retained owner instructions and repair a documented legacy reload.
 use super::super::retained_json::{JsonFrame, JsonPools};
 use super::rules::{
-    instruction_acknowledged, instruction_error_prefix, instruction_payload_allowed,
-    instruction_support, legacy_instruction_error, InstructionAck, InstructionError,
-    InstructionRefusal, InstructionSupport, LEGACY_INSTRUCTIONS_PREFIX,
+    instruction_acknowledged, instruction_decode, instruction_decoder, instruction_error_prefix,
+    instruction_payload_allowed, instruction_support, legacy_instruction_error, InstructionAck,
+    InstructionDecode, InstructionDecoder, InstructionError, InstructionInspection, InstructionRefusal,
+    InstructionSupport, LEGACY_INSTRUCTIONS_PREFIX,
 };
 use super::{permission_mode, Bridge, SettingsRequest, CALL_DEADLINE};
 use crate::ingress_budget::diagnostic::{text, OperationError as InstructionRecoveryError};
@@ -247,7 +248,7 @@ impl Bridge {
     }
 }
 
-// formal: blocked — Decode the actual rejected frame with the admitted JsonPools or Serde JSON. instruction_error_prefix and legacy_instruction_error select the exact method and shape. | hosted::acp_settings::validation_tests::acp_legacy_instruction_recovery_keeps_the_exact_method_and_error_shape
+// formal: core — Use instruction_decoder to route the qualified suffix, then apply the actual typed result and exact decoded error shape. | hosted::acp_settings::rules::instruction_decode
 pub(in crate::hosted) fn legacy_instruction_resume_failed(
     error: &AdapterError,
     pools: Option<&JsonPools>,
@@ -256,28 +257,26 @@ pub(in crate::hosted) fn legacy_instruction_resume_failed(
         AdapterError::Rejected(detail) => InstructionRefusal::Rejected(detail),
         _ => InstructionRefusal::Other,
     };
-    let Some(detail) = instruction_error_prefix(refusal) else {
-        return Ok(false);
+    let suffix = instruction_error_prefix(refusal)
+        .and_then(|detail| detail.get(LEGACY_INSTRUCTIONS_PREFIX.len()..));
+    let decoded = match instruction_decoder(suffix, pools) {
+        InstructionDecoder::Pooled { pool, json } => {
+            InstructionDecode::Pooled(pool.decode_with_failure(json.as_bytes()))
+        }
+        InstructionDecoder::Legacy { json } => {
+            InstructionDecode::Legacy(serde_json::from_str(json).map(JsonFrame::legacy))
+        }
+        InstructionDecoder::Ignore => return Ok(false),
     };
-    let Some(json) = detail.get(LEGACY_INSTRUCTIONS_PREFIX.len()..) else {
-        return Ok(false);
-    };
-    let value = match pools {
-        Some(pools) => match pools.decode(json.as_bytes()) {
-            Ok(value) => value,
-            Err(AdapterError::Rejected(_)) => return Ok(false),
-            // Apply may already have changed the file. Capacity cannot turn
-            // this uncertain result into a pre-write refusal.
-            Err(_) => {
-                return Err(AdapterError::Unavailable(text(
-                    "pending Agent instructions recovery inspection at capacity",
-                )));
-            }
-        },
-        None => match serde_json::from_str(json) {
-            Ok(value) => JsonFrame::legacy(value),
-            Err(_) => return Ok(false),
-        },
+    let value = match instruction_decode(decoded) {
+        InstructionInspection::Inspect(value) => value,
+        InstructionInspection::Ignore => return Ok(false),
+        InstructionInspection::Unavailable => {
+            // Apply may already have changed the file when inspection runs out of capacity.
+            return Err(AdapterError::Unavailable(text(
+                "pending Agent instructions recovery inspection at capacity",
+            )));
+        }
     };
     let data = value.get("data").and_then(serde_json::Value::as_object);
     Ok(legacy_instruction_error(InstructionError {

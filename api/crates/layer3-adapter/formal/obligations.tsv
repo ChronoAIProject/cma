@@ -9,3 +9,7 @@ hosted::acp_handshake_rules::confirmed_mode	deciding	statement	Report a reload o
 hosted::retained_output_identity::retained_control_output_covers	deciding	statement	The Runtime journal covers the original position and its ACK is durable at readback.		verus	retained_control_output_rule
 hosted::retained_output_identity::retained_control_approval_matches	deciding	statement	A native approval must name the same request before an answer can rejoin it.		verus	retained_control_approval_rule
 hosted::retained_output_identity::retained_ready_matches	deciding	statement	A retained Ready must have a current stream and a consistent prefix and digest.		verus	retained_ready_rule
+hosted::acp_settings::rules::instruction_decoder	deciding	statement	Require the qualified JSON suffix before choosing the original pooled or legacy decoder.		verus	acp_instruction_decoder_rule
+hosted::acp_settings::rules::instruction_decode	deciding	statement	Inspect the exact decoded frame. Only pooled capacity keeps legacy recovery uncertain.		verus	acp_instruction_decode_rule
+hosted::acp_settings::rules::mode_acknowledgement	deciding	statement	A mode setter acknowledges only with a JSON object.		verus	acp_mode_ack_rule
+hosted::acp_settings::rules::effort_reply	deciding	statement	Missing and malformed option arrays refuse. A present array must contain one exact effort acknowledgement.		verus	acp_effort_reply_rule

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -87,3 +87,3 @@
+ ) -> bool {
+-    (decoder is Ignore && json is None)
++    (decoder is Ignore)
+         || (decoder matches InstructionDecoder::Pooled { pool: original_pool, json: original_json }

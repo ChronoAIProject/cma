@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -279,3 +279,3 @@
+ pub fn mode_acknowledgement(object: bool) -> SettingsAcknowledgement {
+-    if object {
++    if !object {
+         SettingsAcknowledgement::Confirmed

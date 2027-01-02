@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -297,3 +297,3 @@
+         if effort_acknowledged(rows, requested) {
+-            return SettingsAcknowledgement::Confirmed;
++            return SettingsAcknowledgement::Refused;
+         }

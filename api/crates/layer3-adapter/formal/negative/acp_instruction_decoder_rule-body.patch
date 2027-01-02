@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -230,3 +230,3 @@
+     match (json, pool) {
+-        (Some(json), Some(pool)) => InstructionDecoder::Pooled { pool, json },
++        (Some(json), Some(_)) => InstructionDecoder::Legacy { json },
+         (Some(json), None) => InstructionDecoder::Legacy { json },

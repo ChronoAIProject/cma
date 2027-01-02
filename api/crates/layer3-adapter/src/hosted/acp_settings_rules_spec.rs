@@ -82,4 +82,41 @@ pub open spec fn acp_instruction_ack_rule(
         && same_text(reply.session, session) && same_text(reply.digest, digest))
 }
 
+pub open spec fn acp_instruction_decoder_rule<P>(
+    json: Option<&str>, pool: Option<P>, decoder: InstructionDecoder<'_, P>,
+) -> bool {
+    (decoder is Ignore && json is None)
+        || (decoder matches InstructionDecoder::Pooled { pool: original_pool, json: original_json }
+            && json == Some(original_json) && pool == Some(original_pool))
+        || (decoder matches InstructionDecoder::Legacy { json: original_json }
+            && json == Some(original_json) && pool is None)
+}
+
+pub open spec fn acp_instruction_decode_rule<T, P, L>(
+    observed: InstructionDecode<T, P, L>, step: InstructionInspection<T>,
+) -> bool {
+    match observed {
+        InstructionDecode::Pooled(Ok(value)) => step == InstructionInspection::Inspect(value),
+        InstructionDecode::Pooled(Err(error)) =>
+            (step is Unavailable && error is AtCapacity)
+                || (step is Ignore && error is Rejected),
+        InstructionDecode::Legacy(Ok(value)) => step == InstructionInspection::Inspect(value),
+        InstructionDecode::Legacy(Err(_)) => step is Ignore,
+    }
+}
+
+pub open spec fn acp_mode_ack_rule(object: bool, ack: SettingsAcknowledgement) -> bool {
+    (ack is Confirmed && object) || (ack is Refused && !object)
+}
+
+#[verifier::prophetic]
+pub open spec fn acp_effort_reply_rule<'a, I: Iterator<Item = EffortOption<'a>>>(
+    options: Option<Option<I>>, requested: &str, ack: SettingsAcknowledgement,
+) -> bool {
+    match options {
+        Some(Some(rows)) => acp_effort_ack_rule(rows, requested, ack is Confirmed),
+        _ => ack is Refused,
+    }
+}
+
 }

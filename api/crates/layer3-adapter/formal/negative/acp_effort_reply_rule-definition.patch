@@ -1,0 +1,8 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -117,3 +117,4 @@
+         Some(Some(rows)) => acp_effort_ack_rule(rows, requested, ack is Confirmed),
+-        _ => ack is Refused,
++        None => ack is Refused || ack is Confirmed,
++        Some(None) => ack is Refused,
+     }

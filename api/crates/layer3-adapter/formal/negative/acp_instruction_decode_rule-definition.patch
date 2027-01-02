@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -101,3 +101,3 @@
+             (step is Unavailable && error is AtCapacity)
+-                || (step is Ignore && error is Rejected),
++                || step is Ignore,
+         InstructionDecode::Legacy(Ok(value)) => step == InstructionInspection::Inspect(value),

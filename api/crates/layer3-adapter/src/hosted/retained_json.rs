@@ -12,7 +12,7 @@ use crate::ingress_budget::{custody::SharedCustody, IngressBudget, IngressReserv
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
-use super::output_json_budget;
+use super::{acp_settings::JsonPoolFailure, output_json_budget};
 use crate::AdapterError;
 
 const TREE_BYTES: usize = 32 * 1024 * 1024;
@@ -79,33 +79,59 @@ impl JsonPools {
         super::observation_retention::admit(frame, &self.observations, self.aggregate.as_ref())
     }
 
+    // formal: no decision — Forward a successful admission or the original diagnostic.
     pub(super) fn admit(&self, payload: &[u8]) -> crate::Result<JsonAdmission> {
+        self.admit_with_failure(payload)
+            .map_err(JsonPoolFailure::into_error)
+    }
+
+    // formal: open — Preserve JSON budget checks and reservation order while carrying each actual parser or capacity refusal.
+    fn admit_with_failure(
+        &self,
+        payload: &[u8],
+    ) -> Result<JsonAdmission, JsonPoolFailure<AdapterError>> {
         if payload.len() > 4 * 1024 * 1024 {
-            return Err(output_json_budget::Refusal::Bytes.adapter_error());
+            return Err(JsonPoolFailure::Rejected(
+                output_json_budget::Refusal::Bytes.adapter_error(),
+            ));
         }
         // The borrowed preflight may allocate an unescape scratch Vec. Reserve
         // its complete allowance before running even that first parse.
         let scratch = acquire(
             &self.scratch,
             self.scratch_aggregate.as_ref(),
-            scratch_allowance(payload.len())?,
-        )?;
-        let shape = output_json_budget::inspect(payload).map_err(|e| e.adapter_error())?;
+            scratch_allowance(payload.len()).map_err(JsonPoolFailure::AtCapacity)?,
+        )
+        .map_err(JsonPoolFailure::AtCapacity)?;
+        let shape = output_json_budget::inspect(payload)
+            .map_err(|error| JsonPoolFailure::Rejected(error.adapter_error()))?;
         let tree = acquire(
             &self.trees,
             self.aggregate.as_ref(),
-            tree_allowance(payload.len(), shape.nodes)?,
-        )?;
+            tree_allowance(payload.len(), shape.nodes).map_err(JsonPoolFailure::AtCapacity)?,
+        )
+        .map_err(JsonPoolFailure::AtCapacity)?;
         Ok(JsonAdmission {
             tree,
             _scratch: scratch,
         })
     }
 
+    // formal: no decision — Forward the decoded frame or its original diagnostic.
     pub(super) fn decode(&self, payload: &[u8]) -> crate::Result<JsonFrame> {
-        let admission = self.admit(payload)?;
-        let value = serde_json::from_slice(payload)
-            .map_err(|_| output_json_budget::Refusal::InvalidJson.adapter_error())?;
+        self.decode_with_failure(payload)
+            .map_err(JsonPoolFailure::into_error)
+    }
+
+    // formal: open — Read the actual input through the admitted parser and retain its storage reservation on success.
+    pub(super) fn decode_with_failure(
+        &self,
+        payload: &[u8],
+    ) -> Result<JsonFrame, JsonPoolFailure<AdapterError>> {
+        let admission = self.admit_with_failure(payload)?;
+        let value = serde_json::from_slice(payload).map_err(|_| {
+            JsonPoolFailure::Rejected(output_json_budget::Refusal::InvalidJson.adapter_error())
+        })?;
         Ok(JsonFrame {
             storage: Storage::Accounted(JsonOwner {
                 value: Arc::new(value),

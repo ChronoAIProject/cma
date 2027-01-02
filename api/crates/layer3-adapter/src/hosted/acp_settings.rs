@@ -4,6 +4,7 @@ use crate::{AdapterError, PermissionLevel, ReasoningEffort};
 
 #[path = "acp_settings_rules.rs"]
 mod rules;
+pub(super) use rules::JsonPoolFailure;
 
 #[derive(serde::Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
@@ -58,42 +59,38 @@ pub(in crate::hosted) fn permission_mode(permission: PermissionLevel) -> &'stati
     }
 }
 
-// formal: blocked — Require the actual success object of the runtime mode setter. | Serde JSON | Observe whether the returned success value is a JSON object and preserve the unavailable diagnostic. | hosted::acp_settings::validation_tests::acp_mode_ack_requires_a_result_object
+// formal: core — Pass the actual JSON object observation to the rule and materialize its exact permission refusal. | hosted::acp_settings::rules::mode_acknowledgement
 pub(super) fn confirm_mode_ack(frame: &super::retained_json::JsonFrame) -> crate::Result<()> {
-    if frame.is_object() {
-        Ok(())
-    } else {
-        Err(AdapterError::Unavailable(text(
+    match rules::mode_acknowledgement(frame.is_object()) {
+        rules::SettingsAcknowledgement::Confirmed => Ok(()),
+        rules::SettingsAcknowledgement::Refused => Err(AdapterError::Unavailable(text(
             "runtime did not acknowledge requested permission",
-        )))
+        ))),
     }
 }
 
-// formal: blocked — Project the actual Serde JSON array into borrowed option fields for effort_acknowledged and format the refused result. | hosted::acp_settings::validation_tests::acp_effort_ack_must_use_one_well_formed_option
+// formal: core — Keep the absent field, non-array field and original array separate and project each actual option into the rule. | hosted::acp_settings::rules::effort_reply
 pub(super) fn confirm_effort(
     frame: &super::retained_json::JsonFrame,
     effort: ReasoningEffort,
 ) -> crate::Result<()> {
-    let options = frame
-        .get("configOptions")
-        .and_then(serde_json::Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .map(|option| {
-            (
-                option.get("id").and_then(serde_json::Value::as_str),
-                option
-                    .get("currentValue")
-                    .and_then(serde_json::Value::as_str),
-            )
-        });
-    if rules::effort_acknowledged(options, effort.as_str()) {
-        Ok(())
-    } else {
-        Err(AdapterError::Rejected(text(
+    let options = frame.get("configOptions").map(|field| {
+        field.as_array().map(|array| {
+            array.iter().map(|option| {
+                (
+                    option.get("id").and_then(serde_json::Value::as_str),
+                    option
+                        .get("currentValue")
+                        .and_then(serde_json::Value::as_str),
+                )
+            })
+        })
+    });
+    match rules::effort_reply(options, effort.as_str()) {
+        rules::SettingsAcknowledgement::Confirmed => Ok(()),
+        rules::SettingsAcknowledgement::Refused => Err(AdapterError::Rejected(text(
             "runtime did not confirm requested reasoning effort",
-        )))
+        ))),
     }
 }
 

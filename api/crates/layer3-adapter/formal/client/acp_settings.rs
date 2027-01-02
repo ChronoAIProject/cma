@@ -136,4 +136,61 @@ fn acp_instruction_ack_client(session: &str, digest: &str) {
     assert(!foreign);
 }
 
+
+fn check_instruction_decode_outcomes() {
+    let pooled = instruction_decode::<u16, u32, u64>(InstructionDecode::Pooled(Ok(17)));
+    let legacy = instruction_decode::<u16, u32, u64>(InstructionDecode::Legacy(Ok(29)));
+    let rejected = instruction_decode::<u16, u32, u64>(
+        InstructionDecode::Pooled(Err(JsonPoolFailure::Rejected(31))),
+    );
+    let capacity = instruction_decode::<u16, u32, u64>(
+        InstructionDecode::Pooled(Err(JsonPoolFailure::AtCapacity(37))),
+    );
+    let malformed = instruction_decode::<u16, u32, u64>(InstructionDecode::Legacy(Err(41)));
+    let ghost exact = pooled == InstructionInspection::Inspect(17)
+        && legacy == InstructionInspection::Inspect(29) && rejected is Ignore
+        && capacity is Unavailable && malformed is Ignore;
+    assert(exact); // checks acp_instruction_decode_rule with acp_settings::check_instruction_decode_outcomes in hosted::acp_settings::validation_tests::acp_legacy_instruction_recovery_keeps_the_exact_method_and_error_shape
+}
+
+fn check_instruction_decoder_keeps_the_original_source(json: &str) {
+    let pooled = instruction_decoder(Some(json), Some(17u16));
+    let legacy = instruction_decoder::<u16>(Some(json), None);
+    let missing_with_pool = instruction_decoder(None, Some(29u16));
+    let missing_without_pool = instruction_decoder::<u16>(None, None);
+    let ghost exact = pooled == (InstructionDecoder::Pooled { pool: 17, json })
+        && legacy == (InstructionDecoder::Legacy { json })
+        && missing_with_pool is Ignore && missing_without_pool is Ignore;
+    assert(exact); // checks acp_instruction_decoder_rule with acp_settings::check_instruction_decoder_keeps_the_original_source in hosted::acp_settings::validation_tests::acp_legacy_instruction_recovery_keeps_the_exact_method_and_error_shape
+}
+
+fn check_mode_acknowledgement(object: bool) {
+    let actual = mode_acknowledgement(object);
+    let json_object = mode_acknowledgement(true);
+    let scalar = mode_acknowledgement(false);
+    let ghost exact = (actual is Confirmed <==> object) && (actual is Refused <==> !object)
+        && json_object is Confirmed && scalar is Refused;
+    assert(exact); // checks acp_mode_ack_rule with acp_settings::check_mode_acknowledgement in hosted::acp_settings::validation_tests::acp_mode_ack_requires_a_result_object
+}
+
+fn check_effort_reply_requires_the_actual_array<'a, I: Iterator<Item = EffortOption<'a>>>() {
+    proof {
+        reveal_strlit("reasoning_effort");
+        reveal_strlit("another_option");
+        reveal_strlit("high");
+        reveal_strlit("low");
+    }
+    let missing = effort_reply::<I>(None, "high");
+    let malformed = effort_reply::<I>(Some(None), "high");
+    let empty: [EffortOption<'_>; 0] = [];
+    let empty_reply = effort_reply(Some(Some(empty.into_iter())), "high");
+    let split = [(Some("reasoning_effort"), Some("low")), (Some("another_option"), Some("high"))];
+    let exact = [(Some("another_option"), Some("low")), (Some("reasoning_effort"), Some("high"))];
+    let refused = effort_reply(Some(Some(split.into_iter())), "high");
+    let confirmed = effort_reply(Some(Some(exact.into_iter())), "high");
+    let ghost exact = missing is Refused && malformed is Refused && empty_reply is Refused
+        && refused is Refused && confirmed is Confirmed;
+    assert(exact); // checks acp_effort_reply_rule with acp_settings::check_effort_reply_requires_the_actual_array in hosted::acp_settings::validation_tests::acp_effort_ack_must_use_one_well_formed_option
+}
+
 }

@@ -198,3 +198,105 @@ pub fn instruction_acknowledged(reply: InstructionAck<'_>, session: &str, digest
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum JsonPoolFailure<E> {
+    Rejected(E),
+    AtCapacity(E),
+}
+
+impl<E> JsonPoolFailure<E> {
+    // formal: no decision — Return the original diagnostic carried by either outcome.
+    pub fn into_error(self) -> E {
+        match self {
+            Self::Rejected(error) | Self::AtCapacity(error) => error,
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InstructionDecoder<'a, P> {
+    Pooled { pool: P, json: &'a str },
+    Legacy { json: &'a str },
+    Ignore,
+}
+
+// Rule — Require the qualified JSON suffix before choosing the original pooled or legacy decoder.
+#[cfg_attr(verus_keep_ghost, verus_spec(decoder =>
+    ensures acp_instruction_decoder_rule(json, pool, decoder),
+))]
+pub fn instruction_decoder<P>(json: Option<&str>, pool: Option<P>) -> InstructionDecoder<'_, P> {
+    match (json, pool) {
+        (Some(json), Some(pool)) => InstructionDecoder::Pooled { pool, json },
+        (Some(json), None) => InstructionDecoder::Legacy { json },
+        (None, _) => InstructionDecoder::Ignore,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InstructionDecode<T, P, L> {
+    Pooled(Result<T, JsonPoolFailure<P>>),
+    Legacy(Result<T, L>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InstructionInspection<T> {
+    Inspect(T),
+    Ignore,
+    Unavailable,
+}
+
+// Rule — Inspect the exact decoded frame. Only pooled capacity keeps legacy recovery uncertain.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures acp_instruction_decode_rule(observed, step),
+))]
+pub fn instruction_decode<T, P, L>(
+    observed: InstructionDecode<T, P, L>,
+) -> InstructionInspection<T> {
+    match observed {
+        InstructionDecode::Pooled(Ok(value)) | InstructionDecode::Legacy(Ok(value)) => {
+            InstructionInspection::Inspect(value)
+        }
+        InstructionDecode::Pooled(Err(JsonPoolFailure::AtCapacity(_))) => {
+            InstructionInspection::Unavailable
+        }
+        InstructionDecode::Pooled(Err(JsonPoolFailure::Rejected(_)))
+        | InstructionDecode::Legacy(Err(_)) => InstructionInspection::Ignore,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsAcknowledgement {
+    Confirmed,
+    Refused,
+}
+
+// Rule — A mode setter acknowledges only with a JSON object.
+#[cfg_attr(verus_keep_ghost, verus_spec(ack => ensures acp_mode_ack_rule(object, ack)))]
+pub fn mode_acknowledgement(object: bool) -> SettingsAcknowledgement {
+    if object {
+        SettingsAcknowledgement::Confirmed
+    } else {
+        SettingsAcknowledgement::Refused
+    }
+}
+
+// Rule — Missing and malformed option arrays refuse. A present array must contain one exact effort acknowledgement.
+#[cfg_attr(verus_keep_ghost, verus_spec(ack =>
+    requires (options matches Some(Some(rows)) ==> rows.obeys_prophetic_iter_laws()),
+    ensures acp_effort_reply_rule(options, requested, ack),
+))]
+pub fn effort_reply<'a, I: Iterator<Item = EffortOption<'a>>>(
+    options: Option<Option<I>>,
+    requested: &str,
+) -> SettingsAcknowledgement {
+    if let Some(Some(rows)) = options {
+        if effort_acknowledged(rows, requested) {
+            return SettingsAcknowledgement::Confirmed;
+        }
+    }
+    SettingsAcknowledgement::Refused
+}

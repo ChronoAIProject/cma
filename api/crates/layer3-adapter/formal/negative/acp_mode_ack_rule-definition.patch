@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -108,3 +108,3 @@
+ pub open spec fn acp_mode_ack_rule(object: bool, ack: SettingsAcknowledgement) -> bool {
+-    (ack is Confirmed && object) || (ack is Refused && !object)
++    (ack is Confirmed && object) || ack is Refused
+ }

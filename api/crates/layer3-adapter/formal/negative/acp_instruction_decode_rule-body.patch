@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -262,3 +262,3 @@
+         InstructionDecode::Pooled(Err(JsonPoolFailure::AtCapacity(_))) => {
+-            InstructionInspection::Unavailable
++            InstructionInspection::Ignore
+         }

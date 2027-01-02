@@ -32,6 +32,7 @@ fn acp_model_id_preserves_unicode_and_utf8_bounds() {
 #[test]
 fn acp_mode_ack_requires_a_result_object() {
     assert!(confirm_mode_ack(&JsonFrame::legacy(json!({}))).is_ok());
+    assert!(confirm_mode_ack(&JsonFrame::legacy(json!({"modeId": "other"}))).is_ok());
     for result in [json!(null), json!([]), json!(true), json!("read-only")] {
         assert!(matches!(
             confirm_mode_ack(&JsonFrame::legacy(result)),
@@ -46,6 +47,9 @@ fn acp_effort_ack_must_use_one_well_formed_option() {
     for response in [
         json!({}),
         json!({"configOptions": {}}),
+        json!({"configOptions": null}),
+        json!({"configOptions": []}),
+        json!({"configOptions": "high"}),
         json!({"configOptions": [null, {"id": "reasoning_effort", "currentValue": 1}]}),
         json!({"configOptions": [
             {"id": "reasoning_effort", "currentValue": "low"},
@@ -54,7 +58,8 @@ fn acp_effort_ack_must_use_one_well_formed_option() {
     ] {
         assert!(matches!(
             confirm_effort(&JsonFrame::legacy(response), ReasoningEffort::High),
-            Err(AdapterError::Rejected(_))
+            Err(AdapterError::Rejected(detail))
+                if detail == "runtime did not confirm requested reasoning effort"
         ));
     }
     let exact = JsonFrame::legacy(json!({"configOptions": [
@@ -87,6 +92,8 @@ async fn acp_instruction_payload_checks_before_asking_the_provider() {
 
 #[test]
 fn acp_legacy_instruction_recovery_keeps_the_exact_method_and_error_shape() {
+    use super::super::retained_json::JsonPools;
+
     let body = json!({
         "code": -32603,
         "message": "Internal error",
@@ -98,6 +105,30 @@ fn acp_legacy_instruction_recovery_keeps_the_exact_method_and_error_shape() {
     assert!(legacy_instruction_resume_failed(&exact, None).unwrap());
     assert!(!legacy_instruction_resume_failed(&other, None).unwrap());
     assert!(!legacy_instruction_resume_failed(&unavailable, None).unwrap());
+    let malformed = AdapterError::Rejected("cma/agent-instructions: {".into());
+    let wrong_shape = AdapterError::Rejected("cma/agent-instructions: {}".into());
+    let ample = JsonPools::new(1024 * 1024, 1024 * 1024);
+    assert!(legacy_instruction_resume_failed(&exact, Some(&ample)).unwrap());
+    assert!(!legacy_instruction_resume_failed(&malformed, Some(&ample)).unwrap());
+    assert!(!legacy_instruction_resume_failed(&malformed, None).unwrap());
+    assert!(!legacy_instruction_resume_failed(&wrong_shape, Some(&ample)).unwrap());
+
+    let no_scratch = JsonPools::new(1024 * 1024, 0);
+    let no_tree = JsonPools::new(0, 1024 * 1024);
+    let capacity = AdapterError::Unavailable(
+        "pending Agent instructions recovery inspection at capacity".into(),
+    );
+    assert_eq!(
+        legacy_instruction_resume_failed(&malformed, Some(&no_scratch)),
+        Err(capacity.clone()),
+    );
+    assert_eq!(
+        legacy_instruction_resume_failed(&exact, Some(&no_tree)),
+        Err(capacity),
+    );
+    assert!(!legacy_instruction_resume_failed(&malformed, Some(&no_tree)).unwrap());
+    assert!(!legacy_instruction_resume_failed(&other, Some(&no_scratch)).unwrap());
+    assert!(!legacy_instruction_resume_failed(&unavailable, Some(&no_scratch)).unwrap());
     assert_eq!(
         rules::instruction_error_prefix(rules::InstructionRefusal::Rejected(
             "cma/agent-instructions: "
