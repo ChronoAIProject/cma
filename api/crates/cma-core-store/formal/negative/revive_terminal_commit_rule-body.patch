@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/settlement_rules.rs
 +++ b/src/retained_provider_readback/settlement_rules.rs
-@@ -134,3 +134,2 @@
-         && retained_text(stored.kind, expected.kind).is_ok()
--        && retained_text(stored.fingerprint, expected.fingerprint).is_ok()
- }
+@@ -143,3 +143,2 @@
+         && retained_text(stored.record_status, expected.status).is_ok()
+-        && retained_text(stored.committed_phase, expected.phase).is_ok()
+         && retained_text(stored.lease_phase, expected.phase).is_ok()

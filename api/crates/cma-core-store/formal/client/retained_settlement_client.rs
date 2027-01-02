@@ -86,7 +86,11 @@ verus! {
             && (stored.sandbox matches Some(id) && id@ == write.sandbox@)
             && (stored.operation matches Some(id) && id@ == write.operation@)
             && (stored.kind matches Some(kind) && kind@ == write.kind@)
-            && (stored.fingerprint matches Some(fingerprint) && fingerprint@ == write.fingerprint@);
+            && (stored.fingerprint matches Some(fingerprint) && fingerprint@ == write.fingerprint@)
+            && (stored.status matches Some(status) && status@ == write.status@)
+            && (stored.record_status matches Some(status) && status@ == write.status@)
+            && (stored.committed_phase matches Some(phase) && phase@ == write.phase@)
+            && (stored.lease_phase matches Some(phase) && phase@ == write.phase@);
         assert(confirmed == valid); // checks revive_terminal_commit_rule with retained_settlement_client::terminal_commit_binds_each_witness in retained_revive_readback::a_revive_terminal_row_requires_its_exact_lease_and_receipt
     }
 }

@@ -38,19 +38,23 @@ fn a_revive_terminal_row_requires_its_exact_lease_and_receipt() {
     use mongodb::bson::{doc, Bson};
 
     let receipt = doc! {"op_fence": 7_i64, "sha256": "expected"};
-    let lease = doc! {"op_fence": 7_i64, "op_id": "revive-a", "op_kind": "revive_sandbox"};
+    let lease = doc! {"op_fence": 7_i64, "op_id": "revive-a", "op_kind": "revive_sandbox", "phase": "executing"};
     let replay = doc! {
         "_id": "sandbox-a", "op_lease.op_fence": 7_i64,
         "op_lease.op_id": "revive-a", "op_lease.op_kind": "revive_sandbox",
         "op_terminal_result": &receipt,
     };
-    let valid = doc! {"_id": "sandbox-a", "op_lease": &lease, "op_terminal_result": &receipt};
-    assert!(revive_terminal_receipt_matches(&valid, &replay));
+    let mutation = doc! {"$set": {"status": "active", "op_committed_phase": "executing"}};
+    let valid = doc! {
+        "_id": "sandbox-a", "op_lease": &lease, "op_terminal_result": &receipt,
+        "status": "active", "record": {"status": "active"}, "op_committed_phase": "executing",
+    };
+    assert!(revive_terminal_receipt_matches(&valid, &replay, &mutation));
     let mut mixed = valid.clone();
     mixed.get_document_mut("op_lease").unwrap().insert("op_fence", 7_i32);
-    assert!(revive_terminal_receipt_matches(&mixed, &replay));
+    assert!(revive_terminal_receipt_matches(&mixed, &replay, &mutation));
     mixed.get_document_mut("op_terminal_result").unwrap().insert("op_fence", 7_i32);
-    assert!(revive_terminal_receipt_matches(&mixed, &replay));
+    assert!(revive_terminal_receipt_matches(&mixed, &replay, &mutation));
 
     for (path, fields) in [
         ("op_lease", &lease),
@@ -58,9 +62,9 @@ fn a_revive_terminal_row_requires_its_exact_lease_and_receipt() {
     ] {
         let mut row = valid.clone();
         row.insert(path, vec![fields.clone()]);
-        assert!(!revive_terminal_receipt_matches(&row, &replay));
+        assert!(!revive_terminal_receipt_matches(&row, &replay, &mutation));
         row.remove(path);
-        assert!(!revive_terminal_receipt_matches(&row, &replay));
+        assert!(!revive_terminal_receipt_matches(&row, &replay, &mutation));
     }
     for (document, key, wrong) in [
         ("op_lease", "op_id", Bson::from("revive-b")),
@@ -73,14 +77,24 @@ fn a_revive_terminal_row_requires_its_exact_lease_and_receipt() {
         ("op_terminal_result", "sha256", Bson::from("different")),
         ("op_terminal_result", "sha256", Bson::from(vec!["expected"])),
         ("op_terminal_result", "extra", Bson::Null),
+        ("record", "status", Bson::from("paused")),
+        ("op_lease", "phase", Bson::from("fencing_rollback")),
     ] {
         let mut row = valid.clone();
         row.get_document_mut(document).unwrap().insert(key, wrong);
-        assert!(!revive_terminal_receipt_matches(&row, &replay), "{document}.{key}");
+        assert!(!revive_terminal_receipt_matches(&row, &replay, &mutation), "{document}.{key}");
+    }
+    for (field, wrong) in [
+        ("status", Bson::from(vec!["active"])),
+        ("op_committed_phase", Bson::from("fencing_rollback")),
+    ] {
+        let mut row = valid.clone();
+        row.insert(field, wrong);
+        assert!(!revive_terminal_receipt_matches(&row, &replay, &mutation), "{field}");
     }
     let mut foreign = valid;
     foreign.insert("_id", "sandbox-b");
-    assert!(!revive_terminal_receipt_matches(&foreign, &replay));
+    assert!(!revive_terminal_receipt_matches(&foreign, &replay, &mutation));
 }
 
 #[test]

@@ -36,12 +36,13 @@ pub use rules::{
     permit_action, ExpectedProviderPermit, PauseReplayTarget, ProviderClaimVersion, ReviveAllocation,
 };
 
-// formal: blocked — Project the stored scalar lease and receipt fields and compare them with the prepared predicate. | BSON Document | Decided by settlement_rules::revive_terminal_commit_matches and work_schema::settled_rollback::rules::receipt_integer. | retained_revive_readback::a_revive_terminal_row_requires_its_exact_lease_and_receipt
-pub fn revive_terminal_receipt_matches(row: &Document, replay: &Document) -> bool {
+// formal: blocked — Project the stored scalar custody and compare it with the prepared predicate and terminal update. | BSON Document | Decided by settlement_rules::revive_terminal_commit_matches and work_schema::settled_rollback::rules::receipt_integer. | retained_revive_readback::a_revive_terminal_row_requires_its_exact_lease_and_receipt
+pub fn revive_terminal_receipt_matches(row: &Document, replay: &Document, mutation: &Document) -> bool {
     use crate::work_schema::settled_rollback::rules::receipt_integer;
 
     let expected = || {
         let terminal = replay.get_document("op_terminal_result").ok()?;
+        let fields = mutation.get_document("$set").ok()?;
         Some(ReviveTerminalBinding {
             sandbox: replay.get_str("_id").ok()?,
             operation: replay.get_str("op_lease.op_id").ok()?,
@@ -49,6 +50,8 @@ pub fn revive_terminal_receipt_matches(row: &Document, replay: &Document) -> boo
             lease_fence: replay.get_i64("op_lease.op_fence").ok()?,
             receipt_fence: terminal.get_i64("op_fence").ok()?,
             fingerprint: terminal.get_str("sha256").ok()?,
+            status: fields.get_str("status").ok()?,
+            phase: fields.get_str("op_committed_phase").ok()?,
         })
     };
     let lease = row.get_document("op_lease").ok();
@@ -66,6 +69,10 @@ pub fn revive_terminal_receipt_matches(row: &Document, replay: &Document) -> boo
             receipt_fence: terminal.and_then(fence),
             fingerprint: terminal.and_then(|terminal| terminal.get_str("sha256").ok()),
             receipt_fields: terminal.map_or(0, |terminal| terminal.len()),
+            status: row.get_str("status").ok(),
+            record_status: row.get_document("record").ok().and_then(|record| record.get_str("status").ok()),
+            committed_phase: row.get_str("op_committed_phase").ok(),
+            lease_phase: lease.and_then(|lease| lease.get_str("phase").ok()),
         },
     )
 }

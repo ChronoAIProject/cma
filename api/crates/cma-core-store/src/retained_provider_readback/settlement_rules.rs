@@ -100,6 +100,8 @@ pub struct ReviveTerminalBinding<'a> {
     pub lease_fence: i64,
     pub receipt_fence: i64,
     pub fingerprint: &'a str,
+    pub status: &'a str,
+    pub phase: &'a str,
 }
 
 /// Scalar values projected from the majority postimage, with the terminal receipt's field count.
@@ -113,9 +115,13 @@ pub struct ReviveTerminalWitness<'a> {
     pub receipt_fence: Option<i64>,
     pub fingerprint: Option<&'a str>,
     pub receipt_fields: usize,
+    pub status: Option<&'a str>,
+    pub record_status: Option<&'a str>,
+    pub committed_phase: Option<&'a str>,
+    pub lease_phase: Option<&'a str>,
 }
 
-// Rule — Confirm the exact Sandbox, lease and two-field terminal receipt of the original Revive write.
+// Rule — Confirm the exact Sandbox, lease, terminal receipt, status and phase of the original Revive write.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
     ensures revive_terminal_commit_rule(expected, stored, confirmed)
 ))]
@@ -133,4 +139,8 @@ pub fn revive_terminal_commit_matches(
         && retained_text(stored.operation, expected.operation).is_ok()
         && retained_text(stored.kind, expected.kind).is_ok()
         && retained_text(stored.fingerprint, expected.fingerprint).is_ok()
+        && retained_text(stored.status, expected.status).is_ok()
+        && retained_text(stored.record_status, expected.status).is_ok()
+        && retained_text(stored.committed_phase, expected.phase).is_ok()
+        && retained_text(stored.lease_phase, expected.phase).is_ok()
 }
