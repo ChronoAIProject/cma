@@ -1,5 +1,5 @@
 //! Read one stored field and keep a missing value apart from one that nobody can read.
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::{Bson, DateTime, Document};
 
 pub mod rules;
 pub use rules::{readable, stored_value, StoredNull, StoredValue};
@@ -29,6 +29,16 @@ pub fn integer(stored: Option<&Bson>, null: StoredNull) -> StoredValue<i64> {
     typed(stored, null, |stored| {
         stored.as_i64().or_else(|| stored.as_i32().map(i64::from))
     })
+}
+
+// formal: core — Read a stored double. An integer is none. | stored_value::rules::stored_value
+pub fn double(stored: Option<&Bson>, null: StoredNull) -> StoredValue<f64> {
+    typed(stored, null, Bson::as_f64)
+}
+
+// formal: core — Read a stored time. A text is none. | stored_value::rules::stored_value
+pub fn datetime(stored: Option<&Bson>, null: StoredNull) -> StoredValue<DateTime> {
+    typed(stored, null, |stored| stored.as_datetime().copied())
 }
 
 // formal: core — Read a stored truth value. | stored_value::rules::stored_value
