@@ -294,3 +294,6 @@ mod agent_create_end;
 mod workspace_attempt;
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
+
+#[path = "boundary/delete_agent.rs"]
+mod delete_agent;

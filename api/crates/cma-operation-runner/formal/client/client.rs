@@ -26,6 +26,9 @@ mod provision_sandbox_client;
 #[path = "retire_sandbox_client.rs"]
 mod retire_sandbox_client;
 
+#[path = "delete_agent_client.rs"]
+mod delete_agent_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

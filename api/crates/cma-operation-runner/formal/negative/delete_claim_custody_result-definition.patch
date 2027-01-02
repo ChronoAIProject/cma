@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/delete_agent_rules_spec.rs
++++ b/src/fenced_timeout/delete_agent_rules_spec.rs
+@@ -128,4 +128,4 @@
+     &&& (result is Reacquire <==> !unclaimed && expired && owned)
+-    &&& (result is TakeOver <==> !unclaimed && expired && !owned)
+-    &&& (result is Hold <==> !unclaimed && !expired && (!owned || !mongo))
++    &&& (result is TakeOver ==> !unclaimed && expired && !owned)
++    &&& (result is Hold <==> !unclaimed && ((!expired && (!owned || !mongo)) || (expired && !owned && !(result is TakeOver))))
+ }
