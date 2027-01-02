@@ -92,12 +92,23 @@ fn lane_read_preserves_width_default_and_lease_custody() {
         doc! {"document_schema_version": 1_i64, "last_order": 4_i64, "next_fence": 1_i64, "lease": Bson::Null}
     );
     assert_eq!(read(&old, "agt_other").unwrap_err(), Corrupt);
-    for bad in [Bson::Int32(0), Bson::Null, Bson::Int64(0), Bson::Int64(-1)] {
-        let mut row = old.clone();
-        row.insert("next_fence", bad.clone());
-        assert_eq!(read(&row, "agt_fixture").unwrap_err(), Corrupt);
-        assert_eq!(invalid_counters(&row), matches!(bad, Bson::Int64(_)));
+    assert_eq!(invalid_counters(&old), Ok(false));
+    for field in ["last_order", "next_fence"] {
+        for (bad, expected) in [
+            (Bson::Int32(0), Err(Corrupt)),
+            (Bson::Null, Err(Corrupt)),
+            (Bson::Int64(0), Ok(true)),
+            (Bson::Int64(-1), Ok(true)),
+        ] {
+            let mut row = old.clone();
+            row.insert(field, bad);
+            assert_eq!(read(&row, "agt_fixture").unwrap_err(), Corrupt);
+            assert_eq!(invalid_counters(&row), expected);
+        }
     }
+    let both = doc! {"last_order": 0_i64, "next_fence": "unreadable"};
+    assert_eq!(invalid_counters(&both), Err(Corrupt));
+    assert_eq!(invalid_counters(&doc! {}), Ok(false));
 
     let mut current = old;
     current.insert("next_fence", 8_i64);

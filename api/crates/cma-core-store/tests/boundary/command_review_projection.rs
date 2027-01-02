@@ -9,12 +9,90 @@ fn only_open_dispatched_and_marked_commands_are_visible() {
     assert!(!eligible(false, true, false));
 }
 
-#[test]
-fn marker_must_name_the_exact_dispatched_operation() {
-    assert!(exact_operation(Some(8), Some(8)));
-    assert!(!exact_operation(Some(7), Some(8)));
-    assert!(!exact_operation(Some(-1), Some(u64::MAX)));
-    assert!(!exact_operation(None, None));
+#[tokio::test]
+async fn marker_must_name_the_exact_dispatched_operation() {
+    use super::{
+        command_row_authority,
+        mongo_peer::{batch, Peer},
+    };
+    use cma_core_store::{
+        agent_commands::{command_review::RECONCILIATION_MARKER, records},
+        stored_value::StoredValue,
+        CoreStore, AGENT_COMMANDS,
+    };
+    use layer2_core::{
+        sandbox::{
+            agent_io::{AgentResponseStatus, CommandClaim, CommandDispatch, CommandLedgerError},
+            AgentOperationDelivery,
+        },
+        SubjectId,
+    };
+    use mongodb::bson::Bson;
+
+    assert_eq!(exact_operation(StoredValue::Present(8), Some(8)), Ok(true));
+    assert_eq!(exact_operation(StoredValue::Present(7), Some(8)), Ok(false));
+    assert_eq!(exact_operation(StoredValue::Present(-1), Some(u64::MAX)), Ok(false));
+    assert_eq!(exact_operation(StoredValue::Absent, None), Ok(false));
+
+    let mut command = command_row_authority::command();
+    command.status = AgentResponseStatus::InProgress;
+    command.revision = 2;
+    command.work.dispatch = Some(CommandDispatch {
+        claim: CommandClaim {
+            agent_id: command.receipt.envelope.agent_id.clone(),
+            command_id: command.receipt.envelope.command_id.clone(),
+            holder: "worker".into(),
+            fence: 1,
+        },
+        operation_sequence: 10,
+        turn_sequence: 11,
+        runtime_generation: 4,
+        fenced_at: command.receipt.admitted_at.clone(),
+        delivery: AgentOperationDelivery::WriteConfirmed,
+    });
+    let mut exact = records::document(&command).unwrap();
+    let revision = exact.get("revision").unwrap().clone();
+    exact.insert(RECONCILIATION_MARKER, doc! {
+        "version": 1_i32, "parked": true, "reason": "invalid_evidence",
+        "command_revision": revision, "operation_sequence": 10_i64,
+    });
+    let mut absent = exact.clone();
+    absent.get_document_mut(RECONCILIATION_MARKER).unwrap().remove("operation_sequence");
+    let mut foreign = exact.clone();
+    foreign.get_document_mut(RECONCILIATION_MARKER).unwrap().insert("operation_sequence", 9_i64);
+    let mut bad_sequence = exact.clone();
+    bad_sequence.get_document_mut(RECONCILIATION_MARKER).unwrap().insert("operation_sequence", 10_i32);
+    let mut bad_marker = exact.clone();
+    bad_marker.insert(RECONCILIATION_MARKER, Bson::Null);
+    let peer = Peer::start([
+        batch(AGENT_COMMANDS, [exact.clone()]),
+        batch(AGENT_COMMANDS, [absent, bad_sequence.clone()]),
+        batch(AGENT_COMMANDS, [foreign]),
+        batch(AGENT_COMMANDS, [bad_sequence]),
+        batch(AGENT_COMMANDS, [bad_marker]),
+    ]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let agent = &command.receipt.envelope.agent_id;
+    let owner = SubjectId::new("owner");
+
+    let page = store.owner_command_review_page(agent, &owner, 0, 1).await.unwrap();
+    assert_eq!(page.items, [command.clone()]);
+    assert!(page.next.is_none());
+    let page = store.owner_command_review_page(agent, &owner, 0, 1).await.unwrap();
+    assert!(page.items.is_empty());
+    assert_eq!(page.next.as_deref(), Some("7"));
+    let page = store.owner_command_review_page(agent, &owner, 0, 1).await.unwrap();
+    assert!(page.items.is_empty());
+    assert!(page.next.is_none());
+    for _ in 0..2 {
+        assert!(matches!(
+            store.owner_command_review_page(agent, &owner, 0, 1).await,
+            Err(CommandLedgerError::Corrupt),
+        ));
+    }
+    let queries = peer.commands();
+    assert_eq!(queries.len(), 5);
+    assert!(queries.iter().all(|command| command.contains_key("find")));
 }
 
 #[test]
