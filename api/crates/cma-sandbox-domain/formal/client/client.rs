@@ -1,3 +1,4 @@
+mod bootstrap_inputs_client;
 mod credential_endpoint_client;
 mod runtime_loss_client;
 mod home_restore_custody_client;

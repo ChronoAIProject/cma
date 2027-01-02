@@ -36,6 +36,13 @@ pub fn sandbox_service_grant(grant: ServiceGrant<'_>) -> Result<u64, ()> {
         || grant.floor <= grant.previous_floor
         || grant.floor > grant.reserved
     {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(utc_text_result(grant.authorized_at, Some(at)));
+            assert(!service_grant_authorized(&grant, at));
+            assert(exists |second: u64| #[trigger] utc_text_result(grant.authorized_at, Some(second))
+                && !service_grant_authorized(&grant, second));
+        }
         Err(())
     } else {
         Ok(at)

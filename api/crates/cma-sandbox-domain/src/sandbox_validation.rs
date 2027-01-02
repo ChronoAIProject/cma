@@ -25,19 +25,6 @@ pub enum SandboxTailRefusal {
     Purge,
 }
 
-// Rule — Keep the stored command, total execution and clone depth bounds.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures provisioning_execution_bounds_result(command, total, depth, valid),
-))]
-pub fn provisioning_execution_bounds(command: u64, total: u64, depth: u32) -> bool {
-    command > 0
-        && command <= 600
-        && total >= command
-        && total <= 1_800
-        && depth > 0
-        && depth <= 1_000
-}
-
 // Rule — Check the original name, both limits, revision and exact failure shape in order.
 #[cfg_attr(verus_keep_ghost, verus_spec(refusal =>
     ensures sandbox_header_result(name, max_workspaces, max_agents, revision, status, failure, refusal),

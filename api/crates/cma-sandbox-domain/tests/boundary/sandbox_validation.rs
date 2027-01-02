@@ -1,29 +1,9 @@
 use cma_sandbox_domain::{
     sandbox_validation::{
-        provisioning_execution_bounds, sandbox_header, sandbox_tail,
-        SandboxHeaderRefusal as Header, SandboxTailRefusal as Tail,
+        sandbox_header, sandbox_tail, SandboxHeaderRefusal as Header, SandboxTailRefusal as Tail,
     },
     status::SandboxStatus,
 };
-
-#[test]
-fn sandbox_execution_validates_exact_boundaries() {
-    for (command, total, depth, expected) in [
-        (1, 1, 1, true),
-        (600, 1_800, 1_000, true),
-        (0, 1, 1, false),
-        (601, 1_800, 1_000, false),
-        (5, 4, 1, false),
-        (1, 1_801, 1, false),
-        (1, 1, 0, false),
-        (1, 1, 1_001, false),
-    ] {
-        assert_eq!(
-            provisioning_execution_bounds(command, total, depth),
-            expected
-        );
-    }
-}
 
 #[test]
 fn sandbox_header_keeps_error_precedence() {

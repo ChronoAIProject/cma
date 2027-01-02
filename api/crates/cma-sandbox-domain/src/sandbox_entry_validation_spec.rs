@@ -1,4 +1,5 @@
-use crate::sandbox_validation::{provisioning_execution_bounds_result, sandbox_header_result};
+use crate::bootstrap_inputs::provisioning_execution_valid_result;
+use crate::sandbox_validation::sandbox_header_result;
 
 verus! {
 
@@ -9,7 +10,7 @@ pub open spec fn sandbox_entry_header_result<F>(
 ) -> bool {
     let valid_execution = execution is None || (
         execution matches Some((command, total, depth))
-        && provisioning_execution_bounds_result(command, total, depth, true)
+        && provisioning_execution_valid_result(command, total, depth, true)
     );
     match result {
         Ok(()) => valid_execution && sandbox_header_result(name, max_workspaces, max_agents, revision, status, failure, Ok(())),

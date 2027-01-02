@@ -1,6 +1,6 @@
 --- a/src/sandbox_service_validation.rs
 +++ b/src/sandbox_service_validation.rs
-@@ -48,3 +48,3 @@
+@@ -55,3 +55,3 @@
      !value.as_bytes().is_empty()
 -        && value.as_bytes().len() <= 256
 +        && value.as_bytes().len() < 256

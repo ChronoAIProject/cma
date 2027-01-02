@@ -14,6 +14,7 @@ pub mod agent_transition;
 pub mod rotation_agent_roster;
 pub mod answer_context;
 pub mod backup_retention;
+pub mod bootstrap_inputs;
 pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;

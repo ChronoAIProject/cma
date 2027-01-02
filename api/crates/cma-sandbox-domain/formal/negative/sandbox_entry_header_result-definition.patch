@@ -1,6 +1,6 @@
 --- a/src/sandbox_entry_validation_spec.rs
 +++ b/src/sandbox_entry_validation_spec.rs
-@@ -17,3 +17,3 @@
+@@ -18,3 +18,3 @@
          Err(SandboxEntryRefusal::Header(refusal)) =>
 -            valid_execution && sandbox_header_result(name, max_workspaces, max_agents, revision, status, failure, Err(refusal)),
 +            (valid_execution || refusal is Name) && sandbox_header_result(name, max_workspaces, max_agents, revision, status, failure, Err(refusal)),

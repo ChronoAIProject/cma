@@ -1,8 +1,7 @@
 //! Validate execution limits before reading the rest of the Sandbox header.
 
-use crate::sandbox_validation::{
-    provisioning_execution_bounds, sandbox_header, SandboxHeaderRefusal,
-};
+use crate::bootstrap_inputs::provisioning_execution_valid;
+use crate::sandbox_validation::{sandbox_header, SandboxHeaderRefusal};
 use crate::status::SandboxStatus;
 
 #[cfg(verus_keep_ghost)]
@@ -31,7 +30,7 @@ pub fn sandbox_entry_header<F>(
     failure: Option<&F>,
 ) -> Result<(), SandboxEntryRefusal> {
     if let Some((command, total, depth)) = execution {
-        if !provisioning_execution_bounds(command, total, depth) {
+        if !provisioning_execution_valid(command, total, depth) {
             return Err(SandboxEntryRefusal::Execution);
         }
     }

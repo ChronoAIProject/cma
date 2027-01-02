@@ -48,13 +48,14 @@ pub open spec fn supplied_credential_key_result(key: Seq<u8>, expected: Seq<u8>,
 
 pub open spec fn sandbox_credential_accepts_result(source: CredentialSource<'_>, authority: &RecordedCredential<'_>, valid: bool) -> bool {
     let key = authority.provider_key.spec_bytes();
-    let supplied = authority.provider_version == 1 && authority.expiry@.len() == 0;
-    valid <==> (source is Managed && authority.expiry@.len() > 0)
-        || (supplied && sandbox_credential_source_result(source, true) && (
-            (source is Binding && supplied_credential_key_result(key, Seq::<u8>::empty(), true))
-            || (source matches CredentialSource::Provided(digest)
-                && supplied_credential_key_result(key, digest.spec_bytes(), true))
-        ))
+    let supplied = authority.provider_version == 1 && authority.expiry.spec_bytes().len() == 0;
+    valid <==> match source {
+        CredentialSource::Managed => authority.expiry.spec_bytes().len() > 0,
+        CredentialSource::Binding { .. } => supplied && sandbox_credential_source_result(source, true)
+            && supplied_credential_key_result(key, seq![], true),
+        CredentialSource::Provided(digest) => supplied && sandbox_credential_source_result(source, true)
+            && supplied_credential_key_result(key, digest.spec_bytes(), true),
+    }
 }
 
 pub open spec fn sandbox_credential_authority_result(source: CredentialSource<'_>, authority: &RecordedCredential<'_>, reserved: u64, valid: bool) -> bool {

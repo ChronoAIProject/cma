@@ -26,6 +26,15 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify original provisioning execution bounds and the retained Home receipt."
+items = [
+    "bootstrap_inputs",
+    "bootstrap_inputs::provisioning_execution_valid",
+    "bootstrap_inputs::home_attachment_receipt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate the optional execution before qualifying the original Sandbox header."
 items = [
     "sandbox_entry_validation",
@@ -166,7 +175,6 @@ items = [
     "sandbox_validation::SandboxTailRefusal::Purge",
     "sandbox_validation::SandboxTailRefusal::Retirement",
     "sandbox_validation::SandboxTailRefusal::Runtime",
-    "sandbox_validation::provisioning_execution_bounds",
     "sandbox_validation::sandbox_header",
     "sandbox_validation::sandbox_tail",
     "sandbox_validation::rotation_sandbox_header",

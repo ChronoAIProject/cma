@@ -1,7 +1,0 @@
---- a/src/sandbox_validation.rs
-+++ b/src/sandbox_validation.rs
-@@ -33,3 +33,3 @@
-     command > 0
--        && command <= 600
-+        && command < 600
-         && total >= command

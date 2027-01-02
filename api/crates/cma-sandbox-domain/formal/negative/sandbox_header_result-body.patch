@@ -1,6 +1,6 @@
 --- a/src/sandbox_validation.rs
 +++ b/src/sandbox_validation.rs
-@@ -53,3 +53,3 @@
+@@ -40,3 +40,3 @@
      if !nonblank(name) || name.as_bytes().len() > 64 {
 -        return Err(SandboxHeaderRefusal::Name);
 +        return Err(SandboxHeaderRefusal::Limits);

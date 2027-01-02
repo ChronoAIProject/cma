@@ -1,7 +1,7 @@
 --- a/src/sandbox_entry_validation.rs
 +++ b/src/sandbox_entry_validation.rs
-@@ -33,3 +33,3 @@
+@@ -32,3 +32,3 @@
      if let Some((command, total, depth)) = execution {
--        if !provisioning_execution_bounds(command, total, depth) {
-+        if provisioning_execution_bounds(command, total, depth) {
+-        if !provisioning_execution_valid(command, total, depth) {
++        if provisioning_execution_valid(command, total, depth) {
              return Err(SandboxEntryRefusal::Execution);

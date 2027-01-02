@@ -1,6 +1,6 @@
 --- a/src/sandbox_validation.rs
 +++ b/src/sandbox_validation.rs
-@@ -78,3 +78,3 @@
+@@ -65,3 +65,3 @@
      if matches!(status, SandboxStatus::Paused) && runtime.is_some() {
 -        return Err(SandboxTailRefusal::Runtime);
 +        return Err(SandboxTailRefusal::Retirement);

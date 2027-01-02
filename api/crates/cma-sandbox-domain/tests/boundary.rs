@@ -958,3 +958,5 @@ fn retirement_credential_evidence_boundaries() {
 }
 
 mod rotation_agent_roster;
+
+mod bootstrap_inputs_cases;

@@ -6,11 +6,6 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub fn check_provisioning_execution_bounds(command: u64, total: u64, depth: u32) {
-    let fits = provisioning_execution_bounds(command, total, depth);
-    assert(fits == (1 <= command <= 600 && command <= total <= 1_800 && 1 <= depth <= 1_000)); // checks provisioning_execution_bounds_result with check_provisioning_execution_bounds in sandbox_validation::sandbox_execution_validates_exact_boundaries
-}
-
 pub fn check_sandbox_header(name: &str, workspaces: u8, agents: u8, revision: u64, status: SandboxStatus, failure: Option<&u8>) {
     let checked = sandbox_header(name, workspaces, agents, revision, status, failure);
     assert(name.spec_bytes().len() > 64 ==> (checked matches Err(SandboxHeaderRefusal::Name))); // checks sandbox_header_result with check_sandbox_header in sandbox_validation::sandbox_header_keeps_error_precedence

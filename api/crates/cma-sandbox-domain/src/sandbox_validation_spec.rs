@@ -3,12 +3,6 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub open spec fn provisioning_execution_bounds_result(
-    command: u64, total: u64, depth: u32, valid: bool,
-) -> bool {
-    valid <==> (1 <= command <= 600 && command <= total <= 1_800 && 1 <= depth <= 1_000)
-}
-
 pub open spec fn sandbox_header_result<F>(
     name: &str, max_workspaces: u8, max_agents: u8, revision: u64, status: SandboxStatus,
     failure: Option<&F>, result: Result<(), SandboxHeaderRefusal>,

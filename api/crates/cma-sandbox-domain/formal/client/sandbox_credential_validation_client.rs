@@ -39,7 +39,7 @@ pub fn check_supplied_credential_key(key: &[u8], expected: &[u8]) {
 
 pub fn check_sandbox_credential_accepts(source: CredentialSource<'_>, authority: RecordedCredential<'_>) {
     let valid = sandbox_credential_accepts(source, authority);
-    assert(source is Managed ==> valid == (authority.expiry@.len() > 0)); // checks sandbox_credential_accepts_result with check_sandbox_credential_accepts in sandbox_credential_validation::credential_sources_preserve_binding_and_provided_receipts
+    assert(source is Managed ==> valid == (authority.expiry.spec_bytes().len() > 0)); // checks sandbox_credential_accepts_result with check_sandbox_credential_accepts in sandbox_credential_validation::credential_sources_preserve_binding_and_provided_receipts
     assert(!(source is Managed) && authority.provider_version != 1 ==> !valid);
 }
 

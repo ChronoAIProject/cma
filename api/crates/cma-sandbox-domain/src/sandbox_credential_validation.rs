@@ -131,8 +131,11 @@ pub fn sandbox_credential_accepts(
     match source {
         CredentialSource::Managed => !authority.expiry.as_bytes().is_empty(),
         CredentialSource::Binding { .. } => {
+            let none: &[u8] = &[];
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(none@ =~= seq![]); }
             sandbox_credential_source(source)
-                && supplied_credential_key(authority.provider_key.as_bytes(), &[])
+                && supplied_credential_key(authority.provider_key.as_bytes(), none)
                 && authority.provider_version == 1
                 && authority.expiry.as_bytes().is_empty()
         }
