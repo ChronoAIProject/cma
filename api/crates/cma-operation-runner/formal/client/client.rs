@@ -1032,3 +1032,14 @@ mod remove_workspace_ordinal_client;
 mod turn_timeout_validation_client;
 mod turn_approval_validation_client;
 mod turn_approval_time_client;
+#[path = "start_agent_memory_client.rs"]
+mod start_agent_memory_client;
+
+#[path = "start_agent_memory_hierarchy_client.rs"]
+mod start_agent_memory_hierarchy_client;
+
+#[path = "start_agent_memory_order_client.rs"]
+mod start_agent_memory_order_client;
+
+#[path = "start_agent_memory_records_client.rs"]
+mod start_agent_memory_records_client;

@@ -593,4 +593,25 @@ pub open spec fn startup_open_lease_result(
     &&& (action matches StartupOpenLease::Executing(origin) ==> origin == lease.origin)
 }
 
+pub open spec fn startup_published_identity_result(
+    observed: Option<StartupPublishedAgent<'_>>,
+    expected: StartupPublishedIdentity<'_>, exact: bool,
+) -> bool {
+    let identity = observed matches Some(observed)
+        && (observed.status is Ready || observed.status is Working || observed.status is WaitingApproval)
+        && (observed.created_at@, observed.owner@) == (expected.created_at@, expected.owner@)
+        && (observed.conversation matches Some(conversation) && conversation@ == expected.conversation@)
+        && observed.generation == Some(expected.generation);
+    let worktree = observed matches Some(observed) && observed.worktree@ == expected.worktree@;
+    &&& (identity && worktree ==> exact)
+    &&& (exact ==> identity && worktree)
+}
+
+pub open spec fn memory_ready_log_index_result(
+    sequence: u64, len: usize, index: Option<usize>,
+) -> bool {
+    &&& (index is None <==> !(1 <= sequence as int <= len as int))
+    &&& (index matches Some(index) ==> index as int + 1 == sequence as int && index < len)
+}
+
 }

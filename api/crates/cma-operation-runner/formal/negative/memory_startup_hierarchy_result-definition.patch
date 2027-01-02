@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/start_agent_memory_spec.rs
++++ b/src/fenced_timeout/start_agent_memory_spec.rs
+@@ -21,1 +20,0 @@
+-    &&& (accepted ==> states && owners && lineage && checkout)

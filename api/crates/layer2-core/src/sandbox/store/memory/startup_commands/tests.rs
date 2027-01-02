@@ -201,8 +201,65 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
             AgentStartupPublication::Unresolved
         );
     }
-    *store.lock() = published_state;
-
+    *store.lock() = published_state.clone();
+    store
+        .lock()
+        .agents
+        .get_mut(&agent.id)
+        .unwrap()
+        .conversation
+        .runtime_generation = Some(proof.runtime_generation + 1);
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Unresolved
+    );
+    *store.lock() = published_state.clone();
+    store
+        .lock()
+        .worktrees
+        .get_mut(&claim.worktree.id)
+        .unwrap()
+        .revision += 1;
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Unresolved
+    );
+    *store.lock() = published_state.clone();
+    store
+        .lock()
+        .workspaces
+        .get_mut(&claim.workspace.id)
+        .unwrap()
+        .created_at = "2020-01-01T00:00:00Z".to_owned();
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Unresolved
+    );
+    *store.lock() = published_state.clone();
+    store
+        .lock()
+        .agent_commands
+        .get_mut(&command.receipt.envelope.command_id)
+        .unwrap()
+        .receipt
+        .event_cursor += 1;
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Unresolved
+    );
+    *store.lock() = published_state.clone();
     store
         .lock()
         .agent_startup
@@ -218,6 +275,14 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
             .await
             .unwrap(),
         AgentStartupPublication::Unresolved
+    );
+    *store.lock() = published_state;
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Replayed
     );
 }
 

@@ -1,0 +1,9 @@
+--- a/src/lease/startup_parents.rs
++++ b/src/lease/startup_parents.rs
+@@ -18,5 +18,5 @@
+     match (expected, observed) {
+         (Some(expected), Some(observed)) => compare(expected, observed),
+-        (None, None) => true,
++        (None, _) => true,
+         _ => false,
+     }

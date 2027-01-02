@@ -7,9 +7,16 @@ use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::AgentAdmission;
 use crate::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentStartupReady};
 use crate::sandbox::{FirstMessageRecord, SandboxEventKind, WorktreeStatus};
+use cma_operation_runner::fenced_timeout::start_agent_memory::{
+    memory_ready_command_matches, memory_ready_event_matches, memory_ready_logs_match,
+    memory_ready_read_step, memory_startup_claim_step, memory_startup_hierarchy_matches,
+    MemoryReadyReadStep, MemoryStartupClaimFacts, MemoryStartupClaimStep, MemoryStartupSandbox,
+    MemoryStartupWorkspace, MemoryStartupWorktree,
+};
 use cma_operation_runner::fenced_timeout::start_agent_rules::{
-    memory_startup_checkout, memory_startup_due, memory_startup_lease, MemoryStartupCandidate,
-    MemoryStartupCheckout, MemoryStartupDue, MemoryStartupLease,
+    memory_ready_log_index, memory_startup_checkout, memory_startup_due, memory_startup_lease,
+    startup_published_identity_matches, MemoryStartupCandidate, MemoryStartupCheckout,
+    MemoryStartupDue, MemoryStartupLease, StartupPublishedAgent, StartupPublishedIdentity,
 };
 use cma_sandbox_domain::lease::startup_claim_scope::{claim_scope_admits, ClaimScope};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -21,7 +28,6 @@ mod parents;
 pub(in crate::sandbox::store) use interruption::MemoryStartupInterruption;
 pub(in crate::sandbox::store::memory) use offline_worktree::offline_worktree_materialization;
 pub(in crate::sandbox::store::memory) use parents::current_hierarchy;
-use parents::same_parents;
 
 #[cfg(any(test, feature = "test-support"))]
 impl InMemorySandboxStore {
@@ -117,7 +123,7 @@ pub(super) fn includes(state: &State, agent: &Agent, filter: AgentWorkDiscovery<
                     })))
 }
 
-// formal: blocked — Claim the due Agent and publish its lease and any first Worktree base under the store lock. | Memory journal, hierarchy and task-local receiver | The scope, due-row, lease and checkout rules give the decisions at the original write boundary. | sandbox::store::memory::agent_lifecycle_tests::memory_startup_checkout_conflict_keeps_the_original_journal
+// formal: no decision — Read and apply the journal and Worktree steps selected by cma_operation_runner::fenced_timeout::start_agent_memory::memory_startup_claim_step under the store lock.
 pub(super) fn claim(
     state: &mut State,
     scope: &WorkScope<'_>,
@@ -131,103 +137,155 @@ pub(super) fn claim(
         member: scope.member_instance_id,
         local: None,
     };
-    if !claim_scope_admits(&placement, PROTOCOL_VERSION, UNCLAIMED_STARTUP) {
-        return Ok(None);
-    }
-    let Some(agent) = state.agents.get(&candidate.id) else {
-        return Ok(None);
-    };
-    let Some(receiver_epoch) = routed_epoch(&agent.id, scope.member_instance_id) else {
-        return Ok(None);
-    };
-    let now_ms = millis(now);
-    let candidate_scope = MemoryStartupCandidate {
-        sandbox: candidate.sandbox_id.as_str(),
-        retry_revision,
-    };
-    if !startup_due_row(
-        state,
-        agent,
-        Some(&candidate_scope),
-        &crate::rfc3339_at(now),
-        now_ms,
-    ) {
-        return Ok(None);
-    }
-    let Some((sandbox, workspace, worktree)) = hierarchy(state, agent, WorktreeStatus::Creating)
-    else {
-        return Ok(None);
-    };
-    let (sandbox, workspace, mut worktree) = (sandbox.clone(), workspace.clone(), worktree.clone());
-    let Some(startup) = state.agent_startup.get_mut(&candidate.id) else {
-        return Ok(None);
-    };
-    let lease = match memory_startup_lease(
-        startup.lease.as_ref(),
-        startup.receiver_epoch,
-        receiver_epoch,
-        scope.member_instance_id,
-        UNCLAIMED_STARTUP,
-        &worktree.base_commit,
-    ) {
-        MemoryStartupLease::Refuse => return Ok(None),
-        MemoryStartupLease::Assign {
-            previous,
-            retained_deadline,
-        } => ActiveOpLease::successor(
-            None,
-            previous.op_id.clone(),
-            previous.op_kind,
-            scope.member_instance_id.to_owned(),
-            now_ms,
-        )
-        .map(|mut lease| {
-            if let Some(deadline) = retained_deadline {
-                lease.deadline_at_ms = deadline;
+    let placed = claim_scope_admits(&placement, PROTOCOL_VERSION, UNCLAIMED_STARTUP);
+    let mut agent = None;
+    let mut receiver = None;
+    let mut due = None;
+    let mut parents = None;
+    let mut journal = None;
+    let mut lease_choice = None;
+    let mut built_lease = None;
+    let mut checkout = None;
+    let mut claim_time = None;
+    let mut first_command = None;
+    let mut first_command_hold = None;
+
+    loop {
+        match memory_startup_claim_step(MemoryStartupClaimFacts {
+            placed,
+            agent,
+            receiver,
+            due,
+            parents,
+            journal,
+            lease_choice,
+            built_lease: built_lease.as_ref().map(Option::as_ref),
+            checkout,
+        }) {
+            MemoryStartupClaimStep::ReadAgent => {
+                agent = Some(state.agents.get(&candidate.id));
             }
-            lease
-        }),
-        MemoryStartupLease::Reacquire(previous) => previous.reacquire_expired(now_ms),
-        MemoryStartupLease::TakeOver(previous) => {
-            previous.take_over(scope.member_instance_id.to_owned(), now_ms)
+            MemoryStartupClaimStep::ReadReceiver(agent) => {
+                receiver = Some(routed_epoch(&agent.id, scope.member_instance_id));
+            }
+            MemoryStartupClaimStep::ReadDue(agent, _) => {
+                let now_ms = millis(now);
+                claim_time = Some(now_ms);
+                let candidate_scope = MemoryStartupCandidate {
+                    sandbox: candidate.sandbox_id.as_str(),
+                    retry_revision,
+                };
+                due = Some(startup_due_row(
+                    state,
+                    agent,
+                    Some(&candidate_scope),
+                    &crate::rfc3339_at(now),
+                    now_ms,
+                ));
+            }
+            MemoryStartupClaimStep::ReadParents(agent, _) => {
+                parents = Some(hierarchy(state, agent, WorktreeStatus::Creating));
+            }
+            MemoryStartupClaimStep::ReadJournal(..) => {
+                journal = Some(state.agent_startup.get(&candidate.id));
+            }
+            MemoryStartupClaimStep::SelectLease(_, epoch, (_, _, worktree), startup) => {
+                lease_choice = Some(memory_startup_lease(
+                    startup.lease.as_ref(),
+                    startup.receiver_epoch,
+                    epoch,
+                    scope.member_instance_id,
+                    UNCLAIMED_STARTUP,
+                    &worktree.base_commit,
+                ));
+            }
+            MemoryStartupClaimStep::BuildLease(choice) => {
+                let now_ms = claim_time.expect("due work has a sampled clock");
+                let lease = match choice {
+                    MemoryStartupLease::Refuse => unreachable!("refused leases are not built"),
+                    MemoryStartupLease::Assign {
+                        previous,
+                        retained_deadline,
+                    } => ActiveOpLease::successor(
+                        None,
+                        previous.op_id.clone(),
+                        previous.op_kind,
+                        scope.member_instance_id.to_owned(),
+                        now_ms,
+                    )
+                    .map(|mut lease| {
+                        if let Some(deadline) = retained_deadline {
+                            lease.deadline_at_ms = deadline;
+                        }
+                        lease
+                    }),
+                    MemoryStartupLease::Reacquire(previous) => previous.reacquire_expired(now_ms),
+                    MemoryStartupLease::TakeOver(previous) => {
+                        previous.take_over(scope.member_instance_id.to_owned(), now_ms)
+                    }
+                };
+                built_lease = Some(lease);
+            }
+            MemoryStartupClaimStep::ReadCheckout => {
+                let startup = journal
+                    .flatten()
+                    .expect("checkout follows the journal read");
+                let first = startup.first_command.as_ref();
+                first_command = first.map(|first| first.record.receipt.clone());
+                first_command_hold = first.and_then(|first| first.hold.clone());
+                let (_, workspace, worktree) = parents.flatten().expect("checkout has parents");
+                let resolved_commit = workspace
+                    .resolved_commit
+                    .as_deref()
+                    .expect("checked ready base");
+                checkout = Some(memory_startup_checkout(
+                    &worktree.base_commit,
+                    worktree.revision,
+                    resolved_commit,
+                ));
+            }
+            MemoryStartupClaimStep::Write(lease, checkout) => {
+                let lease = lease.clone();
+                let (sandbox, workspace, worktree) =
+                    parents.flatten().expect("a write has parents");
+                let (sandbox, workspace, mut worktree) =
+                    (sandbox.clone(), workspace.clone(), worktree.clone());
+                let receiver_epoch = receiver
+                    .flatten()
+                    .expect("a write has a receiver observation");
+                let mut agent = agent.flatten().expect("a write has an Agent").clone();
+                if let MemoryStartupCheckout::Materialize { base, revision } = checkout {
+                    worktree.base_commit = base.to_owned();
+                    worktree.revision = revision;
+                    state
+                        .worktrees
+                        .insert(worktree.id.clone(), worktree.clone());
+                }
+                let startup = state
+                    .agent_startup
+                    .get_mut(&candidate.id)
+                    .expect("the journal remains locked");
+                startup.lease = Some(lease.clone());
+                startup.receiver_epoch = receiver_epoch;
+                agent.hydrate_operation_lease(Some(lease.clone()));
+                return Ok(Some(AgentStartupClaim {
+                    lease,
+                    receiver_epoch,
+                    agent,
+                    sandbox,
+                    sandbox_fence: None,
+                    workspace,
+                    workspace_fence: None,
+                    worktree,
+                    first_command,
+                    first_command_hold,
+                    startup_open_payload: startup.open.as_ref().map(|pin| pin.payload.clone()),
+                }));
+            }
+            MemoryStartupClaimStep::Decline => return Ok(None),
+            MemoryStartupClaimStep::Conflict => return Err(SandboxStoreError::Conflict),
         }
     }
-    .ok_or(SandboxStoreError::Conflict)?;
-    let first = startup.first_command.as_ref();
-    let first_command = first.map(|first| first.record.receipt.clone());
-    let first_command_hold = first.and_then(|first| first.hold.clone());
-    let resolved_commit = workspace
-        .resolved_commit
-        .as_deref()
-        .expect("checked ready base");
-    match memory_startup_checkout(&worktree.base_commit, worktree.revision, resolved_commit) {
-        MemoryStartupCheckout::Retained => {}
-        MemoryStartupCheckout::Exhausted => return Err(SandboxStoreError::Conflict),
-        MemoryStartupCheckout::Materialize { base, revision } => {
-            worktree.base_commit = base.to_owned();
-            worktree.revision = revision;
-            state
-                .worktrees
-                .insert(worktree.id.clone(), worktree.clone());
-        }
-    }
-    startup.lease = Some(lease.clone());
-    startup.receiver_epoch = receiver_epoch;
-    let mut agent = agent.clone();
-    agent.hydrate_operation_lease(Some(lease.clone()));
-    Ok(Some(AgentStartupClaim {
-        lease,
-        receiver_epoch,
-        agent,
-        sandbox,
-        sandbox_fence: None,
-        workspace,
-        workspace_fence: None,
-        worktree,
-        first_command,
-        first_command_hold,
-        startup_open_payload: startup.open.as_ref().map(|pin| pin.payload.clone()),
-    }))
 }
 
 pub(super) fn publish(
@@ -409,6 +467,7 @@ pub(super) fn publish(
     Ok(Committed)
 }
 
+// formal: no decision — Pass the indexed records to cma_operation_runner::fenced_timeout::start_agent_memory::memory_startup_hierarchy_matches.
 pub(super) fn hierarchy<'a>(
     state: &'a State,
     agent: &Agent,
@@ -417,24 +476,36 @@ pub(super) fn hierarchy<'a>(
     let sandbox = state.sandboxes.get(&agent.sandbox_id)?;
     let workspace = state.workspaces.get(&agent.workspace_id)?;
     let worktree = state.worktrees.get(&agent.worktree_id)?;
-    (sandbox.status == SandboxStatus::Active
-        && sandbox.runtime.is_some()
-        && workspace.status == WorkspaceStatus::Ready
-        && worktree.status == status
-        && sandbox.owner == agent.owner
-        && workspace.owner == agent.owner
-        && worktree.owner == agent.owner
-        && workspace.sandbox_id == sandbox.id
-        && worktree.sandbox_id == sandbox.id
-        && worktree.workspace_id == workspace.id
-        && worktree.agent_id.as_ref() == Some(&agent.id)
-        && workspace
-            .resolved_commit
-            .as_ref()
-            .is_some_and(|base| worktree.base_commit.is_empty() || &worktree.base_commit == base))
+    memory_startup_hierarchy_matches(
+        agent.id.as_str(),
+        agent.owner.as_str(),
+        status,
+        MemoryStartupSandbox {
+            id: sandbox.id.as_str(),
+            owner: sandbox.owner.as_str(),
+            status: sandbox.status,
+            runtime: sandbox.runtime.as_ref(),
+        },
+        MemoryStartupWorkspace {
+            id: workspace.id.as_str(),
+            owner: workspace.owner.as_str(),
+            sandbox: workspace.sandbox_id.as_str(),
+            status: workspace.status,
+            commit: workspace.resolved_commit.as_deref(),
+        },
+        MemoryStartupWorktree {
+            owner: worktree.owner.as_str(),
+            sandbox: worktree.sandbox_id.as_str(),
+            workspace: worktree.workspace_id.as_str(),
+            agent: worktree.agent_id.as_ref().map(AgentId::as_str),
+            status: worktree.status,
+            base: &worktree.base_commit,
+        },
+    )
     .then_some((sandbox, workspace, worktree))
 }
 
+// formal: no decision — Read the locked records requested by cma_operation_runner::fenced_timeout::start_agent_memory::memory_ready_read_step and pass their exact comparisons back.
 fn published_matches(
     state: &State,
     claim: &AgentStartupClaim,
@@ -442,41 +513,78 @@ fn published_matches(
     command: Option<&MemoryStartupCommand>,
 ) -> bool {
     let proof = &witness.proof;
-    let Some(agent) = state.agents.get(&claim.agent.id) else {
-        return false;
-    };
-    matches!(
-        agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && agent.created_at == claim.agent.created_at
-        && agent.owner == claim.agent.owner
-        && agent.worktree_id == claim.worktree.id
-        && agent.conversation.conversation_id.as_ref() == Some(&proof.conversation_id)
-        && agent.conversation.runtime_generation == Some(proof.runtime_generation)
-        && hierarchy(state, agent, WorktreeStatus::Ready).is_some_and(
-            |(sandbox, workspace, tree)| {
-                same_parents(sandbox, workspace, claim) && tree == &witness.ready_tree
-            },
-        )
-        && state.agent_logs.get(&agent.id).is_some_and(|log| {
-            witness.logs.iter().all(|entry| {
-                usize::try_from(entry.seq - 1)
-                    .ok()
-                    .and_then(|index| log.get(index))
-                    == Some(entry)
-            })
-        })
-        && state
-            .sandbox_events
-            .get(&agent.sandbox_id)
-            .is_some_and(|events| events.contains(&witness.event))
-        && command.is_none_or(|first| {
-            first.release_fence == Some(claim.lease.op_fence)
-                && state
-                    .agent_commands
-                    .get(&first.record.receipt.envelope.command_id)
-                    .is_some_and(|live| live.receipt == first.record.receipt)
-        })
+    let current = state.agents.get(&claim.agent.id);
+    let exact = startup_published_identity_matches(
+        current.map(|agent| StartupPublishedAgent {
+            status: agent.status,
+            created_at: &agent.created_at,
+            owner: agent.owner.as_str(),
+            worktree: agent.worktree_id.as_str(),
+            conversation: agent.conversation.conversation_id.as_deref(),
+            generation: agent.conversation.runtime_generation,
+        }),
+        StartupPublishedIdentity {
+            created_at: &claim.agent.created_at,
+            owner: claim.agent.owner.as_str(),
+            worktree: claim.worktree.id.as_str(),
+            conversation: &proof.conversation_id,
+            generation: proof.runtime_generation,
+        },
+    );
+    let (mut parents, mut logs, mut event, mut first_command) = (None, None, None, None);
+    loop {
+        match memory_ready_read_step(exact, parents, logs, event, first_command) {
+            MemoryReadyReadStep::Parents => {
+                let agent = current.expect("an exact published identity has an Agent");
+                let hierarchy = hierarchy(state, agent, WorktreeStatus::Ready);
+                parents = Some(parents::same_checkout(
+                    hierarchy,
+                    claim,
+                    &witness.ready_tree,
+                ));
+            }
+            MemoryReadyReadStep::Logs => {
+                let agent = current.expect("an exact published identity has an Agent");
+                let original = [&witness.logs[0], &witness.logs[1]];
+                let observed = state.agent_logs.get(&agent.id).map(|log| {
+                    let read = |entry: &AgentLogEntry| {
+                        memory_ready_log_index(entry.seq, log.len())
+                            .and_then(|index| log.get(index))
+                    };
+                    (read(original[0]), read(original[1]))
+                });
+                logs = Some(memory_ready_logs_match(original, observed, PartialEq::eq));
+            }
+            MemoryReadyReadStep::Event => {
+                let agent = current.expect("an exact published identity has an Agent");
+                let observed = state
+                    .sandbox_events
+                    .get(&agent.sandbox_id)
+                    .map(Vec::as_slice);
+                event = Some(memory_ready_event_matches(
+                    &witness.event,
+                    observed,
+                    PartialEq::eq,
+                ));
+            }
+            MemoryReadyReadStep::Command => {
+                let command = command.map(|first| {
+                    let expected = &first.record.receipt;
+                    let observed = state
+                        .agent_commands
+                        .get(&expected.envelope.command_id)
+                        .map(|live| &live.receipt);
+                    (first.release_fence, expected, observed)
+                });
+                first_command = Some(memory_ready_command_matches(
+                    claim.lease.op_fence,
+                    command,
+                    PartialEq::eq,
+                ));
+            }
+            MemoryReadyReadStep::Answer(answer) => return answer,
+        }
+    }
 }
 
 pub(in crate::sandbox::store::memory) fn lease_matches(

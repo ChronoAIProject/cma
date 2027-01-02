@@ -1806,3 +1806,78 @@ fn startup_open_material_refuses_invalid_origin_only_while_executing() {
     observed.phase = OpExecPhase::FencingRollback;
     assert_eq!(startup_open_lease(&observed), StartupOpenLease::Dormant);
 }
+
+#[test]
+fn ready_replay_requires_the_exact_published_agent() {
+    let expected = StartupPublishedIdentity {
+        created_at: "created",
+        owner: "owner",
+        worktree: "tree",
+        conversation: "conversation",
+        generation: 7,
+    };
+    let current = StartupPublishedAgent {
+        status: AgentStatus::Ready,
+        created_at: expected.created_at,
+        owner: expected.owner,
+        worktree: expected.worktree,
+        conversation: Some(expected.conversation),
+        generation: Some(expected.generation),
+    };
+    let accepts = |observed| startup_published_identity_matches(observed, expected);
+    assert!(accepts(Some(current)));
+    for status in [AgentStatus::Working, AgentStatus::WaitingApproval] {
+        assert!(accepts(Some(StartupPublishedAgent { status, ..current })));
+    }
+    assert!(!accepts(None));
+    for changed in [
+        StartupPublishedAgent {
+            status: AgentStatus::Starting,
+            ..current
+        },
+        StartupPublishedAgent {
+            status: AgentStatus::Stopped,
+            ..current
+        },
+        StartupPublishedAgent {
+            created_at: "other",
+            ..current
+        },
+        StartupPublishedAgent {
+            owner: "other",
+            ..current
+        },
+        StartupPublishedAgent {
+            worktree: "other",
+            ..current
+        },
+        StartupPublishedAgent {
+            conversation: Some("other"),
+            ..current
+        },
+        StartupPublishedAgent {
+            conversation: None,
+            ..current
+        },
+        StartupPublishedAgent {
+            generation: Some(8),
+            ..current
+        },
+        StartupPublishedAgent {
+            generation: None,
+            ..current
+        },
+    ] {
+        assert!(!accepts(Some(changed)));
+    }
+}
+
+#[test]
+fn ready_replay_indexes_only_an_existing_positive_log_sequence() {
+    assert_eq!(memory_ready_log_index(1, 2), Some(0));
+    assert_eq!(memory_ready_log_index(2, 2), Some(1));
+    assert_eq!(memory_ready_log_index(0, 2), None);
+    assert_eq!(memory_ready_log_index(3, 2), None);
+    assert_eq!(memory_ready_log_index(1, 0), None);
+    assert_eq!(memory_ready_log_index(u64::MAX, 2), None);
+}

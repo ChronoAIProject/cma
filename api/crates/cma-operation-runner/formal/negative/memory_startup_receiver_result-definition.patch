@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/start_agent_memory_spec.rs
++++ b/src/fenced_timeout/start_agent_memory_spec.rs
+@@ -33,3 +33,2 @@
+     &&& (result is Current <==> same_receiver && (current matches Some(answer) && answer))
+-    &&& (result matches MemoryStartupReceiver::Current(epoch) ==> epoch == receiver->Some_0.epoch)
+     &&& (result is Refuse <==> receiver is Some && (!same_receiver || (current matches Some(answer) && !answer)))

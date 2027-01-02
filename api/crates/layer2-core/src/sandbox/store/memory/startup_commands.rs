@@ -279,18 +279,40 @@ pub(super) fn settle_pending_startup_for_stop(
     Ok(())
 }
 
+// formal: no decision — Pass the actual task-local owner and requested Agent to cma_operation_runner::fenced_timeout::start_agent_memory::memory_startup_receiver.
 pub(super) fn routed_epoch(agent_id: &AgentId, member: &str) -> Option<Option<u64>> {
     use crate::agent_ownership::{execution_authority, PROTOCOL_VERSION};
-    let Some(authority) = execution_authority() else {
-        return Some(None);
+    use cma_operation_runner::{
+        fenced_timeout::start_agent_memory::{memory_startup_receiver, MemoryStartupReceiver},
+        ownership::OwnerIdentity,
     };
-    let token = &authority.token;
-    (token.agent_id == *agent_id
-        && token.instance_id == member
-        && token.protocol == PROTOCOL_VERSION
-        && token.epoch > 0
-        && authority.is_current())
-    .then_some(Some(token.epoch))
+    let authority = execution_authority();
+    let receiver = authority.as_ref().map(|authority| {
+        let token = &authority.token;
+        OwnerIdentity {
+            agent_id: token.agent_id.as_str(),
+            instance_id: &token.instance_id,
+            epoch: token.epoch,
+            protocol: token.protocol,
+        }
+    });
+    let mut current = None;
+    loop {
+        match memory_startup_receiver(
+            agent_id.as_str(),
+            member,
+            PROTOCOL_VERSION,
+            receiver,
+            current,
+        ) {
+            MemoryStartupReceiver::Unowned => return Some(None),
+            MemoryStartupReceiver::ReadCurrent => {
+                current = authority.as_ref().map(|authority| authority.is_current());
+            }
+            MemoryStartupReceiver::Current(epoch) => return Some(Some(epoch)),
+            MemoryStartupReceiver::Refuse => return None,
+        }
+    }
 }
 
 fn stage_first_command(

@@ -900,4 +900,61 @@ pub fn check_startup_open_lease(lease: &LeaseObservation<'_>) {
     assert((lease.phase is Executing && 0 < lease.origin <= lease.fence) ==> selected is Executing);
 }
 
+pub fn check_startup_published_identity(
+    expected: StartupPublishedIdentity<'_>, foreign: &str,
+)
+    requires
+        expected.created_at@ != foreign@, expected.owner@ != foreign@,
+        expected.worktree@ != foreign@, expected.conversation@ != foreign@,
+{
+    let original = StartupPublishedAgent {
+        status: AgentStatus::Ready, created_at: expected.created_at, owner: expected.owner,
+        worktree: expected.worktree, conversation: Some(expected.conversation),
+        generation: Some(expected.generation),
+    };
+    let exact = startup_published_identity_matches(Some(original), expected);
+    let absent = startup_published_identity_matches(None, expected);
+    let working = startup_published_identity_matches(
+        Some(StartupPublishedAgent { status: AgentStatus::Working, ..original }), expected,
+    );
+    let waiting = startup_published_identity_matches(
+        Some(StartupPublishedAgent { status: AgentStatus::WaitingApproval, ..original }), expected,
+    );
+    let stopped = startup_published_identity_matches(
+        Some(StartupPublishedAgent { status: AgentStatus::Stopped, ..original }), expected,
+    );
+    let wrong_tree = startup_published_identity_matches(
+        Some(StartupPublishedAgent { worktree: foreign, ..original }), expected,
+    );
+    assert(exact && !absent && !wrong_tree); // checks startup_published_identity_result with check_startup_published_identity in start_agent_rules::ready_replay_requires_the_exact_published_agent
+    assert(working && waiting && !stopped);
+    let wrong_creation = startup_published_identity_matches(
+        Some(StartupPublishedAgent { created_at: foreign, ..original }), expected,
+    );
+    let wrong_owner = startup_published_identity_matches(
+        Some(StartupPublishedAgent { owner: foreign, ..original }), expected,
+    );
+    let wrong_conversation = startup_published_identity_matches(
+        Some(StartupPublishedAgent { conversation: Some(foreign), ..original }), expected,
+    );
+    let no_conversation = startup_published_identity_matches(
+        Some(StartupPublishedAgent { conversation: None, ..original }), expected,
+    );
+    let no_generation = startup_published_identity_matches(
+        Some(StartupPublishedAgent { generation: None, ..original }), expected,
+    );
+    assert(!wrong_creation && !wrong_owner && !wrong_conversation && !no_conversation && !no_generation);
+}
+
+pub fn check_memory_ready_log_index(sequence: u64, len: usize) {
+    let index = memory_ready_log_index(sequence, len);
+    assert(index matches Some(index) ==> index as int + 1 == sequence as int && index < len); // checks memory_ready_log_index_result with check_memory_ready_log_index in start_agent_rules::ready_replay_indexes_only_an_existing_positive_log_sequence
+    assert(index is None <==> !(1 <= sequence as int <= len as int));
+    let first = memory_ready_log_index(1, 2);
+    let last = memory_ready_log_index(2, 2);
+    let missing = memory_ready_log_index(3, 2);
+    let zero = memory_ready_log_index(0, 2);
+    assert(first == Some(0) && last == Some(1) && missing is None && zero is None);
+}
+
 }

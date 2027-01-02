@@ -1234,3 +1234,55 @@ pub fn startup_open_lease(lease: &LeaseObservation<'_>) -> StartupOpenLease {
         StartupOpenLease::Executing(lease.origin)
     }
 }
+
+/// Current Agent coordinates used to confirm a published Ready.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StartupPublishedAgent<'a> {
+    pub status: AgentStatus,
+    pub created_at: &'a str,
+    pub owner: &'a str,
+    pub worktree: &'a str,
+    pub conversation: Option<&'a str>,
+    pub generation: Option<u64>,
+}
+
+/// Identity from the original claim and verified Ready receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StartupPublishedIdentity<'a> {
+    pub created_at: &'a str,
+    pub owner: &'a str,
+    pub worktree: &'a str,
+    pub conversation: &'a str,
+    pub generation: u64,
+}
+
+// Rule — A Ready replay must find the original published Agent, still in a published state, with the exact conversation and generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures startup_published_identity_result(observed, expected, exact)))]
+pub fn startup_published_identity_matches(
+    observed: Option<StartupPublishedAgent<'_>>,
+    expected: StartupPublishedIdentity<'_>,
+) -> bool {
+    let Some(observed) = observed else {
+        return false;
+    };
+    matches!(
+        observed.status,
+        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+    ) && observed.created_at == expected.created_at
+        && observed.owner == expected.owner
+        && observed.worktree == expected.worktree
+        && matches!(observed.conversation, Some(actual) if actual == expected.conversation)
+        && observed.generation == Some(expected.generation)
+}
+
+// Rule — A memory Ready witness selects a log entry only at its positive one-based sequence within the actual log.
+#[cfg_attr(verus_keep_ghost, verus_spec(index => ensures memory_ready_log_index_result(sequence, len, index)))]
+pub fn memory_ready_log_index(sequence: u64, len: usize) -> Option<usize> {
+    if sequence == 0 || sequence as u128 > len as u128 {
+        None
+    } else {
+        Some((sequence - 1) as usize)
+    }
+}
