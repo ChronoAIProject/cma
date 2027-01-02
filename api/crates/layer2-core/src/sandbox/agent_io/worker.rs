@@ -6,8 +6,8 @@ use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_claim_receipt, turn_claim_window, turn_inline, turn_missed_claim, turn_settlement,
-    AppendWait, ClaimReceipt, ClaimWindow, ClaimedTurn, ExpectedClaim, FollowupTarget,
+    turn_claim_receipt, turn_claim_window, turn_drive, turn_inline, turn_missed_claim, turn_settlement,
+    AppendWait, ClaimReceipt, ClaimWindow, ClaimedTurn, DriveObservation, DriveStep, ExpectedClaim, FollowupTarget,
     InlineObservation, InlineStep, MissedClaim, MissedStep, TurnAttempt, TurnClaim, TurnClock,
     TurnReadback, TurnSettlement,
 };
@@ -696,6 +696,7 @@ impl AgentCommandWorker {
         ))
     }
 
+    // formal: blocked — Poll the lease before the timed runtime attempt. | Async biased select | turn_drive preserves the cutoff and renewal-first result. | sandbox::agent_io::worker::renew::renew_tests::definitive_claim_loss_errors_abort_execution_immediately
     async fn drive(
         &self,
         command: &AdmittedAgentCommand,
@@ -703,7 +704,11 @@ impl AgentCommandWorker {
         claim_started_at: tokio::time::Instant,
         authority: Option<CommandExecutionAuthorization>,
     ) -> CommandAttempt {
-        if tokio::time::Instant::now() >= renew::abort_deadline(claim_started_at) {
+        let now = tokio::time::Instant::now();
+        let remaining = renew::abort_deadline(claim_started_at).saturating_duration_since(now);
+        if turn_drive::<CommandAttempt>(DriveObservation::Start {
+            remaining: remaining.as_nanos(),
+        }) == DriveStep::Abort {
             renew::log_abort_before_execute(claim);
             return CommandAttempt::Retry;
         }
@@ -712,10 +717,14 @@ impl AgentCommandWorker {
             claim,
             claim_started_at,
         ));
-        tokio::select! {
+        let observed = tokio::select! {
             biased;
-            () = renew => CommandAttempt::Retry,
-            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute_with_authority(command, authority)) => result.unwrap_or(CommandAttempt::Retry),
+            () = renew => DriveObservation::Poll { renewal_ended: true, completed: None },
+            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute_with_authority(command, authority)) => DriveObservation::Poll { renewal_ended: false, completed: result.ok() },
+        };
+        match turn_drive(observed) {
+            DriveStep::Settle(attempt) => attempt,
+            _ => CommandAttempt::Retry,
         }
     }
 
