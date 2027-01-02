@@ -20,6 +20,7 @@ pub(super) fn status_stack(
         replace_volume: AtomicBool::new(false),
         after_status: Mutex::new(None),
         native_digests: Mutex::new(vec![]),
+        boot_id: Mutex::new("a".repeat(32)),
     });
     let backend = Arc::new(AgentSandboxBackend::new(
         client(fixture, false),

@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -258,3 +258,3 @@
+     &&& (action is CheckStop <==> aggregate_matches && disposition is None)
+-    &&& (action is Publish <==> aggregate_matches && disposition == Some(WorkspaceDisplacement::SettleInterrupted))
++    &&& (aggregate_matches && disposition == Some(WorkspaceDisplacement::SettleInterrupted) ==> action is Publish)
+ }

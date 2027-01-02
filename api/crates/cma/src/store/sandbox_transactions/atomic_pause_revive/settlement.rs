@@ -14,26 +14,43 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 
 use super::{db_unavailable, domain_error};
 
-pub(super) struct PermitCommitEvidence {
+pub(super) struct PermitCommitEvidence<'a> {
     pub field: &'static str,
     pub permit: Bson,
+    pub stop: Option<(&'static str, &'a Bson)>,
 }
 
-// formal: blocked — Read the named BSON field and compare the stored value with the staged value. | BSON equality | The caller passes this observation to retained_readback_replay with the original result and commit error. | store::sandbox_controls::atomic_pause_revive::settlement::tests::retained_unknown_commit_uses_one_exact_majority_row
+// formal: blocked — Compare the staged permit and any required stop with the actual BSON fields. | BSON equality | The caller passes this observation to retained_readback_replay with the original result and commit error. | store::sandbox_controls::atomic_pause_revive::settlement::tests::retained_unknown_commit_uses_one_exact_majority_row
 fn permit_readback_observation(
-    evidence: Option<&PermitCommitEvidence>,
+    evidence: Option<&PermitCommitEvidence<'_>>,
     row: &Document,
 ) -> Option<(bool, Option<bool>)> {
-    evidence.map(|evidence| (row.get(evidence.field) == Some(&evidence.permit), None))
+    evidence.map(|evidence| {
+        let permit_matches = row.get(evidence.field) == Some(&evidence.permit);
+        let required_stop_matches = evidence
+            .stop
+            .map(|(field, expected)| row.get(field) == Some(expected));
+        (permit_matches, required_stop_matches)
+    })
+}
+
+#[cfg(test)]
+pub(super) fn permit_readback_confirms(
+    evidence: Option<&PermitCommitEvidence<'_>>,
+    row: &Document,
+) -> bool {
+    cma_core_store::retained_provider_readback::settlement_rules::retained_permit_commit_matches(
+        permit_readback_observation(evidence, row),
+    )
 }
 
 impl MongoSandboxStore {
     // formal: blocked — Commit the staged write or abort, and causally read the row after an unknown commit. | Awaited MongoDB driver | staged_write selects commit or abort, settled_commit selects readback, and retained_readback_replay decides acceptance from the returned row. | store::sandbox_controls::atomic_pause_revive::settlement::tests::retained_unknown_commit_uses_one_exact_majority_row
-    pub(super) async fn settle_retained_write<T>(
+    pub(super) async fn settle_retained_write<'a, T>(
         &self,
         session: &mut ClientSession,
         staged: Result<Confirmed<T>, ApplyError>,
-        replay: impl FnOnce(&T) -> Result<(Document, Option<PermitCommitEvidence>), SandboxStoreError>,
+        replay: impl FnOnce(&T) -> Result<(Document, Option<PermitCommitEvidence<'a>>), SandboxStoreError>,
     ) -> Result<Confirmed<T>, SandboxStoreError> {
         let value = match staged_write(staged) {
             StagedWrite::Commit(value) => value,
@@ -147,6 +164,7 @@ mod tests {
                             Some(PermitCommitEvidence {
                                 field: "op_runtime_transition_permit",
                                 permit: expected.clone(),
+                                stop: None,
                             }),
                         ))
                     },

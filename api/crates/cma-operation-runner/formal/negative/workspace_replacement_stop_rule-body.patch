@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -141,3 +141,2 @@
+         && observed.generation == current.generation
+-        && observed.boot_id == current.boot_id
+         && observed.home_identity == current.home_identity

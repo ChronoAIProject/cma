@@ -40,6 +40,7 @@ use crate::store::workspace_admission::{
 };
 use crate::store::workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE;
 
+pub(in crate::store) mod displacement;
 mod save;
 pub(in crate::store) use save::save;
 
@@ -450,7 +451,10 @@ async fn publish_effect(
             WorkspaceWriteObservation::Discard(
                 store.workspaces.update_one(publication_filter, doc! {
                     "$set": fields,
-                    "$unset": { (unset_lease): "", (unset_claim): "", (unset_target): "" },
+                    "$unset": {
+                        (unset_lease): "", (unset_claim): "", (unset_target): "",
+                        (crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD): "",
+                    },
                 }).session(&mut *tx).await.map(|updated| updated.matched_count),
             )
         }
@@ -461,7 +465,7 @@ async fn publish_effect(
                 guard.workspace,
                 guard.fence,
                 guard.from,
-                doc! {"$set": fields},
+                doc! {"$set": fields, "$unset": { (crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD): "" }},
             )
             .await
             .map(|outcome| match outcome {

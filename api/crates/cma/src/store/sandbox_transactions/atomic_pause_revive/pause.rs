@@ -257,6 +257,14 @@ impl MongoSandboxStore {
             if let Err(disposition) = pause_applied_write(applied) {
                 return Ok(disposition);
             }
+            let stopped = self.sandboxes.find_one(doc! {"_id": ctx.resource_id()})
+                .session(&mut session).await.map_err(ApplyError::Driver)?.ok_or_else(conflict)?;
+            let published = read_sandbox(&stopped).map_err(ApplyError::Domain)?;
+            if let Some(proof) = crate::store::agent_receiver_pause::RevivePauseProof::capture(&stopped, &published) {
+                crate::store::work_publication::workspace::displacement::retain_pause(
+                    self, &mut session, &published, proof,
+                ).await?;
+            }
             crate::store::sandbox_events::append_after_revision_in_transaction(
                 self, &mut session, &next.id, next.updated_at.clone(), event, current.revision,
             ).await?;

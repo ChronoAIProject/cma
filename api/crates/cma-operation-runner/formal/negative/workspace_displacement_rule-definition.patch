@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -32,3 +32,3 @@
+             } else if contains_pin(pin, stopped) {
+-                result is SettleInterrupted
++                result is SettleInterrupted || result is WaitForStop
+             } else {

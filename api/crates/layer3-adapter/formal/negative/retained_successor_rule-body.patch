@@ -1,0 +1,6 @@
+--- a/src/provider/retained_receiver_rules.rs
++++ b/src/provider/retained_receiver_rules.rs
+@@ -220,3 +220,2 @@
+         && predecessor.runtime == successor.runtime
+-        && predecessor.home == successor.home
+         && predecessor.generation > 0

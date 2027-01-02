@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -116,3 +116,3 @@
+     &&& (result is ReuseCapture <==> target == Some(true) && stored == Some(true) && fresh != Some(false))
+-    &&& (result is WaitForCapture <==> stored is None && fresh is None)
++    &&& (result is WaitForCapture ==> stored is None && fresh is None)
+ }

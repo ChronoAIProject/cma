@@ -13,6 +13,42 @@ use super::{
 };
 
 impl AgentSandboxPools {
+    // formal: blocked — Read all Pod pages without a label selector and apply the exact membership rule to every row. | agent_sandbox::paused_receiver_tests::retained_member_inventory_keeps_alternate_names_and_the_captured_uid
+    pub(in crate::agent_sandbox) async fn member_pod_uids(
+        &self,
+        member_uid: &str,
+        captured_uid: Option<&str>,
+    ) -> Result<Vec<String>> {
+        use crate::provider::retained_receiver_rules::{
+            retained_pod_inventory, RetainedPodObservation,
+        };
+        let pods = complete(&self.pods).await?;
+        let owners: Vec<Vec<_>> = pods
+            .iter()
+            .map(|pod| {
+                pod.metadata
+                    .owner_references
+                    .iter()
+                    .flatten()
+                    .map(|owner| owner.uid.as_str())
+                    .collect()
+            })
+            .collect();
+        let inventory: Vec<_> = pods
+            .iter()
+            .zip(&owners)
+            .map(|(pod, owners)| RetainedPodObservation {
+                namespace: pod.metadata.namespace.as_deref(),
+                uid: pod.metadata.uid.as_deref(),
+                owners,
+            })
+            .collect();
+        let owned =
+            retained_pod_inventory(&inventory, &self.config.namespace, captured_uid, member_uid)
+                .ok_or_else(|| rejected("Pod observation has an invalid namespace or UID"))?;
+        Ok(owned.into_iter().map(str::to_owned).collect())
+    }
+
     pub(in crate::agent_sandbox) async fn prove_member_pods_absent(
         &self,
         name: &str,

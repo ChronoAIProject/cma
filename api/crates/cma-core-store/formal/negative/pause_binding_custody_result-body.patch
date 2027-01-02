@@ -1,0 +1,9 @@
+--- a/src/retained_pause_custody.rs
++++ b/src/retained_pause_custody.rs
+@@ -97,5 +97,5 @@
+     match receipt {
+         PauseReceipt::Unread => PauseCustody::ReadReceipt,
+-        PauseReceipt::Observed(Some(actual)) if actual == pause.receipt_digest => {
++        PauseReceipt::Observed(Some(actual)) if actual != pause.receipt_digest => {
+             PauseCustody::Accepted
+         }

@@ -1,3 +1,6 @@
+use super::home_origin_rules::{
+    native_home_allocation_matches, ExpectedNativeHome, RetainedNativeHome,
+};
 use super::pod_policy::policy_digest;
 use super::{
     rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
@@ -28,7 +31,7 @@ impl NativePoolHomeOrigin {
         }
     }
 
-    // formal: core — Check all three native allocation identifiers against the DNS label rule. | cma_runtime_wire::agent_sandbox::model::dns_label_list
+    // formal: core — Check the exact retained native Home against its original allocation before naming its storage. | agent_sandbox::pool::home_origin_rules::native_home_allocation_matches
     pub fn validate_for(
         &self,
         namespace: &str,
@@ -48,18 +51,28 @@ impl NativePoolHomeOrigin {
             &request.sandbox_id,
             self.claim.request.runtime_generation,
         );
-        if &self.claim.request.home != request
-            || pool.config_sha256 != config_sha256
-            || (self.claim.name != legacy_claim_name && self.claim.name != expected_v2_claim_name)
-            || self.claim.resource_version.is_empty()
-            || !cma_runtime_wire::agent_sandbox::model::dns_label_list(&[
+        let retained = RetainedNativeHome {
+            same_home: &self.claim.request.home == request,
+            policy_digest: &pool.config_sha256,
+            claim_name: &self.claim.name,
+            resource_version: &self.claim.resource_version,
+            valid_uids: cma_runtime_wire::agent_sandbox::model::dns_label_list(&[
                 self.claim.uid.as_str(),
                 self.sandbox_uid.as_str(),
                 self.pvc_uid.as_str(),
-            ])
-            || pool.name != format!("cma-pool-{}", &pool.config_sha256[..48])
-            || pool.template_name != format!("cma-template-{}", &pool.config_sha256[..48])
-        {
+            ]),
+            pool_name: &pool.name,
+            template_name: &pool.template_name,
+        };
+        let digest_prefix = &pool.config_sha256[..48];
+        let expected = ExpectedNativeHome {
+            policy_digest: &config_sha256,
+            legacy_claim_name: &legacy_claim_name,
+            v2_claim_name: &expected_v2_claim_name,
+            pool_name: &format!("cma-pool-{digest_prefix}"),
+            template_name: &format!("cma-template-{digest_prefix}"),
+        };
+        if !native_home_allocation_matches(&retained, &expected) {
             return Err(rejected("native home origin does not match its allocation"));
         }
         self.storage_reference()?;

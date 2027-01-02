@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -743,5 +743,5 @@
+         && home_identity == pinned.home_identity
+         && boot != pinned.boot_id
+-        && matches!(binding.generation, Some(current) if current > pinned.generation)
++        && matches!(binding.generation, Some(current) if current >= pinned.generation)
+     {
+         Query(boot)

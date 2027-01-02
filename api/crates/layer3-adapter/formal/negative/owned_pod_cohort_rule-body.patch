@@ -1,0 +1,7 @@
+--- a/src/provider/retained_receiver_rules.rs
++++ b/src/provider/retained_receiver_rules.rs
+@@ -12,3 +12,3 @@
+         None => owned.is_empty(),
+-        Some(uid) => owned.len() == 1 && owned[0] == uid,
++        Some(uid) => !owned.is_empty() && owned[0] == uid,
+     }

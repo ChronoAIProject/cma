@@ -5,6 +5,7 @@ mod home_volumes;
 mod metadata;
 mod model;
 mod reclaimer;
+pub mod retained_receiver_rules;
 mod volumes;
 
 pub use client::SandboxClient;

@@ -1,0 +1,12 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -290,3 +290,3 @@
+ ) -> bool {
+-    accepted <==> {
++    accepted || !({
+         &&& workspace_stop_claim_rule(claim, recorded, exact_target, true)
+@@ -301,3 +301,3 @@
+         }
+-    }
++    })
+ }

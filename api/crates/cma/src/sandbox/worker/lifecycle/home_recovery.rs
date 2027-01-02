@@ -2,8 +2,7 @@ use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
 use cma_operation_runner::fenced_timeout::{
     revive::{resume_retained, RetainedRevivePort},
     revive_rules::{
-        qualify_revive_successor, resume_needs_stopped_predecessor,
-        retained_home_resume_permit_matches, revive_inspection_route,
+        qualify_revive_successor, revive_inspection_route,
         revive_payload_receiver_matches, ReviveBoot, ReviveInspection, ReviveInspectionRoute,
         ReviveReceiverIdentity, ReviveSuccessorRefusal,
     },
@@ -525,7 +524,7 @@ impl SandboxWorker {
         Ok((handle, status))
     }
 
-    // formal: blocked — Read the stopped predecessor only for a fresh Resume and verify its exact provider version before reserving. | Provider effects and MongoDB session | resume_needs_stopped_predecessor and retained_home_resume_permit_matches guard the observation and permit. | sandbox::worker_tests::lifecycle_queue_tests::provider_replay_tests::fresh_resume_requires_stopped_provider_before_reserving_a_permit
+    // formal: blocked — Match the suspended provider version and store the complete evidence when available before the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
     pub(super) async fn retained_transition_permit(
         &self,
         store: &crate::store::MongoSandboxStore,
@@ -539,61 +538,116 @@ impl SandboxWorker {
             fenced_timeout::Confirmed, pause_suspend_replay_permit, revive_resume_replay_permit,
             stopped_sandbox_provider,
         };
+        use cma_operation_runner::workspace::displacement::{
+            workspace_transition_path, WorkspaceTransitionPath,
+        };
+        use layer3_adapter::RuntimeTransitionAction;
+
         require_provider_placement(ctx)?;
         let scoped_replay = match action {
             RuntimeTransitionAction::Resume => revive_resume_replay_permit(ctx),
             RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
         }
         .map_err(super::support::retained_scope_error)?;
-        let stopped = if resume_needs_stopped_predecessor(action, scoped_replay.as_ref()) {
-            Some(
+        let resume = action == RuntimeTransitionAction::Resume;
+        let runtime_loss = sandbox.is_runtime_loss_revive(&ctx.lease);
+        let initial = workspace_transition_path(
+            scoped_replay.is_some(), resume, None, None, runtime_loss, None,
+        );
+        let stopped = match initial {
+            WorkspaceTransitionPath::Replay => {
+                let expected = scoped_replay.as_ref().ok_or(RetainedEffectError::CustodyLost)?;
+                return match store
+                    .retained_transition_permit(ctx, sandbox, None)
+                    .await
+                    .map_err(super::support::retained_store_error)?
+                {
+                    Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
+                        if permit == *expected =>
+                    {
+                        Ok(permit)
+                    }
+                    _ => Err(RetainedEffectError::CustodyLost),
+                };
+            }
+            WorkspaceTransitionPath::ReadStopped => Some(
                 stopped_sandbox_provider(ctx)
                     .map_err(super::support::retained_scope_error)?
                     .ok_or(RetainedEffectError::CustodyLost)?,
-            )
-        } else {
-            None
+            ),
+            WorkspaceTransitionPath::Prepare => None,
+            _ => return Err(RetainedEffectError::CustodyLost),
         };
 
         // Fresh attempts already proved no prior transition permit in Mongo;
         // the fenced reservation below rejects any unexpected pre-existing permit.
-        if let Some(expected_replay) = &scoped_replay {
-            return match store
-                .retained_transition_permit(ctx, sandbox, None)
-                .await
-                .map_err(super::support::retained_store_error)?
-            {
-                Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
-                    if permit == *expected_replay =>
-                {
-                    Ok(permit)
-                }
-                _ => Err(RetainedEffectError::CustodyLost),
-            };
-        }
         let key = ctx.keys().supervisor_operation_key(effect);
         let proposed = self
             .dependencies
             .adapter
             .prepare_runtime_transition(adoption, key.as_str(), action)
             .await?;
-        if let Some(stopped) = &stopped {
-            if !retained_home_resume_permit_matches(
-                (&stopped.uid, &stopped.resource_version),
-                (&proposed.controller_uid, &proposed.resource_version),
-            ) {
-                return Err(AdapterError::Rejected(
-                    "Op 7 retained provider revision changed before Resume admission".into(),
-                )
-                .into());
-            }
+        let stopped_identity = stopped
+            .as_ref()
+            .map(|value| (value.uid.as_str(), value.resource_version.as_str()));
+        let proposed_identity = Some((proposed.controller_uid.as_str(), proposed.resource_version.as_str()));
+        let decision = workspace_transition_path(
+            false, resume, stopped_identity, proposed_identity, runtime_loss, None,
+        );
+        if decision == WorkspaceTransitionPath::Refuse {
+            return Err(AdapterError::Rejected(
+                "Op 7 retained provider revision changed before Resume admission".into(),
+            )
+            .into());
         }
         require_provider_placement(ctx)?;
-        match store
-            .retained_transition_permit(ctx, sandbox, Some(&proposed))
-            .await
-            .map_err(super::support::retained_store_error)?
-        {
+        let qualified_stopped = if decision == WorkspaceTransitionPath::ObserveStop {
+            let stopped = stopped.as_ref().ok_or(RetainedEffectError::CustodyLost)?;
+            let captured = store
+                .observe_workspace_predecessor_pod(sandbox)
+                .await
+                .map_err(super::support::retained_store_error)?;
+            if let (Some(policy), Some(captured)) = (
+                self.dependencies.adapter.retained_startup_policy(),
+                captured,
+            ) {
+                match policy
+                    .verify_retained_predecessor_absent(adoption, stopped, &captured)
+                    .await
+                {
+                    Ok(()) => Some((stopped, captured)),
+                    Err(error) => {
+                        tracing::debug!(sandbox_id = %sandbox.id, %error, "Complete predecessor observation unavailable");
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        require_provider_placement(ctx)?;
+        let final_path = workspace_transition_path(
+            false, resume, stopped_identity, proposed_identity, runtime_loss,
+            Some(qualified_stopped.is_some()),
+        );
+        let reserved = match (final_path, qualified_stopped) {
+            (WorkspaceTransitionPath::ReserveWithStop, Some((stopped, captured))) => {
+                store
+                    .retained_runtime_loss_resume_permit(
+                        ctx, sandbox, &proposed, stopped, &captured,
+                    )
+                    .await
+            }
+            (WorkspaceTransitionPath::Reserve, _) => {
+                store
+                    .retained_transition_permit(ctx, sandbox, Some(&proposed))
+                    .await
+            }
+            _ => return Err(RetainedEffectError::CustodyLost),
+        };
+        match reserved.map_err(super::support::retained_store_error)? {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
                 if permit == proposed =>
             {

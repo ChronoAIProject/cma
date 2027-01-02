@@ -1,0 +1,7 @@
+--- a/src/provider/retained_receiver_rules_spec.rs
++++ b/src/provider/retained_receiver_rules_spec.rs
+@@ -5,3 +5,3 @@
+         None => result <==> owned@.len() == 0,
+-        Some(uid) => result <==> owned@.len() == 1 && owned@[0]@ == uid@,
++        Some(uid) => result ==> owned@.len() >= 1 && owned@[0]@ == uid@,
+     }

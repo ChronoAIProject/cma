@@ -1,0 +1,7 @@
+--- a/src/provider/retained_receiver_rules_spec.rs
++++ b/src/provider/retained_receiver_rules_spec.rs
+@@ -111,3 +111,3 @@
+         &&& (predecessor.sandbox@, predecessor.runtime@, predecessor.home@)
+-            == (successor.sandbox@, successor.runtime@, successor.home@)
++            == (successor.sandbox@, successor.runtime@, predecessor.home@)
+         &&& 0 < predecessor.generation < successor.generation

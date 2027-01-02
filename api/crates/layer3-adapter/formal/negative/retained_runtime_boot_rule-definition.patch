@@ -1,0 +1,7 @@
+--- a/src/provider/retained_receiver_rules_spec.rs
++++ b/src/provider/retained_receiver_rules_spec.rs
+@@ -28,3 +28,3 @@
+     accepted <==> running && expected_boot@.len() > 0
+-        && (expected_handle@, expected_boot@) == (observed_handle@, observed_boot@)
++        && (expected_handle@, expected_boot@) == (observed_handle@, expected_boot@)
+ }

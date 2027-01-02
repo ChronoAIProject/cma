@@ -1,0 +1,7 @@
+--- a/src/provider/retained_receiver_rules_spec.rs
++++ b/src/provider/retained_receiver_rules_spec.rs
+@@ -55,3 +55,3 @@
+ ) -> bool {
+-    inventory_result(result) == inventory_prefix(pods@, pods@.len(), namespace, captured_uid, member_uid)
++    inventory_result(result) == inventory_prefix(pods@, (pods@.len() - 1) as nat, namespace, captured_uid, member_uid)
+ }

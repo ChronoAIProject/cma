@@ -1,0 +1,12 @@
+--- a/src/provider/retained_receiver_rules_spec.rs
++++ b/src/provider/retained_receiver_rules_spec.rs
+@@ -131,3 +131,3 @@
+ ) -> bool {
+-    result <==> {
++    result || !({
+         &&& 0 < old_generation < new_generation
+@@ -141,3 +141,3 @@
+         &&& optional_container_id(before.runtime_container_id) == optional_container_id(after.runtime_container_id)
+-    }
++    })
+ }
