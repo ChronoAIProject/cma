@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules.rs
++++ b/src/retained_provider_readback/source_rules.rs
+@@ -296,3 +296,3 @@
+             let permit = decode_permit(permit)?;
+-            Ok(compare((source, home, dispatch, permit)))
++            Ok(!compare((source, home, dispatch, permit)))
+         }

@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules.rs
++++ b/src/retained_provider_readback/source_rules.rs
+@@ -174,3 +174,3 @@
+     let actual = observe((runtime, home));
+-    if pause_source_authority_matches(&actual, requested) {
++    if !pause_source_authority_matches(&actual, requested) {
+         Ok(runtime)

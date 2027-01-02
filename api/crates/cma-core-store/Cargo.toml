@@ -7424,6 +7424,7 @@ items = [
     "retained_provider_readback::revive_forward_companions::ForwardReviveRead",
     "retained_provider_readback::revive_forward_companions::ForwardReviveReadNext",
     "retained_provider_readback::revive_forward_companions::forward_revive_read",
+    "retained_provider_readback::revive_forward_replay",
     "retained_provider_readback::revive_forward_replay::revive_forward_replay_matches",
     "retained_provider_readback::revive_forward_replay::revive_forward_replay_row_matches",
     "retained_provider_readback::settlement_rules::revive_terminal_commit_matches",
@@ -9570,10 +9571,23 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Preserve exact forward permit and replay digest results from retained provider readback."
+text = "Qualify the retained Pause and Revive source observations and return the original provider evidence."
 items = [
     "retained_provider_readback::source_rules",
+    "retained_provider_readback::source_rules::RenewalColumn",
+    "retained_provider_readback::source_rules::RenewalColumn::Missing",
+    "retained_provider_readback::source_rules::RenewalColumn::Null",
+    "retained_provider_readback::source_rules::RenewalColumn::Present",
+    "retained_provider_readback::source_rules::RenewalColumn::Present::0",
+    "retained_provider_readback::source_rules::credential_scope_digest_input",
+    "retained_provider_readback::source_rules::qualify_admitted_renewal",
+    "retained_provider_readback::source_rules::qualify_next_renewal_and_scope",
+    "retained_provider_readback::source_rules::qualify_verified_revive_source",
+    "retained_provider_readback::source_rules::qualify_forward_provider_permit",
     "retained_provider_readback::source_rules::decode_forward_permit_observation",
+    "retained_provider_readback::source_rules::qualify_pause_provider_source",
+    "retained_provider_readback::source_rules::qualify_revive_provider_source",
+    "retained_provider_readback::source_rules::qualify_settled_loss_rollback",
     "retained_provider_readback::revive_forward_replay::revive_forward_readback_matches",
 ]
 

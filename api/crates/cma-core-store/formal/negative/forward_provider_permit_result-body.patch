@@ -1,0 +1,6 @@
+--- a/src/retained_provider_readback/source_rules.rs
++++ b/src/retained_provider_readback/source_rules.rs
+@@ -127,3 +127,2 @@
+     let permit = decoded?;
+-    verify(&permit)?;
+     Ok(permit)

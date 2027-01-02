@@ -1,0 +1,6 @@
+--- a/src/retained_provider_readback/source_rules_spec.rs
++++ b/src/retained_provider_readback/source_rules_spec.rs
+@@ -315,2 +315,3 @@
+                                                 revive_home_finality(recovery, conflict, validate, quiescence, result)
++                                                    || *result == Err(*conflict)
+                                             } else {

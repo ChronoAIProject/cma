@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules_spec.rs
++++ b/src/retained_provider_readback/source_rules_spec.rs
+@@ -371,3 +371,3 @@
+                             Ok(permit) => result matches Ok(accepted)
+-                                && compare.ensures(((source, home, dispatch, permit),), *accepted),
++                                && compare.requires(((source, home, dispatch, permit),)),
+                         },

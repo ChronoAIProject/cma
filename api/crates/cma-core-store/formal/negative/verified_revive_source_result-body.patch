@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules.rs
++++ b/src/retained_provider_readback/source_rules.rs
+@@ -94,3 +94,3 @@
+     };
+-    if retained_text(Some(image), expected_image).is_ok() {
++    if retained_text(Some(image), expected_image).is_err() {
+         Ok(source)
