@@ -69,7 +69,7 @@ async fn deliver_with_owner(
 }
 
 // Order before DELETE: sealed_debt_waits_between_renewals_on_unreadable_access_and_on_claim_loss.
-// formal: blocked — Try the owner first, read the sealed parent and access, then check the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement and covered_retirement_key_rule. | sealed_debt_rechecks_the_claim_after_delete
+// formal: blocked — Try the owner first, read the sealed parent and access, then check the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement and cma-sandbox-domain sandbox_operation::operation_owns_work and covered_retirement_key_rule. | sealed_debt_rechecks_the_claim_after_delete
 pub(crate) async fn deliver_with_schedule(
     effects: Option<&crate::outbox::worker::CredentialEffects>,
     store: &crate::store::outbox_debts::OutboxDebtStore,
@@ -78,7 +78,9 @@ pub(crate) async fn deliver_with_schedule(
     current: &(dyn Fn() -> bool + Send + Sync),
     schedule: QuiescenceSchedule,
 ) -> Result<AttemptResult, CredentialFailure> {
-    use cma_auth::access_retirement::{retirement, Action, Observation, OwnerAttempt, Scope};
+    use cma_auth::access_retirement::{
+        retirement, Action, Observation, OwnerAttempt, Recovery, Scope,
+    };
     let original = deliver_with_owner(effects, store, row, targets, current, schedule).await;
     let owner = match &original {
         Ok(AttemptResult::Hold { error }) => OwnerAttempt::Hold {
@@ -135,7 +137,11 @@ pub(crate) async fn deliver_with_schedule(
             sandbox: parent.id.as_str(),
             issuer,
         },
-        retiring: parent.allows_retirement_credential_recovery(),
+        recovery: Recovery {
+            retiring: parent.status == layer2_core::sandbox::SandboxStatus::Retiring,
+            owns_work: parent.in_flight_operation().is_some(),
+            managed: parent.credential.source.is_managed(),
+        },
         id,
         access,
         claim: current(),

@@ -40,6 +40,10 @@ pub open spec fn owner_path(owner: OwnerAttempt) -> Action {
     }
 }
 
+pub open spec fn recovering(parent: Recovery) -> bool {
+    parent.managed && parent.retiring && parent.owns_work
+}
+
 pub open spec fn retirement_rule(observation: Observation<'_>, result: Action) -> bool {
     match observation {
         Observation::Begin { owner, configured } =>
@@ -53,22 +57,22 @@ pub open spec fn retirement_rule(observation: Observation<'_>, result: Action) -
         }
         Observation::BeforeParent { claim } => result == if claim { Action::ReadParent } else { Action::LostClaim },
         Observation::Parent { present } => result == if present { Action::ReadAccess } else { Action::Keep },
-        Observation::Locate { id, current, pending, debt, retiring } => {
-            let displaced = debt && !(current || pending);
+        Observation::Locate { id, local, recovery } => {
+            let displaced = crate::retirement_custody::displaced_key(id, local);
             let valid = provider_key_id_rule(id.spec_bytes());
-            let inspect = valid && retiring && !displaced;
+            let inspect = valid && recovering(recovery) && !displaced;
             &&& result is InspectCustody <==> inspect
             &&& !inspect ==> result == (Action::Located { displaced, named: displaced && valid })
         }
-        Observation::Debt { owner, expected, actual, retiring, id, access, claim } => {
+        Observation::Debt { owner, expected, actual, recovery, id, access, claim } => {
             let assent = owner_path(owner) is CheckSeal;
-            retirement_authority(assent, retiring && same_scope(expected, actual)
+            retirement_authority(assent, recovering(recovery) && same_scope(expected, actual)
                 && provider_key_id_rule(id.spec_bytes()), claim, access, result)
         }
-        Observation::Managed { owner, expected, issuance, managed, retiring, displaced, named, access, claim } => {
+        Observation::Managed { owner, expected, issuance, recovery, displaced, named, access, claim } => {
             let assent = owner_path(owner) is Locate;
             let consistent = issuance is None || (issuance->0 is Some && same_scope(expected, issuance->0->0));
-            retirement_authority(assent, managed && (retiring || displaced) && named && consistent, claim, access, result)
+            retirement_authority(assent, recovery.managed && (recovering(recovery) || displaced) && named && consistent, claim, access, result)
         }
         Observation::Unreadable => result == Action::Access(None),
         Observation::Absent => result == Action::Access(Some(StoredAccess::Absent)),

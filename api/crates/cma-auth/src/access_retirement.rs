@@ -1,11 +1,20 @@
 //! Application retirement after the owner's attempt. Each observation selects
 //! the next effect or the disposition of the original attempt.
 use crate::person_access::{app_may_end_key, StoredAccess};
+use crate::retirement_custody::{custody, Custody, Local};
 use crate::rules::{browser_expiry_is_live, valid_provider_key_id};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("access_retirement_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct Recovery {
+    pub retiring: bool,
+    pub owns_work: bool,
+    pub managed: bool,
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -69,16 +78,14 @@ pub enum Observation<'a> {
     },
     Locate {
         id: &'a str,
-        current: bool,
-        pending: bool,
-        debt: bool,
-        retiring: bool,
+        local: Local<'a>,
+        recovery: Recovery,
     },
     Debt {
         owner: OwnerAttempt,
         expected: Scope<'a>,
         actual: Scope<'a>,
-        retiring: bool,
+        recovery: Recovery,
         id: &'a str,
         access: Option<StoredAccess>,
         claim: bool,
@@ -88,8 +95,7 @@ pub enum Observation<'a> {
         expected: Scope<'a>,
         /// No issuance, an unprepared issuance, or a prepared issuance.
         issuance: Option<Option<Scope<'a>>>,
-        managed: bool,
-        retiring: bool,
+        recovery: Recovery,
         displaced: bool,
         named: bool,
         access: Option<StoredAccess>,
@@ -144,6 +150,14 @@ pub enum Action {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_rule(observation, result)))]
 pub fn retirement(observation: Observation<'_>) -> Action {
     use Action::*;
+    let recoverable = match observation {
+        Observation::Locate { recovery, .. }
+        | Observation::Debt { recovery, .. }
+        | Observation::Managed { recovery, .. } => {
+            recovery.retiring && recovery.owns_work && recovery.managed
+        }
+        _ => false,
+    };
     let (approval_needed, named, issuer, parent, claim, access) = match observation {
         Observation::Begin { owner, configured } => {
             if !configured {
@@ -220,16 +234,10 @@ pub fn retirement(observation: Observation<'_>) -> Action {
         }
         Observation::BeforeParent { claim } => return if claim { ReadParent } else { LostClaim },
         Observation::Parent { present } => return if present { ReadAccess } else { Keep },
-        Observation::Locate {
-            id,
-            current,
-            pending,
-            debt,
-            retiring,
-        } => {
-            let displaced = debt && !current && !pending;
+        Observation::Locate { id, local, .. } => {
+            let displaced = matches!(custody(id, local, None), Custody::Displaced);
             let valid = valid_provider_key_id(id);
-            return if valid && !displaced && retiring {
+            return if valid && !displaced && recoverable {
                 InspectCustody
             } else {
                 Located {
@@ -242,7 +250,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             owner,
             expected,
             actual,
-            retiring,
+            recovery: _,
             id,
             access,
             claim,
@@ -257,7 +265,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             ),
             valid_provider_key_id(id),
             actual.issuer == expected.issuer,
-            retiring && actual.owner == expected.owner && actual.sandbox == expected.sandbox,
+            recoverable && actual.owner == expected.owner && actual.sandbox == expected.sandbox,
             claim,
             access,
         ),
@@ -265,8 +273,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             owner,
             expected,
             issuance,
-            managed,
-            retiring,
+            recovery,
             displaced,
             named,
             access,
@@ -279,7 +286,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
                         && record.issuer == expected.issuer
                 }
                 Some(None) => false,
-                None => managed,
+                None => recovery.managed,
             };
             (
                 matches!(
@@ -290,7 +297,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
                 ),
                 named,
                 issuer,
-                managed && (retiring || displaced),
+                recoverable || (recovery.managed && displaced),
                 claim,
                 access,
             )

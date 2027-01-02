@@ -91,52 +91,94 @@ impl ManagedSandboxCredentials {
         Ok(())
     }
 
+    // formal: blocked — Read materials after local misses and revocations only after all material misses. | async, MongoDB | Decided by retirement_custody::custody. | sandbox::credential::tests::retirement_reauthorization_tests::retirement_claim_tests::custody_reads_stop_at_the_first_decisive_row
     async fn proves_retirement_key(
         &self,
         sandbox: &Sandbox,
         id: &str,
     ) -> Result<bool, CredentialError> {
-        if sandbox
-            .credential
-            .current
+        use cma_auth::retirement_custody::{custody, Custody, Inventory, Local, Material, Row};
+
+        let keys = &sandbox.credential;
+        let debt: Vec<_> = keys
+            .revoke_debt
             .iter()
-            .chain(&sandbox.credential.pending)
-            .any(|key| key.provider_key_id == id)
-            || sandbox
-                .credential
-                .revoke_debt
+            .map(|key| key.provider_key_id.as_str())
+            .collect();
+        let local = Local {
+            current: keys
+                .current
+                .as_ref()
+                .map(|key| key.provider_key_id.as_str()),
+            pending: keys
+                .pending
+                .as_ref()
+                .map(|key| key.provider_key_id.as_str()),
+            debt: &debt,
+        };
+        let mut decision = custody(id, local, None);
+        if decision == Custody::ReadMaterials {
+            let stored = self
+                .custody
+                .list(&sandbox.id)
+                .await
+                .map_err(custody_error)?;
+            let materials: Vec<_> = stored
                 .iter()
-                .any(|debt| debt.provider_key_id == id)
-        {
-            return Ok(true);
-        }
-        for material in self
-            .custody
-            .list(&sandbox.id)
-            .await
-            .map_err(custody_error)?
-        {
-            Self::check_retirement_material(sandbox, &material)?;
-            if material.authority.provider_key_id == id {
-                return Ok(true);
+                .map(|m| Material {
+                    row: Row {
+                        owner: m.owner.as_str(),
+                        sandbox: m.sandbox_id.as_str(),
+                        id: &m.authority.provider_key_id,
+                    },
+                    same_source: m.source == keys.source,
+                    matches_source: m.matches_source(),
+                })
+                .collect();
+            let inventory = Inventory {
+                owner: sandbox.owner.as_str(),
+                sandbox: sandbox.id.as_str(),
+                materials: &materials,
+                revocations: None,
+            };
+            decision = custody(id, local, Some(inventory));
+            if decision == Custody::ReadRevocations {
+                let queued = self
+                    .custody
+                    .revocations(&sandbox.id)
+                    .await
+                    .map_err(custody_error)?;
+                let rows: Vec<_> = queued
+                    .iter()
+                    .map(|debt| Row {
+                        owner: debt.owner.as_str(),
+                        sandbox: debt.sandbox_id.as_str(),
+                        id: &debt.provider_key_id,
+                    })
+                    .collect();
+                decision = custody(
+                    id,
+                    local,
+                    Some(Inventory {
+                        revocations: Some(&rows),
+                        ..inventory
+                    }),
+                );
             }
         }
-        for debt in self
-            .custody
-            .revocations(&sandbox.id)
-            .await
-            .map_err(custody_error)?
-        {
-            if debt.owner != sandbox.owner || debt.sandbox_id != sandbox.id {
-                return Err(CredentialError::Security(
-                    "credential revocation crossed its sandbox boundary".into(),
-                ));
-            }
-            if debt.provider_key_id == id {
-                return Ok(true);
+        match decision {
+            Custody::Named | Custody::Displaced => Ok(true),
+            Custody::Missing => Ok(false),
+            Custody::BadMaterial => Err(CredentialError::Security(
+                "credential custody crossed its sandbox boundary".into(),
+            )),
+            Custody::BadRevocation => Err(CredentialError::Security(
+                "credential revocation crossed its sandbox boundary".into(),
+            )),
+            Custody::ReadMaterials | Custody::ReadRevocations => {
+                Err(CredentialError::RenewalAuthorityUnavailable)
             }
         }
-        Ok(false)
     }
 
     async fn retirement_key_baseline(

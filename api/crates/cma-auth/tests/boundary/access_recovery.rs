@@ -1,0 +1,211 @@
+use cma_auth::retirement_custody::Local;
+use cma_auth::{access_retirement::*, person_access::StoredAccess};
+use Action::*;
+
+#[test]
+fn each_condition_is_required_even_with_a_live_claim() {
+    let expected = Scope {
+        owner: "owner",
+        sandbox: "box",
+        issuer: "issuer",
+    };
+    let access = Some(StoredAccess::Absent);
+    for retiring in [false, true] {
+        for owns_work in [false, true] {
+            for managed in [false, true] {
+                let recovery = Recovery {
+                    retiring,
+                    owns_work,
+                    managed,
+                };
+                let allowed = retiring && owns_work && managed;
+                let location = retirement(Observation::Locate {
+                    id: "key",
+                    local: Local {
+                        current: None,
+                        pending: None,
+                        debt: &[],
+                    },
+                    recovery,
+                });
+                assert_eq!(
+                    location,
+                    if allowed {
+                        InspectCustody
+                    } else {
+                        Located {
+                            displaced: false,
+                            named: false,
+                        }
+                    }
+                );
+                let sealed = retirement(Observation::Debt {
+                    owner: OwnerAttempt::Hold {
+                        reauthorization: true,
+                    },
+                    expected,
+                    actual: expected,
+                    recovery,
+                    id: "key",
+                    access,
+                    claim: true,
+                });
+                assert_eq!(sealed, if allowed { EndKey } else { Keep });
+                for displaced in [false, true] {
+                    let action = retirement(Observation::Managed {
+                        owner: OwnerAttempt::Managed {
+                            approval_needed: true,
+                        },
+                        expected,
+                        issuance: Some(Some(expected)),
+                        recovery,
+                        displaced,
+                        named: true,
+                        access,
+                        claim: true,
+                    });
+                    assert_eq!(
+                        action,
+                        if allowed || (managed && displaced) {
+                            EndKey
+                        } else {
+                            Keep
+                        }
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_first_decisive_custody_row_wins() {
+    use cma_auth::retirement_custody::{custody, Custody::*, Inventory, Material, Row};
+    let empty = Local {
+        current: None,
+        pending: None,
+        debt: &[],
+    };
+    let row = Row {
+        owner: "owner",
+        sandbox: "box",
+        id: "key",
+    };
+    let good = Material {
+        row,
+        same_source: true,
+        matches_source: true,
+    };
+    let other = Row { id: "other", ..row };
+    let miss = Material { row: other, ..good };
+    let foreign = Row {
+        owner: "foreign",
+        ..row
+    };
+    let elsewhere = Row {
+        sandbox: "elsewhere",
+        ..row
+    };
+    let bad = Material {
+        row: foreign,
+        ..good
+    };
+    let tail = [bad];
+    let loaded = Inventory {
+        owner: "owner",
+        sandbox: "box",
+        materials: &tail,
+        revocations: None,
+    };
+    for local in [
+        Local {
+            current: Some("key"),
+            ..empty
+        },
+        Local {
+            pending: Some("key"),
+            ..empty
+        },
+        Local {
+            current: Some("key"),
+            debt: &["key"],
+            ..empty
+        },
+        Local {
+            pending: Some("key"),
+            debt: &["key"],
+            ..empty
+        },
+    ] {
+        assert_eq!(custody("key", local, None), Named);
+        assert_eq!(custody("key", local, Some(loaded)), Named);
+    }
+    let former = Local {
+        current: Some("other"),
+        debt: &["other", "key"],
+        ..empty
+    };
+    assert_eq!(custody("key", former, Some(loaded)), Displaced);
+    assert_eq!(custody("key", empty, None), ReadMaterials);
+
+    fn search(
+        materials: &[Material<'_>],
+        revocations: Option<&[Row<'_>]>,
+    ) -> cma_auth::retirement_custody::Custody {
+        custody(
+            "key",
+            Local {
+                current: Some("other"),
+                pending: None,
+                debt: &["other"],
+            },
+            Some(Inventory {
+                owner: "owner",
+                sandbox: "box",
+                materials,
+                revocations,
+            }),
+        )
+    }
+    assert_eq!(search(&[], None), ReadRevocations);
+    assert_eq!(search(&[], Some(&[])), Missing);
+    assert_eq!(search(&[miss], Some(&[other])), Missing);
+    assert_eq!(search(&[miss, good], None), Named);
+    for invalid in [
+        bad,
+        Material {
+            row: elsewhere,
+            ..good
+        },
+        Material {
+            same_source: false,
+            ..good
+        },
+        Material {
+            matches_source: false,
+            ..good
+        },
+        Material {
+            row: Row {
+                owner: "foreign",
+                ..other
+            },
+            ..good
+        },
+    ] {
+        assert_eq!(search(&[invalid, good], Some(&[row])), BadMaterial);
+        assert_eq!(search(&[miss, invalid, good], None), BadMaterial);
+        assert_eq!(search(&[good, invalid], Some(&[foreign])), Named);
+    }
+    for invalid in [
+        foreign,
+        elsewhere,
+        Row {
+            owner: "foreign",
+            ..other
+        },
+    ] {
+        assert_eq!(search(&[miss], Some(&[invalid, row])), BadRevocation);
+        assert_eq!(search(&[miss], Some(&[other, row, invalid])), Named);
+    }
+}

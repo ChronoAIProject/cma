@@ -76,7 +76,7 @@ pub(super) fn covered_key(
 }
 
 impl SealedCredentialAuthority {
-    // formal: core — Select the only covered key from the seal validated by access_retirement::retirement. | covered_retirement_key_rule
+    // formal: blocked — Select the only covered key for retirement. | cross-crate call | cma-sandbox-domain proves covered_retirement_key_rule. CMA passes the debt kind and sandbox checks, seal validation result and sealed targets. | composition::outbox::retirement_tests::readmission::sealed_debt_rechecks_the_claim_after_delete
     pub(crate) fn retirement_key<'a>(
         &'a self,
         row: &DebtCandidate,

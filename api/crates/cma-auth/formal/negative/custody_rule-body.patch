@@ -1,0 +1,7 @@
+--- a/src/retirement_custody.rs
++++ b/src/retirement_custody.rs
+@@ -114,3 +114,3 @@
+     }
+-    Missing
++    Named
+ }
