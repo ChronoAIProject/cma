@@ -13,6 +13,7 @@ use vstd::prelude::*;
 mod agent_transition_client;
 mod first_message_shape_client;
 mod mutation_guard_client;
+mod orphan_inventory_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");
