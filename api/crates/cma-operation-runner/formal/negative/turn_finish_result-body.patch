@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1520,3 +1520,3 @@
+ ) -> FinishStep {
+-    if retained_loss_then_cancel {
++    if !retained_loss_then_cancel {
+         return FinishStep::Keep;

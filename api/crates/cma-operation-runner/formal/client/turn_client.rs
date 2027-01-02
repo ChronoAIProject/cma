@@ -488,4 +488,35 @@ pub fn check_turn_evidence(facts: FoldEvidence<'_>) {
         && foreign is ClearCommand && retained is Retain && replay is Unchanged;
     assert(exact); // checks turn_evidence_result with turn_client::check_turn_evidence in fenced_timeout::turn::evidence_never_releases_a_successor_or_rewrites_a_replay
 }
+
+pub fn check_turn_delivery(
+    previous: LedgerDelivery, next: LedgerDelivery, message: bool, trigger: bool,
+    terminal: bool, pending: bool,
+) {
+    use LedgerDelivery::*;
+    let step = turn_delivery(previous, next, message, trigger, terminal, pending);
+    let backwards = turn_delivery(ExecutionObserved, WriteConfirmed, false, false, false, false);
+    let ambiguous = turn_delivery(DispatchFenced, RecoveryRequired, true, true, false, false);
+    let held = turn_delivery(RecoveryRequired, WriteConfirmed, true, true, false, true);
+    let resolved = turn_delivery(RecoveryRequired, WriteConfirmed, true, true, false, false);
+    let control = turn_delivery(DispatchFenced, WriteConfirmed, false, false, false, false);
+    let ghost exact = (step is Complete ==> !message && (next is WriteConfirmed || next is ExecutionObserved))
+        && (step is Resume ==> trigger && !terminal && !pending && message)
+        && backwards is Corrupt && ambiguous is Wait && held is Keep && resolved is Resume && control is Complete;
+    assert(exact); // checks turn_delivery_result with turn_client::check_turn_delivery in fenced_timeout::turn::delivery_keeps_ambiguity_and_approval_distinct_from_completion
+}
+
+pub fn check_turn_finish(
+    terminal: bool, same: bool,
+    retained_loss_then_cancel: bool, cancelled_then_loss: bool, has_failure: bool,
+) {
+    let step = turn_finish(terminal, same, retained_loss_then_cancel, cancelled_then_loss, has_failure);
+    let old = turn_finish(true, false, true, false, true);
+    let new = turn_finish(true, false, false, true, false);
+    let conflict = turn_finish(true, false, false, false, false);
+    let retained = turn_finish(true, true, false, false, true);
+    let ghost exact = (step is Apply ==> !has_failure && (!terminal || same || cancelled_then_loss))
+        && old is Keep && new is Apply && conflict is Corrupt && retained is RetainFailure;
+    assert(exact); // checks turn_finish_result with turn_client::check_turn_finish in fenced_timeout::turn::runtime_loss_wins_over_interruption_in_both_orders
+}
 }

@@ -1231,3 +1231,31 @@ fn evidence_never_releases_a_successor_or_rewrites_a_replay() {
     assert_eq!(turn_evidence(FoldEvidence::Publish { unchanged: false, revision: u64::MAX }), Corrupt);
     assert_eq!(turn_evidence(FoldEvidence::Publish { unchanged: false, revision: 4 }), Write(5));
 }
+
+#[test]
+fn delivery_keeps_ambiguity_and_approval_distinct_from_completion() {
+    use DeliveryStep::{Complete, Corrupt, Keep, PreWriteFailure, Resume, Wait};
+    use LedgerDelivery::*;
+    let decide = |previous, next, message, trigger, pending| {
+        turn_delivery(previous, next, message, trigger, false, pending)
+    };
+    assert_eq!(decide(DispatchFenced, WriteConfirmed, false, false, false), Complete);
+    assert_eq!(decide(DispatchFenced, RecoveryRequired, true, true, false), Wait);
+    assert_eq!(decide(RecoveryRequired, WriteConfirmed, true, true, true), Keep);
+    assert_eq!(decide(RecoveryRequired, WriteConfirmed, true, true, false), Resume);
+    assert_eq!(decide(RecoveryRequired, PreWriteFailed, true, true, false), PreWriteFailure);
+    assert_eq!(decide(WriteConfirmed, ExecutionObserved, false, false, false), Complete);
+    assert_eq!(decide(ExecutionObserved, WriteConfirmed, false, false, false), Corrupt);
+    assert_eq!(decide(WriteConfirmed, RuntimeLost, false, false, false), Corrupt);
+    assert_eq!(decide(RecoveryRequired, RuntimeLost, false, false, false), DeliveryStep::RuntimeLost);
+}
+
+#[test]
+fn runtime_loss_wins_over_interruption_in_both_orders() {
+    use FinishStep::*;
+    assert_eq!(turn_finish(true, false, true, false, true), Keep);
+    assert_eq!(turn_finish(true, false, false, true, false), Apply);
+    assert_eq!(turn_finish(true, false, false, false, false), Corrupt);
+    assert_eq!(turn_finish(true, true, false, false, true), RetainFailure);
+    assert_eq!(turn_finish(false, false, false, false, false), Apply);
+}

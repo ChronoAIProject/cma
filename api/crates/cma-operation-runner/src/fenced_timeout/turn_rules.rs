@@ -1443,3 +1443,90 @@ pub fn turn_evidence(facts: FoldEvidence<'_>) -> FoldStep {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LedgerDelivery {
+    DispatchFenced,
+    WriteConfirmed,
+    ExecutionObserved,
+    PreWriteFailed,
+    RecoveryRequired,
+    RuntimeLost,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryStep {
+    Corrupt,
+    Complete,
+    Wait,
+    Resume,
+    PreWriteFailure,
+    RuntimeLost,
+    Keep,
+}
+
+// Rule — Keep the delivery transition and its effect on the command outcome together.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_delivery_result(previous, next, message, trigger, terminal, pending, step),
+))]
+pub fn turn_delivery(
+    previous: LedgerDelivery,
+    next: LedgerDelivery,
+    message: bool,
+    trigger: bool,
+    terminal: bool,
+    pending: bool,
+) -> DeliveryStep {
+    use LedgerDelivery::*;
+    if previous != next && !matches!(
+        (previous, next),
+        (DispatchFenced, WriteConfirmed | ExecutionObserved | PreWriteFailed | RecoveryRequired | RuntimeLost)
+            | (RecoveryRequired, WriteConfirmed | ExecutionObserved | PreWriteFailed | RuntimeLost)
+            | (WriteConfirmed, ExecutionObserved)
+    ) {
+        return DeliveryStep::Corrupt;
+    }
+    match next {
+        WriteConfirmed | ExecutionObserved if !message => DeliveryStep::Complete,
+        RecoveryRequired if trigger && !terminal => DeliveryStep::Wait,
+        WriteConfirmed | ExecutionObserved if trigger && !terminal && !pending => DeliveryStep::Resume,
+        PreWriteFailed => DeliveryStep::PreWriteFailure,
+        RuntimeLost => DeliveryStep::RuntimeLost,
+        _ => DeliveryStep::Keep,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinishStep {
+    Keep,
+    Corrupt,
+    RetainFailure,
+    Apply,
+}
+
+// Rule — Runtime loss takes precedence over interruption in either observation order.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_finish_result(terminal, same, retained_loss_then_cancel, cancelled_then_loss, has_failure, step),
+))]
+pub fn turn_finish(
+    terminal: bool,
+    same: bool,
+    retained_loss_then_cancel: bool,
+    cancelled_then_loss: bool,
+    has_failure: bool,
+) -> FinishStep {
+    if retained_loss_then_cancel {
+        return FinishStep::Keep;
+    }
+    if terminal && !same && !cancelled_then_loss {
+        return FinishStep::Corrupt;
+    }
+    if has_failure {
+        FinishStep::RetainFailure
+    } else {
+        FinishStep::Apply
+    }
+}

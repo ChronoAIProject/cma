@@ -475,4 +475,41 @@ pub open spec fn turn_evidence_result(facts: FoldEvidence<'_>, step: FoldStep) -
             || (step matches FoldStep::Write(next) && !unchanged && next as int == revision as int + 1),
     }
 }
+
+pub open spec fn turn_delivery_result(
+    previous: LedgerDelivery, next: LedgerDelivery, message: bool, trigger: bool,
+    terminal: bool, pending: bool, step: DeliveryStep,
+) -> bool {
+    let received = next is WriteConfirmed || next is ExecutionObserved;
+    let failed = next is PreWriteFailed || next is RuntimeLost;
+    let allowed = previous == next || previous is DispatchFenced
+        || (previous is RecoveryRequired && (received || failed))
+        || (previous is WriteConfirmed && next is ExecutionObserved);
+    let resume = message && trigger && !terminal && !pending;
+    match step {
+        DeliveryStep::Corrupt => !allowed,
+        DeliveryStep::Complete => allowed && received && !message,
+        DeliveryStep::Wait => allowed && next is RecoveryRequired && trigger && !terminal,
+        DeliveryStep::Resume => allowed && received && resume,
+        DeliveryStep::PreWriteFailure => allowed && next is PreWriteFailed,
+        DeliveryStep::RuntimeLost => allowed && next is RuntimeLost,
+        DeliveryStep::Keep => allowed && (next is DispatchFenced
+            || (next is RecoveryRequired && (!trigger || terminal))
+            || (received && message && !resume)),
+    }
+}
+
+pub open spec fn turn_finish_result(
+    terminal: bool, same: bool,
+    retained_loss_then_cancel: bool, cancelled_then_loss: bool, has_failure: bool, step: FinishStep,
+) -> bool {
+    let original = retained_loss_then_cancel;
+    let accepted = !original && (!terminal || same || cancelled_then_loss);
+    match step {
+        FinishStep::Keep => original,
+        FinishStep::Corrupt => !original && !accepted,
+        FinishStep::RetainFailure => accepted && has_failure,
+        FinishStep::Apply => accepted && !has_failure,
+    }
+}
 }

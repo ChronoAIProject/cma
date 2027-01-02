@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -492,3 +492,3 @@
+         DeliveryStep::Wait => allowed && next is RecoveryRequired && trigger && !terminal,
+-        DeliveryStep::Resume => allowed && received && resume,
++        DeliveryStep::Resume => allowed && received && message,
+         DeliveryStep::PreWriteFailure => allowed && next is PreWriteFailed,
