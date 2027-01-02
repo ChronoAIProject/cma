@@ -22,6 +22,7 @@ mod cases;
 mod idempotency;
 mod measurements;
 mod observations;
+mod paused_delete_parity_tests;
 #[cfg(feature = "qualification-hooks")]
 mod qualification;
 mod receiver_fixture;
