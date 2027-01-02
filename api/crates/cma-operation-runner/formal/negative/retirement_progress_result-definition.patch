@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
 +++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
-@@ -29,3 +29,3 @@
-     &&& (progress.0 == 1) == (publication matches Ok(Some(_)))
--    &&& (first_error is Some ==> progress.1 == first_error)
-+    &&& (first_error is Some && publication is Ok ==> progress.1 == first_error)
-     &&& (first_error is None ==> match publication {
+@@ -37,3 +37,3 @@
+     match progress {
+-        Err(error) => page == Err(error) || (page is Ok && publication == Err(error)),
++        Err(error) => page == Err(error) || publication == Err(error),
+         Ok(completed) => {

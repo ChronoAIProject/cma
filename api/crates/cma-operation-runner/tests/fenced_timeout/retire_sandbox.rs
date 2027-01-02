@@ -2,18 +2,10 @@ use std::sync::Mutex;
 
 use cma_operation_runner::fenced_timeout::{
     retire_sandbox::{execute_retire_sandbox, RetireSandboxPort},
-    retire_sandbox_rules::{retirement_progress, RetireSandboxTarget},
+    retire_sandbox_rules::{retirement_progress, RetireSandboxTarget, RetirementPublication},
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use tokio::sync::Notify;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Publication {
-    Pending,
-    Retired(u64),
-    StaleFence,
-    Superseded,
-}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Call {
@@ -26,28 +18,33 @@ struct Call {
 
 struct RecordingStore {
     sealed: Result<(), &'static str>,
-    published: Result<Publication, &'static str>,
+    published: Result<RetirementPublication, &'static str>,
     calls: Mutex<Vec<Call>>,
     seal_release: Option<Notify>,
 }
 
 #[test]
 fn retirement_keeps_the_first_error_and_counts_only_terminal_rows() {
-    let mut count = 0;
-    let mut first_error = None;
+    let retired = RetirementPublication::Retired {
+        purge_after: "original-deadline".into(),
+    };
+    let mut progress = Ok(0);
     for (result, expected) in [
-        (Ok(None), (0, None)),
-        (Err("first"), (0, Some("first"))),
-        (Ok(Some("original-deadline".into())), (1, Some("first"))),
-        (Err("later"), (0, Some("first"))),
-        (Ok(None), (0, Some("first"))),
+        (Ok(RetirementPublication::Pending), Ok(0)),
+        (Ok(retired.clone()), Ok(1)),
+        (Ok(RetirementPublication::Superseded), Ok(1)),
+        (Err("first"), Err("first")),
+        (Ok(retired.clone()), Err("first")),
+        (Err("later"), Err("first")),
+        (Ok(RetirementPublication::StaleFence), Err("first")),
     ] {
-        let progress = retirement_progress(first_error, result);
+        progress = retirement_progress(progress, result);
         assert_eq!(progress, expected);
-        count += progress.0;
-        first_error = progress.1;
     }
-    assert_eq!((count, first_error), (1, Some("first")));
+    assert_eq!(
+        retirement_progress::<()>(Ok(usize::MAX), Ok(retired)),
+        Ok(usize::MAX)
+    );
 }
 
 impl RecordingStore {
@@ -65,7 +62,6 @@ impl RecordingStore {
 impl RetireSandboxPort for RecordingStore {
     type Sandbox = String;
     type Owner = String;
-    type Publication = Publication;
     type Error = &'static str;
 
     async fn seal(
@@ -82,9 +78,9 @@ impl RetireSandboxPort for RecordingStore {
     async fn publish(
         &self,
         target: &RetireSandboxTarget<'_, String, String>,
-    ) -> Result<Publication, &'static str> {
+    ) -> Result<RetirementPublication, &'static str> {
         self.record("publish", target);
-        self.published
+        self.published.clone()
     }
 }
 
@@ -114,14 +110,20 @@ async fn retirement_seals_before_publication_with_the_discovered_writer() {
         (
             true,
             Ok(()),
-            Ok(Publication::Retired(91)),
-            Ok(Publication::Retired(91)),
+            Ok(RetirementPublication::Retired {
+                purge_after: "original-deadline".into(),
+            }),
+            Ok(RetirementPublication::Retired {
+                purge_after: "original-deadline".into(),
+            }),
             vec![call("seal"), call("publish")],
         ),
         (
             true,
             Err("seal unavailable"),
-            Ok(Publication::Retired(91)),
+            Ok(RetirementPublication::Retired {
+                purge_after: "original-deadline".into(),
+            }),
             Err("seal unavailable"),
             vec![call("seal")],
         ),
@@ -135,22 +137,22 @@ async fn retirement_seals_before_publication_with_the_discovered_writer() {
         (
             false,
             Err("already sealed"),
-            Ok(Publication::Pending),
-            Ok(Publication::Pending),
+            Ok(RetirementPublication::Pending),
+            Ok(RetirementPublication::Pending),
             vec![call("publish")],
         ),
         (
             false,
             Err("already sealed"),
-            Ok(Publication::StaleFence),
-            Ok(Publication::StaleFence),
+            Ok(RetirementPublication::StaleFence),
+            Ok(RetirementPublication::StaleFence),
             vec![call("publish")],
         ),
         (
             false,
             Err("already sealed"),
-            Ok(Publication::Superseded),
-            Ok(Publication::Superseded),
+            Ok(RetirementPublication::Superseded),
+            Ok(RetirementPublication::Superseded),
             vec![call("publish")],
         ),
     ] {
@@ -169,7 +171,9 @@ async fn retirement_seals_before_publication_with_the_discovered_writer() {
 
     let store = RecordingStore {
         sealed: Ok(()),
-        published: Ok(Publication::Retired(91)),
+        published: Ok(RetirementPublication::Retired {
+            purge_after: "original-deadline".into(),
+        }),
         calls: Mutex::new(Vec::new()),
         seal_release: Some(Notify::new()),
     };
@@ -182,7 +186,12 @@ async fn retirement_seals_before_publication_with_the_discovered_writer() {
     }
     assert_eq!(*store.calls.lock().unwrap(), [call("seal")]);
     store.seal_release.as_ref().unwrap().notify_one();
-    assert_eq!(work.await, Ok(Publication::Retired(91)));
+    assert_eq!(
+        work.await,
+        Ok(RetirementPublication::Retired {
+            purge_after: "original-deadline".into()
+        })
+    );
     assert_eq!(
         *store.calls.lock().unwrap(),
         [call("seal"), call("publish")]
@@ -250,16 +259,57 @@ fn retirement_waits_for_all_three_finality_reads() {
     use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
         retirement_finality_action, RetirementFinality, RetirementFinalityAction,
     };
-    use RetirementFinality::*;
     use RetirementFinalityAction::*;
 
+    let no_evidence = RetirementFinality::default();
+    let debts_clear = RetirementFinality {
+        debts_closed: Some(true),
+        ..no_evidence
+    };
+    let pool_clear = RetirementFinality {
+        pool_cleanup_pending: Some(false),
+        ..debts_clear
+    };
     for (observed, action) in [
-        (DebtsClosed(false), Pending),
-        (DebtsClosed(true), ReadPoolCleanup),
-        (PoolCleanupPending(true), Pending),
-        (PoolCleanupPending(false), ReadArchive),
-        (ArchivePending(true), Pending),
-        (ArchivePending(false), WriteRetired),
+        (no_evidence, ReadDebts),
+        (
+            RetirementFinality {
+                archive_pending: Some(false),
+                ..no_evidence
+            },
+            ReadDebts,
+        ),
+        (
+            RetirementFinality {
+                debts_closed: Some(false),
+                ..pool_clear
+            },
+            Pending,
+        ),
+        (debts_clear, ReadPoolCleanup),
+        (
+            RetirementFinality {
+                pool_cleanup_pending: Some(true),
+                archive_pending: Some(false),
+                ..debts_clear
+            },
+            Pending,
+        ),
+        (pool_clear, ReadArchive),
+        (
+            RetirementFinality {
+                archive_pending: Some(true),
+                ..pool_clear
+            },
+            Pending,
+        ),
+        (
+            RetirementFinality {
+                archive_pending: Some(false),
+                ..pool_clear
+            },
+            WriteRetired,
+        ),
     ] {
         assert_eq!(retirement_finality_action(observed), action);
     }

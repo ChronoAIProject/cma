@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
 +++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
-@@ -76,3 +76,3 @@
-         RetirementFinalityAction::ReadArchive => pool_clear,
--        RetirementFinalityAction::WriteRetired => archive_clear,
-+        RetirementFinalityAction::WriteRetired => archive_clear || closed,
-         RetirementFinalityAction::Pending => !(closed || pool_clear || archive_clear),
+@@ -82,3 +82,3 @@
+         RetirementFinalityAction::ReadArchive => debts_clear && pool_clear && observed.archive_pending is None,
+-        RetirementFinalityAction::WriteRetired => debts_clear && pool_clear && archive_clear,
++        RetirementFinalityAction::WriteRetired => archive_clear,
+         RetirementFinalityAction::Pending =>

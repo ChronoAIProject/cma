@@ -72,16 +72,28 @@ pub fn retirement_action<'a, Sandbox, Owner, Error>(
     }
 }
 
-// Rule — Count only a retired parent and retain the first failure in discovery order.
-#[cfg_attr(verus_keep_ghost, verus_spec(progress => ensures retirement_progress_result(first_error, publication, progress)))]
+/// The durable result of the existing retirement publication transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RetirementPublication {
+    Pending,
+    Retired { purge_after: String },
+    StaleFence,
+    Superseded,
+}
+
+// Rule — Fold one publication into the page. A retired row adds one and the first refusal is the page result.
+#[cfg_attr(verus_keep_ghost, verus_spec(progress => ensures retirement_progress_result(page, publication, progress)))]
 pub fn retirement_progress<E>(
-    first_error: Option<E>,
-    publication: Result<Option<String>, E>,
-) -> (usize, Option<E>) {
-    match (publication, first_error) {
-        (Ok(Some(_)), first) => (1, first),
-        (Err(error), None) => (0, Some(error)),
-        (_, first) => (0, first),
+    page: Result<usize, E>,
+    publication: Result<RetirementPublication, E>,
+) -> Result<usize, E> {
+    match (page, publication) {
+        (Err(first), _) | (Ok(_), Err(first)) => Err(first),
+        (Ok(completed), Ok(RetirementPublication::Retired { .. })) => {
+            Ok(completed.saturating_add(1))
+        }
+        (Ok(completed), Ok(_)) => Ok(completed),
     }
 }
 
@@ -130,13 +142,13 @@ pub fn retirement_publication_source<'a>(
     }
 }
 
-/// The result of the last finality read inside the publication transaction.
+/// Results actually obtained from the three finality reads in this transaction.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum RetirementFinality {
-    DebtsClosed(bool),
-    PoolCleanupPending(bool),
-    ArchivePending(bool),
+#[derive(Clone, Copy, Default)]
+pub struct RetirementFinality {
+    pub debts_closed: Option<bool>,
+    pub pool_cleanup_pending: Option<bool>,
+    pub archive_pending: Option<bool>,
 }
 
 /// The next publication action on the same transaction.
@@ -144,19 +156,29 @@ pub enum RetirementFinality {
 #[derive(Debug, PartialEq, Eq)]
 pub enum RetirementFinalityAction {
     Pending,
+    ReadDebts,
     ReadPoolCleanup,
     ReadArchive,
     WriteRetired,
 }
 
-// Rule — A publication must see exact original debts settled, then no matching pool cleanup pending, then no archive pending.
+// Rule — Read exact debt, pool Claim and archive evidence in order. A clear archive cannot authorize the write without both preceding observations.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retirement_finality_result(observed, step)))]
 pub fn retirement_finality_action(observed: RetirementFinality) -> RetirementFinalityAction {
-    match observed {
-        RetirementFinality::DebtsClosed(true) => RetirementFinalityAction::ReadPoolCleanup,
-        RetirementFinality::PoolCleanupPending(false) => RetirementFinalityAction::ReadArchive,
-        RetirementFinality::ArchivePending(false) => RetirementFinalityAction::WriteRetired,
-        _ => RetirementFinalityAction::Pending,
+    match observed.debts_closed {
+        None => return RetirementFinalityAction::ReadDebts,
+        Some(false) => return RetirementFinalityAction::Pending,
+        Some(true) => {}
+    }
+    match observed.pool_cleanup_pending {
+        None => return RetirementFinalityAction::ReadPoolCleanup,
+        Some(true) => return RetirementFinalityAction::Pending,
+        Some(false) => {}
+    }
+    match observed.archive_pending {
+        None => RetirementFinalityAction::ReadArchive,
+        Some(true) => RetirementFinalityAction::Pending,
+        Some(false) => RetirementFinalityAction::WriteRetired,
     }
 }
 
