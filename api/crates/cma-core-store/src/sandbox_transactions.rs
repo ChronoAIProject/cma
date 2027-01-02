@@ -50,3 +50,5 @@ impl From<EventAppendError> for ApplyError {
         }
     }
 }
+
+pub mod workspace_repository_failure_rules;

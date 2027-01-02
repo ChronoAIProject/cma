@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -468,3 +468,2 @@
+         && !bootstrap.names_sandbox
+-        && !bootstrap.names_workspace
+     {

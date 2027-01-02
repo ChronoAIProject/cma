@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -446,3 +446,3 @@
+ pub fn row_is_held(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

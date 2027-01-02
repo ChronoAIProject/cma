@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -249,3 +249,3 @@
+ pub open spec fn published_failure_rule(outcome: RepositoryPublicationOutcome, published: bool) -> bool {
+-    published <==> outcome is Applied
++    outcome is Applied ==> published
+ }

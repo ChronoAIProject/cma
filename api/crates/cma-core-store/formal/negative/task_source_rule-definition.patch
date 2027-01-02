@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -149,3 +149,3 @@
+                 } else {
+-                    own <==> !(task.names_sandbox || task.names_workspace) && task.repository is Some && (
++                    own ==> !(task.names_sandbox || task.names_workspace) && task.repository is Some && (
+                         (source matches PreparedSource::Public(prepared) && public_pin_is_prepared(task, prepared))

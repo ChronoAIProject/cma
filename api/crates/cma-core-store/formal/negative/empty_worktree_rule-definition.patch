@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -196,3 +196,3 @@
+ pub open spec fn empty_worktree_rule(worktree: ChildWorktree<'_>, empty: bool) -> bool {
+-    empty <==> worktree_is_child(worktree) && worktree.status is Creating && worktree.base_commit@.len() == 0
++    empty ==> worktree_is_child(worktree) && worktree.status is Creating && worktree.base_commit@.len() == 0
+ }

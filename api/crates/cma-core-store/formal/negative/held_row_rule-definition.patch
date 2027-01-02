@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -204,3 +204,3 @@
+ pub open spec fn held_row_rule(matched: u64, held: bool) -> bool {
+-    held <==> 0 < matched < 2
++    held ==> 0 < matched < 2
+ }
