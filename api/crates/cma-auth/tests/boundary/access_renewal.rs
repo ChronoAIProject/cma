@@ -277,3 +277,16 @@ fn empty_access_still_contradicts_a_grant_refusal() {
     ));
     assert!(!binding_evidence(400, None, None, None, None, false));
 }
+
+#[test]
+fn a_bad_lease_is_not_an_absent_lease() {
+    assert_eq!(fencing_fields("", None, true), (false, None));
+    assert_eq!(
+        fencing_fields("row", Some(("", true)), false),
+        (true, Some((false, true, false)))
+    );
+    assert_eq!(
+        fencing_fields("row", Some(("holder", false)), true),
+        (true, Some((true, false, true)))
+    );
+}

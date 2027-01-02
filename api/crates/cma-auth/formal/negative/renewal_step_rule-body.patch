@@ -1,6 +1,6 @@
 --- a/src/access_renewal.rs
 +++ b/src/access_renewal.rs
-@@ -177,3 +177,3 @@
+@@ -191,3 +191,3 @@
          } => {
 -            if replaced || advanced || (failed && handle && off) {
 +            if replaced || advanced || (failed && handle) {

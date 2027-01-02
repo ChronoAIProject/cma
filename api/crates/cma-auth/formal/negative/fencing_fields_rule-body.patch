@@ -1,0 +1,7 @@
+--- a/src/access_renewal.rs
++++ b/src/access_renewal.rs
+@@ -15,3 +15,3 @@
+     let fields = match lease {
+-        Some((holder, after_epoch)) => Some((!holder.is_empty(), after_epoch, token)),
++        Some((holder, after_epoch)) => Some((holder.is_empty(), after_epoch, token)),
+         None => None,

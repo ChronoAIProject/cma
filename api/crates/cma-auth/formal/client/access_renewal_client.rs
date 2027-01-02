@@ -188,4 +188,13 @@ pub fn check_binding_evidence() {
     assert(contradiction && ok); // checks binding_evidence_rule with access_renewal_client::check_binding_evidence in access_renewal::empty_access_still_contradicts_a_grant_refusal
 }
 
+pub fn check_fencing_fields() {
+    proof { reveal_strlit("row"); reveal_strlit(""); }
+    let absent = fencing_fields("", None, true);
+    let invalid = fencing_fields("row", Some(("", true)), false);
+    assert(!absent.0 && absent.1.is_none());
+    assert(invalid.0 && invalid.1.is_some());
+    assert(invalid.1.unwrap() == (false, true, false)); // checks fencing_fields_rule with access_renewal_client::check_fencing_fields in access_renewal::a_bad_lease_is_not_an_absent_lease
+}
+
 }

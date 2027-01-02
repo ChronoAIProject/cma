@@ -170,16 +170,28 @@ impl SubjectAuthState {
         self.fencing().validate_replacement(expected_revision)
     }
 
-    // formal: open — Preserve each fencing field while converting the incarnation, lease holder and stored time. | normalize_subject_fencing
+    // formal: core — Keep the trimmed identifiers and stored lease facts together for the fencing check. | access_renewal::fencing_fields
     fn fencing(&self) -> SubjectFencing {
+        let (incarnation_has_text, lease) = super::access_renewal::fencing_fields(
+            self.incarnation.trim(),
+            self.refresh_lease.as_ref().map(|lease| {
+                (
+                    lease.holder.trim(),
+                    lease.expires_at > SystemTime::UNIX_EPOCH,
+                )
+            }),
+            self.tokens.is_some(),
+        );
         SubjectFencing {
-            incarnation_has_text: !self.incarnation.trim().is_empty(),
+            incarnation_has_text,
             revision: self.revision,
             token_generation: self.token_generation,
-            refresh_lease: self.refresh_lease.as_ref().map(|lease| RefreshLeaseFacts {
-                holder_has_text: !lease.holder.trim().is_empty(),
-                after_epoch: lease.expires_at > SystemTime::UNIX_EPOCH,
-                has_tokens: self.tokens.is_some(),
+            refresh_lease: lease.map(|(holder_has_text, after_epoch, has_tokens)| {
+                RefreshLeaseFacts {
+                    holder_has_text,
+                    after_epoch,
+                    has_tokens,
+                }
             }),
         }
     }

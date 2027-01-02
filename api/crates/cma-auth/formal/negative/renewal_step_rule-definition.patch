@@ -1,6 +1,6 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -70,3 +70,3 @@
+@@ -81,3 +81,3 @@
              let suppressed = handle && off && failed;
 -            &&& result is Adopt <==> !unchanged || suppressed
 +            &&& result is Adopt ==> !unchanged || suppressed

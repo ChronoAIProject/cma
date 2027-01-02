@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn fencing_fields_rule(
+    incarnation: &str, lease: Option<(&str, bool)>, token: bool,
+    result: (bool, Option<(bool, bool, bool)>),
+) -> bool {
+    &&& result.0 <==> incarnation@.len() > 0
+    &&& result.1.is_some() <==> lease.is_some()
+    &&& lease.is_some() ==> result.1.unwrap() == (
+        lease.unwrap().0@.len() > 0, lease.unwrap().1, token,
+    )
+}
+
 pub open spec fn renewal_source_rule(trimmed: Option<&str>, handle: bool, result: Renewal) -> bool {
     let usable = trimmed.is_some() && trimmed.unwrap()@.len() > 0;
     &&& result is SignIn <==> usable

@@ -1,0 +1,7 @@
+--- a/src/access_renewal_spec.rs
++++ b/src/access_renewal_spec.rs
+@@ -8,3 +8,3 @@
+     &&& result.1.is_some() <==> lease.is_some()
+-    &&& lease.is_some() ==> result.1.unwrap() == (
++    &&& lease.is_some() && token ==> result.1.unwrap() == (
+         lease.unwrap().0@.len() > 0, lease.unwrap().1, token,

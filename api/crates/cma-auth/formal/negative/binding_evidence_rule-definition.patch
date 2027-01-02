@@ -1,6 +1,6 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -28,3 +28,3 @@
+@@ -39,3 +39,3 @@
          && lifetime.is_some() && 1 <= lifetime.unwrap() <= 300 && !refresh;
 -    result <==> (status == 400 && fields) || (status == 200 && valid)
 +    result ==> (status == 400 && fields) || (status == 200 && valid)

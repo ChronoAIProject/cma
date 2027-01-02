@@ -59,3 +59,5 @@ access_renewal::exchange_step	deciding	statement	Throttling and temporary failur
 access_renewal::renewal_source	deciding	statement	A present but blank refresh credential cannot displace a retained binding.	Contract: renewal_source_rule	proof	renewal_source_rule
 access_renewal::startup_matches	deciding	statement	Startup needs a fresh capture of the same credential under the same owner and incarnation.	Contract: startup_matches_rule	proof	startup_matches_rule
 access_renewal::binding_evidence	deciding	statement	Empty or non-graphic access bytes cannot authorize success but still contradict an empty refusal.	Contract: binding_evidence_rule	proof	binding_evidence_rule
+access_renewal::fencing_fields	deciding	statement	Keep a missing lease distinct from one with a blank holder, an invalid time or no credential.	Contract: fencing_fields_rule	proof	fencing_fields_rule
+records::SubjectAuthState::fencing	deciding	proved by core	Keep the trimmed identifiers and stored lease facts together for the fencing check.	Keep the trimmed identifiers and stored lease facts together for the fencing check.	proof	access_renewal::fencing_fields

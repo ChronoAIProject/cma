@@ -299,3 +299,36 @@ async fn a_terminal_reply_invalidates_before_the_reread_and_a_failure_releases_b
         assert_eq!(f.calls.lock().unwrap().exchanges, 1);
     }
 }
+
+#[test]
+fn stored_credentials_keep_exact_expiry_and_the_missing_token_error_precedes_fencing() {
+    let expiry = SystemTime::UNIX_EPOCH + Duration::from_secs(2);
+    let before = expiry - Duration::from_nanos(1);
+    let mut row = SubjectAuthState::new(
+        request().subject,
+        Authorization::none(),
+        Default::default(),
+        Some(DurableSubjectTokens {
+            access_token: SecretValue::new("fixture".into()),
+            refresh_token: Some(SecretValue::new(" \t".into())),
+            expires_at: expiry,
+        }),
+    );
+    row.access_handle = Some(crate::AccessHandle {
+        binding_id: SecretValue::new("binding".into()),
+        signing_key: SecretValue::new("key".into()),
+    });
+    assert_eq!(row.renewal(), Renewal::Handle);
+    assert!(row.usable_tokens(before).is_some());
+    assert!(row.usable_tokens(expiry).is_none());
+    row.tokens.as_mut().unwrap().access_token = SecretValue::new(" \t".into());
+    assert!(row.usable_tokens(before).is_none());
+    row.incarnation = " \t".into();
+    assert!(
+        matches!(row.validate(), Err(layer2_core::StoreError::Malformed(reason)) if reason == "subject auth fencing is invalid")
+    );
+    row.tokens = None;
+    assert!(
+        matches!(row.validate(), Err(layer2_core::StoreError::Malformed(reason)) if reason == "subject access token is missing")
+    );
+}

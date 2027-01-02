@@ -5,6 +5,20 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("access_renewal_spec.rs");
 
+// Rule — Keep a missing lease distinct from one with a blank holder, an invalid time or no credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fencing_fields_rule(incarnation, lease, token, result)))]
+pub fn fencing_fields(
+    incarnation: &str,
+    lease: Option<(&str, bool)>,
+    token: bool,
+) -> (bool, Option<(bool, bool, bool)>) {
+    let fields = match lease {
+        Some((holder, after_epoch)) => Some((!holder.is_empty(), after_epoch, token)),
+        None => None,
+    };
+    (!incarnation.is_empty(), fields)
+}
+
 // Rule — A present but blank refresh credential cannot displace a retained binding.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_source_rule(trimmed, handle, result)))]
 pub fn renewal_source(trimmed: Option<&str>, handle: bool) -> Renewal {

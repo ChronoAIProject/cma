@@ -1,6 +1,6 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -14,3 +14,3 @@
+@@ -25,3 +25,3 @@
      match captured {
 -        None => !result,
 +        None => !result || owner@ =~= subject@,

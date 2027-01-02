@@ -1,6 +1,6 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -172,3 +172,3 @@
+@@ -183,3 +183,3 @@
              &&& result is Replace <==> valid && refresh
 -            &&& result is Retain <==> valid && !refresh
 +            &&& result is Retain ==> valid && !refresh

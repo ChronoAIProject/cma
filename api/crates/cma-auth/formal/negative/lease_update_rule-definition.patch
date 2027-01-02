@@ -1,6 +1,6 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -82,5 +82,5 @@
+@@ -93,5 +93,5 @@
      let ready = owned && counters.0 && counters.1;
 -    &&& result is Lost <==> !owned
 +    &&& result is Lost ==> !owned

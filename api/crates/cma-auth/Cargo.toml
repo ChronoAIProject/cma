@@ -1007,6 +1007,7 @@ items = [
     "access_renewal::VerificationStep::Verify",
     "access_renewal::binding_evidence",
     "access_renewal::exchange_step",
+    "access_renewal::fencing_fields",
     "access_renewal::lease_update",
     "access_renewal::renewal_source",
     "access_renewal::renewal_step",

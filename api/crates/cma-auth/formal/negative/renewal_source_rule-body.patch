@@ -1,6 +1,6 @@
 --- a/src/access_renewal.rs
 +++ b/src/access_renewal.rs
-@@ -11,3 +11,3 @@
+@@ -25,3 +25,3 @@
      let usable = match trimmed {
 -        Some(value) => !value.is_empty(),
 +        Some(value) => value.is_empty(),

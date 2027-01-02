@@ -1,6 +1,6 @@
 --- a/src/access_renewal.rs
 +++ b/src/access_renewal.rs
-@@ -210,3 +210,3 @@
+@@ -224,3 +224,3 @@
  ) -> LeaseUpdate {
 -    if !incarnation || !generation || !holder || !live {
 +    if !incarnation || !generation || !holder {
