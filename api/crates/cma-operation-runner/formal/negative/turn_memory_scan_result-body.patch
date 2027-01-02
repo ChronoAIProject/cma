@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -626,3 +626,3 @@
+ ) -> MemoryScan {
+-    if startup || (message && (held || holds_messages)) {
++    if startup || (message && held) {
+         return MemoryScan::Hold;

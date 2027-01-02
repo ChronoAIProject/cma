@@ -601,3 +601,35 @@ pub fn turn_missed_claim(read: MissedClaim) -> MissedStep {
     }
     MissedStep::Prepare
 }
+
+/// A memory row is inspected only after validation. A startup hold always
+/// blocks the message queue, even when the held row cannot itself run.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryScan {
+    Skip,
+    Hold,
+    Readiness,
+    Select,
+}
+
+// Rule — Hold later messages without suppressing an eligible control. Stop at the first eligible row.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_memory_scan_result(held, startup, holds_messages, message, ready, step),
+))]
+pub fn turn_memory_scan(
+    held: bool,
+    startup: bool,
+    holds_messages: bool,
+    message: bool,
+    ready: Option<bool>,
+) -> MemoryScan {
+    if startup || (message && (held || holds_messages)) {
+        return MemoryScan::Hold;
+    }
+    match ready {
+        None => MemoryScan::Readiness,
+        Some(true) => MemoryScan::Select,
+        Some(false) => MemoryScan::Skip,
+    }
+}

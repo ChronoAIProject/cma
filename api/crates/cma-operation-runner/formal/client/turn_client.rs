@@ -208,4 +208,16 @@ pub fn check_turn_missed(read: MissedClaim) {
     assert(exact); // checks turn_missed_result with turn_client::check_turn_missed in fenced_timeout::turn::a_missed_claim_recovers_before_sampling_the_next_check
 }
 
+pub fn check_turn_memory_scan(held: bool, startup: bool, holds: bool, message: bool, ready: Option<bool>) {
+    let result = turn_memory_scan(held, startup, holds, message, ready);
+    let first = turn_memory_scan(false, false, false, true, None);
+    let held_message = turn_memory_scan(true, false, false, true, Some(true));
+    let control = turn_memory_scan(true, false, false, false, Some(true));
+    let pending = turn_memory_scan(false, true, false, false, Some(true));
+    let ghost exact = (result is Hold <==> startup || (message && (held || holds)))
+        && (result is Select ==> ready == Some(true) && !startup && (!message || (!held && !holds)))
+        && first is Readiness && held_message is Hold && control is Select && pending is Hold;
+    assert(exact); // checks turn_memory_scan_result with turn_client::check_turn_memory_scan in fenced_timeout::turn::memory_holds_messages_while_selecting_controls
+}
+
 }

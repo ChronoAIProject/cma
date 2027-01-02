@@ -175,4 +175,16 @@ pub open spec fn turn_missed_result(read: MissedClaim, step: MissedStep) -> bool
     }
 }
 
+pub open spec fn turn_memory_scan_result(
+    held: bool, startup: bool, holds_messages: bool, message: bool, ready: Option<bool>, step: MemoryScan,
+) -> bool {
+    let available = !startup && (!message || (!held && !holds_messages));
+    match step {
+        MemoryScan::Hold => !available,
+        MemoryScan::Readiness => available && ready is None,
+        MemoryScan::Select => available && ready is Some && ready.unwrap(),
+        MemoryScan::Skip => available && ready is Some && !ready.unwrap(),
+    }
+}
+
 }
