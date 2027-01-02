@@ -1,6 +1,8 @@
 use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use std::{sync::Arc, time::SystemTime};
 
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_readiness, ReadinessProbe};
+
 use crate::ids::AgentCommandId;
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
@@ -218,13 +220,17 @@ impl ResourceAccessService {
 
 impl CommandExecutionAuthorization {
     pub(super) fn plan_interrupt(&mut self, command: &super::AdmittedAgentCommand) -> bool {
-        if self
+        let target = self
             .interrupt_readiness_target(&command.receipt.envelope)
-            .is_none()
-        {
+            .is_some();
+        let fence = target.then(|| Arc::get_mut(&mut self.fence)).flatten();
+        if !turn_readiness(ReadinessProbe::Pin {
+            target,
+            unique: fence.is_some(),
+        }) {
             return false;
         }
-        let Some(fence) = Arc::get_mut(&mut self.fence) else {
+        let Some(fence) = fence else {
             return false;
         };
         fence.pending_interrupt = Some(Box::new(command.clone()));
@@ -261,7 +267,9 @@ impl CommandExecutionAuthorization {
         &self,
         envelope: &AgentCommandEnvelope,
     ) -> Option<(&crate::sandbox::Agent, &crate::sandbox::Sandbox)> {
-        if !matches!(envelope.command, super::AgentCommand::Interrupt) {
+        if !turn_readiness(ReadinessProbe::Interrupt {
+            interrupt: matches!(envelope.command, super::AgentCommand::Interrupt),
+        }) {
             return None;
         }
         self.readiness_target(envelope)
@@ -273,27 +281,34 @@ impl CommandExecutionAuthorization {
         &self,
         envelope: &AgentCommandEnvelope,
     ) -> Option<(&crate::sandbox::Agent, &crate::sandbox::Sandbox)> {
-        if envelope.continuation.is_some()
-            || self.source_guard.is_some()
-            || self.fence.require_envelope(envelope).is_err()
-        {
+        if !turn_readiness(ReadinessProbe::Envelope {
+            continuation: envelope.continuation.is_some(),
+            guarded: self.source_guard.is_some(),
+        }) {
             return None;
         }
+        self.fence.require_envelope(envelope).ok()?;
         let lineage = &self.fence.issuing_snapshot().lineage;
         let agent = lineage.agent.as_ref()?;
-        (envelope.is_interactive_followup()
-            || matches!(envelope.command, super::AgentCommand::Interrupt))
+        turn_readiness(ReadinessProbe::Target {
+            interactive: envelope.is_interactive_followup(),
+            interrupt: matches!(envelope.command, super::AgentCommand::Interrupt),
+        })
         .then_some((agent, &lineage.sandbox))
     }
 
     pub(super) fn ready_append(&self, envelope: &AgentCommandEnvelope) -> bool {
-        envelope.is_ordinary_append()
-            && !envelope.has_startup_command_authority()
+        turn_readiness(ReadinessProbe::Append {
+            ordinary: envelope.is_ordinary_append(),
+            startup: envelope.has_startup_command_authority(),
+        })
             && self
                 .readiness_target(envelope)
                 .is_some_and(|(agent, parent)| {
-                    agent.status == crate::sandbox::AgentStatus::Ready
-                        && parent.status == crate::sandbox::SandboxStatus::Active
+                    turn_readiness(ReadinessProbe::ReadyAppend {
+                        ready: agent.status == crate::sandbox::AgentStatus::Ready,
+                        active: parent.status == crate::sandbox::SandboxStatus::Active,
+                    })
                 })
     }
 
