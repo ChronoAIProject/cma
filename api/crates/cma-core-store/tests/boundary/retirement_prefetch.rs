@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_storage::retirement_prefetch::{
-    budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup,
+    budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, matches_migrated_debt,
     rules::{
         prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence,
         prefetch_batch_field, AgentField, BatchField, MissingEvidence,
@@ -184,4 +184,35 @@ fn prefetch_stages_keep_their_original_terms() {
             Bson::String("turn:".into())
         ]
     );
+}
+
+#[test]
+fn migrated_debt_checks_the_raw_fence_tags_and_full_key_set() {
+    let keys = ["credential", "channel", "home"].map(str::to_owned);
+    for key in &keys {
+        let narrow = doc! {"_id": key.as_str(), "op_fence": 17_i32};
+        let wide = doc! {"_id": key.as_str(), "op_fence": 17_i64};
+        assert!(matches_migrated_debt(&narrow, &keys, 17));
+        assert!(matches_migrated_debt(&wide, &keys, 17));
+    }
+    let matching = doc! {"_id": "home", "op_fence": 17_i64};
+    for field in ["op_id", "resource_id", "resource_kind"] {
+        let mut tagged = matching.clone();
+        tagged.insert(field, Bson::Null);
+        assert!(!matches_migrated_debt(&tagged, &keys, 17), "{field}");
+    }
+    for row in [
+        doc! {"_id": "home", "op_fence": 17.0},
+        doc! {"_id": "home", "op_fence": "17"},
+        doc! {"_id": "home", "op_fence": Bson::Null},
+        doc! {"_id": "home"},
+        doc! {"_id": "home", "op_fence": 18_i64},
+        doc! {"_id": "foreign", "op_fence": 17_i64},
+        doc! {"_id": 17_i32, "op_fence": 17_i64},
+        doc! {"op_fence": 17_i64},
+    ] {
+        assert!(!matches_migrated_debt(&row, &keys, 17), "{row:?}");
+    }
+    let wide = doc! {"_id": "channel", "op_fence": i64::MAX};
+    assert!(matches_migrated_debt(&wide, &keys, i64::MAX));
 }

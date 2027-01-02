@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
+@@ -54,3 +54,3 @@
+         &&& ((prepared is None) <==> !matched)
+-        &&& (prepared matches Some(value) ==> (value <==> (origin_matches && prepared_document)))
++        &&& (prepared matches Some(value) ==> ((origin_matches && prepared_document) ==> value))
+     }

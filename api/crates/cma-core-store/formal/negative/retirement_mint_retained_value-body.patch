@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules.rs
+@@ -61,3 +61,3 @@
+     match raw {
+-        Some((is_null, value)) if !is_null => Some(value),
++        Some((is_null, value)) if is_null => Some(value),
+         _ => None,

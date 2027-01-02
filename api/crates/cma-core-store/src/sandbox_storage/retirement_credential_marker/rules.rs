@@ -1,5 +1,7 @@
 //! Stored credential issuance evidence required before retiring a Sandbox.
 
+use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -50,5 +52,60 @@ pub fn require_original_issuance(
             Err("retirement credential issuance fence has no original intent")
         }
         IssuanceMarkerDecision::InvalidFence => Err("invalid retirement credential issuance fence"),
+    }
+}
+
+/// Rule — Decode a stored lease only when the field exists and is not BSON null.
+#[cfg_attr(verus_keep_ghost, verus_spec(lease => ensures retirement_mint_retained_value_rule(raw, lease)))]
+pub fn retirement_mint_retained_value<T>(raw: Option<(bool, T)>) -> Option<T> {
+    match raw {
+        Some((is_null, value)) if !is_null => Some(value),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetirementMintPredecessor {
+    pub write_fence: u64,
+    pub origin_matches: bool,
+}
+
+/// Rule — Only the original Provision or ClaimPrepared lease can supply mint custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures retirement_mint_predecessor_rule(current, operation, fence, plan)))]
+pub fn retirement_mint_predecessor(
+    current: Option<LeaseObservation<'_>>,
+    operation: &str,
+    fence: u64,
+) -> RetirementMintPredecessor {
+    if let Some(current) = current {
+        if current.id == operation
+            && matches!(current.kind, MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox)
+        {
+            return RetirementMintPredecessor {
+                write_fence: current.fence,
+                origin_matches: current.origin == fence,
+            };
+        }
+    }
+    RetirementMintPredecessor { write_fence: fence, origin_matches: false }
+}
+
+/// Rule — Check the original debt key before reaching the payload decoder.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures retirement_mint_reads_payload_rule(expected, key, read)))]
+pub fn retirement_mint_reads_payload(expected: &str, key: &str) -> bool {
+    expected == key
+}
+
+/// Rule — Admit the exact mint key and retain preparation only on the matching origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(prepared => ensures retirement_mint_payload_rule(stored, expected, origin_matches, prepared_document, prepared)))]
+pub fn retirement_mint_payload(
+    stored: Option<&str>,
+    expected: &str,
+    origin_matches: bool,
+    prepared_document: bool,
+) -> Option<bool> {
+    match stored {
+        Some(key) if key == expected => Some(origin_matches && prepared_document),
+        _ => None,
     }
 }

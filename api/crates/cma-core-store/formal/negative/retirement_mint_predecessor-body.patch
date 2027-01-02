@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules.rs
+@@ -81,3 +81,3 @@
+         if current.id == operation
+-            && matches!(current.kind, MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox)
++            && matches!(current.kind, MajorOpKind::ProvisionSandbox)
+         {

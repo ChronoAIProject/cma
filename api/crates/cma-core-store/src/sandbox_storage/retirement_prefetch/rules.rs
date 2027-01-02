@@ -80,3 +80,38 @@ pub fn prefetch_batch_evidence<A>(agents: Option<A>) -> Result<A, MissingEvidenc
         None => Err(MissingEvidence::Agents),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MigratedDebtFence {
+    Int32(i32),
+    Int64(i64),
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MigratedDebtRow<'a> {
+    pub fence: MigratedDebtFence,
+    pub op_id_present: bool,
+    pub resource_id_present: bool,
+    pub resource_kind_present: bool,
+    pub key: Option<&'a str>,
+}
+
+/// Rule — A migrated row occupies only its matching original fence and one of the three exact keys.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures migrated_debt_matches_rule(row, keys, fence, matches)))]
+pub fn migrated_debt_matches(row: MigratedDebtRow<'_>, keys: [&str; 3], fence: i64) -> bool {
+    let fence_matches = match row.fence {
+        MigratedDebtFence::Int32(value) => value as i64 == fence,
+        MigratedDebtFence::Int64(value) => value == fence,
+        MigratedDebtFence::Other => return false,
+    };
+    if !fence_matches || row.op_id_present || row.resource_id_present || row.resource_kind_present {
+        return false;
+    }
+    let Some(key) = row.key else {
+        return false;
+    };
+    key == keys[0] || key == keys[1] || key == keys[2]
+}

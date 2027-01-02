@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
+@@ -29,3 +29,3 @@
+         &&& ((lease is Some) <==> stored)
+-        &&& (lease matches Some(value) ==> (raw matches Some((_, expected)) && value == expected))
++        &&& (lease matches Some(_) ==> raw is Some)
+     }
