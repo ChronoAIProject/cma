@@ -572,6 +572,12 @@ pub open spec fn turn_payload_result(payload: BindPayload<'_>, equal: bool) -> b
 pub open spec fn turn_evidence_key_result(
     expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>, equal: bool,
 ) -> bool {
+    equal <==> exact_evidence_key(expected, observed)
+}
+
+pub open spec fn exact_evidence_key(
+    expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>,
+) -> bool {
     let retained = observed matches Some(current)
         && current.claim.agent@ == expected.claim.agent@ && current.claim.command@ == expected.claim.command@
         && current.claim.holder@ == expected.claim.holder@ && current.claim.fence == expected.claim.fence;
@@ -581,7 +587,7 @@ pub open spec fn turn_evidence_key_result(
                 && left.sequence == right.sequence && left.turn == right.turn
                 && left.generation == right.generation && left.fenced_at@ == right.fenced_at@
                 && left.delivery == right.delivery));
-    equal <==> retained && publication
+    retained && publication
 }
 
 pub open spec fn turn_log_observation_result(event: LogObservation<'_>, step: LogStep) -> bool {
@@ -1074,7 +1080,7 @@ pub open spec fn turn_verification_result(facts: Verification<'_>, step: Verific
             agent, last, cursor, fence_seen, turn_seen, expected, observed, previous, deferred,
         } => {
             let complete = agent@ == expected.claim.agent@ && last == cursor && fence_seen && turn_seen
-                && turn_evidence_key_result(expected, observed, true)
+                && exact_evidence_key(expected, observed)
                 && (previous is None || previous.unwrap() <= cursor) && !deferred;
             (step is Verified && complete) || (step is Corrupt && !complete)
         }

@@ -435,6 +435,28 @@ async fn execution_fence_rejects_changed_ancestry_and_regressing_revisions() {
         version: Some("1".into()),
     });
     expect_conflict(&changed);
+    let mut original = snapshot.lineage.clone();
+    let skills = &mut original.agent.as_mut().unwrap().profile.content.skills;
+    skills.clear();
+    skills.push(crate::profiles::SkillRef {
+        source: crate::profiles::SkillSource::Ornn,
+        id: crate::ids::SkillId("first".into()),
+        version: Some("1".into()),
+    });
+    skills.push(crate::profiles::SkillRef {
+        source: crate::profiles::SkillSource::Ornn,
+        id: crate::ids::SkillId("second".into()),
+        version: None,
+    });
+    use crate::sandbox::agent_io::execution_authority::same_ancestry;
+    assert!(same_ancestry(&original, &original.clone()));
+    let mut reordered = original.clone();
+    reordered.agent.as_mut().unwrap().profile.content.skills.swap(0, 1);
+    assert!(!same_ancestry(&original, &reordered));
+    let mut version = original.clone();
+    version.agent.as_mut().unwrap().profile.content.skills[0].version = Some("2".into());
+    assert!(!same_ancestry(&original, &version));
+
     let mut changed = snapshot.clone();
     changed.lineage.workspace.as_mut().unwrap().created_at = "2025-01-01T00:00:00Z".into();
     expect_conflict(&changed);

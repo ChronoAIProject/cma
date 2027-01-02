@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -1755,3 +1755,3 @@
-         (Some(left), Some(right)) => left.sequence == right.sequence && left.turn == right.turn
--            && left.generation == right.generation && left.fenced_at == right.fenced_at
-+            && left.generation != right.generation && left.fenced_at == right.fenced_at
-             && matches!(
+@@ -1760,3 +1760,3 @@
+ pub fn turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
+-    evidence_key_matches(expected, observed)
++    evidence_key_matches(expected, None)
+ }

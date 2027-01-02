@@ -1669,6 +1669,8 @@ pub fn check_turn_verification(facts: Verification<'_>) {
         agent: "a", last: 6, cursor: 6, fence_seen: true, turn_seen: true,
         expected: key, observed: Some(key), previous: Some(6), deferred: false,
     });
+    let control = turn_verification(Prefix { message: false, first: false, sequence: 3, turn: 4 });
+    let nonadjacent = turn_verification(Prefix { message: true, first: false, sequence: 3, turn: 5 });
     let deferred = turn_verification(Status {
         agent: "a", last: 6, cursor: 6, fence_seen: true, turn_seen: true,
         expected: key, observed: Some(key), previous: Some(6), deferred: true,
@@ -1697,9 +1699,16 @@ pub fn check_turn_verification(facts: Verification<'_>) {
         agent, last, cursor, fence_seen, turn_seen, expected, observed, previous, deferred,
     } && agent@ == expected.claim.agent@ && last == cursor && fence_seen && turn_seen && !deferred
         && (previous is None || previous.unwrap() <= cursor)
-        && turn_evidence_key_result(expected, observed, true);
-    let ghost exact = (action is Verified <==> valid)
-        && ordinary == Start(2) && trigger is Invalid && overflow is Invalid && underflow is Corrupt
+        && exact_evidence_key(expected, observed);
+    let ghost terminal_exact = facts matches Terminal { status, stored, failure, recorded, delivery, observation }
+        && (status is Completed || status is Failed || status is Cancelled) && stored == status
+        && observation == Some(delivery) && ((failure is None && recorded is None)
+            || (failure matches Some((code, stamp)) && recorded matches Some((other, at))
+                && code == other && stamp@ == at@));
+    let ghost retain_exact = facts matches Pending { status } && status is Completed;
+    let ghost exact = (action is Verified <==> valid) && (action is Match <==> terminal_exact)
+        && (action is Retain <==> retain_exact)
+        && control is Invalid && nonadjacent is Invalid && ordinary == Start(2) && trigger is Invalid && overflow is Invalid && underflow is Corrupt
         && complete is Verified && deferred is Corrupt && later is Corrupt
         && terminal is Match && wrong is Mismatch && missing is Mismatch && retained is Retain && apply is Apply;
     assert(exact); // checks turn_verification_result with turn_client::check_turn_verification in fenced_timeout::turn::verified_observations_preserve_exact_failure_and_stream_custody
@@ -1721,6 +1730,15 @@ pub fn check_turn_profile(expected: TurnProfile<'_>, observed: TurnProfile<'_>) 
     let version = turn_profile(profile, TurnProfile { skills: &other, ..profile });
     let reordered = [ProfileSkill { id: "other", ..skill }];
     let replaced = turn_profile(profile, TurnProfile { skills: &reordered, ..profile });
+    let second = ProfileSkill { source: 0, id: "other", version: None };
+    let ordered = [skill, second];
+    let reversed = [second, skill];
+    let pair = TurnProfile { skills: &ordered, ..profile };
+    let moved = turn_profile(pair, TurnProfile { skills: &reversed, ..profile });
+    let source_drift = [ProfileSkill { source: 1, ..skill }, second];
+    let source = turn_profile(pair, TurnProfile { skills: &source_drift, ..profile });
+    let missing_version = [ProfileSkill { version: None, ..skill }, second];
+    let omitted = turn_profile(pair, TurnProfile { skills: &missing_version, ..profile });
     proof {
         reveal_strlit("a");
         reveal_strlit("b");
@@ -1729,13 +1747,19 @@ pub fn check_turn_profile(expected: TurnProfile<'_>, observed: TurnProfile<'_>) 
         assert(turn_profile_skill(profile, profile, 0));
         assert(!turn_profile_skill(profile, TurnProfile { skills: &other, ..profile }, 0));
         assert(!turn_profile_skill(profile, TurnProfile { skills: &reordered, ..profile }, 0));
+        assert(!turn_profile_skill(pair, TurnProfile { skills: &reversed, ..profile }, 0));
+        assert(!turn_profile_skill(pair, TurnProfile { skills: &source_drift, ..profile }, 0));
+        assert(!turn_profile_skill(pair, TurnProfile { skills: &missing_version, ..profile }, 0));
     }
-    let ghost exact = (equal ==> expected.id@ == observed.id@ && expected.revision == observed.revision
+    let ghost models = (expected.model is None && observed.model is None)
+        || (expected.model matches Some(a) && observed.model matches Some(b) && a@ == b@);
+    let ghost exact = (equal <==> models && expected.id@ == observed.id@ && expected.revision == observed.revision
         && expected.digest@ == observed.digest@ && expected.isolated == observed.isolated
         && expected.effort == observed.effort && expected.permission == observed.permission
         && expected.prompt@ == observed.prompt@ && expected.skills@.len() == observed.skills@.len()
         && (forall |i: int| 0 <= i < expected.skills@.len() ==> #[trigger] turn_profile_skill(expected, observed, i)))
-        && same && !absent && !changed && !missing && !version && !replaced;
+        && same && !absent && !changed && !missing && !version && !replaced
+        && !moved && !source && !omitted;
     assert(exact); // checks turn_profile_result with turn_client::check_turn_profile in fenced_timeout::turn::pinned_profile_includes_ordered_skills_and_original_content
 }
 }

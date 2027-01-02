@@ -1758,6 +1758,14 @@ pub struct EvidenceKey<'a> {
     ensures turn_evidence_key_result(expected, observed, equal),
 ))]
 pub fn turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
+    evidence_key_matches(expected, observed)
+}
+
+// The other proved history rules use this exact relation directly.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures equal == exact_evidence_key(expected, observed),
+))]
+fn evidence_key_matches(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
     let Some(current) = observed else {
         return false;
     };
@@ -2939,7 +2947,7 @@ pub fn turn_interrupt_evidence(evidence: InterruptEvidence<'_>) -> bool {
                 && operation.turn == retained.turn && matches!(retained.delivery, DispatchFenced)
                 && target == Some(operation.turn) && matches!(status, FinishStatus::InProgress)
                 && !failure && compatible
-                && turn_evidence_key(EvidenceKey { claim, dispatch: None },
+                && evidence_key_matches(EvidenceKey { claim, dispatch: None },
                     Some(EvidenceKey { claim: lease, dispatch: None }))
                 && matches!((now, expiry), (Some(at), Some(end)) if at >= end)
                 && ready && active.is_none() && runtime == Some(operation.generation)
@@ -3238,7 +3246,7 @@ pub fn turn_verification(facts: Verification<'_>) -> VerificationStep {
             agent, last, cursor, fence_seen, turn_seen, expected, observed, previous, deferred,
         } => {
             if agent != expected.claim.agent || last != cursor || !fence_seen || !turn_seen
-                || !turn_evidence_key(expected, observed)
+                || !evidence_key_matches(expected, observed)
                 || matches!(previous, Some(prior) if prior > cursor) || deferred
             {
                 Corrupt
