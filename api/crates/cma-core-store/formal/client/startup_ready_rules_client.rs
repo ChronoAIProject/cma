@@ -4,13 +4,14 @@ use vstd::prelude::*;
 verus! {
 
 pub fn publication() {
+    let source = 8u32;
     let state = 19u16;
     let base = ReadyPublication {
         source: None, built: Some(Some(&state)), written: Some(ReadyWriteResult::Applied),
         signed_in: true, finished: Some(ReadyAnswer::Committed),
     };
     let first = startup_ready_publication_step(&base);
-    let advanced = ReadyPublication { source: Some(Ok(())), ..base };
+    let advanced = ReadyPublication { source: Some(Ok(&source)), ..base };
     let refused_source = startup_ready_publication_step(&ReadyPublication {
         source: Some(Err(ReadyAnswer::Replayed)), ..base
     });
@@ -21,25 +22,25 @@ pub fn publication() {
         built: Some(None), ..advanced
     });
     assert(refused_source == ReadyPublicationStep::ReturnSource(ReadyAnswer::Replayed));
-    assert(build == ReadyPublicationStep::BuildState);
+    assert(build == ReadyPublicationStep::BuildState(&source)); // checks startup_ready_publication_rule with startup_ready_rules_client::publication in startup_ready_rules::ready_publication_writes_in_order_and_stops_at_the_first_refusal
     assert(missing_state == ReadyPublicationStep::End(ReadyAnswer::Superseded, false));
     let write = startup_ready_publication_step(&ReadyPublication {
         written: None, ..advanced
     });
     assert(write == ReadyPublicationStep::WriteReady(&state));
     let wrong_fence = startup_ready_publication_step(&ReadyPublication {
-        source: Some(Ok(())), written: Some(ReadyWriteResult::StaleFence), ..base
+        source: Some(Ok(&source)), written: Some(ReadyWriteResult::StaleFence), ..base
     });
-    assert(first == ReadyPublicationStep::ReadSource && wrong_fence == ReadyPublicationStep::End(ReadyAnswer::StaleFence, false)); // checks startup_ready_publication_rule with startup_ready_rules_client::publication in startup_ready_rules::ready_publication_writes_in_order_and_stops_at_the_first_refusal
+    assert(first == ReadyPublicationStep::ReadSource && wrong_fence == ReadyPublicationStep::End(ReadyAnswer::StaleFence, false));
     let applied = startup_ready_publication_step(&ReadyPublication {
-        source: Some(Ok(())), signed_in: false, ..base
+        source: Some(Ok(&source)), signed_in: false, ..base
     });
     assert(applied == ReadyPublicationStep::EndSignIn(&state));
     let finish = startup_ready_publication_step(&ReadyPublication {
         finished: None, ..advanced
     });
     assert(finish == ReadyPublicationStep::Finish(&state));
-    let done = startup_ready_publication_step(&ReadyPublication { source: Some(Ok(())), ..base });
+    let done = startup_ready_publication_step(&ReadyPublication { source: Some(Ok(&source)), ..base });
     assert(done == ReadyPublicationStep::End(ReadyAnswer::Committed, true));
 }
 

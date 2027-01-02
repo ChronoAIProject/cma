@@ -4,6 +4,7 @@ use cma_core_store::operation_rules::startup_ready_rules::*;
 fn ready_publication_writes_in_order_and_stops_at_the_first_refusal() {
     use ReadyPublicationStep as Step;
     use ReadyWriteResult as Write;
+    let source = "prepared Agent";
     let state = "ready record";
     let mut facts = ReadyPublication {
         source: None,
@@ -18,8 +19,11 @@ fn ready_publication_writes_in_order_and_stops_at_the_first_refusal() {
         startup_ready_publication_step(&facts),
         Step::ReturnSource(ReadyAnswer::Replayed)
     );
-    facts.source = Some(Ok(()));
-    assert_eq!(startup_ready_publication_step(&facts), Step::BuildState);
+    facts.source = Some(Ok(&source));
+    assert_eq!(
+        startup_ready_publication_step(&facts),
+        Step::BuildState(&source)
+    );
     facts.built = Some(None);
     assert_eq!(
         startup_ready_publication_step(&facts),
