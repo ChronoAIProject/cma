@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -143,5 +143,5 @@
+@@ -145,5 +145,5 @@
      while index < worktrees.len() {
          if worktrees[index].status != "removed" {
 -            return false;

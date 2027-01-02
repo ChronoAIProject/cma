@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -96,9 +96,10 @@
+@@ -98,9 +98,10 @@
      settled: F,
  ) -> VictimVerdict {
 -    victim_verdict(

@@ -33,6 +33,7 @@ items = [
     "create_rollback::cleanup_record::CleanupFieldRefusal::Missing",
     "create_rollback::cleanup_record::CleanupFieldRefusal::WrongType",
     "create_rollback::cleanup_record::cleanup_document",
+    "create_rollback::cleanup_record::CleanupField::Document::0",
 ]
 
 [[package.metadata.cma.does]]
@@ -3145,13 +3146,6 @@ items = [
     "sandbox_transactions::workspace_repository_failure_rules::FailedRuntime::generation",
     "sandbox_transactions::workspace_repository_failure_rules::FailedRuntime::key_generation",
     "sandbox_transactions::workspace_repository_failure_rules::FirstMessageDelivery",
-    "sandbox_transactions::workspace_repository_failure_rules::FirstMessageDelivery::Completed",
-    "sandbox_transactions::workspace_repository_failure_rules::FirstMessageDelivery::DispatchFenced",
-    "sandbox_transactions::workspace_repository_failure_rules::FirstMessageDelivery::ExecutionObserved",
-    "sandbox_transactions::workspace_repository_failure_rules::FirstMessageDelivery::Failed",
-    "sandbox_transactions::workspace_repository_failure_rules::FirstMessageDelivery::Queued",
-    "sandbox_transactions::workspace_repository_failure_rules::FirstMessageDelivery::RecoveryRequired",
-    "sandbox_transactions::workspace_repository_failure_rules::FirstMessageDelivery::WriteConfirmed",
     "sandbox_transactions::workspace_repository_failure_rules::LifecycleBehavior",
     "sandbox_transactions::workspace_repository_failure_rules::LifecycleBehavior::Legacy",
     "sandbox_transactions::workspace_repository_failure_rules::LifecycleBehavior::ManagedRepository",

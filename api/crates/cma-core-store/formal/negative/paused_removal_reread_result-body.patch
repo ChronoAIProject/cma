@@ -1,7 +1,9 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -202,3 +202,3 @@
+@@ -201,5 +201,5 @@
+         worktrees: &observed_worktrees,
      };
 -    removal_victims_match(admitted, observed) && victims_are_terminal(agents, worktrees)
 +    removal_victims_match(admitted, observed)
  }
+ 

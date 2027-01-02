@@ -74,13 +74,30 @@ pub open spec fn victim_settlement_answers<F: FnOnce() -> bool>(
     belongs && admission is RequireSettledDelete ==> crate::rules::answers_one_result(settled)
 }
 
+/// The scope comparison of the Runner says that this child belongs to the Workspace.
+pub open spec fn victim_in_scope(workspace: RemovalChildScope<'_>, scope: RemovalChildScope<'_>) -> bool {
+    exists |belongs: bool| #[trigger] cma_operation_runner::removal::child_scope_result(workspace, scope, belongs) && belongs
+}
+
+/// The Delete reader can answer that the Delete is settled.
+#[verifier::prophetic]
+pub open spec fn settled_yes<F: FnOnce() -> bool>(settled: F) -> bool {
+    exists |answer: bool| #[trigger] settled.ensures((), answer) && answer
+}
+
+/// The Delete reader can answer that the Delete is not settled.
+#[verifier::prophetic]
+pub open spec fn settled_no<F: FnOnce() -> bool>(settled: F) -> bool {
+    exists |answer: bool| #[trigger] settled.ensures((), answer) && !answer
+}
+
 #[verifier::prophetic]
 pub open spec fn victim_verdict_rule<F: FnOnce() -> bool>(
     belongs: bool, admission: VictimAgentAdmission, settled: F, verdict: VictimVerdict,
 ) -> bool {
     &&& (verdict is Foreign <==> !belongs || admission is InconsistentLineage)
-    &&& (verdict is Unsettled ==> admission is RequireSettledDelete && settled.ensures((), false))
-    &&& (verdict is Accepted && admission is RequireSettledDelete ==> settled.ensures((), true))
+    &&& (verdict is Unsettled ==> admission is RequireSettledDelete && settled_no(settled))
+    &&& (verdict is Accepted && admission is RequireSettledDelete ==> settled_yes(settled))
 }
 
 #[verifier::prophetic]
@@ -88,7 +105,7 @@ pub open spec fn victim_observation_answers<F: FnOnce() -> bool>(
     workspace: RemovalChildScope<'_>, scope: RemovalChildScope<'_>, agent: VictimAgent<'_>,
     worktree: Option<VictimWorktree<'_>>, settled: F,
 ) -> bool {
-    let belongs = cma_operation_runner::removal::child_scope_result(workspace, scope, true);
+    let belongs = victim_in_scope(workspace, scope);
     belongs && agent.status@ == "deleted"@ ==> crate::rules::answers_one_result(settled)
 }
 
@@ -97,13 +114,13 @@ pub open spec fn victim_observation_result<F: FnOnce() -> bool>(
     workspace: RemovalChildScope<'_>, scope: RemovalChildScope<'_>, agent: VictimAgent<'_>,
     worktree: Option<VictimWorktree<'_>>, settled: F, result: VictimVerdict,
 ) -> bool {
-    let belongs = cma_operation_runner::removal::child_scope_result(workspace, scope, true);
+    let belongs = victim_in_scope(workspace, scope);
     let deleted = agent.status@ == "deleted"@;
     let paired = worktree matches Some(tree) && names_each_other(agent, tree);
     let foreign = !belongs || (!deleted && !paired);
     &&& (result is Foreign <==> foreign)
-    &&& (result is Unsettled ==> deleted && settled.ensures((), false))
-    &&& (result is Accepted && deleted ==> settled.ensures((), true))
+    &&& (result is Unsettled ==> deleted && settled_no(settled))
+    &&& (result is Accepted && deleted ==> settled_yes(settled))
 }
 
 pub open spec fn paused_removal_reuses_victims_result(

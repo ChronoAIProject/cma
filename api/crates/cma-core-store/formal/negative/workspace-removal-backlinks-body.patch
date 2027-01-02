@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -121,5 +121,5 @@
+@@ -123,5 +123,5 @@
          }
          if !present {
 -            return false;

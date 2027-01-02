@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -37,5 +37,5 @@
+@@ -39,5 +39,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(paired => ensures victim_pair_rule(agent, worktree, paired)))]
  pub fn victims_name_each_other(agent: VictimAgent<'_>, worktree: VictimWorktree<'_>) -> bool {
 -    agent.worktree == worktree.id && matches!(worktree.agent, Some(id) if id == agent.id)

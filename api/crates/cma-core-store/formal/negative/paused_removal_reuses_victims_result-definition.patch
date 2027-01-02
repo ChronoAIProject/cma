@@ -1,7 +1,9 @@
 --- a/src/workspace_removal_children/rules_spec.rs
 +++ b/src/workspace_removal_children/rules_spec.rs
-@@ -111,3 +111,3 @@
+@@ -127,5 +127,5 @@
+     agents: Seq<VictimAgent<'_>>, worktrees: Seq<VictimWorktree<'_>>, reuse: bool,
  ) -> bool {
 -    reuse <==> agents.len() == 0
 +    reuse ==> agents.len() == 0
          && (forall |index: int| 0 <= index < worktrees.len() ==> (#[trigger] worktrees[index]).status@ == "removed"@)
+ }

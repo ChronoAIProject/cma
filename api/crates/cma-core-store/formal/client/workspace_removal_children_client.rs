@@ -1,6 +1,6 @@
 use cma_core_store::workspace_removal_children::rules::*;
 use cma_core_store::workspaces::rules::{cell_matches, StoredCell};
-use cma_operation_runner::removal::{RemovalChildScope, RemovalVictims};
+use cma_operation_runner::removal::{removal_child_belongs, RemovalChildScope, RemovalVictims};
 use vstd::prelude::*;
 
 verus! {
@@ -89,6 +89,8 @@ verus! {
         let live = VictimAgent { id: "agt_1", worktree: "wkt_1", status: "ready" };
         let same = Some(VictimWorktree { id: "wkt_1", agent: Some("agt_1"), status: "removed" });
         let moved = Some(VictimWorktree { id: "wkt_2", agent: Some("agt_1"), status: "ready" });
+        let inside = removal_child_belongs(own, own);
+        let outside = removal_child_belongs(own, foreign);
         let foreign_deleted = parse_victim_agent(own, foreign, deleted, same, || -> (result: bool) requires false { true });
         let broken_live = parse_victim_agent(own, own, live, moved, || -> (result: bool) requires false { true });
         let settled = parse_victim_agent(own, own, deleted, same, || -> (result: bool) ensures result { true });

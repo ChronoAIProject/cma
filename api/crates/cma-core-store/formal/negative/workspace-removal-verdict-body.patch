@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -77,5 +77,5 @@
+@@ -79,5 +79,5 @@
          return VictimVerdict::Foreign;
      }
 -    if matches!(admission, VictimAgentAdmission::RequireSettledDelete) && !settled() {
