@@ -2,6 +2,10 @@
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::retained_runtime_transition::invalid;
+use super::runtime_history_rules::{
+    retained_resource_version_valid, retained_source_binding, retained_source_change,
+    retained_source_identity,
+};
 use super::{
     next_replacement_runtime_generation, runtime_update_agents_are_idle, Agent,
     RetainedRuntimeTransition, RetainedRuntimeTransitionRequest, Sandbox, SandboxModelError,
@@ -35,6 +39,7 @@ impl Sandbox {
         next_replacement_runtime_generation(self.lifecycle.runtime_generation_high_water, agents)
     }
 
+    // formal: open — Validate the original suspended binding, attached Home and new image or policy. | Actual Home identity and retained policy request | runtime_history_rules::{retained_source_identity,retained_source_binding,retained_source_change} preserve the exact predecessor and checks. | sandbox::retained_runtime_transition::tests::retained_transition_refuses_stale_or_foreign_predecessors
     pub(super) fn validate_retained_source(
         &self,
         request: &RetainedRuntimeTransitionRequest,
@@ -51,27 +56,36 @@ impl Sandbox {
             .and_then(|home| home.attachment())
             .ok_or_else(invalid)?;
         let predecessor = &request.predecessor;
-        if request.policy_revision == 0
-            || !crate::operation::valid_idempotency_key(request.grant_id.as_bytes())
-            || home
-                .receipt
+        if !retained_source_identity(
+            request.policy_revision,
+            crate::operation::valid_idempotency_key(request.grant_id.as_bytes()),
+            home.receipt
                 .native_authority
                 .as_ref()
-                .is_none_or(|origin| origin.sandbox_uid != predecessor.uid)
-            || home.identity().map_err(|_| invalid())? != predecessor.home_identity
-            || binding.provision_generation != Some(predecessor.generation)
-            || binding.runtime_version != predecessor.image
-            || !crate::profiles::valid_runtime_image(&predecessor.image)
+                .map(|origin| origin.sandbox_uid.as_str()),
+            &predecessor.uid,
+        ) || !retained_source_binding(
+            &home.identity().map_err(|_| invalid())?,
+            &predecessor.home_identity,
+            binding.provision_generation,
+            predecessor.generation,
+            &binding.runtime_version,
+            &predecessor.image,
+        ) || !crate::profiles::valid_runtime_image(&predecessor.image)
             || !super::store::valid_admission_fingerprint(&predecessor.request_sha256)
-            || !valid_resource_version(&predecessor.resource_version)
+            || !retained_resource_version_valid(&predecessor.resource_version)
             || !request
                 .target_config_digest
                 .strip_prefix("sha256:")
                 .is_some_and(super::store::valid_admission_fingerprint)
             || request.target_image.len() > 512
             || !crate::profiles::valid_runtime_image(&request.target_image)
-            || (predecessor.image == request.target_image
-                && predecessor.journal_recovery == request.journal_recovery)
+            || !retained_source_change(
+                &predecessor.image,
+                &request.target_image,
+                predecessor.journal_recovery,
+                request.journal_recovery,
+            )
         {
             return Err(invalid());
         }
@@ -123,8 +137,4 @@ impl Sandbox {
         *self = next;
         Ok(transition)
     }
-}
-
-fn valid_resource_version(version: &str) -> bool {
-    !version.is_empty() && version.len() <= 512 && !version.chars().any(char::is_control)
 }

@@ -200,6 +200,7 @@ mod pending_approvals;
 mod provision;
 mod queued_message;
 mod restored_connection;
+pub mod runtime_history_rules;
 mod retained_admission;
 mod retained_recovery;
 mod retained_reopen;

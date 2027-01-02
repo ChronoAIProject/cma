@@ -1,0 +1,7 @@
+--- a/src/runtime_image_spec.rs
++++ b/src/runtime_image_spec.rs
+@@ -7,1 +7,1 @@
+-    &&& (lane == Some(ImageLane::Agent)) == (origin == Some(ImageOrigin::ManagedDesktop)
++    &&& (lane == Some(ImageLane::Agent)) ==> (origin == Some(ImageOrigin::ManagedDesktop)
+@@ -9,1 +8,0 @@
+-    &&& (lane is None) == (origin == Some(ImageOrigin::UserSelected) || (origin is None && profile_image))

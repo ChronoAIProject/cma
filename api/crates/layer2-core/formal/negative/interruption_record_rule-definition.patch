@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules_spec.rs
++++ b/src/sandbox/runtime_history_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    valid == (detected is Some && memory_limit_mib > 0)
++    valid ==> (detected is Some && memory_limit_mib > 0)

@@ -1290,6 +1290,67 @@ text = "Check a cursor or candidate against the worker's supplied placement revi
 check = "person"
 text = "Calculate numbered operation custody from a caller-supplied clock sample and retained lease. The caller validates authority and commits under the store guards."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the released image lane of a Sandbox and the update that its operation admitted."
+items = [
+    "runtime_image",
+    "runtime_image::ImageLane",
+    "runtime_image::ImageLane::Agent",
+    "runtime_image::ImageLane::Machine",
+    "runtime_image::ImageOrigin",
+    "runtime_image::ImageOrigin::ManagedDesktop",
+    "runtime_image::ImageOrigin::ManagedMachine",
+    "runtime_image::ImageOrigin::UserSelected",
+    "runtime_image::UpdateRequest",
+    "runtime_image::UpdateRequest::completed_at",
+    "runtime_image::UpdateRequest::failed_at",
+    "runtime_image::UpdateRequest::started_at",
+    "runtime_image::UpdateRequest::target",
+    "runtime_image::admitted_update_target",
+    "runtime_image::managed_image_lane",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the immutable custom runtime origin, numbered migration and permitted successor binding."
+items = [
+    "custom_runtime_validation",
+    "custom_runtime_validation::CustomBindingAction",
+    "custom_runtime_validation::CustomBindingAction::CheckSuccessor",
+    "custom_runtime_validation::CustomBindingAction::Keep",
+    "custom_runtime_validation::CustomBindingAction::Refuse",
+    "custom_runtime_validation::CustomRuntimeState",
+    "custom_runtime_validation::CustomRuntimeState::completion",
+    "custom_runtime_validation::CustomRuntimeState::effective",
+    "custom_runtime_validation::CustomRuntimeState::expected",
+    "custom_runtime_validation::CustomRuntimeState::target",
+    "custom_runtime_validation::RuntimeProfileIdentity",
+    "custom_runtime_validation::RuntimeProfileIdentity::digest",
+    "custom_runtime_validation::RuntimeProfileIdentity::image",
+    "custom_runtime_validation::RuntimeProfileIdentity::owner",
+    "custom_runtime_validation::RuntimeProfileIdentity::profile",
+    "custom_runtime_validation::RuntimeProfileIdentity::revision",
+    "custom_runtime_validation::RuntimeProfileIdentity::sandbox",
+    "custom_runtime_validation::RuntimeUpdateRequest",
+    "custom_runtime_validation::RuntimeUpdateRequest::automatic",
+    "custom_runtime_validation::RuntimeUpdateRequest::completed",
+    "custom_runtime_validation::RuntimeUpdateRequest::image",
+    "custom_runtime_validation::custom_admitted_update_valid",
+    "custom_runtime_validation::custom_binding_action",
+    "custom_runtime_validation::custom_home_identity",
+    "custom_runtime_validation::custom_migration_request",
+    "custom_runtime_validation::custom_origin_identity",
+    "custom_runtime_validation::custom_pending_update_valid",
+    "custom_runtime_validation::custom_repository",
+    "custom_runtime_validation::custom_repository_matches",
+    "custom_runtime_validation::custom_repository_size",
+    "custom_runtime_validation::custom_runtime_validation",
+    "custom_runtime_validation::custom_state_source",
+    "custom_runtime_validation::custom_state_valid",
+    "custom_runtime_validation::retained_custom_binding",
+]
+
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Use layer2-core for aggregate operations and the existing public paths."

@@ -71,3 +71,7 @@ pub use repository_credential_requirement::RepositoryCredentialRequirement;
 include!("lib_spec.rs");
 
 pub mod bootstrap_inputs;
+
+pub mod runtime_image;
+
+pub mod custom_runtime_validation;

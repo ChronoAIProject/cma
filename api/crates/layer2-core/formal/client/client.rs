@@ -131,3 +131,5 @@ mod ledger_maintenance_validation_client;
 mod agent_ledger_recovery_validation_client;
 
 mod prepared_home_equality_client;
+
+mod runtime_history_client;

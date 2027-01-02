@@ -989,3 +989,9 @@ mod custom_runtime_authority_cases;
 
 #[path = "boundary/sandbox_service_rosters.rs"]
 mod sandbox_service_rosters;
+
+#[path = "runtime_image.rs"]
+mod runtime_image;
+
+#[path = "custom_runtime_validation_cases.rs"]
+mod custom_runtime_validation_cases;

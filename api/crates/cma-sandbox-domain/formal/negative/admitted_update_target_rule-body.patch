@@ -1,0 +1,5 @@
+--- a/src/runtime_image.rs
++++ b/src/runtime_image.rs
+@@ -66,1 +66,1 @@
+-    if rotating && open && request.started_at.is_some() {
++    if rotating && open {

@@ -1,0 +1,5 @@
+--- a/src/custom_runtime_validation.rs
++++ b/src/custom_runtime_validation.rs
+@@ -236,1 +236,1 @@
+-        && matches!(generation, Some(generation) if generation > source)
++        && matches!(generation, Some(generation) if generation >= source)

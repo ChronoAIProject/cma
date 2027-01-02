@@ -1,0 +1,5 @@
+--- a/src/custom_runtime_validation_spec.rs
++++ b/src/custom_runtime_validation_spec.rs
+@@ -56,1 +56,1 @@
+-            &&& (eligible ==> admitted == Some(repository))
++            &&& (eligible ==> (admitted == Some(repository) || admitted is None))

@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules_spec.rs
++++ b/src/sandbox/runtime_history_rules_spec.rs
+@@ -25,1 +25,1 @@
+-    candidate == (kind is ReviveSandbox && phase is Executing && originating_fence > 0)
++    candidate ==> (kind is ReviveSandbox && phase is Executing && originating_fence > 0)

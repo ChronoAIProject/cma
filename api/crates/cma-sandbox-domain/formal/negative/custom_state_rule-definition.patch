@@ -1,0 +1,7 @@
+--- a/src/custom_runtime_validation_spec.rs
++++ b/src/custom_runtime_validation_spec.rs
+@@ -83,2 +83,2 @@
+-    valid <==> {
+-        &&& (state.completion is None ==> state.effective@ == state.expected@)
++    valid ==> {
++        &&& (state.completion is None ==> state.effective@ == state.expected@)

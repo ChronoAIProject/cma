@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules_spec.rs
++++ b/src/sandbox/runtime_history_rules_spec.rs
+@@ -89,1 +89,1 @@
+-    valid == (parsed is None || (parsed matches Some(value) && value is Some))
++    valid ==> (parsed is None || (parsed matches Some(value) && value is Some))

@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules.rs
++++ b/src/sandbox/runtime_history_rules.rs
+@@ -175,1 +175,1 @@
+-    !matches!(parsed, Some(None))
++    matches!(parsed, Some(Some(_)))

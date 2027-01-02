@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules_spec.rs
++++ b/src/sandbox/runtime_history_rules_spec.rs
+@@ -121,1 +121,1 @@
+-    settled == (observed is None || (observed matches Some((terminal, legacy)) && (terminal || legacy)))
++    settled ==> (observed is None || (observed matches Some((terminal, legacy)) && (terminal || legacy)))

@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules_spec.rs
++++ b/src/sandbox/runtime_history_rules_spec.rs
+@@ -38,1 +38,1 @@
+-    managed == (origin matches Some(kind) && (kind is ManagedDesktop || kind is ManagedMachine))
++    managed ==> (origin matches Some(kind) && (kind is ManagedDesktop || kind is ManagedMachine))

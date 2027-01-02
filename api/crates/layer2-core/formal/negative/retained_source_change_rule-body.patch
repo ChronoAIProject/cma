@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules.rs
++++ b/src/sandbox/runtime_history_rules.rs
+@@ -368,1 +368,1 @@
+-    old_image != image || old_journal != journal
++    old_image != image && old_journal != journal
