@@ -110,20 +110,19 @@ pub fn validate_legacy_service_grants(
     }
     let Some(created) = seconds_from_rfc3339(parent.created) else {
         #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! { assert(utc_text_result(parent.created, None)); }
+        ::vstd::prelude::proof! { grant_stamp_observed(parent.created, None); }
         return Err(invalid);
     };
     let Some(updated) = seconds_from_rfc3339(parent.updated) else {
         #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! { assert(utc_text_result(parent.updated, None)); }
+        ::vstd::prelude::proof! { grant_stamp_observed(parent.updated, None); }
         return Err(invalid);
     };
 
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        assert(created == grant_stamp_seconds(parent.created));
-        assert(updated == grant_stamp_seconds(parent.updated));
-        assert(!utc_text_result(parent.created, None) && !utc_text_result(parent.updated, None));
+        grant_stamp_observed(parent.created, Some(created));
+        grant_stamp_observed(parent.updated, Some(updated));
     }
     let mut at = 0;
     let mut previous_at = created;
@@ -131,8 +130,8 @@ pub fn validate_legacy_service_grants(
     let mut count = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         at <= grants.len(),
-        !utc_text_result(parent.created, None),
-        !utc_text_result(parent.updated, None),
+        grant_stamp_valid(parent.created),
+        grant_stamp_valid(parent.updated),
         created == grant_stamp_seconds(parent.created),
         updated == grant_stamp_seconds(parent.updated),
         grant_history_prefix(parent, grants, created, updated, at as int),
@@ -143,7 +142,7 @@ pub fn validate_legacy_service_grants(
     ))]
     while at < grants.len() {
         let grant = grants[at];
-        let Ok(authorized) = sandbox_service_grant(ServiceGrant {
+        let header = ServiceGrant {
             owner: parent.owner,
             author: grant.author,
             authorized_at: grant.authorized_at,
@@ -153,11 +152,22 @@ pub fn validate_legacy_service_grants(
             floor: grant.floor,
             previous_floor,
             reserved: parent.reserved,
-        }) else {
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost saved_header = header; }
+        let observed = sandbox_service_grant(header);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            grant_header_observed(&saved_header, observed);
+            grant_count_next(grants@, at as nat);
+            grant_history_row_components(parent, grants, created, updated, at as int, &saved_header);
+        }
+        let Ok(authorized) = observed else {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 assert(!grant_history_row(parent, grants, created, updated, at as int));
                 assert(!grant_history_prefix(parent, grants, created, updated, grants@.len() as int));
+                assert(!legacy_grant_history_accepted(parent, grants));
             }
             return Err(invalid);
         };
@@ -166,6 +176,7 @@ pub fn validate_legacy_service_grants(
             ::vstd::prelude::proof! {
                 assert(!grant_history_row(parent, grants, created, updated, at as int));
                 assert(!grant_history_prefix(parent, grants, created, updated, grants@.len() as int));
+                assert(!legacy_grant_history_accepted(parent, grants));
             }
             return Err(invalid);
         }
@@ -174,6 +185,7 @@ pub fn validate_legacy_service_grants(
             ::vstd::prelude::proof! {
                 assert(!grant_history_row(parent, grants, created, updated, at as int));
                 assert(!grant_history_prefix(parent, grants, created, updated, grants@.len() as int));
+                assert(!legacy_grant_history_accepted(parent, grants));
             }
             return Err(invalid);
         };
@@ -183,6 +195,7 @@ pub fn validate_legacy_service_grants(
             assert(grant_history_row(parent, grants, created, updated, at as int));
             assert(grant_previous_at(grants, created, at as int + 1) == authorized);
             assert(grant_service_total(grants@, at as nat + 1) == total);
+            assert(grant_history_prefix(parent, grants, created, updated, at as int + 1));
         }
         previous_at = authorized;
         previous_floor = grant.floor;

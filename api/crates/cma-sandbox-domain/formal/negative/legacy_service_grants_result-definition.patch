@@ -1,6 +1,6 @@
 --- a/src/sandbox_service_rosters/grants_spec.rs
 +++ b/src/sandbox_service_rosters/grants_spec.rs
-@@ -95,3 +95,3 @@
+@@ -173,3 +173,3 @@
      let accepted = legacy_grant_history_accepted(parent, grants);
 -    &&& (result is Ok <==> accepted)
 +    &&& (result is Ok ==> accepted)
