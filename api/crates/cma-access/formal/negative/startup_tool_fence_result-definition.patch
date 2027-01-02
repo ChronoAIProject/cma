@@ -1,0 +1,9 @@
+--- a/src/startup_tool_fence_spec.rs
++++ b/src/startup_tool_fence_spec.rs
+@@ -6,3 +6,5 @@
+         && ready_at is None && conversation is None;
+-    read <==> creating || enrolling
++    &&& (creating || enrolling ==> read)
++    &&& (read ==> creating || (observation matches StartupToolFence::Credential { ready_at, .. }
++        && ready_at is None))
+ }

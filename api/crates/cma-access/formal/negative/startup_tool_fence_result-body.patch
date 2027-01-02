@@ -1,0 +1,7 @@
+--- a/src/startup_tool_fence.rs
++++ b/src/startup_tool_fence.rs
+@@ -32,3 +32,3 @@
+             conversation,
+-        } => ready_at.is_none() && conversation.is_none(),
++        } => ready_at.is_none() || conversation.is_none(),
+     }

@@ -746,3 +746,17 @@ items = [
     "agent_tool_admission::tool_scope_admitted",
     "agent_tool_admission::tool_initial_enrollment",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the original time-sensitive fence observation for Agent tool attachment."
+items = [
+    "startup_tool_fence",
+    "startup_tool_fence::StartupToolFence",
+    "startup_tool_fence::StartupToolFence::Credential",
+    "startup_tool_fence::StartupToolFence::Credential::conversation",
+    "startup_tool_fence::StartupToolFence::Credential::ready_at",
+    "startup_tool_fence::StartupToolFence::Worktree",
+    "startup_tool_fence::StartupToolFence::Worktree::0",
+    "startup_tool_fence::startup_tool_fence_requested",
+]

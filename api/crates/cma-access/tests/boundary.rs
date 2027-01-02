@@ -48,3 +48,6 @@ mod store_snapshot;
 
 #[path = "boundary_cases/agent_tool_admission.rs"]
 mod agent_tool_admission;
+
+#[path = "boundary_cases/startup_tool_fence.rs"]
+mod startup_tool_fence;
