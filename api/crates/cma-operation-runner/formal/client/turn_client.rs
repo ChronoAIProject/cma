@@ -1308,4 +1308,34 @@ pub fn check_turn_acquisition(reply: AcquisitionReply, refusal: Option<&'static 
         && (reason matches AcquisitionStep::Wait(code) && code@ == "specific"@);
     assert(exact); // checks turn_acquisition_result with turn_client::check_turn_acquisition in fenced_timeout::turn::acquisition_preserves_timeout_and_the_specific_refusal
 }
+
+pub fn check_turn_approval_wait(open: bool, operations: &[ApprovalWait]) {
+    let waiting = turn_approval_wait(open, operations);
+    let registered = ApprovalWait { started_at_ms: None, resolved: false };
+    let done = ApprovalWait { started_at_ms: Some(2), resolved: true };
+    let pending = ApprovalWait { started_at_ms: Some(4), resolved: false };
+    let rows = [registered, done, pending];
+    let active = turn_approval_wait(true, &rows);
+    let closed = turn_approval_wait(false, &rows);
+    let empty = turn_approval_wait(true, &[]);
+    let prior = [registered, done];
+    let resolved = turn_approval_wait(true, &prior);
+    proof {
+        assert(turn_waiting_at(rows@, 2));
+        assert(exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i));
+        assert forall |i: int| 0 <= i < prior@.len() implies !#[trigger] turn_waiting_at(prior@, i) by {
+            assert(i == 0 || i == 1);
+        }
+        if waiting {
+            let i = choose |i: int| 0 <= i < operations@.len() && #[trigger] turn_waiting_at(operations@, i);
+            assert(operations@[i].started_at_ms is Some && !operations@[i].resolved);
+            assert(exists |j: int| 0 <= j < operations@.len() && (#[trigger] operations@[j]).started_at_ms is Some
+                && !operations@[j].resolved);
+        }
+    }
+    let ghost exact = (waiting ==> open && (exists |i: int| 0 <= i < operations@.len()
+        && (#[trigger] operations@[i]).started_at_ms is Some && !operations@[i].resolved))
+        && active && !closed && !empty && !resolved;
+    assert(exact); // checks turn_approval_wait_result with turn_client::check_turn_approval_wait in fenced_timeout::turn::approval_wait_requires_an_open_turn_and_unresolved_started_work
+}
 }

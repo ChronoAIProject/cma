@@ -2721,3 +2721,43 @@ pub fn turn_acquisition(reply: AcquisitionReply, refusal: Option<&'static str>) 
     };
     AcquisitionStep::Wait(refusal.unwrap_or(reason))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ApprovalWait {
+    pub started_at_ms: Option<i64>,
+    pub resolved: bool,
+}
+
+// Rule — Only an open turn with a started, unresolved external approval is waiting.
+#[cfg_attr(verus_keep_ghost, verus_spec(waiting =>
+    ensures turn_approval_wait_result(open, rows, waiting),
+))]
+pub fn turn_approval_wait(open: bool, rows: &[ApprovalWait]) -> bool {
+    if !open {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            open,
+            index <= rows.len(),
+            forall |i: int| 0 <= i < index ==> !#[trigger] turn_waiting_at(rows@, i),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let operation = rows[index];
+        if operation.started_at_ms.is_some() && !operation.resolved {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(turn_waiting_at(rows@, index as int));
+                assert(exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i));
+            }
+            return true;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(!turn_waiting_at(rows@, index as int)); }
+        index += 1;
+    }
+    false
+}

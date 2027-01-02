@@ -879,4 +879,15 @@ pub open spec fn turn_acquisition_result(
                 || (refusal matches Some(code) && step matches AcquisitionStep::Wait(reason)
                     && code@ == reason@)))
 }
+
+pub open spec fn turn_waiting_at(rows: Seq<ApprovalWait>, index: int) -> bool {
+    rows[index].started_at_ms is Some && !rows[index].resolved
+}
+
+pub open spec fn turn_approval_wait_result(
+    open: bool, rows: &[ApprovalWait], waiting: bool,
+) -> bool {
+    let pending = exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i);
+    waiting <==> open && pending
+}
 }
