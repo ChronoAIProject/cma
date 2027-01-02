@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation.rs
++++ b/src/agent_model_validation.rs
+@@ -241,1 +241,1 @@
+-        && tail.next_fence != 0
++        && tail.next_fence == 0

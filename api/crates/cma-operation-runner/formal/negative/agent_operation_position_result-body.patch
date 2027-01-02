@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation.rs
++++ b/src/agent_model_validation.rs
+@@ -165,1 +165,1 @@
+-    sequence <= last_seq
++    sequence < last_seq

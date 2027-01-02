@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation_spec.rs
++++ b/src/agent_model_validation_spec.rs
+@@ -36,1 +36,1 @@
+-    valid <==> present || (!mandatory && conversation is None && generation is None)
++    valid ==> present || (!mandatory && conversation is None && generation is None)

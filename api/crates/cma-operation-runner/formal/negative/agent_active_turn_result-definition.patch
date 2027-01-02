@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation_spec.rs
++++ b/src/agent_model_validation_spec.rs
+@@ -41,1 +41,1 @@
+-    valid <==> turn is None || (turn matches Some(sequence) && sequence > 0 && !(status is Ready))
++    valid ==> turn is None || (turn matches Some(sequence) && sequence > 0 && !(status is Ready))

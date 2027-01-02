@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation.rs
++++ b/src/agent_model_validation.rs
+@@ -177,1 +177,1 @@
+-    !base_commit.as_bytes().is_empty() || no_runtime_effects()
++    !base_commit.as_bytes().is_empty()

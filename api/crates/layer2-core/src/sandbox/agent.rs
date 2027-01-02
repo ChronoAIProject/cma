@@ -2,6 +2,12 @@ use super::AgentEffect;
 
 #[path = "owner_agent_stop.rs"]
 mod owner_agent_stop;
+use cma_operation_runner::agent_model_validation::{
+    AgentAdmissionHeader, AgentAdmissionTail, AgentConversationRead, AgentConversationShape,
+    AgentPrerequisite, AgentWorktreeLineage, agent_admission_header, agent_admission_tail,
+    agent_bootstrap_allows, agent_conversation_checks, agent_conversation_identity,
+    agent_operation_position, agent_prerequisite, agent_validation_queue, agent_worktree_lineage,
+};
 use cma_sandbox_domain::agent_transition::{admit_agent_failure, next_agent_revision};
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +17,7 @@ use crate::{RuntimeCapabilities, RuntimeCapability};
 
 use super::{
     AgentOperationRecord, AgentStatus, AgentWorkState, FirstMessageRecord, QueuedAgentMessage,
-    SandboxModelError, TypedFailure, Worktree, WorktreeStatus, MAX_QUEUED_AGENT_MESSAGES,
+    SandboxModelError, TypedFailure, Worktree, MAX_QUEUED_AGENT_MESSAGES,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,136 +203,124 @@ impl Agent {
         self.work.operation_fence = self.work.operation_fence.max(fence);
     }
 
+    // formal: open — The Agent model combines exact lineage, bootstrap, header and tail decisions.
+    // Preference, observations and first-message validation keep the original reached records and errors.
     pub fn validate_for_admission(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {
         self.validate_lineage(worktree)?;
-        if worktree.base_commit.is_empty() && !self.has_no_runtime_effects() {
+        if !agent_bootstrap_allows(&worktree.base_commit, || self.has_no_runtime_effects()) {
             return Err(SandboxModelError::invalid_value("agent.bootstrap"));
         }
-        if worktree.status != WorktreeStatus::Creating
-            || worktree.agent_id.as_ref() != Some(&self.id)
-            || self.status != AgentStatus::Starting
-            || self.revision != 1
-            || self.creation_key.trim().is_empty()
-            || self.creation_key.len() > 256
-            || self.creation_fingerprint.len() != 64
-            || !self
-                .creation_fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || !self.capabilities.supports(RuntimeCapability::Conversation)
-            || self.failure.is_some()
-            || self.conversation.conversation_id.is_some()
-            || self.conversation.runtime_generation.is_some()
-            || self.conversation.last_seq != 1
-            || self.conversation.active_turn.is_some()
-            || self.conversation.turn_timeout.is_some()
-            || self.conversation.settings.is_some()
-            || !self
-                .conversation
-                .preferences
-                .valid_at_admission(&self.origin, self.title.as_deref())
-            || self.conversation.managed_guidance_revision != 0
-            || !self.conversation.observations.is_empty()
-            || self.conversation.operation.is_some()
-            || !self.conversation.queued_messages.is_empty()
-            || self.work.next_fence == 0
-            || self.work.resolved_skills.is_some()
-            || !self.work.worktree_recoveries.is_empty()
+        let conversation = &self.conversation;
+        if !agent_admission_header(
+            worktree.status,
+            worktree.agent_id.as_ref().map(AgentId::as_str),
+            AgentAdmissionHeader {
+                status: self.status,
+                id: self.id.as_str(),
+                revision: self.revision,
+                key: &self.creation_key,
+                fingerprint: &self.creation_fingerprint,
+                conversation_supported: self.capabilities.supports(RuntimeCapability::Conversation),
+                failure_present: self.failure.is_some(),
+                conversation: conversation.conversation_id.as_deref(),
+                generation: conversation.runtime_generation,
+                last_seq: conversation.last_seq,
+                active_turn: conversation.active_turn,
+                timeout_present: conversation.turn_timeout.is_some(),
+                settings_present: conversation.settings.is_some(),
+            },
+        ) || !conversation
+            .preferences
+            .valid_at_admission(&self.origin, self.title.as_deref())
+            || !agent_admission_tail(AgentAdmissionTail {
+                guidance_revision: conversation.managed_guidance_revision,
+                observations_empty: conversation.observations.is_empty(),
+                operation_present: conversation.operation.is_some(),
+                queue_len: conversation.queued_messages.len(),
+                next_fence: self.work.next_fence,
+                skills_resolved: self.work.resolved_skills.is_some(),
+                recovery_len: self.work.worktree_recoveries.len(),
+            })
         {
             return Err(SandboxModelError::invalid_value("agent.admission"));
         }
-        if let Some(first_message) = self.conversation.first_message.as_ref() {
+        if let Some(first_message) = conversation.first_message.as_ref() {
             first_message.validate()?;
         }
         Ok(())
     }
 
+    // formal: open — Read the original lineage before choosing the precise prerequisite refusal.
+    // Only the Runner's ReadConversation outcome calls the shared conversation validator.
     pub fn validate_prerequisites(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {
         self.validate_lineage(worktree)?;
-        if worktree.status != WorktreeStatus::Ready {
-            return Err(SandboxModelError::Prerequisite {
+        match agent_prerequisite(
+            worktree.status,
+            worktree.agent_id.as_ref().map(AgentId::as_str),
+            self.id.as_str(),
+            self.revision,
+            self.work.next_fence,
+        ) {
+            AgentPrerequisite::WorktreeNotReady => Err(SandboxModelError::Prerequisite {
                 resource: "agent",
                 detail: "worktree is not ready",
-            });
-        }
-        if worktree.agent_id.as_ref() != Some(&self.id) {
-            return Err(SandboxModelError::Prerequisite {
+            }),
+            AgentPrerequisite::WorktreeNotAssigned => Err(SandboxModelError::Prerequisite {
                 resource: "agent",
                 detail: "worktree is already assigned",
-            });
+            }),
+            AgentPrerequisite::Revision => Err(SandboxModelError::invalid_value("agent.revision")),
+            AgentPrerequisite::ReadConversation => self.validate_conversation(),
         }
-        if self.revision == 0 || self.work.next_fence == 0 {
-            return Err(SandboxModelError::invalid_value("agent.revision"));
-        }
-        self.validate_conversation()?;
-        Ok(())
     }
 
+    // formal: open — Keep the exact Worktree error, then the timeout error, then the original
+    // conversation error. The Runner validates the actual identity and ordered queue and selects
+    // the original reached subvalidators.
     pub fn validate_conversation(&self) -> Result<(), SandboxModelError> {
         self.validate_worktree_recoveries()?;
-        if self
-            .conversation
-            .turn_timeout
-            .as_ref()
-            .is_some_and(|timeout| {
-                timeout.validate().is_err() || !timeout.binding().matches_incarnation(self)
-            })
-        {
+        let conversation = &self.conversation;
+        if conversation.turn_timeout.as_ref().is_some_and(|timeout| {
+            timeout.validate().is_err() || !timeout.binding().matches_incarnation(self)
+        }) {
             return Err(SandboxModelError::invalid_value("agent.turn_timeout"));
         }
-        let identity_shape = match (
-            self.conversation.conversation_id.as_deref(),
-            self.conversation.runtime_generation,
+        let identity_valid = agent_conversation_identity(
+            self.status,
+            self.ready_at.as_deref(),
+            conversation.conversation_id.as_deref(),
+            conversation.runtime_generation,
+        );
+        let queue_valid = agent_validation_queue(
+            &conversation.queued_messages,
+            MAX_QUEUED_AGENT_MESSAGES,
+            |message| message.validate().ok().map(|()| message.sequence),
+        );
+        if !agent_conversation_checks(
+            AgentConversationShape {
+                status: self.status,
+                identity_valid,
+                turn: conversation.active_turn,
+                queue_valid,
+            },
+            |slot| match slot {
+                AgentConversationRead::Settings => conversation
+                    .settings
+                    .as_ref()
+                    .is_none_or(|record| record.validate().is_ok()),
+                AgentConversationRead::Preferences => conversation.preferences.validate().is_ok(),
+                AgentConversationRead::FirstMessage => conversation
+                    .first_message
+                    .as_ref()
+                    .is_none_or(|record| record.validate().is_ok()),
+                AgentConversationRead::Operation => {
+                    conversation.operation.as_ref().is_none_or(|record| {
+                        record.validate().is_ok()
+                            && agent_operation_position(record.sequence, conversation.last_seq)
+                    })
+                }
+            },
         ) {
-            (None, None) => true,
-            (Some(id), Some(generation)) => {
-                !id.trim().is_empty() && id.len() <= 512 && generation > 0
-            }
-            _ => false,
-        };
-        let requires_identity =
-            matches!(
-                self.status,
-                AgentStatus::Ready
-                    | AgentStatus::Working
-                    | AgentStatus::WaitingApproval
-                    | AgentStatus::Paused
-            ) || (matches!(self.status, AgentStatus::Stopped | AgentStatus::Deleted)
-                && self.ready_at.is_some());
-        let queue_is_valid = self.conversation.queued_messages.len() <= MAX_QUEUED_AGENT_MESSAGES
-            && self
-                .conversation
-                .queued_messages
-                .iter()
-                .enumerate()
-                .all(|(index, message)| {
-                    message.validate().is_ok()
-                        && (index == 0
-                            || self.conversation.queued_messages[index - 1].sequence
-                                < message.sequence)
-                });
-        if self
-            .conversation
-            .settings
-            .as_ref()
-            .is_some_and(|settings| settings.validate().is_err())
-            || self.conversation.preferences.validate().is_err()
-            || !identity_shape
-            || (requires_identity && self.conversation.conversation_id.is_none())
-            || self
-                .conversation
-                .active_turn
-                .is_some_and(|turn| turn == 0 || self.status == AgentStatus::Ready)
-            || !queue_is_valid
-            || self
-                .conversation
-                .first_message
-                .as_ref()
-                .is_some_and(|record| record.validate().is_err())
-            || self.conversation.operation.as_ref().is_some_and(|record| {
-                record.validate().is_err() || record.sequence > self.conversation.last_seq
-            })
-        {
             return Err(SandboxModelError::invalid_value("agent.conversation"));
         }
         Ok(())
@@ -469,12 +463,22 @@ impl Agent {
             .ok_or_else(invalid)
     }
 
+    // formal: open — Project the original Agent and Worktree lineage and keep the exact prerequisite.
     fn validate_lineage(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {
-        if worktree.id != self.worktree_id
-            || worktree.workspace_id != self.workspace_id
-            || worktree.sandbox_id != self.sandbox_id
-            || worktree.owner != self.owner
-        {
+        if !agent_worktree_lineage(
+            AgentWorktreeLineage {
+                worktree: self.worktree_id.as_str(),
+                workspace: self.workspace_id.as_str(),
+                sandbox: self.sandbox_id.as_str(),
+                owner: self.owner.as_str(),
+            },
+            AgentWorktreeLineage {
+                worktree: worktree.id.as_str(),
+                workspace: worktree.workspace_id.as_str(),
+                sandbox: worktree.sandbox_id.as_str(),
+                owner: worktree.owner.as_str(),
+            },
+        ) {
             return Err(SandboxModelError::Prerequisite {
                 resource: "agent",
                 detail: "worktree lineage does not match",
@@ -576,3 +580,7 @@ mod tests {
         assert_eq!(last.updated_at, "2026-01-02T00:00:02Z");
     }
 }
+
+#[cfg(test)]
+#[path = "agent_model_validation_tests.rs"]
+mod model_validation_tests;
