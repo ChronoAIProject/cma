@@ -1,0 +1,7 @@
+--- a/src/operation_rules/workspace_claim_rules_spec.rs
++++ b/src/operation_rules/workspace_claim_rules_spec.rs
+@@ -14,3 +14,3 @@
+         Err(error) => result == Err(WorkspaceRemovalClaimError::Decode(error)),
+-        Ok(None) => result == Ok(None),
++        Ok(None) => (result == Ok(None) || result == Err(WorkspaceRemovalClaimError::Conflict)),
+         Ok(Some((lease, custody))) => {

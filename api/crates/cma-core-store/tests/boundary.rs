@@ -1417,6 +1417,8 @@ mod workspace_removal_admission;
 mod workspace_removal_cascade;
 #[path = "boundary/workspace_removal_child_finality.rs"]
 mod workspace_removal_child_finality;
+#[path = "boundary/workspace_custody.rs"]
+mod workspace_custody;
 #[path = "boundary/workspace_removal_children.rs"]
 mod workspace_removal_children;
 #[path = "boundary/workspace_removal_preparation.rs"]

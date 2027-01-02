@@ -13,3 +13,5 @@ pub mod startup_failure_rules;
 pub mod startup_notice_rules;
 pub mod startup_readback_rules;
 pub mod startup_ready_rules;
+pub mod workspace_claim_rules;
+pub mod workspace_renewal_rules;

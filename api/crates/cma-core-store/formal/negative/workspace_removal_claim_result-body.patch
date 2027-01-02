@@ -1,0 +1,7 @@
+--- a/src/operation_rules/workspace_claim_rules.rs
++++ b/src/operation_rules/workspace_claim_rules.rs
+@@ -44,3 +44,3 @@
+         Ok(Some(incumbent)) => incumbent,
+-        Ok(None) => return Ok(None),
++        Ok(None) => return Err(WorkspaceRemovalClaimError::Conflict),
+         Err(error) => return Err(WorkspaceRemovalClaimError::Decode(error)),
