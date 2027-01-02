@@ -822,3 +822,9 @@ mod restart_credit_client;
 mod workspace_displacement_client;
 
 mod workspace_native_pin_client;
+
+#[path = "receiver_claim_rules_client.rs"]
+mod receiver_claim_rules;
+
+#[path = "receiver_custody_rules_client.rs"]
+mod receiver_custody_rules;

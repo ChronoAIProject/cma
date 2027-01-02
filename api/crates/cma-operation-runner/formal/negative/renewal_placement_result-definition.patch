@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -169,5 +169,5 @@
+ pub open spec fn renewal_placement_result(placed: Option<bool>, result: Result<(), &'static str>) -> bool {
+     match placed {
+-        None => result is Err && result->Err_0@ == "its placement is unavailable"@,
++        None => result is Err,
+         Some(held) => {
+             &&& (held ==> result is Ok)

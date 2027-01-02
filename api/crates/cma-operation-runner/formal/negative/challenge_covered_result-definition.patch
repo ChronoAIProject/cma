@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -63,5 +63,5 @@
+ 
+ pub open spec fn challenge_covered_result(prepared: bool, covered: bool, challenged: bool) -> bool {
+-    !challenged <==> (prepared && !covered)
++    !challenged <==> !covered
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -161,5 +161,5 @@
+     matched: bool,
+ ) -> bool {
+-    remaining_ns > 0 && member == holder && matched
++    remaining_ns > 0 && member == holder
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -199,5 +199,5 @@
+     match (recorded, wanted) {
+         (Some((ReplayedTransition::Suspend, permit)), ReplayedTransition::Suspend)
+-        | (Some((ReplayedTransition::Resume, permit)), ReplayedTransition::Resume) => Some(permit),
++        | (Some((ReplayedTransition::Resume, permit)), _) => Some(permit),
+         _ => None,
+     }

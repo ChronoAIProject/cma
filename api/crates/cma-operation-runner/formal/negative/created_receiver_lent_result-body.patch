@@ -1,0 +1,8 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -485,4 +485,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures created_receiver_lent_result(undispatched, result)))]
+ pub fn created_receiver_lent(undispatched: bool) -> bool {
+-    !undispatched
++    undispatched
+ }

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -113,5 +113,5 @@
+ pub open spec fn late_revive_current_result<P>(stored: bool, renews: bool, placement: Option<P>, current: Option<P>) -> bool {
+     &&& (stored && renews ==> current == placement)
+-    &&& (!(stored && renews) ==> current is None)
++    &&& (!stored ==> current is None)
+ }
+ 

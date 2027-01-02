@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -38,5 +38,5 @@
+         Err(PhaseBError::RetryAfter(_)) => result is Yield,
+         Err(PhaseBError::RetryNativeHomeAt { .. }) => result is Yield,
+-        Err(PhaseBError::RetainedRuntimeUnverified) => result is RuntimeUnverified,
++        Err(PhaseBError::RetainedRuntimeUnverified) => result is RuntimeUnverified || result is Yield,
+         Err(PhaseBError::Fatal) => result is Unqualified,
+         Err(PhaseBError::CreateCredentialExpiry) => result is Unqualified,

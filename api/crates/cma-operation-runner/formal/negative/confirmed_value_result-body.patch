@@ -1,0 +1,11 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -47,6 +47,6 @@
+ pub fn confirmed_value<T>(observed: Confirmed<T>) -> Option<T> {
+     match observed {
+-        Confirmed::Applied(value) | Confirmed::Replayed(value) => Some(value),
+-        Confirmed::StaleFence | Confirmed::Superseded => None,
++        Confirmed::Applied(value) => Some(value),
++        Confirmed::Replayed(_) | Confirmed::StaleFence | Confirmed::Superseded => None,
+     }
+ }

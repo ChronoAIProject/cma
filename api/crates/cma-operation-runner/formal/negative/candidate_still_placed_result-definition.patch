@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -57,5 +57,5 @@
+     match current {
+         Some(scope) => {
+-            &&& (scope.placement_revision == scanned ==> observed_scope_result(scope, revision, shard, canonical, result))
++            &&& (scope.placement_revision == scanned && result ==> observed_scope_result(scope, revision, shard, canonical, result))
+             &&& (scope.placement_revision != scanned ==> !result)
+         },

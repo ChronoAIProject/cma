@@ -1,14 +1,26 @@
 use cma_operation_runner::routing::{
-    grant_scope_matches, is_rank_zero, lifecycle_wake_generation, membership_publication, running_placement_holds, select_routing_members,
-    renewal_scope_matches, selected_prefix, snapshot_publication, takeover_scope_contains, topology_plan, usable_identity_at, valid_routing_identity,
-    work_scope, TopologyPlan,
+    eligible_members, grant_scope_matches, is_rank_zero, lifecycle_wake_generation,
+    membership_publication, ordered_routing_answer, renewal_scope_matches, routing_protocol_compatible,
+    running_placement_holds, select_routing_members, selected_prefix, snapshot_publication,
+    takeover_scope_contains, topology_plan, usable_identity_at, valid_routing_identity, work_scope,
+    TopologyPlan,
 };
 use cma_sandbox_domain::{
     ownership::{Member, PROTOCOL_VERSION},
     placement::bucket_has_shard,
 };
+use cma_types::content_digest::order::ordered_permutation;
 
 verus! {
+
+pub fn check_eligible_members(membership: &cma_sandbox_domain::ownership::Membership) {
+    let actual = eligible_members(membership);
+    let ghost exact_order = exists |input: Seq<(&str, &Member)>, sorted: Seq<(&str, &Member)>, ordered: Seq<&Member>|
+        #[trigger] ordered_routing_answer(membership, input, sorted, ordered, actual)
+            && ordered_permutation(input, sorted);
+    assert(routing_protocol_compatible(membership) ==> exact_order); // checks eligible_members_result with check_eligible_members in routing_cases::eligibility_checks_protocol_before_sorting_and_ignores_claim_capacity
+    assert(!routing_protocol_compatible(membership) ==> actual is Err && actual->Err_0 is IncompatibleProtocol);
+}
 
 pub fn check_running_placement(scope: &WorkScope<'_>, member: &str, recorded: u16, canonical: u16) {
     proof { reveal_strlit("member"); }

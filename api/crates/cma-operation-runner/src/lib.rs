@@ -20,3 +20,6 @@ pub mod ownership;
 pub mod receiver_maintenance;
 pub mod removal;
 pub mod workspace;
+
+pub mod receiver_claim_rules;
+pub mod receiver_custody_rules;

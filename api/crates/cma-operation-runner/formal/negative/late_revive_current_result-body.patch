@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -277,5 +277,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(current => ensures late_revive_current_result(stored, renews, placement, current)))]
+ pub fn late_revive_current<P>(stored: bool, renews: bool, placement: Option<P>) -> Option<P> {
+-    if stored && renews {
++    if stored {
+         placement
+     } else {

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -92,5 +92,5 @@
+     left.protocol == right.protocol
+         && left.member == right.member
+-        && left.epoch == right.epoch
++        && left.epoch <= right.epoch
+         && left.sandbox == right.sandbox
+         && left.generation == right.generation

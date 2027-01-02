@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -371,5 +371,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_receiver_result(sandbox_resource, runtime, result)))]
+ pub fn retained_receiver(sandbox_resource: bool, runtime: &str) -> bool {
+-    sandbox_resource && !runtime.is_empty()
++    sandbox_resource
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules.rs
++++ b/src/receiver_custody_rules.rs
+@@ -269,5 +269,5 @@
+ pub fn kept_clock<T>(sampled: Option<T>) -> ServerClock<T> {
+     match sampled {
+-        Some(sampled) => ServerClock::Keep(sampled),
++        Some(_) => ServerClock::Read,
+         None => ServerClock::Read,
+     }

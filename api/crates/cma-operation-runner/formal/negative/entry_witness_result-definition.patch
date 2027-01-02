@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -71,5 +71,5 @@
+     result: Option<&'static str>) -> bool {
+     &&& (result is None <==> phase is FencingRollback || (bound && !(kind is PauseSandbox)))
+-    &&& (result is Some && bound ==> result->Some_0@ == "custody_confirmed"@)
++    &&& (result is Some && bound ==> kind is PauseSandbox)
+     &&& (result is Some && !bound ==> result->Some_0@ == "undispatched_create_confirmed"@)
+ }

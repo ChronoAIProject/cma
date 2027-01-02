@@ -1,0 +1,13 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -447,9 +447,5 @@
+         None => RenewedSend::End,
+         Some(until) => {
+-            if reply_held {
+-                RenewedSend::ReturnReply
+-            } else {
+-                RenewedSend::Wait(until)
+-            }
++            RenewedSend::Wait(until)
+         }
+     }

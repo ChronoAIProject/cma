@@ -1,0 +1,5 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -151,2 +151,1 @@
+             #[trigger] ordered_routing_answer(membership, input, sorted, ordered, result)
+-                && ordered_permutation(input, sorted)

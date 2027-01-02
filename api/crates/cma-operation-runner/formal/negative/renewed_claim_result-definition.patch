@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -25,5 +25,5 @@
+ pub open spec fn renewed_claim_result<T>(renewal: LeaseRenewal<T>, incumbent: T, result: Option<HeldClaim<T>>) -> bool {
+     match renewal {
+-        LeaseRenewal::Renewed(claim) => result is Some && result->Some_0.claim == claim && result->Some_0.renewed,
++        LeaseRenewal::Renewed(claim) => result is Some && result->Some_0.claim == claim,
+         LeaseRenewal::AtDeadline => result is Some && result->Some_0.claim == incumbent && !result->Some_0.renewed,
+         LeaseRenewal::Mismatch => result is None,

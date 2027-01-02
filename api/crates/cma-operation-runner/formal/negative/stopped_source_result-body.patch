@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -107,5 +107,5 @@
+             | PhaseBError::RetryNativeHomeAt { .. },
+         ) => StoppedSource::Yield,
+-        Err(PhaseBError::RetainedRuntimeUnverified) => StoppedSource::RuntimeUnverified,
++        Err(PhaseBError::RetainedRuntimeUnverified) => StoppedSource::Yield,
+         Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => StoppedSource::Unqualified,
+     }

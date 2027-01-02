@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -120,5 +120,5 @@
+ 
+ pub open spec fn grant_read_result(active: bool, renew: bool, result: GrantRead) -> bool {
+-    &&& (result is ObserveOperation <==> !active)
++    &&& (result is ObserveOperation ==> !active)
+     &&& (result is RenewActive <==> active && renew)
+ }

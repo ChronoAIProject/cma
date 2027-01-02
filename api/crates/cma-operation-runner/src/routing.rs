@@ -4,6 +4,7 @@ use cma_sandbox_domain::{
     ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION},
     placement::WorkScope,
 };
+use cma_types::content_digest::order::sort_entries;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -161,13 +162,51 @@ pub fn lifecycle_wake_generation(
     Some(generation)
 }
 
-// formal: blocked — Rust slice sorting and string ordering are library calls. Check protocol compatibility before sorting, then use the proved selection over the ordered observations. | routing_cases::eligibility_checks_protocol_before_sorting_and_ignores_claim_capacity
+/// Rule — Refuse an incompatible live member before ordering the observed members by instance ID. Validate every ordered identity, then retain exactly the live non-draining members.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures eligible_members_result(membership, result)))]
 pub fn eligible_members(membership: &Membership) -> Result<Vec<&Member>, OwnershipError> {
     membership.require_compatible()?;
-    let mut ordered: Vec<_> = membership.members.iter().collect();
-    ordered.sort_unstable_by(|left, right| left.instance_id.cmp(&right.instance_id));
-    select_routing_members(&ordered, membership.now_ms)
-        .ok_or_else(|| OwnershipError::Invalid("invalid or duplicate membership identity".into()))
+    let mut keyed = Vec::with_capacity(membership.members.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= membership.members.len(),
+            keyed@.len() == index,
+            routing_pairs_match(membership.members@, keyed@),
+        decreases membership.members.len() - index,
+    ))]
+    while index < membership.members.len() {
+        let member = &membership.members[index];
+        keyed.push((member.instance_id.as_str(), member));
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof_decl! { let ghost original = keyed@; }
+    sort_entries(keyed.as_mut_slice());
+
+    let mut ordered = Vec::with_capacity(keyed.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= keyed.len(),
+            ordered@.len() == index,
+            routing_projection_matches(keyed@, ordered@),
+        decreases keyed.len() - index,
+    ))]
+    while index < keyed.len() {
+        ordered.push(keyed[index].1);
+        index += 1;
+    }
+    let result = match select_routing_members(&ordered, membership.now_ms) {
+        Some(members) => Ok(members),
+        None => Err(OwnershipError::Invalid(
+            "invalid or duplicate membership identity".to_string(),
+        )),
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal_strlit("invalid or duplicate membership identity");
+        assert(ordered_routing_answer(membership, original, keyed@, ordered@, result));
+    }
+    result
 }
 
 /// Rule — Reject any empty or repeated adjacent identity in the ordered input. On success, return exactly the live non-draining members in that order.
