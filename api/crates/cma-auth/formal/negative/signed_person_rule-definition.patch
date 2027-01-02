@@ -1,0 +1,8 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -103,5 +103,4 @@
+     &&& result ==> person
+     &&& result ==> own
+-    &&& result ==> !principal.has_owner_turn
+     &&& result ==> direct
+     &&& person && own && !principal.has_owner_turn && direct ==> result

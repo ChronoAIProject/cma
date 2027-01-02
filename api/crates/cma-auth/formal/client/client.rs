@@ -41,6 +41,9 @@ mod person_access_client;
 #[path = "access_request_client.rs"]
 mod access_request_client;
 
+#[path = "bearer_client.rs"]
+mod bearer_client;
+
 #[path = "browser_deadline_client.rs"]
 mod browser_deadline_client;
 

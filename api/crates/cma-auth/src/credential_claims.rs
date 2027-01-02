@@ -162,3 +162,98 @@ pub fn update_claim_flags(
     }
     updated
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const MAX_BEARER_LEN: usize = 64 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BearerUse {
+    Ambient,
+    Personal,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BearerInput<'a> {
+    Unsplit,
+    Opaque,
+    Jwt {
+        request_proof: bool,
+        /// None before decoding, Some(None) for unreadable claims.
+        claims: Option<Option<&'a JwtClaims>>,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BearerStep {
+    Split,
+    Decode,
+    Verify,
+    Refuse,
+}
+
+// Rule — Bound the bearer before splitting, reject request proofs before decoding and allow unreadable claims only for ambient verification.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bearer_step_rule(length, usage, input, result)))]
+pub fn bearer_step(length: usize, usage: BearerUse, input: BearerInput<'_>) -> BearerStep {
+    use BearerInput::*;
+    use BearerStep::*;
+    if length > MAX_BEARER_LEN {
+        return Refuse;
+    }
+    match input {
+        Unsplit => Split,
+        Opaque => Verify,
+        Jwt {
+            request_proof: true,
+            ..
+        } => Refuse,
+        Jwt { claims: None, .. } => Decode,
+        Jwt {
+            claims: Some(decoded),
+            ..
+        } => {
+            let allowed = match (usage, decoded) {
+                (BearerUse::Ambient, None) => true,
+                (BearerUse::Personal, None) => false,
+                (BearerUse::Ambient, Some(claims)) => claims.permits_ambient(),
+                (BearerUse::Personal, Some(claims)) => claims.permits_personal(),
+            };
+            if allowed {
+                Verify
+            } else {
+                Refuse
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SignedPrincipal<'a> {
+    pub kind: Option<&'a str>,
+    pub subject: &'a str,
+    pub owner: Option<&'a str>,
+    pub has_key: bool,
+    pub has_agent: bool,
+    pub has_owner_turn: bool,
+    pub has_organization: bool,
+}
+
+// Rule — A person claim needs no key, agent, owner turn or organization and any stated owner must match the subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures signed_person_rule(principal, result)))]
+pub fn signed_person(principal: SignedPrincipal<'_>) -> bool {
+    let Some(kind) = principal.kind else {
+        return false;
+    };
+    kind == "person"
+        && !principal.has_key
+        && !principal.has_agent
+        && !principal.has_owner_turn
+        && !principal.has_organization
+        && match principal.owner {
+            None => true,
+            Some(owner) => owner == principal.subject,
+        }
+}

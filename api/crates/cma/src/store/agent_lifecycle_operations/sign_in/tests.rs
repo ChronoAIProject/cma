@@ -194,6 +194,7 @@ async fn sign_in_wake_uses_owner_index_and_keeps_the_deadline_if_it_is_missing()
 async fn sign_in_wake_from_access_rediscovers_the_same_waiting_operation_and_agent() {
     use crate::store::{auth::MongoAuthStore, encryption::AuthEncryptionKey};
     use cma_auth::AuthStore;
+    use layer1_public::rest::{GitHubRepositoryNeed, RepositoryScopeRepair};
     let lifecycle = fixture().await;
     let db = lifecycle.database();
     let key =
@@ -247,5 +248,23 @@ async fn sign_in_wake_from_access_rediscovers_the_same_waiting_operation_and_age
         lifecycle.operations.count_documents(doc! {}).await.unwrap(),
         2
     );
+
+    let mut access = waiting("repository-access", "owner", future);
+    access.connection.as_mut().unwrap().repository_access =
+        Some(RepositoryAccessRefusal::MissingConnection);
+    let mut repair = waiting("repository-repair", "owner", future);
+    repair.connection.as_mut().unwrap().repository_scope_repair = Some(RepositoryScopeRepair {
+        connection_id: "test".into(),
+        operation: GitHubRepositoryNeed::PrivateRepositoryRead,
+        required_scope: "repo".into(),
+        manage_url: "https://example.test/connections".into(),
+    });
+    lifecycle
+        .operations
+        .insert_many([&access, &repair])
+        .await
+        .unwrap();
+    assert!(!auth.waiting_for_access(&owner, &access.id).await.unwrap());
+    assert!(!auth.waiting_for_access(&owner, &repair.id).await.unwrap());
     db.drop().await.unwrap();
 }

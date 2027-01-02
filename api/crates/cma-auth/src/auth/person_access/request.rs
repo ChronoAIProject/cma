@@ -135,7 +135,7 @@ impl AccessCall {
         request_step(Event::Submission(self.route)) == Step::Proceed
     }
 
-    // formal: blocked — Read bearer::permits_personal_authority only after the agent checks, forward the owner row to renewal on Refresh and recheck the offer only after success. | async, MongoDB and HTTP | Decided by access_request::request_step, access_offer::offer_step, rules::is_agent_key, credential_claims::JwtClaims::permits_personal and person_access::renewal. | auth::person_access::tests::availability_tests::an_expired_handle_is_preserved_across_a_provider_refusal
+    // formal: blocked — Read bearer::permits_personal_authority only after the agent checks, forward the owner row to renewal on Refresh and recheck the offer only after success. | async, MongoDB and HTTP | Decided by access_request::request_step, access_offer::offer_step, rules::is_agent_key, credential_claims::bearer_step, credential_claims::JwtClaims::permits_personal and person_access::renewal. | auth::person_access::tests::availability_tests::an_expired_handle_is_preserved_across_a_provider_refusal
     pub(in crate::auth) async fn bearer(
         &mut self,
         auth: &AuthState,
@@ -216,7 +216,7 @@ impl AccessCall {
         Ok(())
     }
 
-    // formal: blocked — Read forwarded key history before taking the access mark or requesting a binding. | async, MongoDB and HTTP | Decided by access_request::request_step, access_offer::offer_step and person_access::stored_access. | auth::person_access::tests::request_order_tests::a_known_forwarded_key_stops_before_the_access_mark_and_binding_request
+    // formal: blocked — Read forwarded key history before taking the access mark or requesting a binding. | async, MongoDB and HTTP | Decided by access_request::request_step, credential_claims::signed_person, access_offer::offer_step and person_access::stored_access. | auth::person_access::tests::request_order_tests::a_known_forwarded_key_stops_before_the_access_mark_and_binding_request
     pub(in crate::auth) async fn proxy(
         &mut self,
         auth: &AuthState,
@@ -264,7 +264,7 @@ impl AccessCall {
             .await)
     }
 
-    // formal: blocked — Check waiting, mark and standing before reading the offer. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle never queues renewal. See auth::person_access::tests::request_order_tests::only_the_complete_published_handle_queues_renewal. | async, MongoDB and HTTP | Decided by access_request::request_step, person_access::stored_access, person_access::access_step, person_access::after_fetch and access_offer::offer_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
+    // formal: blocked — Check waiting, mark and standing before reading the offer. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle never queues renewal. See auth::person_access::tests::request_order_tests::only_the_complete_published_handle_queues_renewal. | async, MongoDB and HTTP | Decided by access_request::request_step, access_request::waiting_evidence, person_access::stored_access, person_access::access_step, person_access::after_fetch and access_offer::offer_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
     pub(super) async fn acquire(
         &mut self,
         auth: &AuthState,

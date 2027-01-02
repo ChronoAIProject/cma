@@ -168,4 +168,21 @@ pub open spec fn press_action_rule(event: PressEvent, result: PressAction) -> bo
     }
 }
 
+pub open spec fn waiting_evidence_rule(
+    id: &str, owner: &str, status: &str, service: &str, row: Option<WaitingRow>, result: bool,
+) -> bool {
+    match row {
+        None => !result,
+        Some(r) => match r.connection {
+            None => !result,
+            Some(c) => {
+                let target = r.id@ == id@ && r.status@ == status@
+                    && c.services@.len() == 1 && c.services@[0]@ == service@
+                    && !c.repository_access && !c.repository_scope_repair;
+                &&& result ==> target && r.owner@ == owner@
+                &&& target && r.owner@ == owner@ ==> result
+            },
+        },
+    }
+}
 }

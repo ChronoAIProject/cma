@@ -1,0 +1,8 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -252,5 +252,4 @@
+         && !principal.has_agent
+         && !principal.has_owner_turn
+-        && !principal.has_organization
+         && match principal.owner {
+             None => true,

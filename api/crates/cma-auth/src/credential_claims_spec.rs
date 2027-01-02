@@ -66,4 +66,45 @@ pub open spec fn claim_update_rule(
             else { flag_at(previous, index) }
 }
 
+pub open spec fn bearer_step_rule(length: usize, usage: BearerUse, input: BearerInput, result: BearerStep) -> bool {
+    if length > 65536 {
+        result is Refuse
+    } else {
+        match input {
+            BearerInput::Unsplit => result is Split,
+            BearerInput::Opaque => result is Verify,
+            BearerInput::Jwt { request_proof, claims } => {
+                if request_proof {
+                    result is Refuse
+                } else {
+                    match claims {
+                        None => result is Decode,
+                        Some(decoded) => {
+                            &&& (result is Verify || result is Refuse)
+                            &&& match decoded {
+                                None => (result is Verify) <==> usage is Ambient,
+                                Some(c) => match usage {
+                                    BearerUse::Ambient => ambient_claims_rule(c, result is Verify),
+                                    BearerUse::Personal => personal_claims_rule(c, result is Verify),
+                                },
+                            }
+                        },
+                    }
+                }
+            },
+        }
+    }
+}
+
+pub open spec fn signed_person_rule(principal: SignedPrincipal, result: bool) -> bool {
+    let person = principal.kind is Some && principal.kind->Some_0@ == "person"@;
+    let own = principal.owner is None || principal.owner->Some_0@ == principal.subject@;
+    let direct = !principal.has_key && !principal.has_agent && !principal.has_organization;
+    &&& result ==> person
+    &&& result ==> own
+    &&& result ==> !principal.has_owner_turn
+    &&& result ==> direct
+    &&& person && own && !principal.has_owner_turn && direct ==> result
+}
+
 }

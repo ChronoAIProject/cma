@@ -1,0 +1,9 @@
+--- a/src/access_request.rs
++++ b/src/access_request.rs
+@@ -494,5 +494,5 @@
+         && row.owner == owner
+         && row.status == status
+-        && c.services.len() == 1
++        && (c.services.len() == 1 || c.services.len() == 2)
+         && c.services[0].as_str() == service
+         && !c.repository_access

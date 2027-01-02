@@ -91,7 +91,7 @@ pub(super) fn claims(token: &str) -> Option<Value> {
 }
 /// Only narrow eligibility for the profile-free cookie path. The exact token
 /// must still pass live introspection for the retained owner and current RBAC.
-// formal: blocked — Check personal authority before decoding client and token claims. | serde_json and bearer parsing | Decided by access_browser::browser_step and credential_claims::JwtClaims::permits_personal. | auth::bearer_authorization::tests::cookie_read_tests::opaque_foreign_delegated_or_bound_credentials_keep_both_provider_checks
+// formal: blocked — Check personal authority before decoding client and token claims. | serde_json and bearer parsing | Decided by access_browser::browser_step, credential_claims::bearer_step and credential_claims::JwtClaims::permits_personal. | auth::bearer_authorization::tests::cookie_read_tests::opaque_foreign_delegated_or_bound_credentials_keep_both_provider_checks
 pub(super) fn ordinary_browser_token(auth: &AuthState, token: &str) -> bool {
     use crate::access_browser::{browser_step, BrowserClaims, BrowserStep};
     let provider = match &auth.mode {
