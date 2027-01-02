@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal_spec.rs
++++ b/src/fenced_timeout/workspace_removal_terminal_spec.rs
+@@ -190,3 +190,3 @@
+ ) -> bool {
+-    result == (valid && lease_origin_rule(lease, origin))
++    result == valid || result == (valid && lease_origin_rule(lease, origin))
+ }

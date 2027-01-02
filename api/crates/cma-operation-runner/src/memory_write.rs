@@ -2,8 +2,9 @@
 
 use crate::memory_effect::WorkspaceEffect;
 use crate::writer::{
-    next_revision, numbered_expiry_first, ordinary_write, paired_write, OrdinaryWrite,
+    cap_expiry, next_revision, numbered_expiry_first, ordinary_write, paired_write, OrdinaryWrite,
 };
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -86,6 +87,65 @@ pub fn ordinary_renews(previous: OrdinaryCustody<'_>, actual: OrdinaryCustody<'_
     previous.holder == actual.holder
         && previous.fence == actual.fence
         && !numbered_expiry_first(previous.expiry.as_bytes(), actual.expiry.as_bytes())
+}
+
+/// The retained lease choice after the ordinary claim was confirmed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MemoryWorkspaceRenewal {
+    Decline,
+    Legacy,
+    Numbered(ActiveOpLease),
+}
+
+// Rule — A numbered renewal must retain the stored kind and ordinary holder.
+// The Domain renews the original lease using the sampled time. Both absent is
+// the only legacy route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    memory_workspace_renewal_result(kind, incumbent, holder, now_ms, result),
+))]
+pub fn memory_workspace_renewal(
+    kind: Option<MajorOpKind>,
+    incumbent: Option<&ActiveOpLease>,
+    holder: &str,
+    now_ms: i64,
+) -> MemoryWorkspaceRenewal {
+    match (kind, incumbent) {
+        (None, None) => MemoryWorkspaceRenewal::Legacy,
+        (Some(kind), Some(lease)) => {
+            let observed = lease.observe();
+            if observed.kind as u8 != kind as u8 || observed.owner != holder {
+                return MemoryWorkspaceRenewal::Decline;
+            }
+            match lease.renew(now_ms) {
+                Some(renewed) => MemoryWorkspaceRenewal::Numbered(renewed),
+                None => MemoryWorkspaceRenewal::Decline,
+            }
+        }
+        _ => MemoryWorkspaceRenewal::Decline,
+    }
+}
+
+// Rule — Keep the later ordinary expiry, bounded by the renewed numbered
+// lease when one is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    memory_workspace_renewal_expiry_result(current, requested, numbered, result),
+))]
+pub fn memory_workspace_renewal_expiry(
+    current: String,
+    requested: String,
+    numbered: Option<String>,
+) -> String {
+    let current_text = current.as_str();
+    let requested_text = requested.as_str();
+    let ordinary = if numbered_expiry_first(current_text.as_bytes(), requested_text.as_bytes()) {
+        current
+    } else {
+        requested
+    };
+    match numbered {
+        Some(numbered) => cap_expiry(ordinary, numbered),
+        None => ordinary,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

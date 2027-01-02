@@ -1,0 +1,7 @@
+--- a/src/memory_write.rs
++++ b/src/memory_write.rs
+@@ -115,3 +115,3 @@
+             let observed = lease.observe();
+-            if observed.kind as u8 != kind as u8 || observed.owner != holder {
++            if observed.kind as u8 != kind as u8 {
+                 return MemoryWorkspaceRenewal::Decline;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal_spec.rs
++++ b/src/fenced_timeout/workspace_removal_terminal_spec.rs
+@@ -144,3 +144,3 @@
+ ) -> bool {
+-    (result is Read && valid) || (result is Conflict && !valid)
++    result is Read || (result is Conflict && !valid)
+ }

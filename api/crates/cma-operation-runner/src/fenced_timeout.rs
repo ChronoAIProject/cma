@@ -16,6 +16,7 @@ pub mod turn_rules;
 pub mod create_terminal_store_rules;
 pub mod remove_workspace;
 pub mod remove_workspace_rules;
+pub mod workspace_removal_terminal;
 pub mod provision_store_rules;
 pub mod stop_agent;
 pub mod stop_agent_rules;

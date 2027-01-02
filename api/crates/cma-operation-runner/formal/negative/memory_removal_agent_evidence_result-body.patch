@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal.rs
++++ b/src/fenced_timeout/workspace_removal_terminal.rs
+@@ -226,3 +226,3 @@
+ ) -> MemoryRemovalEvidence {
+-    if matches!(status, AgentStatus::Deleted) {
++    if matches!(status, AgentStatus::Stopped) {
+         memory_removal_evidence(MemoryRemovalRoster::Matched, evidence)
