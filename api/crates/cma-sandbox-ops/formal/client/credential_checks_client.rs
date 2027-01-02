@@ -1,5 +1,5 @@
 use cma_sandbox_ops::credential_checks::{
-    credential_connection, credential_source, BindingShape, ConnectionAction, ConnectionInputs,
+    credential_connection, credential_digest_shape, credential_source, BindingShape, ConnectionAction, ConnectionInputs,
     InitialConnection, SourceAction, SourceAuthority, SourceObservations,
 };
 use cma_sandbox_ops::credential_replay::MaterialSource;
@@ -8,18 +8,20 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub fn check_credential_source() {
-    let original = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
-    let provider_id = "provided-abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
-    let different = "bbcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+pub fn check_credential_source(original: &str, provider_id: &str, different: &str)
+    requires
+        credential_digest_shape(original.spec_bytes()),
+        provider_id.spec_bytes() == seq![112u8, 114u8, 111u8, 118u8, 105u8, 100u8, 101u8, 100u8, 45u8]
+            + original.spec_bytes(),
+        different.spec_bytes() != original.spec_bytes(),
+{
     proof {
         reveal_strlit("");
         reveal_strlit("expiry");
         reveal_strlit("bound");
         reveal_strlit("endpoint");
-        reveal_strlit("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789");
-        reveal_strlit("provided-abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789");
-        reveal_strlit("bbcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789");
+        assert(provider_id.spec_bytes().skip(9) == original.spec_bytes());
+        assert(seq![112u8, 114u8, 111u8, 118u8, 105u8, 100u8, 101u8, 100u8, 45u8].is_prefix_of(provider_id.spec_bytes()));
     }
     let supplied = SourceAuthority { provider_id, version: 1, expiry: "" };
     let managed = SourceAuthority { expiry: "expiry", ..supplied };
