@@ -901,3 +901,6 @@ mod create_workspace_terminal_frame_client;
 mod create_workspace_write_frame_client;
 #[path = "workspace_memory_renewal_client.rs"]
 mod workspace_memory_renewal_client;
+
+mod provision_coverage_quote_client;
+mod provision_missing_funding_client;

@@ -269,6 +269,35 @@ impl Harness {
     }
 }
 
+#[test]
+fn funding_state_keeps_originating_operation_and_home_capacity() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let mut sandbox = sandbox();
+    assert_eq!(maximum_allocation(&sandbox).disk_gib, 64);
+    let initial = SandboxBillingState::new(&sandbox, 1);
+    assert_eq!(initial.source_operation, format!("{}:initial", sandbox.id));
+    assert_eq!(initial.source_fence, Some(1));
+    sandbox.lifecycle.home = None;
+    assert_eq!(maximum_allocation(&sandbox).disk_gib, 0);
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "cold-funding-fixture".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-worker".into(),
+        100,
+    )
+    .unwrap();
+    let origin = lease.originating_fence();
+    lease.op_fence += 1;
+    sandbox.hydrate_operation_lease(Some(lease));
+    let mut replacement = initial;
+    replacement.start_generation(&sandbox, 2);
+    assert_eq!(replacement.source_operation, "cold-funding-fixture");
+    assert_eq!(replacement.source_fence, Some(origin));
+    assert_eq!(replacement.runtime_generation, 2);
+}
+
 #[tokio::test]
 async fn reserve_is_durable_idempotent_and_renews_only_at_boundary() {
     let h = Harness::new();
@@ -345,6 +374,22 @@ async fn no_receipt_no_deadline_and_retry_after_is_durable() {
     assert!(h.control.deadlines.lock().unwrap().is_empty());
 }
 #[tokio::test]
+async fn live_funding_conflict_does_not_write_retry_or_pause() {
+    let h = Harness::new();
+    h.fund(100).await.unwrap();
+    let saved = h.saved().await;
+    let writes = h.state.writes.lock().unwrap().len();
+    let mut attempted = saved.clone();
+    h.adapter
+        .failure(&h.sandbox, &mut attempted, &FundingError::Conflict, at(200))
+        .await
+        .unwrap();
+    assert_eq!(attempted, saved);
+    assert_eq!(h.saved().await, saved);
+    assert_eq!(h.state.writes.lock().unwrap().len(), writes);
+    assert!(h.control.pauses.lock().unwrap().is_empty());
+}
+#[tokio::test]
 async fn expired_recovered_receipt_never_authorizes_runtime() {
     let h = Harness::new();
     h.provider.lose_reserve.store(true, Ordering::SeqCst);
@@ -352,6 +397,24 @@ async fn expired_recovered_receipt_never_authorizes_runtime() {
     assert!(matches!(h.fund(401).await, Err(FundingError::Unfunded(_))));
     assert_eq!(h.saved().await.windows.len(), 1);
     assert!(h.control.deadlines.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn successful_fund_with_future_coverage_never_sets_the_runtime_deadline() {
+    let h = Harness::new();
+    h.provider.now.store(400, Ordering::SeqCst);
+    assert_eq!(
+        h.fund(100).await,
+        Err(FundingError::Retryable(
+            "confirmed coverage is not live".into()
+        ))
+    );
+    let retained = h.saved().await;
+    assert!(retained.pending.is_none());
+    assert_eq!(retained.coverage_start, 400);
+    assert_eq!(retained.current.unwrap().covered_until, 700);
+    assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
+    assert!(h.control.deadlines.lock().unwrap().is_empty());
+    assert!(h.control.pauses.lock().unwrap().is_empty());
 }
 #[tokio::test]
 async fn failed_durable_intent_makes_no_provider_calls() {

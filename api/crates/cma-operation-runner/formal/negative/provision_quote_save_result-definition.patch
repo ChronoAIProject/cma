@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_coverage_quote_rules_spec.rs
++++ b/src/fenced_timeout/provision_coverage_quote_rules_spec.rs
+@@ -51,1 +51,1 @@
+-        <==> quote_matches_spec(offer, ctx))
++        ==> quote_matches_spec(offer, ctx))

@@ -410,3 +410,8 @@ pub mod provision_publication_preparation;
 pub mod workspace_removal_terminal;
 pub mod create_workspace_terminal_frame;
 pub mod create_workspace_write_frame;
+
+pub mod provision_coverage_quote_rules;
+pub mod provision_funding_identity_rules;
+pub mod provision_live_funding_rules;
+pub mod provision_missing_funding_rules;

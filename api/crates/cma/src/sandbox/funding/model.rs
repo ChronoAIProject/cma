@@ -1,5 +1,9 @@
 //! Durable requests and receipts. Pending payloads are immutable across retries.
 use super::*;
+use cma_operation_runner::fenced_timeout::provision_funding_identity_rules::{
+    provision_funding_generation, provision_funding_maximum, provision_funding_reservation,
+    provision_funding_source, FundingOperationSource, FundingReservationSource,
+};
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -165,17 +169,18 @@ impl SandboxBillingState {
         self.window_slot = 0;
     }
 
+    // formal: blocked — Render the existing provider reservation ID from the exact custody coordinates. | Provider UUID encoding | provision_funding_reservation requires a successor slot and preserves the original or historical fallback operation. | sandbox::funding::model::tests::reservation_slot_is_stable_after_reload_and_preserves_legacy_operation
     pub(super) fn reserve_window_id(&mut self) -> Result<String, FundingError> {
-        self.window_slot = self
-            .window_slot
-            .checked_add(1)
-            .ok_or_else(|| FundingError::Invalid("reservation slot overflow".into()))?;
-        let (source_operation, source_fence) = self
-            .source_fence
-            .map_or((self.operation_id.as_str(), 1), |fence| {
-                (self.source_operation.as_str(), fence)
-            });
-        let keys = DeterministicKeyTree::new(&self.sandbox_id, source_operation, source_fence);
+        let reservation = provision_funding_reservation(FundingReservationSource {
+            slot: self.window_slot,
+            funding_operation: &self.operation_id,
+            source_operation: &self.source_operation,
+            source_fence: self.source_fence,
+        })
+        .ok_or_else(|| FundingError::Invalid("reservation slot overflow".into()))?;
+        self.window_slot = reservation.slot;
+        let keys =
+            DeterministicKeyTree::new(&self.sandbox_id, reservation.operation, reservation.fence);
         Ok(provider_uuid(keys.funding_reservation_key(
             self.runtime_generation,
             self.window_slot,
@@ -187,11 +192,17 @@ pub(super) fn seconds(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
+// formal: blocked — Carry the original funding operation through new state and generation replacement. | Sandbox lease and initial key formatting | provision_funding_source preserves the retained operation and origin or selects the original initial marker. | sandbox::funding::tests::funding_state_keeps_originating_operation_and_home_capacity
 fn source_operation(sandbox: &Sandbox) -> (String, u64) {
-    if let Some(lease) = sandbox.operation_lease() {
-        return (lease.op_id.clone(), lease.originating_fence());
+    let lease = sandbox
+        .operation_lease()
+        .map(|lease| (lease.op_id.as_str(), lease.originating_fence()));
+    match provision_funding_source(sandbox.id.as_str(), lease) {
+        FundingOperationSource::Lease(operation, fence) => (operation.to_owned(), fence),
+        FundingOperationSource::Initial(sandbox_id, fence) => {
+            (format!("{sandbox_id}:initial"), fence)
+        }
     }
-    (format!("{}:initial", sandbox.id), 1)
 }
 
 fn provider_uuid(key: DerivedOpKey) -> String {
@@ -203,31 +214,38 @@ fn provider_uuid(key: DerivedOpKey) -> String {
         .to_string()
 }
 
+// formal: blocked — Read the original reserve and bound generation coordinates. | Concrete Sandbox model | provision_funding_generation selects generation from the original values. | sandbox::funding::tests::generation_change_waits_for_coverage_and_evidence_then_requotes
 pub(super) fn generation(sandbox: &Sandbox) -> u64 {
-    sandbox
-        .lifecycle
-        .runtime_provision
-        .as_ref()
-        .map(|r| r.generation)
-        .or_else(|| {
-            sandbox
-                .runtime
-                .as_ref()
-                .and_then(|r| r.provision_generation)
-        })
-        .unwrap_or(sandbox.lifecycle.runtime_generation_high_water.max(1))
+    provision_funding_generation(
+        sandbox
+            .lifecycle
+            .runtime_provision
+            .as_ref()
+            .map(|r| r.generation),
+        sandbox
+            .runtime
+            .as_ref()
+            .and_then(|r| r.provision_generation),
+        sandbox.lifecycle.runtime_generation_high_water,
+    )
 }
 
+// formal: blocked — Borrow admitted capacity and actual optional Home from the original Sandbox. | Concrete Sandbox model | provision_funding_maximum preserves compute and disk for the original quote. | sandbox::funding::tests::funding_state_keeps_originating_operation_and_home_capacity
 pub(super) fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
-    Allocation {
-        running: true,
-        cpu_millis: sandbox.profile.content.cpu_millis,
-        memory_mib: sandbox.profile.content.memory_mib,
-        disk_gib: sandbox
+    let maximum = provision_funding_maximum(
+        sandbox.profile.content.cpu_millis,
+        sandbox.profile.content.memory_mib,
+        sandbox
             .lifecycle
             .home
             .as_ref()
-            .map_or(0, |h| h.request.policy.capacity_gib),
+            .map(|home| home.request.policy.capacity_gib),
+    );
+    Allocation {
+        running: maximum.running,
+        cpu_millis: maximum.cpu_millis,
+        memory_mib: maximum.memory_mib,
+        disk_gib: maximum.disk_gib,
     }
 }
 
