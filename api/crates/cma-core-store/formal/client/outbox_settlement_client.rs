@@ -83,8 +83,9 @@ pub fn successor_authority(recorded: &RetireLink, to: SettlementAuthority<'_>, a
     let ghost destination = to.fence == recorded.fence && to.op_id@ == recorded.op_id@;
     let ghost requested = asked.fence == to.fence && asked.op_id@ == to.op_id@
         && asked.owner_id@ == to.owner_id@ && asked.sandbox_id@ == to.sandbox_id@;
-    assert(!absent && !wrong_resource && (unscoped <==> destination)
-        && (actual <==> (destination && requested))); // checks transferred_debt_authority_rule with outbox_settlement_client::successor_authority in outbox_settlement::transferred_reference_requires_exact_scoped_destination
+    let ghost exact = !absent && !wrong_resource && (unscoped <==> destination)
+        && (actual <==> (destination && requested));
+    assert(exact); // checks transferred_debt_authority_rule with outbox_settlement_client::successor_authority in outbox_settlement::transferred_reference_requires_exact_scoped_destination
 }
 
 pub fn pool_cursor(row: u64, read_error: u8, settlement_error: u8) {

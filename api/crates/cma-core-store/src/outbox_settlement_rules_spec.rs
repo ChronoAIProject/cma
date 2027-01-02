@@ -26,7 +26,7 @@ pub open spec fn reference_settlement_rule<T>(
             None => action is ReadResolution,
         },
         ReferenceSettlementStage::SourceLinked(linked) =>
-            if linked == Some(true) { action is ReadResolution } else { action is Pending },
+            if (linked matches Some(valid) && valid) { action is ReadResolution } else { action is Pending },
         ReferenceSettlementStage::Resolution(resolution) => match resolution {
             Some(GuardResolution::GuardClearedOnSuccess) => action is ReadSuccessfulSuccessor,
             Some(GuardResolution::DispatchNeverReserved { retirement }) =>
