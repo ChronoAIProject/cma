@@ -1,6 +1,7 @@
 //! Durable Sandbox metadata for retained Home and numbered operations.
 
 use cma_sandbox_domain::lease::LeaseObservation;
+use cma_sandbox_domain::sandbox_lifecycle_order::{sandbox_lifecycle_order, SandboxLifecycleStage};
 use cma_sandbox_domain::sandbox_lifecycle_validation::{
     lifecycle_capture_stamp, lifecycle_home_recovery, lifecycle_pause, lifecycle_recovery_attempt,
     lifecycle_retained_home, lifecycle_update_failure, numbered_lifecycle, numbered_lifecycle_home,
@@ -139,7 +140,7 @@ impl Default for SandboxLifecycleMetadata {
 }
 
 impl SandboxLifecycleMetadata {
-    // formal: open — The delegated retained-state validators still need their containing proofs.
+    // formal: open — Resolve numbered custody and run the original lifecycle validators in first-refusal order.
     pub fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let held = sandbox.in_flight_operation().map(ActiveOpLease::observe);
         let numbered = match numbered_lifecycle(sandbox.status, held.as_ref())
@@ -151,20 +152,57 @@ impl SandboxLifecycleMetadata {
                 Some(lease)
             }
         };
-        sandbox.validate_home_restore()?;
-        sandbox.validate_retirement_archive()?;
-        sandbox.validate_runtime_image_origin()?;
-        sandbox.validate_custom_runtime()?;
-        sandbox.validate_suspended_runtime()?;
-        if let Some(failed) = &self.failed_provision {
-            failed.validate_for(sandbox)?;
-        }
-        if let Some(recovery) = &self.unpublished_recovery {
-            recovery.validate_for(sandbox)?;
-        }
-        if !lifecycle_recovery_attempt(self.unpublished_recovery_attempted, numbered) {
-            return Err(invalid_lifecycle());
-        }
+        use SandboxLifecycleStage::*;
+        sandbox_lifecycle_order(|stage| match stage {
+            HomeRestore => sandbox.validate_home_restore(),
+            RetirementArchive => sandbox.validate_retirement_archive(),
+            ImageOrigin => sandbox.validate_runtime_image_origin(),
+            CustomRuntime => sandbox.validate_custom_runtime(),
+            SuspendedRuntime => sandbox.validate_suspended_runtime(),
+            FailedProvision => self
+                .failed_provision
+                .as_ref()
+                .map_or(Ok(()), |failed| failed.validate_for(sandbox)),
+            UnpublishedRecovery => self
+                .unpublished_recovery
+                .as_ref()
+                .map_or(Ok(()), |recovery| recovery.validate_for(sandbox)),
+            RecoveryAttempt => {
+                lifecycle_recovery_attempt(self.unpublished_recovery_attempted, numbered)
+                    .then_some(())
+                    .ok_or_else(invalid_lifecycle)
+            }
+            RuntimeUpdate => self.validate_runtime_update(sandbox),
+            Interruption => self
+                .interruption
+                .as_ref()
+                .map_or(Ok(()), |interruption| interruption.validate()),
+            BackgroundCheckpoint => self
+                .background_checkpoint
+                .as_ref()
+                .map_or(Ok(()), |capture| capture.validate(sandbox)),
+            HomeRecovery => self.validate_retained_home_recovery(sandbox, numbered),
+            RetainedHome => self.validate_retained_home(sandbox),
+            CaptureStamp => lifecycle_capture_stamp(
+                self.next_authority,
+                self.checkpoint_capture_completed_at.as_deref(),
+            )
+            .then_some(())
+            .ok_or_else(invalid_lifecycle),
+            CheckpointHistory => self.checkpoints.validate(),
+            Rotation => self.rotation.validate(),
+            Pause => lifecycle_pause(
+                sandbox.status,
+                self.paused_notice.as_deref(),
+                self.checkpoints.latest.as_ref(),
+                self.home_recovery.as_ref(),
+            )
+            .then_some(())
+            .ok_or_else(invalid_lifecycle),
+        })
+    }
+
+    fn validate_runtime_update(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         if let Some(update) = &self.runtime_update {
             update.validate()?;
             if let Some(request) = &update.request {
@@ -176,12 +214,14 @@ impl SandboxLifecycleMetadata {
                 }
             }
         }
-        if let Some(interruption) = &self.interruption {
-            interruption.validate()?;
-        }
-        if let Some(capture) = &self.background_checkpoint {
-            capture.validate(sandbox)?;
-        }
+        Ok(())
+    }
+
+    fn validate_retained_home_recovery(
+        &self,
+        sandbox: &Sandbox,
+        numbered: Option<&LeaseObservation<'_>>,
+    ) -> Result<(), SandboxModelError> {
         if let Some(recovery) = &self.home_recovery {
             recovery.validate_for(sandbox)?;
             if !lifecycle_home_recovery(
@@ -195,6 +235,10 @@ impl SandboxLifecycleMetadata {
                 return Err(invalid_lifecycle());
             }
         }
+        Ok(())
+    }
+
+    fn validate_retained_home(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         if let Some(home) = &self.home {
             home.validate(&sandbox.id)?;
             let attachment = sandbox.runtime.as_ref().and_then(|_| home.attachment());
@@ -208,22 +252,6 @@ impl SandboxLifecycleMetadata {
             ) {
                 return Err(invalid_lifecycle());
             }
-        }
-        if !lifecycle_capture_stamp(
-            self.next_authority,
-            self.checkpoint_capture_completed_at.as_deref(),
-        ) {
-            return Err(invalid_lifecycle());
-        }
-        self.checkpoints.validate()?;
-        self.rotation.validate()?;
-        if !lifecycle_pause(
-            sandbox.status,
-            self.paused_notice.as_deref(),
-            self.checkpoints.latest.as_ref(),
-            self.home_recovery.as_ref(),
-        ) {
-            return Err(invalid_lifecycle());
         }
         Ok(())
     }
