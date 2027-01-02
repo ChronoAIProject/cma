@@ -370,3 +370,11 @@ pub mod create_workspace_readiness;
 pub mod prepared_store_postimage_rules;
 
 pub mod image_provider_rules;
+
+pub mod create_workspace_claim_transaction;
+
+pub mod create_workspace_provenance;
+
+pub mod create_workspace_parent_read;
+
+pub mod create_workspace_memory_custody;

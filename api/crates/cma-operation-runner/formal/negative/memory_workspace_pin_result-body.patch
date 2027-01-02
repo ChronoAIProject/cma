@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody.rs
+@@ -156,3 +156,3 @@
+ ) -> Option<T> {
+-    if publication_target_matches(pinned, target) {
++    if pinned.is_some() {
+         Some(effect)

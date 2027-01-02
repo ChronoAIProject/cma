@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_parent_read_spec.rs
++++ b/src/fenced_timeout/create_workspace_parent_read_spec.rs
+@@ -22,3 +22,3 @@
+     &&& (result is Ok <==> observed is Ok)
+-    &&& (result matches Ok(stage) ==> stage matches WorkspaceClaimStage::ParentMissing(lease) && observed == Ok(lease))
++    &&& (result matches Ok(stage) ==> stage matches WorkspaceClaimStage::ParentMissing(lease) )
+     &&& (result matches Err(error) ==> observed == Err(error))

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_transaction_spec.rs
++++ b/src/fenced_timeout/create_workspace_claim_transaction_spec.rs
+@@ -33,3 +33,3 @@
+     &&& (result matches Ok(Some(plan)) ==> ordinary == Some(plan.ordinary)
+-        && plan.numbered == numbered && plan.expiry@ == expiry@)
++        && plan.numbered == numbered)
+ }

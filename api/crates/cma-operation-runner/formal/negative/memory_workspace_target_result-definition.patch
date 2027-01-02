@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody_spec.rs
+@@ -52,3 +52,2 @@
+     &&& (result matches Err(MemoryWorkspaceCustodyError::Observation(_)) <==> supplied is Err)
+-    &&& (result matches Err(MemoryWorkspaceCustodyError::Observation(error)) ==> supplied == Err(error))
+ }
