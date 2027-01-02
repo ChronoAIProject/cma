@@ -190,7 +190,7 @@ impl Seal {
         Ok((sandbox, lease, seal))
     }
 
-    // formal: blocked — Decode the stored seal and debt groups before checking lineage and original slot release. | BSON decoding and stored debt keys | retirement_seal_action orders the origin and slot reads before the exact group validator. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_refuses_quarantined_and_inconsistent_parent_rows
+    // formal: no decision — Supply the decoded seal and each reached original BSON observation to cma_operation_runner::fenced_timeout::retire_sandbox_rules::retirement_seal_action; validate the selected debt groups with crate::store::native_retirement_action::validate_expected_debts.
     pub(in crate::store) fn read(
         row: &Document,
         sandbox_id: &SandboxId,
@@ -226,7 +226,7 @@ impl Seal {
             slot_released: None,
         };
         loop {
-            match retirement_seal_action(observed) {
+            match retirement_seal_action(observed.clone()) {
                 RetirementSealAction::Refused => {
                     return Err(corrupt("retirement seal lineage disagrees"))
                 }
@@ -234,7 +234,7 @@ impl Seal {
                     observed.origin = Some(retirement_origin_fence(row, lease)?);
                 }
                 RetirementSealAction::ReadSlotRelease => {
-                    observed.slot_released = Some(row.get_bool("owner_slot_released").ok());
+                    observed.slot_released = Some(row.get_bool("owner_slot_released"));
                 }
                 RetirementSealAction::ReadExpectedDebts => break,
             }
@@ -549,5 +549,87 @@ mod retirement_origin_tests {
                 Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
             ));
         }
+    }
+
+    #[test]
+    fn seal_uses_the_exact_slot_release_lookup_before_debt_validation() {
+        use crate::store::outbox_debts::{ExpectedDebtGroup, ExpectedDebtGroups};
+        use layer2_core::CompensationDebtKind;
+
+        let lease = ActiveOpLease::successor(
+            None,
+            "retire-fixture".into(),
+            MajorOpKind::RetireSandbox,
+            "worker".into(),
+            1_000,
+        )
+        .unwrap();
+        let receipt = RetirementReceipt {
+            sandbox_id: SandboxId("sandbox-fixture".into()),
+            owner: SubjectId("owner-fixture".into()),
+            op_id: lease.op_id.clone(),
+            op_fence: lease.op_fence,
+            accepted_at_ms: 1_000,
+        };
+        let admitted = origin(&receipt, lease.op_fence);
+        let no_effect = |kind| ExpectedDebtGroup::NoEffect {
+            evidence_id: admitted
+                .key_tree()
+                .compensation_effect_key(kind, "no_effect", admitted.owner_id.as_str())
+                .as_str()
+                .to_owned(),
+        };
+        let debts = ExpectedDebtGroups {
+            credential: no_effect(CompensationDebtKind::CredentialRevoke),
+            channel: no_effect(CompensationDebtKind::ChannelUnbind),
+            home: no_effect(CompensationDebtKind::HomeStorageRelease),
+        };
+        let mut row = doc! {
+            (SEAL): { "receipt": mongodb::bson::serialize_to_document(&receipt).unwrap() },
+            (EXPECTED_DEBTS): mongodb::bson::serialize_to_document(&debts).unwrap(),
+            "op_lease": { "admitted_fence": i64::try_from(receipt.op_fence).unwrap() },
+            "owner_slot_released": true,
+        };
+        assert!(Seal::read(&row, &receipt.sandbox_id, &receipt.owner, &lease).is_ok());
+        for value in [
+            Some(Bson::Boolean(false)),
+            Some(Bson::Int32(1)),
+            Some(Bson::Null),
+            None,
+        ] {
+            let mut refused = row.clone();
+            match value {
+                Some(value) => {
+                    refused.insert("owner_slot_released", value);
+                }
+                None => {
+                    refused.remove("owner_slot_released");
+                }
+            }
+            assert!(matches!(
+                Seal::read(&refused, &receipt.sandbox_id, &receipt.owner, &lease),
+                Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                    if message == "retirement seal lineage disagrees"
+            ));
+        }
+        let mut foreign_debts = debts.clone();
+        foreign_debts.home = ExpectedDebtGroup::NoEffect {
+            evidence_id: "wrong".into(),
+        };
+        row.insert(
+            EXPECTED_DEBTS,
+            mongodb::bson::serialize_to_document(&foreign_debts).unwrap(),
+        );
+        assert!(matches!(
+            Seal::read(&row, &receipt.sandbox_id, &receipt.owner, &lease),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                if message == "retirement expected debts disagree with the admitted operation"
+        ));
+        row.insert("owner_slot_released", Bson::Int32(1));
+        assert!(matches!(
+            Seal::read(&row, &receipt.sandbox_id, &receipt.owner, &lease),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                if message == "retirement seal lineage disagrees"
+        ));
     }
 }

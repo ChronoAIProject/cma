@@ -422,43 +422,65 @@ pub(in crate::store) async fn plan_workspaces_and_worktrees(
     Ok(removed_workspace_ids)
 }
 
+// formal: no decision — Project the lease field and its BSON integer value to cma_core_store::retirement_child_rules::child_known_fence.
 pub(super) fn known_fence(row: &Document) -> Option<Option<u64>> {
-    match row.get("op_lease") {
-        None | Some(Bson::Null) => Some(None),
+    use cma_core_store::retirement_child_rules::{
+        child_known_fence, ChildFenceObservation as Observed,
+    };
+
+    let observed = match row.get("op_lease") {
+        None => Observed::LeaseMissing,
+        Some(Bson::Null) => Observed::LeaseNull,
         Some(Bson::Document(lease)) => match lease.get("op_fence") {
-            Some(Bson::Int32(value)) => u64::try_from(*value).ok().map(Some),
-            Some(Bson::Int64(value)) => u64::try_from(*value).ok().map(Some),
-            _ => None,
+            None => Observed::FenceMissing,
+            Some(Bson::Null) => Observed::FenceNull,
+            Some(Bson::Int32(value)) => Observed::FenceInt32(*value),
+            Some(Bson::Int64(value)) => Observed::FenceInt64(*value),
+            Some(_) => Observed::FenceWrongType,
         },
-        _ => None,
-    }
+        Some(_) => Observed::LeaseWrongType,
+    };
+    child_known_fence(observed)
 }
 
+// formal: open — Encode the four fields selected by cma_core_store::retirement_child_rules::retirement_child_status_fields and convert its exact refusal to the existing application error.
 pub(super) fn child_status_fields(
     row: &Document,
     origin: &Origin,
     status: &str,
 ) -> Result<Document, ApplyError> {
-    let record = row.get_document("record").map_err(child_error)?;
-    if row.get_str("owner").ok() != Some(origin.owner_id.as_str())
-        || record.get_str("owner").ok() != Some(origin.owner_id.as_str())
-        || record.get_str("sandbox_id").ok() != Some(origin.sandbox_id.as_str())
-        || row.get("_id") != record.get("id")
-        || row.get("status") != record.get("status")
-        || row.get("revision") != record.get("revision")
-    {
-        return Err(child_error("retirement child lineage disagrees"));
-    }
-    let revision = row
-        .get_i64("revision")
-        .map_err(child_error)?
-        .checked_add(1)
-        .ok_or_else(|| child_error("retirement child revision overflow"))?;
+    use cma_core_store::retirement_child_rules::{
+        retirement_child_status_fields, ChildStatusObservation, ChildStatusRefusal,
+    };
+
+    let observed = row
+        .get_document("record")
+        .map(|record| ChildStatusObservation {
+            outer_owner: row.get_str("owner"),
+            record_owner: record.get_str("owner"),
+            record_sandbox: record.get_str("sandbox_id"),
+            id: (row.get("_id"), record.get("id")),
+            status: (row.get("status"), record.get("status")),
+            mirror_revision: (row.get("revision"), record.get("revision")),
+            revision: row.get_i64("revision"),
+        });
+    let fields = retirement_child_status_fields(
+        observed,
+        origin.owner_id.as_str(),
+        origin.sandbox_id.as_str(),
+        status,
+        |outer, inner| outer == inner,
+    )
+    .map_err(|error| match error {
+        ChildStatusRefusal::Decode(error) => child_error(error),
+        ChildStatusRefusal::Lineage => child_error("retirement child lineage disagrees"),
+        ChildStatusRefusal::RevisionOverflow => child_error("retirement child revision overflow"),
+    })?;
     Ok(doc! {
-        "status": status,
-        "record.status": status,
-        "revision": revision,
-        "record.revision": revision,
+        (fields.status.0): fields.status.1,
+        (fields.record_status.0): fields.record_status.1,
+        (fields.revision.0): fields.revision.1,
+        (fields.record_revision.0): fields.record_revision.1,
     })
 }
 
@@ -495,5 +517,111 @@ impl MongoSandboxStore {
         wait_for_reconciliation(context, self.core().retirement_receipt_reader(predicate))
             .await
             .map_err(SandboxStoreError::Unavailable)?
+    }
+}
+
+#[cfg(test)]
+mod child_status_tests {
+    use super::*;
+
+    #[test]
+    fn exact_bson_lease_shape_defines_whether_the_fence_is_known() {
+        assert_eq!(known_fence(&doc! {}), Some(None));
+        assert_eq!(known_fence(&doc! {"op_lease": Bson::Null}), Some(None));
+        assert_eq!(
+            known_fence(&doc! {"op_lease": {"op_fence": 0_i32}}),
+            Some(Some(0))
+        );
+        assert_eq!(
+            known_fence(&doc! {"op_lease": {"op_fence": 9_i64}}),
+            Some(Some(9))
+        );
+        for row in [
+            doc! {"op_lease": "malformed"},
+            doc! {"op_lease": {}},
+            doc! {"op_lease": {"op_fence": Bson::Null}},
+            doc! {"op_lease": {"op_fence": 9.0}},
+            doc! {"op_lease": {"op_fence": -1_i64}},
+        ] {
+            assert_eq!(known_fence(&row), None);
+        }
+    }
+
+    #[test]
+    fn exact_bson_child_fields_require_lineage_before_strict_int64_revision() {
+        let sandbox_id = layer2_core::SandboxId("sandbox-fixture".into());
+        let origin = Origin {
+            resource: crate::store::outbox_debts::DebtResource::Sandbox(sandbox_id.clone()),
+            sandbox_id,
+            owner_id: layer2_core::SubjectId("owner-fixture".into()),
+            op_id: "retire-fixture".into(),
+            op_fence: 2,
+            write_fence: 3,
+        };
+        let row = doc! {
+            "_id": "workspace-fixture", "owner": "owner-fixture", "status": "removing", "revision": 7_i64,
+            "record": {"id": "workspace-fixture", "owner": "owner-fixture", "sandbox_id": "sandbox-fixture",
+                "status": "removing", "revision": 7_i64},
+        };
+        assert_eq!(
+            child_status_fields(&row, &origin, "removed").unwrap(),
+            doc! {"status": "removed", "record.status": "removed", "revision": 8_i64, "record.revision": 8_i64}
+        );
+        for (field, value) in [
+            ("owner", "foreign-owner"),
+            ("sandbox_id", "foreign-sandbox"),
+            ("id", "foreign-id"),
+            ("status", "foreign-status"),
+        ] {
+            let mut foreign = row.clone();
+            foreign.insert("revision", 7_i32);
+            let record = foreign.get_document_mut("record").unwrap();
+            record.insert("revision", 7_i32);
+            record.insert(field, value);
+            assert!(
+                matches!(
+                    child_status_fields(&foreign, &origin, "removed"),
+                    Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                        if message == "retirement child lineage disagrees"
+                ),
+                "{field}"
+            );
+        }
+        let mut absent_mirrors = row.clone();
+        for (outside, inside) in [("_id", "id"), ("status", "status")] {
+            absent_mirrors.remove(outside);
+            absent_mirrors
+                .get_document_mut("record")
+                .unwrap()
+                .remove(inside);
+        }
+        assert_eq!(
+            child_status_fields(&absent_mirrors, &origin, "removed").unwrap(),
+            doc! {"status": "removed", "record.status": "removed", "revision": 8_i64, "record.revision": 8_i64}
+        );
+        let mut bad = row.clone();
+        bad.insert("revision", 7_i32);
+        assert!(matches!(
+            child_status_fields(&bad, &origin, "removed"),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                if message == "retirement child lineage disagrees"
+        ));
+        bad.get_document_mut("record")
+            .unwrap()
+            .insert("revision", 7_i32);
+        let expected = bad.get_i64("revision").unwrap_err().to_string();
+        assert!(matches!(
+            child_status_fields(&bad, &origin, "removed"),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(message))) if message == expected
+        ));
+        bad.insert("revision", i64::MAX);
+        bad.get_document_mut("record")
+            .unwrap()
+            .insert("revision", i64::MAX);
+        assert!(matches!(
+            child_status_fields(&bad, &origin, "removed"),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                if message == "retirement child revision overflow"
+        ));
     }
 }

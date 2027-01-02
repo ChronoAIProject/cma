@@ -338,7 +338,7 @@ fn write_refusal(refusal: RetirementWriteRefusal) -> ApplyError {
 mod tests {
     use super::*;
     use mongodb::bson::{doc, Bson};
-    use mongodb::error::{BulkWriteError, WriteError};
+    use mongodb::error::{BulkWriteError, WriteConcernError, WriteError, WriteFailure};
     use mongodb::results::UpdateResult;
 
     fn plan(check: WriteCheck, error_class: WriteErrorClass) -> PlannedWrite {
@@ -418,8 +418,42 @@ mod tests {
             ApplyError::Domain(SandboxStoreError::SequenceConflict)
         ));
         assert!(matches!(
-            classify_bulk_error(&writes[..1], ErrorKind::BulkWrite(batch).into()),
+            classify_bulk_error(&writes[..1], ErrorKind::BulkWrite(batch.clone()).into()),
             ApplyError::Driver(_)
+        ));
+
+        let concern: WriteConcernError = mongodb::bson::deserialize_from_document(doc! {
+            "code": 64_i32, "codeName": "WriteConcernFailed", "errmsg": "synthetic",
+        })
+        .unwrap();
+        let mut with_concern = batch.clone();
+        with_concern.write_concern_errors.push(concern);
+        assert!(matches!(
+            classify_bulk_error(&writes, ErrorKind::BulkWrite(with_concern).into()),
+            ApplyError::Driver(error) if matches!(
+                error.kind.as_ref(),
+                ErrorKind::BulkWrite(failed)
+                    if failed.write_concern_errors[0].code == 64 && failed.write_errors[&1].code == 11_000
+            )
+        ));
+
+        let labelled: WriteConcernError = mongodb::bson::deserialize_from_document(doc! {
+            "code": 64_i32, "codeName": "WriteConcernFailed", "errmsg": "synthetic",
+            "errorLabels": [UNKNOWN_TRANSACTION_COMMIT_RESULT],
+        })
+        .unwrap();
+        let mut uncertain: mongodb::error::Error =
+            ErrorKind::Write(WriteFailure::WriteConcernError(labelled)).into();
+        // The public SDK fields let this fixture attach the real driver label to
+        // the same duplicate-only bulk details without issuing a database write.
+        uncertain.kind = Box::new(ErrorKind::BulkWrite(batch));
+        assert!(uncertain.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT));
+        assert!(matches!(
+            classify_bulk_error(&writes, uncertain),
+            ApplyError::Driver(error)
+                if error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
+                    && matches!(error.kind.as_ref(), ErrorKind::BulkWrite(failed)
+                        if failed.write_concern_errors.is_empty() && failed.write_errors[&1].code == 11_000)
         ));
     }
 }
