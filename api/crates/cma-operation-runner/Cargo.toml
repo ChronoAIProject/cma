@@ -4909,3 +4909,21 @@ items = [
     "fenced_timeout::retire_sandbox_rules::retirement_home_commit",
     "fenced_timeout::retire_sandbox_rules::retirement_home_write",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep unavailable timing observations distinct from confirmed expiry."
+items = [
+    "fenced_timeout::timeout_observation_rules",
+    "fenced_timeout::timeout_observation_rules::CustodyClock",
+    "fenced_timeout::timeout_observation_rules::CustodyClock::Expired",
+    "fenced_timeout::timeout_observation_rules::CustodyClock::LookAgain",
+    "fenced_timeout::timeout_observation_rules::CustodyClock::Wait",
+    "fenced_timeout::timeout_observation_rules::CustodyClock::Wait::0",
+    "fenced_timeout::timeout_observation_rules::TimedEffect",
+    "fenced_timeout::timeout_observation_rules::TimedEffect::LookAgain",
+    "fenced_timeout::timeout_observation_rules::TimedEffect::Observed",
+    "fenced_timeout::timeout_observation_rules::TimedEffect::Observed::0",
+    "fenced_timeout::timeout_observation_rules::custody_clock",
+    "fenced_timeout::timeout_observation_rules::timed_effect",
+]
