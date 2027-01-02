@@ -1,6 +1,6 @@
 --- a/src/agent_titles/title_evidence.rs
 +++ b/src/agent_titles/title_evidence.rs
-@@ -81,3 +81,2 @@
+@@ -89,3 +89,2 @@
          && first.appended_at == expected.appended_at
 -        && matches!(rows[1], TitleSourceRow::Owner)
          && matches!(rows[2], TitleSourceRow::Agent)

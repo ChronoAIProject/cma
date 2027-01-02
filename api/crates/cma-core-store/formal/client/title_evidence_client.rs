@@ -8,7 +8,11 @@ verus! {
             answer: Some(TitleMessage::Agent(9)), end: Some(12),
         };
         let accepted = indexed_title_plan(5, certified);
-        assert(accepted == IndexedTitlePlan::Read([5, 6, 9, 12])); // checks indexed_title_plan_rule with title_evidence_client::plan in title_evidence::exact_certified_points_follow_identity_before_eligibility
+        let ghost exact = match accepted {
+            IndexedTitlePlan::Read(points) => points@ =~= seq![5u64, 6u64, 9u64, 12u64],
+            _ => false,
+        };
+        assert(exact); // checks indexed_title_plan_rule with title_evidence_client::plan in title_evidence::exact_certified_points_follow_identity_before_eligibility
         let wrong = indexed_title_plan(4, IndexedTitleFacts { eligible: false, ..certified });
         assert(wrong == IndexedTitlePlan::Corrupt);
         let owner_answer = indexed_title_plan(5, IndexedTitleFacts {
@@ -25,7 +29,7 @@ verus! {
     fn witness(expected: TitleStart, rows: &[TitleSourceRow]) {
         let fixture = TitleStart { turn: 5, origin: Some("origin"), model: Some("model"), appended_at: "time" };
         let wrong = [TitleSourceRow::Started(fixture), TitleSourceRow::Agent,
-            TitleSourceRow::Owner, TitleSourceRow::Completed(5)];
+            TitleSourceRow::Agent, TitleSourceRow::Completed(5)];
         let refused = indexed_title_source(fixture, &wrong);
         assert(!refused); // checks indexed_title_source_rule with title_evidence_client::witness in title_evidence::ordered_source_points_must_witness_the_certified_turn
         let exact = [TitleSourceRow::Started(fixture), TitleSourceRow::Owner,

@@ -76,8 +76,16 @@ pub fn indexed_title_source(expected: TitleStart<'_>, rows: &[TitleSourceRow<'_>
         return false;
     };
     first.turn == expected.turn
-        && first.origin == expected.origin
-        && first.model == expected.model
+        && match (first.origin, expected.origin) {
+            (None, None) => true,
+            (Some(first), Some(expected)) => first == expected,
+            _ => false,
+        }
+        && match (first.model, expected.model) {
+            (None, None) => true,
+            (Some(first), Some(expected)) => first == expected,
+            _ => false,
+        }
         && first.appended_at == expected.appended_at
         && matches!(rows[1], TitleSourceRow::Owner)
         && matches!(rows[2], TitleSourceRow::Agent)
