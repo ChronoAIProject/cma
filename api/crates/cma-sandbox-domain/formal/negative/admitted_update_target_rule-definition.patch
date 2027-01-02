@@ -1,0 +1,5 @@
+--- a/src/runtime_image_spec.rs
++++ b/src/runtime_image_spec.rs
+@@ -19,1 +19,1 @@
+-    &&& (target is Some) == admitted
++    &&& (target is Some ==> admitted)

@@ -941,3 +941,6 @@ fn retirement_credential_evidence_boundaries() {
         );
     }
 }
+
+#[path = "runtime_image.rs"]
+mod runtime_image;

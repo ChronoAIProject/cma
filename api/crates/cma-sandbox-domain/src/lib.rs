@@ -50,3 +50,5 @@ pub use repository_credential_requirement::RepositoryCredentialRequirement;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
+
+pub mod runtime_image;
