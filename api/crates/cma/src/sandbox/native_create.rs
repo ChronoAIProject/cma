@@ -251,7 +251,7 @@ impl SandboxWorker {
         })
     }
 
-    // formal: blocked — Run the cold Create through the provision port. | timing and async effects | provision_sandbox_executes checks the exact admitted kind and phase before recording time. The Runner then orders the real storage, issuer and runtime effects. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
+    // formal: blocked — Run the cold Create through the provision port. | timing and async effects | provision_sandbox_executes checks the exact admitted kind and phase before recording time. The Runner then orders the real storage, issuer and runtime effects. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install, sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
     pub(in crate::sandbox) async fn execute_cold_create(
         &self,
         store: &MongoSandboxStore,
@@ -492,7 +492,7 @@ impl ProvisionSandboxPort for ColdCreateEffects<'_> {
         provision_credential_source(&parent.credential.source)
     }
 
-    // formal: blocked — Issue through the admitted managed credential controller. | custody and issuer effects | provision_issuance selects the exact issuer and carries its first refusal to the original settlement. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::lost_mint_reply_then_retire_closes_late_issuance
+    // formal: blocked — Issue through the admitted managed credential controller. | custody and issuer effects | provision_issuance selects the exact issuer and carries its first refusal to the original settlement. | sandbox::worker_tests::home_tests::preflight_takeover::cold_engine_uncertain_mint_settles_rollback_without_bootstrap
     async fn issue_managed(&self, parent: &Sandbox) -> Result<CredentialMaterial, PhaseBError> {
         use ProvisionIssuanceAction as Action;
         use ProvisionIssuanceObservation as Observation;

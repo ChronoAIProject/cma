@@ -233,6 +233,34 @@ async fn outstanding_home_post_and_scoped_absence_never_grant_a_second_post() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_engine_uncertain_mint_settles_rollback_without_bootstrap() {
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, RollbackCause, TimeoutPersistence as _,
+    };
+
+    let fixture = ColdHomeFixture::new(vec![]).await;
+    fixture.harness.backend.record_credential_requests();
+    fixture.provider.lose_next_mint_reply();
+    assert!(matches!(
+        fixture.create_with_engine(&fixture.claim, true).await,
+        Err(PhaseBError::Fatal)
+    ));
+    assert_eq!(fixture.provider.mint_requests().len(), 1);
+    assert!(fixture.harness.backend.bootstrap_requests().is_empty());
+    assert_eq!(
+        fixture
+            .store
+            .sandbox_phases("provisioning")
+            .mark_fencing_rollback(&fixture.claim, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused)
+    );
+    fixture.database.drop().await.unwrap();
+}
+
 async fn assert_late_home_is_reused_after_takeover(original_engine: bool) {
     let api = Arc::new(PvcApi::default());
     api.hold_post.store(true, Ordering::SeqCst);

@@ -231,9 +231,18 @@ async fn successor_ends_a_create_whose_predecessor_lost_the_result() {
         PhaseBError::RetryAfter(_)
     ));
     assert_eq!(phase(&fixture).await, OpExecPhase::Executing);
+    assert!(matches!(
+        create_issuance_refusal(&fixture.store, &operation, CredentialError::Uncertain).await,
+        PhaseBError::Fatal
+    ));
     assert_eq!(
-        rule(&fixture, LostIssuance::Settled).await,
-        Confirmed::Applied(RollbackCause::EffectRefused)
+        fixture
+            .store
+            .sandbox_phases("provisioning")
+            .mark_fencing_rollback(&operation, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused)
     );
     assert_eq!(phase(&fixture).await, OpExecPhase::FencingRollback);
     assert_eq!(fixture.peer.count_route("POST", "/api/v1/api-keys"), 1);

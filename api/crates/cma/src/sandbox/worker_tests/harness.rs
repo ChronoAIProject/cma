@@ -179,11 +179,22 @@ impl Harness {
         adapter: Arc<dyn SandboxAdapter>,
         image: &str,
     ) -> Arc<SandboxWorker> {
+        self.worker_with_provision_engine(holder, adapter, image, false)
+    }
+
+    pub(super) fn worker_with_provision_engine(
+        &self,
+        holder: &str,
+        adapter: Arc<dyn SandboxAdapter>,
+        image: &str,
+        enabled: bool,
+    ) -> Arc<SandboxWorker> {
         let dependencies =
             self.worker_dependencies(self.store.clone(), adapter, self.credentials.clone());
         let mut config = SandboxWorkerConfig::new(holder, "test", image, self.policy.clone());
         config.lease_duration = Duration::from_secs(60);
         config.retry_delay = Duration::from_secs(5);
+        config.provision_engine_enabled = enabled;
         SandboxWorker::new(dependencies, config)
     }
 

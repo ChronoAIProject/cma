@@ -117,16 +117,29 @@ async fn cold_native_receiver_requires_the_original_recorded_allocation() {
 }
 
 pub(super) async fn exercise_bootstrap_replay(source: Source) {
-    exercise_bootstrap_with_policy(source, false).await
+    for original_engine in [false, true] {
+        Box::pin(exercise_bootstrap_with_policy(
+            source,
+            false,
+            original_engine,
+            !original_engine,
+        ))
+        .await;
+    }
 }
 
 pub(in crate::sandbox::worker_tests::execution_tests) async fn exercise_bootstrap_policy_replay(
     source: Source,
 ) {
-    exercise_bootstrap_with_policy(source, true).await
+    exercise_bootstrap_with_policy(source, true, false, false).await
 }
 
-async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
+async fn exercise_bootstrap_with_policy(
+    source: Source,
+    verify_policy: bool,
+    original_engine: bool,
+    replacement_engine: bool,
+) {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use layer2_core::sandbox::SandboxCredentialSource;
 
@@ -137,7 +150,7 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
     let key = fixture_key();
     let at = layer2_core::now_rfc3339();
     let provider = RoutedCredentialProvider::new(custody.clone()).await;
-    let credentials = Some(provider.controller.as_ref());
+    let credentials = (source == Source::Managed).then_some(provider.controller.as_ref());
     let binding = if source == Source::Binding {
         Some(stage_binding(&database, &*custody, &mut sandbox, &at).await)
     } else {
@@ -167,9 +180,14 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
         ) as Arc<dyn SandboxAdapter>
     };
     let adapter = make_adapter();
-    let worker = |member: &str, adapter, execution| {
+    let worker = |member: &str, adapter, execution, engine_enabled| {
         if !verify_policy {
-            return harness.worker_with_runtime_image(member, adapter, NATIVE_POOL_FIXTURE_IMAGE);
+            return harness.worker_with_provision_engine(
+                member,
+                adapter,
+                NATIVE_POOL_FIXTURE_IMAGE,
+                engine_enabled,
+            );
         }
         SandboxWorker::new(
             harness.worker_dependencies(
@@ -186,7 +204,12 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
             .with_execution(execution),
         )
     };
-    let original = worker("original", adapter.clone(), custom_execution());
+    let original = worker(
+        "original",
+        adapter.clone(),
+        custom_execution(),
+        original_engine,
+    );
     // This fixture's fresh backend assigns runtime-1 to its first allocation.
     let runtime = RuntimeHandle::new("runtime-1");
     let before = parent.revision;
@@ -195,13 +218,37 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
         .save_cold_create_progress(ctx, before, &parent)
         .await
         .unwrap();
+    harness.backend.record_credential_requests();
+    if source == Source::Provided && original_engine {
+        let materials = database.collection::<Document>("sandbox_credentials");
+        let filter = doc! {"sandbox_id": ctx.sandbox_id.as_str(), "generation": 1_i64};
+        let saved = materials
+            .find_one_and_delete(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let attempt = || original.execute_cold_create_in_fixture_scope(&store, None, &custody, ctx);
+        assert!(matches!(attempt().await, Err(PhaseBError::RetryAfter(_))));
+        let mut unreadable = saved.clone();
+        unreadable.insert("document_schema_version", -1_i64);
+        materials.insert_one(unreadable).await.unwrap();
+        assert!(matches!(attempt().await, Err(PhaseBError::RetryAfter(_))));
+        assert!(harness.backend.bootstrap_requests().is_empty());
+        assert_eq!(
+            materials
+                .replace_one(filter, saved)
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+    }
     let bootstrap_key = layer2_core::DeterministicKeyTree::new(
         ctx.sandbox_id.as_str(),
         &ctx.lease.op_id,
         ctx.lease.originating_fence(),
     )
     .supervisor_operation_key("bootstrap");
-    harness.backend.record_credential_requests();
     harness
         .backend
         .lose_next_lifecycle_response(&runtime, bootstrap_key.as_str());
@@ -256,6 +303,7 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
         "replacement",
         make_adapter(),
         ProvisioningExecution::default(),
+        replacement_engine,
     );
     let receipt = replacement
         .execute_cold_create_in_fixture_scope(&store, credentials, &custody, &ctx)

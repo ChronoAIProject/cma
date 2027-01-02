@@ -237,6 +237,7 @@ impl SandboxCredentialCustody for MemoryCustody {
 #[derive(Default)]
 struct ProviderState {
     mints: Arc<AtomicUsize>,
+    lose_mint_reply: AtomicBool,
     revoke_failures: AtomicUsize,
     revoked: Mutex<Vec<String>>,
     mint_requests: Mutex<Vec<serde_json::Value>>,
@@ -296,19 +297,28 @@ async fn services(State(state): State<Arc<ProviderState>>) -> Json<serde_json::V
 async fn mint(
     State(state): State<Arc<ProviderState>>,
     Json(body): Json<serde_json::Value>,
-) -> Json<serde_json::Value> {
+) -> (StatusCode, Json<serde_json::Value>) {
     state.mint_requests.lock().unwrap().push(body.clone());
     let number = state.mints.fetch_add(1, Ordering::SeqCst) + 1;
-    Json(serde_json::json!({
-        "id": format!("provider-key-{number}"),
-        "full_key": format!("plaintext-key-{number}"),
-        "scopes": "proxy read",
-        "state_version": number,
-        "allowed_service_ids": body["allowed_service_ids"],
-        "allowed_node_ids": body["allowed_node_ids"],
-        "allow_all_services": false,
-        "allow_all_nodes": false
-    }))
+    if state.lose_mint_reply.swap(false, Ordering::SeqCst) {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::Value::Null),
+        );
+    }
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "id": format!("provider-key-{number}"),
+            "full_key": format!("plaintext-key-{number}"),
+            "scopes": "proxy read",
+            "state_version": number,
+            "allowed_service_ids": body["allowed_service_ids"],
+            "allowed_node_ids": body["allowed_node_ids"],
+            "allow_all_services": false,
+            "allow_all_nodes": false
+        })),
+    )
 }
 
 async fn revoke(State(state): State<Arc<ProviderState>>, Path(id): Path<String>) -> StatusCode {
@@ -402,6 +412,10 @@ impl RoutedCredentialProvider {
 
     pub(in crate::sandbox) fn mint_requests(&self) -> Vec<serde_json::Value> {
         self.effects.mint_requests.lock().unwrap().clone()
+    }
+
+    pub(in crate::sandbox) fn lose_next_mint_reply(&self) {
+        self.effects.lose_mint_reply.store(true, Ordering::SeqCst);
     }
 
     pub(in crate::sandbox) fn revoked(&self) -> Vec<String> {
