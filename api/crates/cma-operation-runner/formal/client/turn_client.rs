@@ -831,4 +831,27 @@ pub fn check_turn_pacing(input: PacingInput) {
         && tie is Control && short is Remaining && normal is Remaining;
     assert(exact); // checks turn_pacing_result with turn_client::check_turn_pacing in fenced_timeout::turn::cooldown_preserves_retry_and_queue_deadline_ties
 }
+
+pub fn check_turn_authority(check: AuthorityCheck<'_>) {
+    let step = turn_authority(check);
+    let expired = turn_authority(AuthorityCheck::Window { remaining: 0, credit: true });
+    let source = turn_authority(AuthorityCheck::Source { continuation: true, guard: false });
+    let guard = turn_authority(AuthorityCheck::Source { continuation: false, guard: true });
+    let revoked = turn_authority(AuthorityCheck::Revoked);
+    let timeout = turn_authority(AuthorityCheck::GuardTimeout);
+    let snapshot = turn_authority(AuthorityCheck::SnapshotTimeout);
+    let policy = PolicyStamp { sandbox: "s", created_at: "at", revision: 7 };
+    let changed = turn_authority(AuthorityCheck::Policy {
+        original: policy, current: PolicyStamp { revision: 8, ..policy },
+    });
+    let ordinary = turn_authority(AuthorityCheck::Lineage { exact: true, credit: false });
+    let credit = turn_authority(AuthorityCheck::Lineage { exact: true, credit: true });
+    let ghost exact = (step is ReadScope ==> (check matches AuthorityCheck::Policy { original, current }
+        && original.sandbox@ == current.sandbox@ && original.created_at@ == current.created_at@
+        && original.revision == current.revision))
+        && expired is Revalidate && source is NotFound && guard is CheckSource
+        && revoked is NotFound && timeout is Unavailable && snapshot is Revalidate
+        && changed is Conflict && ordinary is Accept && credit is Credit;
+    assert(exact); // checks turn_authority_result with turn_client::check_turn_authority in fenced_timeout::turn::authority_checks_the_original_policy_and_source_before_input
+}
 }

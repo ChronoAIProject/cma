@@ -2072,3 +2072,99 @@ pub fn turn_pacing(input: PacingInput) -> PacingStep {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PolicyStamp<'a> {
+    pub sandbox: &'a str,
+    pub created_at: &'a str,
+    pub revision: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AuthorityCheck<'a> {
+    Window { remaining: u128, credit: bool },
+    Source { continuation: bool, guard: bool },
+    Revoked,
+    Unavailable,
+    RenewalRequired,
+    GuardTimeout,
+    SnapshotTimeout,
+    Policy { original: PolicyStamp<'a>, current: PolicyStamp<'a> },
+    Scope { exact: bool },
+    Lineage { exact: bool, credit: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorityStep {
+    Revalidate,
+    Resource,
+    Credit,
+    NotFound,
+    Unavailable,
+    CheckSource,
+    ReadSnapshot,
+    Conflict,
+    ReadScope,
+    CheckLineage,
+    Accept,
+}
+
+// Rule — Check authority before source custody, then policy, scope and exact ancestry.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_authority_result(check, step),
+))]
+pub fn turn_authority(check: AuthorityCheck<'_>) -> AuthorityStep {
+    match check {
+        AuthorityCheck::Window { remaining, credit } => {
+            if remaining == 0 {
+                return AuthorityStep::Revalidate;
+            }
+            if credit {
+                AuthorityStep::Credit
+            } else {
+                AuthorityStep::Resource
+            }
+        }
+        AuthorityCheck::Source { continuation, guard } => {
+            if guard {
+                return AuthorityStep::CheckSource;
+            }
+            if continuation {
+                return AuthorityStep::NotFound;
+            }
+            AuthorityStep::ReadSnapshot
+        }
+        AuthorityCheck::Revoked => AuthorityStep::NotFound,
+        AuthorityCheck::Unavailable | AuthorityCheck::RenewalRequired | AuthorityCheck::GuardTimeout =>
+            AuthorityStep::Unavailable,
+        AuthorityCheck::SnapshotTimeout => AuthorityStep::Revalidate,
+        AuthorityCheck::Policy { original, current } => {
+            if original.sandbox != current.sandbox || original.created_at != current.created_at
+                || original.revision != current.revision
+            {
+                return AuthorityStep::Conflict;
+            }
+            AuthorityStep::ReadScope
+        }
+        AuthorityCheck::Scope { exact } => {
+            if exact {
+                AuthorityStep::CheckLineage
+            } else {
+                AuthorityStep::Conflict
+            }
+        }
+        AuthorityCheck::Lineage { exact, credit } => {
+            if !exact {
+                return AuthorityStep::Conflict;
+            }
+            if credit {
+                AuthorityStep::Credit
+            } else {
+                AuthorityStep::Accept
+            }
+        }
+    }
+}

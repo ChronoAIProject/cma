@@ -1497,3 +1497,32 @@ fn cooldown_preserves_retry_and_queue_deadline_ties() {
     assert_eq!(turn_pacing(cooldown(true, 5, 0)), Remaining);
     assert_eq!(turn_pacing(cooldown(false, 5, 5)), Remaining);
 }
+
+#[test]
+fn authority_checks_the_original_policy_and_source_before_input() {
+    use AuthorityStep::*;
+    assert_eq!(turn_authority(AuthorityCheck::Window { remaining: 0, credit: true }), Revalidate);
+    assert_eq!(turn_authority(AuthorityCheck::Window { remaining: 1, credit: false }), Resource);
+    assert_eq!(turn_authority(AuthorityCheck::Window { remaining: 1, credit: true }), Credit);
+    assert_eq!(turn_authority(AuthorityCheck::Source { continuation: true, guard: false }), NotFound);
+    assert_eq!(turn_authority(AuthorityCheck::Source { continuation: false, guard: true }), CheckSource);
+    assert_eq!(turn_authority(AuthorityCheck::Source { continuation: false, guard: false }), ReadSnapshot);
+    assert_eq!(turn_authority(AuthorityCheck::Revoked), NotFound);
+    assert_eq!(turn_authority(AuthorityCheck::GuardTimeout), Unavailable);
+    assert_eq!(turn_authority(AuthorityCheck::RenewalRequired), Unavailable);
+    assert_eq!(turn_authority(AuthorityCheck::SnapshotTimeout), Revalidate);
+    let original = PolicyStamp { sandbox: "s", created_at: "at", revision: 7 };
+    assert_eq!(turn_authority(AuthorityCheck::Policy { original, current: original }), ReadScope);
+    for current in [
+        PolicyStamp { sandbox: "other", ..original },
+        PolicyStamp { created_at: "ax", ..original },
+        PolicyStamp { revision: 8, ..original },
+    ] {
+        assert_eq!(turn_authority(AuthorityCheck::Policy { original, current }), Conflict);
+    }
+    assert_eq!(turn_authority(AuthorityCheck::Scope { exact: false }), Conflict);
+    assert_eq!(turn_authority(AuthorityCheck::Scope { exact: true }), CheckLineage);
+    assert_eq!(turn_authority(AuthorityCheck::Lineage { exact: false, credit: true }), Conflict);
+    assert_eq!(turn_authority(AuthorityCheck::Lineage { exact: true, credit: true }), Credit);
+    assert_eq!(turn_authority(AuthorityCheck::Lineage { exact: true, credit: false }), Accept);
+}

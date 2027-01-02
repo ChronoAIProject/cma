@@ -682,4 +682,28 @@ pub open spec fn turn_pacing_result(input: PacingInput, step: PacingStep) -> boo
                 || (step is Remaining && requested >= remaining && (!interrupt || control >= remaining)),
     }
 }
+
+pub open spec fn turn_authority_result(check: AuthorityCheck<'_>, step: AuthorityStep) -> bool {
+    match check {
+        AuthorityCheck::Window { remaining, credit } => (step is Revalidate && remaining == 0)
+            || (step is Resource && remaining > 0 && !credit)
+            || (step is Credit && remaining > 0 && credit),
+        AuthorityCheck::Source { continuation, guard } => (step is CheckSource && guard)
+            || (step is NotFound && !guard && continuation)
+            || (step is ReadSnapshot && !guard && !continuation),
+        AuthorityCheck::Revoked => step is NotFound,
+        AuthorityCheck::Unavailable | AuthorityCheck::RenewalRequired | AuthorityCheck::GuardTimeout =>
+            step is Unavailable,
+        AuthorityCheck::SnapshotTimeout => step is Revalidate,
+        AuthorityCheck::Policy { original, current } => {
+            let same = original.sandbox@ == current.sandbox@ && original.created_at@ == current.created_at@
+                && original.revision == current.revision;
+            (step is ReadScope && same) || (step is Conflict && !same)
+        }
+        AuthorityCheck::Scope { exact } =>
+            (step is CheckLineage && exact) || (step is Conflict && !exact),
+        AuthorityCheck::Lineage { exact, credit } => (step is Credit && exact && credit)
+            || (step is Accept && exact && !credit) || (step is Conflict && !exact),
+    }
+}
 }
