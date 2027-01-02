@@ -1,6 +1,7 @@
 //! Application retirement after the owner's attempt. Each observation selects
 //! the next effect or the disposition of the original attempt.
 use crate::person_access::{app_may_end_key, StoredAccess};
+use crate::retirement_custody::{custody, Custody, Local};
 use crate::rules::{browser_expiry_is_live, valid_provider_key_id};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -77,9 +78,7 @@ pub enum Observation<'a> {
     },
     Locate {
         id: &'a str,
-        current: bool,
-        pending: bool,
-        debt: bool,
+        local: Local<'a>,
         recovery: Recovery,
     },
     Debt {
@@ -235,14 +234,8 @@ pub fn retirement(observation: Observation<'_>) -> Action {
         }
         Observation::BeforeParent { claim } => return if claim { ReadParent } else { LostClaim },
         Observation::Parent { present } => return if present { ReadAccess } else { Keep },
-        Observation::Locate {
-            id,
-            current,
-            pending,
-            debt,
-            ..
-        } => {
-            let displaced = debt && !current && !pending;
+        Observation::Locate { id, local, .. } => {
+            let displaced = matches!(custody(id, local, None), Custody::Displaced);
             let valid = valid_provider_key_id(id);
             return if valid && !displaced && recoverable {
                 InspectCustody

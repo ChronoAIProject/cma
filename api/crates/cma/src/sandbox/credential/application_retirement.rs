@@ -1,10 +1,11 @@
 //! The application path for managed keys, entered after the owner attempt.
 use super::*;
 use cma_auth::access_retirement::{retirement, Action, Observation, OwnerAttempt, Recovery, Scope};
+use cma_auth::retirement_custody::Local;
 
 impl ManagedSandboxCredentials {
     // Order before DELETE: the_application_only_ends_displaced_managed_keys_after_owner_absence.
-    // formal: blocked — Read custody and owner access before checking the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement. | displaced_debt_rechecks_the_claim_after_delete
+    // formal: blocked — Read custody and owner access before checking the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement and retirement_custody::custody and cma-sandbox-domain sandbox_operation::operation_owns_work. | displaced_debt_rechecks_the_claim_after_delete
     pub(in crate::sandbox::credential) async fn end_retired_key(
         &self,
         sandbox: &Sandbox,
@@ -27,14 +28,24 @@ impl ManagedSandboxCredentials {
             owns_work: sandbox.in_flight_operation().is_some(),
             managed: keys.source.is_managed(),
         };
+        let debt: Vec<_> = keys
+            .revoke_debt
+            .iter()
+            .map(|key| key.provider_key_id.as_str())
+            .collect();
         let (displaced, named) = match retirement(Observation::Locate {
             id,
-            current: keys.current.iter().any(|key| key.provider_key_id == id),
-            pending: keys.pending.iter().any(|key| key.provider_key_id == id),
-            debt: keys
-                .revoke_debt
-                .iter()
-                .any(|debt| debt.provider_key_id == id),
+            local: Local {
+                current: keys
+                    .current
+                    .as_ref()
+                    .map(|key| key.provider_key_id.as_str()),
+                pending: keys
+                    .pending
+                    .as_ref()
+                    .map(|key| key.provider_key_id.as_str()),
+                debt: &debt,
+            },
             recovery,
         }) {
             Action::Located { displaced, named } => (displaced, named),

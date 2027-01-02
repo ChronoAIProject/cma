@@ -1,5 +1,6 @@
 use cma_auth::access_retirement::*;
 use cma_auth::person_access::StoredAccess;
+use cma_auth::retirement_custody::{custody, Custody, Inventory, Local, Material, Row};
 use vstd::prelude::*;
 
 verus! {
@@ -8,7 +9,7 @@ pub fn check_recovery(scope: Scope<'_>, id: &str, retiring: bool, owns_work: boo
     let recovery = Recovery { retiring, owns_work, managed };
     let allowed = retiring && managed && owns_work;
     let valid = cma_auth::rules::valid_provider_key_id(id);
-    let locate = retirement(Observation::Locate { id, current: false, pending: false, debt: false, recovery });
+    let locate = retirement(Observation::Locate { id, local: Local { current: None, pending: None, debt: &[] }, recovery });
     let sealed = retirement(Observation::Debt {
         owner: OwnerAttempt::Hold { reauthorization: true }, expected: scope, actual: scope,
         recovery, id, access: Some(StoredAccess::Absent), claim: true,
@@ -18,8 +19,36 @@ pub fn check_recovery(scope: Scope<'_>, id: &str, retiring: bool, owns_work: boo
         recovery, displaced, named: true, claim: true, access: Some(StoredAccess::Absent),
     });
     assert((locate is InspectCustody) == (valid && allowed));
+    assert(!managed ==> sealed is Keep); // checks retirement_rule as retirement_managed with access_retirement_client::check_recovery in access_recovery::each_condition_is_required_even_with_a_live_claim definition of access_retirement::retirement
+    assert(!owns_work ==> sealed is Keep); // checks retirement_rule as retirement_operation with access_retirement_client::check_recovery in access_recovery::each_condition_is_required_even_with_a_live_claim definition of access_retirement::retirement
     assert((sealed is EndKey) == (valid && allowed));
     assert((direct is EndKey) == (allowed || (managed && displaced)));
+}
+
+pub fn check_custody(id: &str, owner: &str, sandbox: &str, foreign: &str) {
+    let empty = Local { current: None, pending: None, debt: &[] };
+    let row = Row { owner, sandbox, id };
+    let good = Material { row, same_source: true, matches_source: true };
+    let other = Row { owner: foreign, sandbox, id };
+    let bad = Material { row: other, same_source: true, matches_source: true };
+    let invalid = Material { row, same_source: true, matches_source: false };
+    let different = Material { row, same_source: false, matches_source: true };
+    let initial = custody(id, empty, None);
+    let loaded = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[], revocations: None }));
+    assert(initial is ReadMaterials && loaded is ReadRevocations);
+    let first = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[bad, good], revocations: None }));
+    let early = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[good, bad], revocations: None }));
+    let wrong = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[different], revocations: None }));
+    let broken = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[invalid], revocations: None }));
+    assert(owner@ != foreign@ ==> first is BadMaterial);
+    assert(early is Named && wrong is BadMaterial && broken is BadMaterial);
+    let debt = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[], revocations: Some(&[other, row]) }));
+    assert(owner@ != foreign@ ==> debt is BadRevocation);
+    let local = custody(id, Local { current: None, pending: Some(id), debt: &[id] }, None);
+    let displaced = custody(id, Local { current: None, pending: None, debt: &[id] }, None);
+    assert(local is Named && displaced is Displaced);
+    let absent = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[], revocations: Some(&[]) }));
+    assert(absent is Missing); // checks custody_rule with access_retirement_client::check_custody in access_recovery::the_first_decisive_custody_row_wins
 }
 
 pub fn check_retirement(scope: Scope<'_>, id: &str, claim: bool, ended: bool, status: Option<u16>) {
@@ -69,7 +98,7 @@ pub fn check_retirement(scope: Scope<'_>, id: &str, claim: bool, ended: bool, st
         expected: scope, actual: scope, recovery: parent, id, access: Some(StoredAccess::Working), claim: true,
     });
     assert(lost is LostClaim && live is Retry);
-    let pending = retirement(Observation::Locate { id, current: false, pending: true, debt: true, recovery: parent });
+    let pending = retirement(Observation::Locate { id, local: Local { current: None, pending: Some(id), debt: &[id] }, recovery: parent });
     assert(pending == (Action::Located { displaced: false, named: false }));
     let absent = retirement(Observation::Managed {
         owner: OwnerAttempt::Managed { approval_needed: true },

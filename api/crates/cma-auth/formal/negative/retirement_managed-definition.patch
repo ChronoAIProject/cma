@@ -1,0 +1,6 @@
+--- a/src/access_retirement_spec.rs
++++ b/src/access_retirement_spec.rs
+@@ -68,2 +68,3 @@
+             let assent = owner_path(owner) is CheckSeal;
++            (recovery.retiring && recovery.owns_work && !recovery.managed && result is EndKey) ||
+             retirement_authority(assent, recovering(recovery) && same_scope(expected, actual)

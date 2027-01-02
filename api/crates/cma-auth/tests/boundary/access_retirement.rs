@@ -1,3 +1,4 @@
+use cma_auth::retirement_custody::Local;
 use cma_auth::{access_retirement::*, person_access::StoredAccess};
 use Action::*;
 use StoredAccess::{Absent, UsedUp, Working};
@@ -163,11 +164,14 @@ fn displaced_keys_require_an_exact_debt_and_no_contrary_issuance() {
         (false, false, true, true),
     ] {
         let locate = |id, retiring| {
+            let debts = [id];
             retirement(Observation::Locate {
                 id,
-                current,
-                pending,
-                debt,
+                local: Local {
+                    current: current.then_some(id),
+                    pending: pending.then_some(id),
+                    debt: if debt { &debts } else { &[] },
+                },
                 recovery: parent(retiring, true),
             })
         };

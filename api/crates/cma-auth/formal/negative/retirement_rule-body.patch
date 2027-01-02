@@ -1,6 +1,6 @@
 --- a/src/access_retirement.rs
 +++ b/src/access_retirement.rs
-@@ -355,3 +355,3 @@
+@@ -348,3 +348,3 @@
      };
 -    if app_may_end_key(approval_needed, named, issuer, parent, claim, access) {
 +    if app_may_end_key(true, named, issuer, parent, claim, access) {

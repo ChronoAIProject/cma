@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -52,3 +52,3 @@
+             if clear_revocations(list, id, rows, rows.len() as int) {
+-                result is Missing
++                result is Missing || result is Named
+             } else {

@@ -42,6 +42,8 @@ pub mod redirect_rules;
 pub mod request_audit;
 pub mod request_observation;
 #[doc(hidden)]
+pub mod retirement_custody;
+#[doc(hidden)]
 pub mod rules;
 #[doc(hidden)]
 pub mod owner_grant_fence;

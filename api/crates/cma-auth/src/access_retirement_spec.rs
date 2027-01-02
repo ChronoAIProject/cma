@@ -57,8 +57,8 @@ pub open spec fn retirement_rule(observation: Observation<'_>, result: Action) -
         }
         Observation::BeforeParent { claim } => result == if claim { Action::ReadParent } else { Action::LostClaim },
         Observation::Parent { present } => result == if present { Action::ReadAccess } else { Action::Keep },
-        Observation::Locate { id, current, pending, debt, recovery } => {
-            let displaced = debt && !(current || pending);
+        Observation::Locate { id, local, recovery } => {
+            let displaced = crate::retirement_custody::displaced_key(id, local);
             let valid = provider_key_id_rule(id.spec_bytes());
             let inspect = valid && recovering(recovery) && !displaced;
             &&& result is InspectCustody <==> inspect
