@@ -271,7 +271,10 @@ async fn native_failure_refuses_replacement_before_first_publication() {
             .any(|item| item.kind.initial_preparation_failure().is_some()));
 
         let (stop, shutdown) = tokio::sync::watch::channel(false);
-        let scheduler = fixture.spawn_startup_sweep(shutdown);
+        let scheduler = tokio::spawn(async move {
+            let mut shutdown = shutdown;
+            let _ = shutdown.wait_for(|dropped| *dropped).await;
+        });
         let previous_claims = row.get_i64("agent_startup_claim_revision").unwrap();
         let mut pickup = None;
         let terminal = tokio::time::timeout(Duration::from_secs(12), async {
