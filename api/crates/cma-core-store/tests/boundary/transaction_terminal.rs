@@ -240,6 +240,26 @@ async fn completed_terminal_commands_keep_the_original_session() {
 
 #[tokio::test]
 async fn a_cancelled_terminal_guard_replaces_only_the_uncovered_session() {
+    struct OrderedPermit {
+        member: &'static str,
+        number: u64,
+        drops: Arc<Mutex<Vec<u64>>>,
+    }
+    impl SessionPermit for OrderedPermit {
+        fn member(&self) -> &str {
+            self.member
+        }
+
+        fn diagnostic_id(&self) -> Option<u64> {
+            Some(self.number)
+        }
+    }
+    impl Drop for OrderedPermit {
+        fn drop(&mut self) {
+            self.drops.lock().unwrap().push(self.number);
+        }
+    }
+
     let (client, server) = start().await;
     let capacity = Arc::new(QuarantineCapacity::with_fallback_client(client));
     for admitted in [false, true] {
@@ -250,13 +270,22 @@ async fn a_cancelled_terminal_guard_replaces_only_the_uncovered_session() {
         let mut other = epoch.client().start_session().await.unwrap();
         let other_id = other.id().clone();
         let session = GuardedSession::from(session);
+        let drops = Arc::new(Mutex::new(Vec::new()));
         let admission = admitted.then(|| {
-            let permits = vec![permit("member-a", 7).0, permit("member-b", 9).0];
+            let permits = [("member-a", 7), ("member-b", 9)]
+                .map(|(member, number)| OrderedPermit {
+                    member,
+                    number,
+                    drops: Arc::clone(&drops),
+                })
+                .into_iter()
+                .collect();
             AdmittedTransaction::with_permits(permits, &session)
         });
         let (mut owner, scope) =
             QuarantinedSession::with_admission(session.disarm(), epoch, slot, admission);
         let count = cleanups_after(scope.run(async {
+            assert!(drops.lock().unwrap().is_empty());
             assert_eq!(session_is_admitted_for(&id, "member-a"), admitted);
             assert_eq!(admitted_permit_id(&id), admitted.then_some(7));
             assert_eq!(
@@ -286,6 +315,10 @@ async fn a_cancelled_terminal_guard_replaces_only_the_uncovered_session() {
         let outside = TerminalSession::borrow(owner.as_mut()).await.unwrap();
         assert!(outside.spare().is_some());
         outside.disarm();
+        assert!(drops.lock().unwrap().is_empty());
+        drop(owner);
+        let expected: &[u64] = if admitted { &[7, 9] } else { &[] };
+        assert_eq!(drops.lock().unwrap().as_slice(), expected);
     }
 }
 

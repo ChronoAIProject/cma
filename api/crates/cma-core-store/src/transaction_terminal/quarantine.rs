@@ -20,7 +20,8 @@ use super::isolated_pool::{IsolatedClientEpoch, IsolatedClientPool};
 use super::quarantine_metrics::{CleanupTaskGuard, QuarantineMetrics, RetainedSession};
 use super::terminal_rules::{
     ambiguous_session, kill_custody, quarantine_admission, quarantine_capacity, quarantine_cleanup,
-    quarantine_drop, scoped_quarantine, AmbiguousSession, KillCustody, KillReply, QuarantineDrop,
+    quarantine_drop, quarantine_session_pair, scoped_quarantine, AmbiguousSession, KillCustody,
+    KillReply, QuarantineDrop,
 };
 
 /// Default upper bound on concurrently active quarantined sessions and
@@ -35,9 +36,11 @@ tokio::task_local! {
     static QUARANTINED_SESSION: Document;
 }
 
-// formal: open — Compare the session with the quarantine scope of this task. | Tokio task local and BSON equality | transaction_terminal::terminal_rules::scoped_quarantine declines an absent scope or another session. | transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
+// formal: open — Compare the session with the quarantine scope of this task. | Tokio task local and BSON equality | transaction_terminal::terminal_rules::{quarantine_session_pair,scoped_quarantine} bind exact BSON equality and decline an absent scope or another session. | transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
 pub(super) fn session_is_quarantined(session: &Document) -> bool {
-    scoped_quarantine(QUARANTINED_SESSION.try_with(|id| id == session))
+    scoped_quarantine(
+        QUARANTINED_SESSION.try_with(|id| quarantine_session_pair(id, session, Document::eq)),
+    )
 }
 
 /// Bounded cleanup-capacity and isolated-client authority shared across a

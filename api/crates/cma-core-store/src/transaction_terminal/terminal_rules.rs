@@ -208,3 +208,16 @@ pub fn quarantine_capacity(capacity: usize, deadline_nanos: u128) -> Option<(usi
         Some((capacity, deadline_nanos as u64))
     }
 }
+
+/// Rule — Compare the task's retained session with the requested session in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    requires crate::rules::answers_one_result_for(compare, retained, requested),
+    ensures quarantine_session_pair_rule(retained, requested, compare, matches),
+))]
+pub fn quarantine_session_pair<'a, T>(
+    retained: &'a T,
+    requested: &'a T,
+    compare: impl FnOnce(&'a T, &'a T) -> bool,
+) -> bool {
+    compare(retained, requested)
+}

@@ -2443,6 +2443,7 @@ items = [
     "transaction_terminal::terminal_rules::TerminalDrop::Replace::0",
     "transaction_terminal::terminal_rules::member_admitted",
     "transaction_terminal::terminal_rules::member_mismatched",
+    "transaction_terminal::terminal_rules::quarantine_session_pair",
     "transaction_terminal::terminal_rules::quarantine_capacity",
     "transaction_terminal::terminal_rules::quarantine_cleanup",
     "transaction_terminal::with_member_permit",
