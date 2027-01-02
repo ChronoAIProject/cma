@@ -383,16 +383,17 @@ async fn exercise_bootstrap_with_policy(
     };
     // Reject an actual Cold receipt under a different numbered kind before
     // reaching any terminal Store transaction or emitting its dispatch trace.
-    let wrong_receipt = ColdCreateReceipt {
-        parent: retained.parent.clone(),
-        credential: retained.credential.clone(),
-        bootstrap: retained.bootstrap.clone(),
-        workspace: retained.workspace.clone(),
-        pinned_agents: retained.pinned_agents.as_ref().map(|pinned| PinnedAgents {
+    let copy_receipt = |receipt: &ColdCreateReceipt| ColdCreateReceipt {
+        parent: receipt.parent.clone(),
+        credential: receipt.credential.clone(),
+        bootstrap: receipt.bootstrap.clone(),
+        workspace: receipt.workspace.clone(),
+        pinned_agents: receipt.pinned_agents.as_ref().map(|pinned| PinnedAgents {
             capabilities: pinned.capabilities.clone(),
             revisions: pinned.revisions.clone(),
         }),
     };
+    let wrong_receipt = copy_receipt(&retained);
     let mut wrong_kind = ctx.clone();
     wrong_kind.lease.op_kind = MajorOpKind::ClaimPreparedSandbox;
     let before_events = store.sandbox_events(&ctx.sandbox_id, 0, 20).await.unwrap();
@@ -436,13 +437,20 @@ async fn exercise_bootstrap_with_policy(
     );
     assert_eq!(
         make_effects(Arc::new(reopened.clone()))
-            .commit_phase_c(&ctx, RetainedReceipt::ColdCreate(Box::new(retained)))
+            .commit_phase_c(&ctx, RetainedReceipt::ColdCreate(Box::new(copy_receipt(&retained))))
             .with_subscriber(subscriber())
             .await
             .unwrap(),
         Confirmed::Replayed(())
     );
     assert_eq!(capture.text().matches("terminal_applied").count(), 1);
+    assert_eq!(
+        reopened
+            .commit_cold_create(&ctx, &custody, retained, &later)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
+    );
     assert_eq!(
         reopened
             .sandbox_events(&ctx.sandbox_id, 0, 20)
