@@ -50,7 +50,7 @@ items = [
     "credential_checks::SourceAuthority::expiry",
     "credential_checks::BindingShape",
     "credential_checks::BindingShape::valid_id",
-    "credential_checks::BindingShape::endpoint",
+    "credential_checks::BindingShape::endpoint_valid",
     "credential_checks::SourceObservations",
     "credential_checks::SourceObservations::binding",
     "credential_checks::SourceObservations::valid_route",

@@ -37,6 +37,7 @@ mod rotation;
 mod service;
 pub mod store;
 mod validation;
+pub use cma_sandbox_domain::credential_endpoint::valid_binding_tool_endpoint;
 pub use credential::{BindingCredentialCustody, ProvidedCredential};
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{
@@ -72,9 +73,7 @@ pub(super) fn valid_binding_id(id: &str) -> bool {
 
 // Transport parsing belongs to the interface and adapter. Retained authority
 // still requires one bounded, nonempty destination without control characters.
+// formal: no decision — Forward the present binding destination to cma_sandbox_domain::credential_endpoint::valid_binding_tool_endpoint.
 pub(super) fn valid_tool_endpoint(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 4096
-        && !value.chars().any(char::is_whitespace)
-        && !value.chars().any(char::is_control)
+    valid_binding_tool_endpoint(Some(value))
 }

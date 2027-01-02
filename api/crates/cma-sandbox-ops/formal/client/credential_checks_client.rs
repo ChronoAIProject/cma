@@ -31,11 +31,11 @@ pub fn check_credential_source(original: &str, provider_id: &str, different: &st
     let binding = MaterialSource::Binding { id: "bound", tool_endpoint: Some("endpoint") };
     let provided = MaterialSource::Provided { key_sha256: original };
     let bound = SourceObservations {
-        binding: Some(BindingShape { valid_id: true, endpoint: Some(Some((8, false, false))) }),
+        binding: Some(BindingShape { valid_id: true, endpoint_valid: Some(true) }),
         ..unread
     };
     let bad_binding = SourceObservations {
-        binding: Some(BindingShape { valid_id: true, endpoint: Some(Some((8, true, false))) }),
+        binding: Some(BindingShape { valid_id: true, endpoint_valid: Some(false) }),
         ..unread
     };
     let accepted_hash = SourceObservations { digest: Some(original), ..bound };
@@ -46,7 +46,7 @@ pub fn check_credential_source(original: &str, provider_id: &str, different: &st
     let bad_route = credential_source(MaterialSource::Managed, managed, true, invalid);
     let read_binding = credential_source(binding, supplied, false, unread);
     let read_endpoint = credential_source(binding, supplied, false, SourceObservations {
-        binding: Some(BindingShape { valid_id: true, endpoint: None }), ..unread
+        binding: Some(BindingShape { valid_id: true, endpoint_valid: None }), ..unread
     });
     let malformed = credential_source(binding, supplied, false, bad_binding);
     let read_digest = credential_source(binding, supplied, false, bound);

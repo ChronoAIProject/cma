@@ -68,7 +68,7 @@ impl CredentialMaterial {
         }
     }
 
-    // formal: no decision — Forward the stored source, authority and observed binding, route and digest to cma_sandbox_ops::credential_checks::credential_source and execute its requested reads and answer.
+    // formal: no decision — Forward the stored source, authority and observed binding, route and digest to cma_sandbox_ops::credential_checks::credential_source, and delegate the exact endpoint to cma_sandbox_domain::credential_endpoint::valid_binding_tool_endpoint.
     pub(crate) fn matches_source(&self) -> bool {
         use cma_sandbox_ops::credential_checks::{
             credential_source, BindingShape, SourceAction, SourceAuthority, SourceObservations,
@@ -99,20 +99,16 @@ impl CredentialMaterial {
                 SourceAction::ReadBindingId(id) => {
                     binding = Some(BindingShape {
                         valid_id: layer2_core::sandbox::binding::valid_id(id, 1),
-                        endpoint: None,
+                        endpoint_valid: None,
                     });
                 }
                 SourceAction::ReadBindingEndpoint(endpoint) => {
                     binding
                         .as_mut()
                         .expect("a binding ID was read first")
-                        .endpoint = Some(endpoint.map(|endpoint| {
-                        (
-                            endpoint.len(),
-                            endpoint.chars().any(char::is_whitespace),
-                            endpoint.chars().any(char::is_control),
-                        )
-                    }));
+                        .endpoint_valid = Some(
+                        layer2_core::sandbox::binding::valid_binding_tool_endpoint(endpoint),
+                    );
                 }
                 SourceAction::ValidateRoute => valid_route = route.map(|route| route.is_valid()),
                 SourceAction::DigestValue => {

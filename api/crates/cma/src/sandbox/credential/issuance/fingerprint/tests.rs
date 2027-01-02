@@ -236,11 +236,17 @@ fn supplied_material_requires_the_exact_digest_and_source_authority() {
         tool_endpoint: Some("https://example.invalid".into()),
     };
     assert!(bound.matches_source());
-    bound.source = SandboxCredentialSource::Binding {
-        binding_id: "binding_id".into(),
-        tool_endpoint: Some("https://example.invalid/path with whitespace".into()),
-    };
-    assert!(!bound.matches_source());
+    for endpoint in [
+        "https://example.invalid/path with whitespace",
+        "https://example.invalid/a\u{2003}b",
+        "https://example.invalid/printable\u{1}",
+    ] {
+        bound.source = SandboxCredentialSource::Binding {
+            binding_id: "binding_id".into(),
+            tool_endpoint: Some(endpoint.into()),
+        };
+        assert!(!bound.matches_source(), "{endpoint:?}");
+    }
 }
 
 #[test]

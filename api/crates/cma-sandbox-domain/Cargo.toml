@@ -26,8 +26,10 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Select the retained credential scope or the canonical union of the admitted service identifiers."
+text = "Validate the retained binding destination and select the effective credential services."
 items = [
+    "credential_endpoint",
+    "credential_endpoint::valid_binding_tool_endpoint",
     "credential_reaches",
     "credential_reaches::EffectiveReachSource",
     "credential_reaches::EffectiveReachSource::Scope",

@@ -11,10 +11,6 @@ pub open spec fn credential_digest_shape(bytes: Seq<u8>) -> bool {
         ==> digest_byte(#[trigger] bytes[i])
 }
 
-pub open spec fn valid_endpoint_facts(bytes: usize, whitespace: bool, control: bool) -> bool {
-    1 <= bytes <= 4096 && !whitespace && !control
-}
-
 pub open spec fn supplied_authority_matches(
     source: MaterialSource,
     authority: SourceAuthority,
@@ -29,8 +25,7 @@ pub open spec fn supplied_authority_matches(
             MaterialSource::Binding { .. } => {
                 let binding = observed.binding->0;
                 binding.valid_id
-                    && (binding.endpoint->0 is None || valid_endpoint_facts(
-                        (binding.endpoint->0->0).0, (binding.endpoint->0->0).1, (binding.endpoint->0->0).2))
+                    && (binding.endpoint_valid matches Some(valid) && valid)
                     && credential_digest_shape(provider.skip(9))
             },
             MaterialSource::Provided { key_sha256 } =>
@@ -63,7 +58,7 @@ pub open spec fn credential_source_result(
             (MaterialSource::Binding { id, .. }, SourceAction::ReadBindingId(read_id)) => id == read_id,
             _ => !(source is Binding) && result is ReadBindingId,
         }
-    } else if source is Binding && observed.binding->0.valid_id && observed.binding->0.endpoint is None {
+    } else if source is Binding && observed.binding->0.valid_id && observed.binding->0.endpoint_valid is None {
         match (source, result) {
             (MaterialSource::Binding { tool_endpoint, .. }, SourceAction::ReadBindingEndpoint(endpoint)) =>
                 tool_endpoint == endpoint,

@@ -19,7 +19,7 @@ pub struct SourceAuthority<'a> {
 #[derive(Clone, Copy)]
 pub struct BindingShape {
     pub valid_id: bool,
-    pub endpoint: Option<Option<(usize, bool, bool)>>,
+    pub endpoint_valid: Option<bool>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -76,13 +76,10 @@ pub fn credential_source<'a>(
             if !binding.valid_id {
                 return Refuse;
             }
-            let Some(endpoint) = binding.endpoint else {
-                return ReadBindingEndpoint(tool_endpoint);
-            };
-            if let Some((bytes, whitespace, control)) = endpoint {
-                if bytes == 0 || bytes > 4096 || whitespace || control {
-                    return Refuse;
-                }
+            match binding.endpoint_valid {
+                None => return ReadBindingEndpoint(tool_endpoint),
+                Some(false) => return Refuse,
+                Some(true) => {}
             }
             None
         }
@@ -122,7 +119,7 @@ pub fn credential_source<'a>(
         assert(supplied_authority_matches(source, authority, has_route, observed));
         if source is Binding {
             assert(observed.binding is Some && observed.binding->0.valid_id);
-            assert(observed.binding->0.endpoint is Some);
+            assert(observed.binding->0.endpoint_valid == Some(true));
         }
     }
     let Some(digest) = observed.digest else {
@@ -141,7 +138,7 @@ pub fn credential_source<'a>(
             assert(digest.spec_bytes() == authority.provider_id.spec_bytes().skip(9));
             assert(observed.digest->0.spec_bytes() == digest.spec_bytes());
             assert(!(source is Managed) && !(source is ManagedConnection));
-            assert(!(source is Binding) || observed.binding->0.endpoint is Some);
+            assert(!(source is Binding) || observed.binding->0.endpoint_valid == Some(true));
             assert(supplied_authority_matches(source, authority, has_route, observed));
         }
         return Accept;

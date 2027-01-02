@@ -4044,6 +4044,7 @@ items = [
     "sandbox::binding::BindingAdmissionFence::require_workspace",
     "sandbox::binding::BindingAdmissionFence::revision",
     "sandbox::binding::valid_id",
+    "sandbox::binding::valid_binding_tool_endpoint",
     "sandbox::binding::BindingConversation",
     "sandbox::binding::BindingConversation::agent_id",
     "sandbox::binding::BindingConversation::binding_id",
