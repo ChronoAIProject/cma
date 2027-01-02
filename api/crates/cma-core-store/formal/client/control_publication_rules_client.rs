@@ -44,4 +44,11 @@ pub fn check_legacy_write() {
     assert(row_only is RowOnly);
 }
 
+pub fn check_control_capture_source() {
+    let observed = &17u64;
+    let earlier = &16u64;
+    let source = control_capture_source(observed, earlier);
+    assert(source == observed && source != earlier); // checks control_capture_source_rule with control_publication_rules_client::check_control_capture_source in control_publication_rules::control_history_captures_its_transaction_agent
+}
+
 }

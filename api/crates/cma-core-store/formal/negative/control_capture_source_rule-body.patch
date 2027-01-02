@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_publication_rules.rs
++++ b/src/operation_rules/control_publication_rules.rs
+@@ -152,3 +152,3 @@
+ pub fn control_capture_source<'a, A>(observed: &'a A, _earlier: &'a A) -> &'a A {
+-    observed
++    _earlier
+ }
