@@ -71,6 +71,7 @@ pub mod retained_log_validation;
 pub mod retained_provider_readback;
 pub mod retained_revive_agents;
 pub mod retirement_archive;
+pub mod retirement_child_rules;
 pub mod rules;
 pub mod sandbox_colors;
 pub mod sandbox_control_storage;

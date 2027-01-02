@@ -8478,3 +8478,29 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the retained child fence and the exact mirrored status and revision written by Sandbox retirement."
+items = [
+    "retirement_child_rules",
+    "retirement_child_rules::ChildStatusObservation",
+    "retirement_child_rules::ChildStatusObservation::outer_owner",
+    "retirement_child_rules::ChildStatusObservation::record_owner",
+    "retirement_child_rules::ChildStatusObservation::record_sandbox",
+    "retirement_child_rules::ChildStatusObservation::same_id",
+    "retirement_child_rules::ChildStatusObservation::same_status",
+    "retirement_child_rules::ChildStatusObservation::same_revision",
+    "retirement_child_rules::ChildStatusObservation::revision",
+    "retirement_child_rules::ChildStatusRefusal",
+    "retirement_child_rules::ChildStatusRefusal::Decode",
+    "retirement_child_rules::ChildStatusRefusal::Lineage",
+    "retirement_child_rules::ChildStatusRefusal::RevisionOverflow",
+    "retirement_child_rules::ChildStatusFields",
+    "retirement_child_rules::ChildStatusFields::status",
+    "retirement_child_rules::ChildStatusFields::record_status",
+    "retirement_child_rules::ChildStatusFields::revision",
+    "retirement_child_rules::ChildStatusFields::record_revision",
+    "retirement_child_rules::child_known_fence",
+    "retirement_child_rules::retirement_child_status_fields",
+]
