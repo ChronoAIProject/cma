@@ -25,7 +25,7 @@ pub fn check_network_optional_list(values: Option<&[u64]>) {
     let absent = network_optional_list::<u64>(None);
     let original = &[7u64, 9u64];
     let present = network_optional_list(Some(original));
-    assert((values is None ==> result@.is_empty()) && (values matches Some(list) ==> result == list) && absent@.is_empty() && present@ == seq![7u64, 9u64]); // checks network_optional_list_result with template_network_admission_client::check_network_optional_list in boundary::template_network_admission::network_entries_visit_every_original_value_in_order
+    assert((values is None ==> result@.len() == 0) && (values matches Some(list) ==> result == list) && absent@.len() == 0 && present@ == seq![7u64, 9u64]); // checks network_optional_list_result with template_network_admission_client::check_network_optional_list in boundary::template_network_admission::network_entries_visit_every_original_value_in_order
 }
 
 pub fn check_network_parse(observed: Result<u64, u8>) {

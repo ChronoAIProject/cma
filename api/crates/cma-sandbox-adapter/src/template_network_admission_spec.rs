@@ -15,7 +15,7 @@ pub open spec fn network_count_rule(count: usize, result: bool) -> bool {
 pub open spec fn network_optional_list_result<T>(values: Option<&[T]>, result: &[T]) -> bool {
     match values {
         Some(original) => result == original,
-        None => result@.is_empty(),
+        None => result@.len() == 0,
     }
 }
 
