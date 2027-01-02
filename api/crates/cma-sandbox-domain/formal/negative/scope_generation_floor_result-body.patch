@@ -1,0 +1,7 @@
+--- a/src/credential_scope.rs
++++ b/src/credential_scope.rs
+@@ -33,3 +33,3 @@
+         Some(floor) => floor,
+-        None => last_grant(()).unwrap_or(0),
++        None => last_grant(()).unwrap_or(1),
+     }

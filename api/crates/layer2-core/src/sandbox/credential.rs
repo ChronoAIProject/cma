@@ -220,14 +220,14 @@ pub struct SandboxCredentialState {
 }
 
 impl SandboxCredentialState {
+    // formal: no decision — Forward the installed connection and the original initial fallback to cma_sandbox_domain::credential_scope::selected_scope_connection. | Credential projections | Native case sandbox::credential::tests::retained_access_uses_the_installed_scope_or_original_fallbacks
     pub fn selected_connection(&self) -> Option<&ServiceConnectionSelection> {
-        match &self.service_scope {
-            Some(scope) => scope.connection.as_ref(),
-            None => self
-                .source
-                .initial_connection()
-                .map(|initial| &initial.selection),
-        }
+        cma_sandbox_domain::credential_scope::selected_scope_connection(
+            self.service_scope
+                .as_ref()
+                .map(|scope| scope.connection.as_ref()),
+            |()| self.source.initial_connection().map(|initial| &initial.selection),
+        )
     }
 
     pub fn selected_repository_connection(&self) -> Option<&InitialServiceConnection> {
@@ -235,13 +235,18 @@ impl SandboxCredentialState {
         (self.selected_connection() == Some(&initial.selection)).then_some(initial)
     }
 
+    // formal: no decision — Forward the installed floor and the last grant's floor to cma_sandbox_domain::credential_scope::scope_generation_floor. | Credential projections | Native case sandbox::credential::tests::retained_access_uses_the_installed_scope_or_original_fallbacks
     pub fn service_access_generation_floor(&self) -> u64 {
-        if let Some(scope) = &self.service_scope {
-            return scope.credential_generation_floor;
-        }
-        self.service_grants
-            .last()
-            .map_or(0, |grant| grant.credential_generation_floor)
+        cma_sandbox_domain::credential_scope::scope_generation_floor(
+            self.service_scope
+                .as_ref()
+                .map(|scope| scope.credential_generation_floor),
+            |()| {
+                self.service_grants
+                    .last()
+                    .map(|grant| grant.credential_generation_floor)
+            },
+        )
     }
 
     // formal: no decision — Forward the stored revision to cma_sandbox_domain::credential_reaches::effective_reach_source and the immutable base and all grant services to cma_sandbox_domain::credential_reaches::canonical_reach_union, then return the selected services.
@@ -336,5 +341,84 @@ impl SandboxCredentialState {
                 queued_at,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_access_uses_the_installed_scope_or_original_fallbacks() {
+        let initial = ServiceConnectionSelection {
+            service: ServiceId::new("github"),
+            connection_id: "initial".into(),
+        };
+        let installed = ServiceConnectionSelection {
+            service: ServiceId::new("github"),
+            connection_id: "installed".into(),
+        };
+        let owner = SubjectId::new("fixture-owner");
+        let at = "2026-01-01T00:00:00Z";
+        let mut credential = SandboxCredentialState {
+            source: SandboxCredentialSource::ManagedConnection {
+                initial: InitialServiceConnection {
+                    selection: initial.clone(),
+                    requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+                    repository: "fixture/repository".into(),
+                },
+            },
+            reaches: vec![ServiceId::new("github")],
+            service_grants: Vec::new(),
+            service_scope: None,
+            key_generation: 9,
+            delivered: false,
+            current: None,
+            pending: None,
+            revoke_debt: Vec::new(),
+            sign_in: SandboxSignInState::NotRequired,
+        };
+        assert_eq!(credential.selected_connection(), Some(&initial));
+        assert_eq!(credential.service_access_generation_floor(), 0);
+
+        credential.service_grants = [7, 5]
+            .map(|floor| SandboxServiceGrant {
+                services: vec![ServiceId::new("other-service")],
+                authorized_by: owner.clone(),
+                authorized_at: at.into(),
+                credential_generation_floor: floor,
+            })
+            .to_vec();
+        assert_eq!(credential.service_access_generation_floor(), 5);
+        assert_eq!(credential.selected_connection(), Some(&initial));
+
+        credential.service_scope = Some(SandboxServiceScopeRevision {
+            revision: 1,
+            services: vec![ServiceId::new("github")],
+            connection: Some(installed.clone()),
+            authorized_by: owner,
+            authorized_at: at.into(),
+            credential_generation_floor: 0,
+            runtime: super::super::RuntimeBinding {
+                boot_id: Some("fixture-boot".into()),
+                runtime_id: "fixture-runtime".into(),
+                runtime_version: "fixture-version".into(),
+                provision_generation: Some(7),
+                bound_at: at.into(),
+            },
+            runtime_services: vec![ServiceId::new("github")],
+        });
+        assert_eq!(credential.selected_connection(), Some(&installed));
+        assert_eq!(credential.service_access_generation_floor(), 0);
+        let scope = credential.service_scope.as_mut().unwrap();
+        scope.connection = None;
+        scope.credential_generation_floor = 8;
+        assert_eq!(credential.selected_connection(), None);
+        assert_eq!(credential.service_access_generation_floor(), 8);
+
+        credential.service_scope = None;
+        credential.source = SandboxCredentialSource::Managed;
+        assert_eq!(credential.selected_connection(), None);
+        assert_eq!(credential.service_access_generation_floor(), 5);
     }
 }

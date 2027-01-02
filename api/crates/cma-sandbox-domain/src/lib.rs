@@ -23,6 +23,7 @@ pub mod connection_scope;
 pub mod credential_endpoint;
 mod credential_prerequisite_error;
 pub mod credential_reaches;
+pub mod credential_scope;
 mod error;
 mod execution_phase;
 pub mod first_message_shape;

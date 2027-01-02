@@ -37,6 +37,9 @@ items = [
     "credential_reaches::EffectiveReachSource::CanonicalUnion",
     "credential_reaches::effective_reach_source",
     "credential_reaches::canonical_reach_union",
+    "credential_scope",
+    "credential_scope::selected_scope_connection",
+    "credential_scope::scope_generation_floor",
 ]
 
 [[package.metadata.cma.does]]

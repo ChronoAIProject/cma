@@ -951,6 +951,9 @@ fn retirement_credential_evidence_boundaries() {
 #[path = "boundary/credential_reaches_cases.rs"]
 mod credential_reaches_cases;
 
+#[path = "boundary/credential_scope_cases.rs"]
+mod credential_scope_cases;
+
 #[path = "boundary/credential_endpoint_cases.rs"]
 mod credential_endpoint_cases;
 

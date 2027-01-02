@@ -1,0 +1,7 @@
+--- a/src/credential_scope_spec.rs
++++ b/src/credential_scope_spec.rs
+@@ -25,3 +25,3 @@
+     match scope {
+-        Some(installed) => floor == installed,
++        Some(installed) => floor <= installed,
+         None => exists|recorded: Option<u64>| #[trigger] last_grant.ensures(((),), recorded)

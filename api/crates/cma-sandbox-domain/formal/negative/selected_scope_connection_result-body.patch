@@ -1,0 +1,7 @@
+--- a/src/credential_scope.rs
++++ b/src/credential_scope.rs
+@@ -17,3 +17,3 @@
+     match scope {
+-        Some(connection) => connection,
++        Some(_) => None,
+         None => initial(()),

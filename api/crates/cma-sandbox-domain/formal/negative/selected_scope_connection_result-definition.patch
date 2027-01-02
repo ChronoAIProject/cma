@@ -1,0 +1,7 @@
+--- a/src/credential_scope_spec.rs
++++ b/src/credential_scope_spec.rs
+@@ -15,3 +15,3 @@
+     match scope {
+-        Some(installed) => connection == installed,
++        Some(installed) => connection.is_none() || connection == installed,
+         None => initial.ensures(((),), connection),

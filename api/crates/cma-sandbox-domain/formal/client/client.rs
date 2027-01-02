@@ -7,6 +7,7 @@ mod agent_preference_record_client;
 mod connection_scope_client;
 mod credential_endpoint_client;
 mod credential_reaches_client;
+mod credential_scope_client;
 mod owner_pause_client;
 mod credit_drain_client;
 mod credit_pause_drain_agent_client;
