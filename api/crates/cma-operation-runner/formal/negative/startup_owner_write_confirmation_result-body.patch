@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -1093,7 +1093,2 @@
+@@ -1094,7 +1094,2 @@
 -        StartupOwnerWrite::Written {
 -            authority_current: true,
 -        } => Ok(Confirmed::Applied(())),

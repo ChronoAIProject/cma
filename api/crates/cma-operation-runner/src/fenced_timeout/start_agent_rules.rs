@@ -940,7 +940,8 @@ pub fn startup_ready_receipt_matches(
         } => {
             matches!(kind, MajorOpKind::StartAgent)
                 && matches!(phase, OpExecPhase::Executing)
-                && (worktree_base.is_empty() || worktree_base == receipt.worktree_base_commit)
+                && (worktree_base.is_empty()
+                    || worktree_base == receipt.worktree_base_commit.as_str())
         }
     };
     store_matches
@@ -953,7 +954,7 @@ pub fn startup_ready_receipt_matches(
         && valid_open_conversation_id(&receipt.conversation_id)
         && receipt.worktree_path.as_str() == claim.worktree_path
         && receipt.worktree_branch.as_str() == claim.worktree_branch
-        && claim.workspace_commit == Some(receipt.worktree_base_commit.as_str())
+        && matches!(claim.workspace_commit, Some(commit) if commit == receipt.worktree_base_commit.as_str())
 }
 
 /// Authority and effects observed so far while publishing the verified Ready receipt.
