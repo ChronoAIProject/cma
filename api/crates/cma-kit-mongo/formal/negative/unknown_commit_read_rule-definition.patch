@@ -1,0 +1,10 @@
+--- a/src/guarded/unknown_commit_rules_spec.rs
++++ b/src/guarded/unknown_commit_rules_spec.rs
+@@ -8,5 +8,5 @@
+         && (next matches UnknownCommitRead::ReadAt(at) ==> commit_time == Some(at))
+-        && (next is Observed <==> commit_time.is_some() && read matches Some(Some(_)))
++        && (next is Observed ==> commit_time.is_some() && read matches Some(Some(_)))
+         && (next matches UnknownCommitRead::Observed(row) ==> read == Some(Some(row)))
+-        && (next is Unclear <==> commit_time.is_none() || read == Some(None))
++        && (commit_time.is_none() || read == Some(None) ==> next is Unclear)
+     }

@@ -1,0 +1,59 @@
+use bson::{Document, Timestamp};
+use mongodb::{
+    error::Result,
+    options::{ReadConcern, ReadPreference},
+    Client, ClientSession, Collection,
+};
+use std::time::Duration;
+
+use super::unknown_commit_rules::{unknown_commit_read, UnknownCommitRead};
+
+/// Return the observed postimage for an unknown commit. Absence and a missing
+/// causal anchor both leave the write unconfirmed.
+// formal: blocked — Read a lost commit's postimage under a majority read barrier. | MongoDB session and find | unknown_commit_read requires the commit's time before I/O and permits only the observed row as evidence. | unknown_commit_readback::unknown_commit_requires_an_anchored_read
+pub async fn read_after_unknown_commit(
+    client: &Client,
+    collection: &Collection<Document>,
+    operation_time: Option<Timestamp>,
+    filter: Document,
+    max_time: Duration,
+) -> Result<Option<Document>> {
+    let UnknownCommitRead::ReadAt(at) =
+        unknown_commit_read(operation_time, None::<Option<Document>>)
+    else {
+        return Ok(None);
+    };
+
+    let mut session = client.start_session().causal_consistency(true).await?;
+    session.advance_operation_time(at);
+    let row = collection
+        .find_one(filter)
+        .read_concern(ReadConcern::majority())
+        .selection_criteria(ReadPreference::Primary.into())
+        .max_time(max_time)
+        .session(&mut session)
+        .await?;
+
+    match unknown_commit_read(operation_time, Some(row)) {
+        UnknownCommitRead::Observed(row) => Ok(Some(row)),
+        UnknownCommitRead::ReadAt(_) | UnknownCommitRead::Unclear => Ok(None),
+    }
+}
+
+/// Open an exact snapshot for related witness reads of one unknown commit.
+// formal: blocked — Open a snapshot at a lost commit's operation time. | MongoDB snapshot session | unknown_commit_read requires the original time before opening the driver snapshot. | unknown_commit_readback::unknown_commit_requires_an_anchored_read
+pub async fn start_unknown_commit_snapshot(
+    client: &Client,
+    operation_time: Option<Timestamp>,
+) -> Result<Option<ClientSession>> {
+    let UnknownCommitRead::ReadAt(at) = unknown_commit_read(operation_time, None::<Option<()>>)
+    else {
+        return Ok(None);
+    };
+    client
+        .start_session()
+        .snapshot(true)
+        .snapshot_time(at)
+        .await
+        .map(Some)
+}
