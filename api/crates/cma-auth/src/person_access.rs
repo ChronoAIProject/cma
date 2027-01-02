@@ -178,13 +178,12 @@ pub fn after_fetch(operation: Operation, answer: FetchAnswer) -> AfterFetch {
     }
 }
 
-// Rule — Remember only the three named answers, each for its own short time.
+// Rule — Remember only what holds for everybody, each for its own short time. What one person has not agreed to yet can change with the next press and is asked every time.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures may_ask_rule(last, result)))]
 pub fn may_ask(last: Option<(FetchAnswer, u64)>) -> bool {
     match last {
         Some((FetchAnswer::NotOffered, age)) => age >= 300,
         Some((FetchAnswer::NotKnown, age)) => age >= 30,
-        Some((FetchAnswer::ConsentNeeded, age)) => age >= 5,
         _ => true,
     }
 }

@@ -445,7 +445,7 @@ async fn only_named_refusals_are_remembered_and_unknown_routes_have_a_shorter_li
             409,
             json!({"error":"consent_required","consent_url":LINK}),
             ConsentNeeded,
-            true,
+            false,
         ),
         (
             403,
@@ -1346,5 +1346,85 @@ async fn above_forty_the_response_lists_every_service_without_a_partial_link() {
         assert_eq!(status, StatusCode::CONFLICT);
         assert!(body.get("consent_url").is_none());
         assert_eq!(body["services"], json!(slugs));
+    }
+}
+
+#[tokio::test]
+async fn consent_press_allows_the_next_personal_submission_within_one_second() {
+    for (token, status, code) in [
+        (personal_token(), 409, "consent_required"),
+        ("nyxid_ag_fixture-one".to_owned(), 403, "person_required"),
+    ] {
+        let f = Fixture::new(vec![(
+            status,
+            json!({"error":code,"consent_url":LINK}).to_string(),
+        )])
+        .await;
+        let path = "/api/v1/agents";
+        let app = Router::new()
+            .route(path, post(|| async { StatusCode::ACCEPTED }))
+            .layer(axum::middleware::from_fn_with_state(
+                f.auth.clone(),
+                crate::auth::attach_subject,
+            ))
+            .layer(Extension(review_reader()));
+        let body = r#"{"name":"Agent"}"#;
+        let (first, reply) = submit(&app, path, &token, body).await;
+        assert_eq!(first.as_u16(), status);
+        assert_eq!(reply["code"], code);
+        let (next, _) = tokio::time::timeout(
+            Duration::from_secs(1),
+            submit(&app, path, &personal_token(), body),
+        )
+        .await
+        .unwrap();
+        assert_eq!(next, StatusCode::ACCEPTED);
+        assert_eq!(f.calls.lock().unwrap().posts.len(), 2);
+        assert_eq!(
+            f.store
+                .subject(&request().subject)
+                .await
+                .unwrap()
+                .unwrap()
+                .renewal(),
+            Renewal::Handle
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_in_flight_uses_the_access_published_since_the_opening_read() {
+    for (caller, status, code) in [
+        (Caller::Person, 409, "consent_required"),
+        (Caller::Agent, 403, "person_required"),
+    ] {
+        let f = Fixture::new(vec![
+            (201, success("winner").to_string()),
+            (status, json!({"error":code,"consent_url":LINK}).to_string()),
+        ])
+        .await;
+        let opening = f.store.subject(&request().subject).await.unwrap();
+        let winner = f
+            .auth
+            .publish_access(&request(), None, f.fetch().await)
+            .await
+            .unwrap();
+        let mut call = matched("POST", "/api/v1/agents", "fixture").await;
+        let resolved = call
+            .acquire(
+                &f.auth,
+                &request(),
+                "owner",
+                opening.as_ref(),
+                caller,
+                Evidence::Identity("earlier"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved.incarnation, winner.incarnation);
+        assert_eq!(resolved.tokens, winner.tokens);
+        assert_eq!(resolved.access_handle, winner.access_handle);
+        assert!(!call.refused() && call.first_renewal.is_none());
+        assert_eq!(f.calls.lock().unwrap().posts.len(), 2);
     }
 }

@@ -74,12 +74,12 @@ pub open spec fn after_fetch_rule(
         && (!work || answer is NotOffered || answer is NotKnown)
 }
 
-// A named answer holds for a short time. Nothing else is remembered.
+// Only an answer that holds for everybody is kept for a short time. A person
+// who was asked to agree can press at any moment, so that is never remembered.
 pub open spec fn may_ask_rule(last: Option<(FetchAnswer, u64)>, result: bool) -> bool {
     result <==> match last {
         Some((FetchAnswer::NotOffered, age)) => age >= 300,
         Some((FetchAnswer::NotKnown, age)) => age >= 30,
-        Some((FetchAnswer::ConsentNeeded, age)) => age >= 5,
         _ => true,
     }
 }

@@ -1,39 +1,25 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
-async fn refusal_windows_are_bounded_and_have_distinct_owners() {
+async fn only_provider_wide_refusals_have_a_waiting_period() {
     use FetchAnswer::*;
-    let owner = SubjectId::new("owner");
-    let other = SubjectId::new("other");
     let cache = Cache::default();
-    for answer in [ProofRefused, PersonNeeded, Unclear, AccountClosed, Fetched] {
-        cache.remember(&owner, answer, None);
-        assert_eq!(cache.get(&owner), None);
+    for answer in [
+        ConsentNeeded,
+        ProofRefused,
+        PersonNeeded,
+        Unclear,
+        AccountClosed,
+        Fetched,
+    ] {
+        cache.remember(answer);
+        assert_eq!(cache.get(), None);
     }
-    let link = "https://issuer.example.test/oauth-consent";
-    for (answer, seconds) in [(ConsentNeeded, 5), (NotKnown, 30), (NotOffered, 300)] {
-        cache.remember(&owner, answer, Some(link));
+    for (answer, seconds) in [(NotKnown, 30), (NotOffered, 300)] {
+        cache.remember(answer);
         tokio::time::advance(std::time::Duration::from_secs(seconds - 1)).await;
-        let expected = if answer == ConsentNeeded {
-            assert_eq!(cache.get(&other), None);
-            Some(link.to_owned())
-        } else {
-            assert_eq!(cache.get(&other), Some((answer, None)));
-            None
-        };
-        assert_eq!(cache.get(&owner), Some((answer, expected)));
+        assert_eq!(cache.get(), Some(answer));
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
-        assert_eq!(cache.get(&owner), None);
+        assert_eq!(cache.get(), None);
     }
-    cache.remember(&owner, ConsentNeeded, Some(link));
-    tokio::time::advance(std::time::Duration::from_millis(1)).await;
-    for i in 0..MAX_PEOPLE {
-        cache.remember(
-            &SubjectId::new(format!("member-{i}")),
-            ConsentNeeded,
-            Some(link),
-        );
-    }
-    assert_eq!(cache.get(&owner), None);
-    assert_eq!(cache.0.lock().unwrap().consent.len(), MAX_PEOPLE);
 }

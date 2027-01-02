@@ -40,10 +40,10 @@ pub fn check_after_fetch() {
 }
 
 pub fn check_may_ask() {
-    let held = may_ask(Some((FetchAnswer::ConsentNeeded, 4)));
-    let due = may_ask(Some((FetchAnswer::ConsentNeeded, 5)));
+    let held = may_ask(Some((FetchAnswer::NotKnown, 29)));
+    let due = may_ask(Some((FetchAnswer::ConsentNeeded, 0)));
     assert(!held);
-    assert(due); // checks may_ask_rule with person_access_client::check_may_ask in person_access::consent_is_rechecked_at_five_seconds
+    assert(due); // checks may_ask_rule with person_access_client::check_may_ask in person_access::consent_is_rechecked_immediately
 }
 
 pub fn check_handle_answer() {

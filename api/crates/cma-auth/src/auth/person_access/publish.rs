@@ -142,7 +142,10 @@ impl AuthState {
     }
 
     // formal: core — A sign-in may already have displaced the newly committed handle. | person_access::stored_access
-    async fn current_access(&self, subject: &SubjectId) -> Result<SubjectAuthState, StoreError> {
+    pub(super) async fn current_access(
+        &self,
+        subject: &SubjectId,
+    ) -> Result<SubjectAuthState, StoreError> {
         let row = self.store.subject(subject).await?.ok_or_else(unavailable)?;
         row.validate()?;
         if row.subject != *subject || stored(Some(&row)) != StoredAccess::Working {

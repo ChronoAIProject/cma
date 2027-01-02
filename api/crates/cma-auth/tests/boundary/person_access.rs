@@ -54,9 +54,9 @@ fn a_poll_only_stops_for_a_closed_account() {
 }
 
 #[test]
-fn consent_is_rechecked_at_five_seconds() {
-    let held = may_ask(Some((FetchAnswer::ConsentNeeded, 4)));
-    let due = may_ask(Some((FetchAnswer::ConsentNeeded, 5)));
+fn consent_is_rechecked_immediately() {
+    let held = may_ask(Some((FetchAnswer::NotKnown, 29)));
+    let due = may_ask(Some((FetchAnswer::ConsentNeeded, 0)));
     assert!(!held);
     assert!(due);
 }

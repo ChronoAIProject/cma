@@ -292,6 +292,11 @@ impl AccessCall {
             AfterFetch::Continue => None,
             AfterFetch::Refuse => Some(auth.deletion_problem()),
             AfterFetch::NeedPerson | AfterFetch::AskConsent => {
+                // A concurrent press can finish while the earlier refusal is in flight.
+                if let Ok(row) = auth.current_access(subject).await {
+                    self.observe(Some(&row));
+                    return (!read).then_some(row);
+                }
                 if let Some(url) = reply.consent_url {
                     self.guidance = Some((subject.clone(), operation, action, url));
                     None

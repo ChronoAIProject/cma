@@ -86,11 +86,8 @@ pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) {
 
 // formal: core — Reuse only the provider's applicable short refusal. One POST gets a fresh proof and a fresh key. | person_access::may_ask
 pub(super) async fn ask(auth: &AuthState, subject: &SubjectId, evidence: Evidence<'_>) -> Reply {
-    if let Some((answer, consent_url)) = auth.access_refusals.get(subject) {
-        return Reply {
-            consent_url,
-            ..Reply::empty(answer)
-        };
+    if let Some(answer) = auth.access_refusals.get() {
+        return Reply::empty(answer);
     }
     let reply = match timeout(DEADLINE, request(auth, evidence)).await {
         Ok(Some((reply, unwanted))) => {
@@ -101,8 +98,7 @@ pub(super) async fn ask(auth: &AuthState, subject: &SubjectId, evidence: Evidenc
         }
         _ => Reply::empty(FetchAnswer::Unclear),
     };
-    auth.access_refusals
-        .remember(subject, reply.answer, reply.consent_url.as_deref());
+    auth.access_refusals.remember(reply.answer);
     reply
 }
 
