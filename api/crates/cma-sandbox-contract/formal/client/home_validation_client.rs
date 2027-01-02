@@ -15,6 +15,11 @@ pub fn check_home_validation(
     let request = || -> (answer: bool) ensures answer == request_ok, { request_ok };
     let receipt = || -> (answer: bool) ensures answer == receipt_ok, { receipt_ok };
     let native = || -> (answer: Option<u64>) ensures answer == native_error, { native_error };
+    proof {
+        assert(home_one_answer(request)) by { assert(request.ensures((), request_ok)); }
+        assert(home_one_answer(receipt)) by { assert(receipt.ensures((), receipt_ok)); }
+        assert(home_one_answer(native)) by { assert(native.ensures((), native_error)); }
+    }
     let result = validate_home_record(
         request, sandbox,
         if has_receipt { Some(HomeReceiptCheck { validate: receipt, storage }) } else { None },
@@ -33,8 +38,10 @@ pub fn check_home_validation(
         &&& (result == Err(HomeValidationRefusal::Request) <==> !request_ok)
         &&& (result == Err(HomeValidationRefusal::Sandbox) <==> request_ok && !matching_sandbox)
         &&& (result == Err(HomeValidationRefusal::Receipt) <==> request_ok && matching_sandbox && !receipt_valid)
-        &&& ((result is Err && result->Err_0 is Native) <==> before_pool && has_pool && native_error is Some)
-        &&& (result is Err && result->Err_0 is Native ==> result->Err_0->0 == native_error->0)
+        &&& match result {
+            Err(HomeValidationRefusal::Native(error)) => before_pool && has_pool && native_error == Some(error),
+            _ => !(before_pool && has_pool && native_error is Some),
+        }
         &&& (result == Err(HomeValidationRefusal::Release) <==> after_pool && release_holds)
         &&& (result == Err(HomeValidationRefusal::Storage) <==> after_pool && !release_holds && storage_holds)
     };
@@ -49,6 +56,10 @@ pub fn check_native_home_validation(
 ) {
     let request = || -> (answer: bool) ensures answer == request_ok, { request_ok };
     let validate = || -> (answer: bool) ensures answer == cleanup_ok, { cleanup_ok };
+    proof {
+        assert(home_one_answer(request)) by { assert(request.ensures((), request_ok)); }
+        assert(home_one_answer(validate)) by { assert(validate.ensures((), cleanup_ok)); }
+    }
     let ghost before = current@;
     let ghost claim = retained;
     let ghost cleanup = saved;
@@ -74,13 +85,13 @@ pub fn check_native_home_validation(
     };
     let ghost cleanup_valid = cleanup is None || cleanup_ok;
     let ghost cleanup_request = cleanup is None || {
-        let fields = cleanup->0.0@;
+        let fields = (cleanup->0).0@;
         fields.len() == before.len()
             && forall|i: int| 0 <= i < before.len() ==> claim_field_eq(#[trigger] fields[i], before[i])
     };
     let ghost cleanup_claim = cleanup is None || claim is None || {
         let kept = claim->0.identity;
-        let actual = cleanup->0.1;
+        let actual = (cleanup->0).1;
         actual is Some && actual->0.name@ == kept.name@ && actual->0.uid@ == kept.uid@
             && !(kept.assigned is Some &&
                 (actual->0.assigned is None || actual->0.assigned->0@ != kept.assigned->0@))
@@ -113,9 +124,11 @@ pub fn check_retirement_home_cleanup(
     let ghost exact = {
         &&& missing is Err && missing->Err_0 is MissingOrigin
         &&& ((result matches Err(RetirementHomeRefusal::MissingName)) <==> name is None)
-        &&& (name is Some ==> (result matches Ok(plan)
-            && plan.request == request && plan.claim == claim && plan.name@ == name->0@
-            && plan.sandbox_uid@ == sandbox_uid@ && plan.pvc_uid@ == pvc_uid@))
+        &&& (name is Some ==> (result is Ok
+            && result->Ok_0.request == request && result->Ok_0.claim == claim
+            && result->Ok_0.name@ == name->0@
+            && result->Ok_0.sandbox_uid@ == sandbox_uid@
+            && result->Ok_0.pvc_uid@ == pvc_uid@))
     };
     assert(exact); // checks retirement_home_cleanup_rule with home_validation_client::check_retirement_home_cleanup in boundary::home_validation::retirement_selection_preserves_original_request_claim_and_member
 }
