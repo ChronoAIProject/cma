@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules_spec.rs
+@@ -91,2 +91,2 @@
+-    &&& (result is ReadTracker <==> configured && (ready matches Some(ready) && ready))
+-    &&& (result is Refuse <==> configured && (ready matches Some(ready) && !ready))
++    &&& (result is Refuse <==> configured && (ready matches Some(ready) && ready))
++    &&& (result is ReadTracker <==> configured && (ready matches Some(ready) && !ready))

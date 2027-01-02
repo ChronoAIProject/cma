@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -268,1 +268,1 @@
+-        Some(port) => DispatchRollbackSource::Read(port),
++        Some(_port) => DispatchRollbackSource::Original,
