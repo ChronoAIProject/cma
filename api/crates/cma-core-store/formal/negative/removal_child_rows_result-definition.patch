@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/fold_spec.rs
++++ b/src/workspace_removal_children/fold_spec.rs
+@@ -25,3 +25,3 @@
+         },
+-        Observation::Agent(Ok(agent), row) => action == Action::QualifyAgent(agent, row),
++        Observation::Agent(Ok(_), _) => action is QualifyAgent,
+         Observation::Admission(agent, verdict) => {

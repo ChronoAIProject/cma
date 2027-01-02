@@ -105,6 +105,9 @@ fn removal_children_keep_the_original_refusals_and_order() {
     use mongodb::bson::{doc, Document};
 
     fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
+        if let Ok(detail) = row.get_str("fixture_decode_error") {
+            return Err(SandboxStoreError::Corrupt(detail.into()));
+        }
         let mut agent = super::retained_decisions::agent();
         agent.id = AgentId(row.get_str("_id").unwrap().into());
         agent.worktree_id = WorktreeId(row.get_str("worktree_id").unwrap().into());
@@ -146,6 +149,14 @@ fn removal_children_keep_the_original_refusals_and_order() {
         unused,
     )
     .unwrap_or_else(|_| panic!("both pairs belong to the Workspace"));
+    assert_eq!(
+        children
+            .agents
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["agt_2", "agt_1"],
+    );
     let admitted = doc! { "agents": ["agt_1", "agt_2"], "worktrees": ["wkt_1", "wkt_2"] };
     assert_eq!(children.identities(), admitted);
     assert!(children.matches_admitted(Some(&admitted)));
@@ -179,6 +190,69 @@ fn removal_children_keep_the_original_refusals_and_order() {
         corrupt((vec![worktree_document(&foreign).unwrap()], vec![])),
         "Workspace child Worktree lineage is inconsistent"
     );
+    for parse in [parse_removal_children, parse_claimed_removal_children] {
+        let fail_first = parse(
+            &workspace,
+            vec![worktree_document(&foreign).unwrap(), doc! {}],
+            vec![doc! {"fixture_decode_error": "later Agent"}],
+            read_agent,
+            unused,
+        );
+        assert!(matches!(
+            fail_first,
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(detail)))
+                if detail == "Workspace child Worktree lineage is inconsistent"
+        ));
+
+        let current = tree("wkt_1", Some("agt_1"), WorktreeStatus::Ready);
+        let overwritten = tree("wkt_1", Some("old-agent"), WorktreeStatus::Ready);
+        let rows = parse(
+            &workspace,
+            vec![overwritten.clone(), current.clone()],
+            vec![agent("agt_1", "wkt_1")],
+            read_agent,
+            unused,
+        )
+        .unwrap_or_else(|_| panic!("the last Worktree is the indexed row"));
+        assert_eq!(rows.worktrees.len(), 1);
+        assert_eq!(
+            rows.worktrees
+                .values()
+                .next()
+                .unwrap()
+                .agent_id
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "agt_1"
+        );
+        assert!(matches!(
+            parse(
+                &workspace,
+                vec![current.clone(), overwritten],
+                vec![agent("agt_1", "wkt_1")],
+                read_agent,
+                unused,
+            ),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(detail)))
+                if detail == "Workspace child Agent lineage is inconsistent"
+        ));
+        assert!(matches!(
+            parse(
+                &workspace,
+                vec![current],
+                vec![
+                    agent("agt_1", "wkt_1"),
+                    doc! {"fixture_decode_error": "first Agent decode failure"},
+                    doc! {"fixture_decode_error": "second Agent decode failure"},
+                ],
+                read_agent,
+                unused,
+            ),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(detail)))
+                if detail == "first Agent decode failure"
+        ));
+    }
     for rows in [
         (vec![], vec![agent("agt_1", "wkt_1")]),
         (

@@ -1023,6 +1023,9 @@ mod workspace_removal_admission_client;
 mod workspace_effect_target_client;
 mod workspace_directory_tombstones_client;
 mod workspace_removal_children_client;
+
+#[path = "workspace_removal_child_fold_client.rs"]
+mod workspace_removal_child_fold_client;
 mod workspace_removal_cascade_client;
 mod work_envelope_client;
 mod workspaces_client;
