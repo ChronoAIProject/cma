@@ -1,5 +1,5 @@
 --- a/src/retained_provider_readback/revive_issuance_rules_spec.rs
 +++ b/src/retained_provider_readback/revive_issuance_rules_spec.rs
-@@ -7 +7 @@
+@@ -7,1 +7,1 @@
 -    reads == (eligible && revive.sandboxes.0@ == revive.sandboxes.1@)
 +    (eligible && revive.sandboxes.0@ == revive.sandboxes.1@ ==> reads) && (reads ==> eligible)
