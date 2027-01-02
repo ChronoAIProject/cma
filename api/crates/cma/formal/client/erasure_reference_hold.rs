@@ -46,10 +46,12 @@ fn gate_rollout_needs_one_remaining_authority() {
 fn all_retained_identity_paths_have_the_original_order() {
     let paths = identity_reference_paths("command_authorization_audits");
     let unknown = identity_reference_paths("command_authorization_audits_extra");
-    assert(paths@.len() == 3 && paths@[0]@ == "record.actor.subject"@
-        && paths@[1]@ == "record.resources.actor.subject"@
-        && paths@[2]@ == "record.resources.observations.basis.subject"@
-        && unknown@.len() == 0); // checks account_identity_reference_paths_rule with all_retained_identity_paths_have_the_original_order in store::account_erasure::identity_refs::tests::retained_identity_holds_the_first_exact_cohort_subject
+    let ghost expected = seq![
+        "record.actor.subject",
+        "record.resources.actor.subject",
+        "record.resources.observations.basis.subject",
+    ];
+    assert(paths@ =~= expected && unknown@.len() == 0); // checks account_identity_reference_paths_rule with all_retained_identity_paths_have_the_original_order in store::account_erasure::identity_refs::tests::retained_identity_holds_the_first_exact_cohort_subject
 }
 
 fn a_match_needs_the_entire_agent_prefix_in_any_position() {
