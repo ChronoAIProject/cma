@@ -2,6 +2,10 @@ use crate::rules::answers_one_result_to;
 
 verus! {
 
+pub open spec fn native_runtime_covered(ids: &[&str], runtime_id: Seq<char>) -> bool {
+    exists |i: int| 0 <= i < ids@.len() && #[trigger] ids@[i]@ == runtime_id
+}
+
 pub open spec fn provision_has_retained_cleanup(
     generation: u64, owner: &str, operation: Option<&str>, observed: &[u64],
 ) -> bool {
@@ -13,10 +17,10 @@ pub open spec fn provision_has_retained_cleanup(
 
 #[verifier::prophetic]
 pub open spec fn retirement_runtime_is_covered<'a, R: Fn(&'a RuntimeBinding) -> bool>(
-    runtime: Option<&'a RuntimeBinding>, ids: &[String], legacy: R,
+    runtime: Option<&'a RuntimeBinding>, ids: &[&str], legacy: R,
 ) -> bool {
     match runtime {
-        Some(binding) => crate::rules::census_membership_rule(ids@, binding.runtime_id.as_str(), true)
+        Some(binding) => native_runtime_covered(ids, binding.runtime_id@)
             || legacy.ensures((binding,), true),
         None => runtime is None,
     }
@@ -45,13 +49,13 @@ where
     let current = retirement_runtime_is_covered(evidence.current, evidence.native_runtime_ids, legacy_runtime);
     let suspended = retirement_runtime_is_covered(evidence.suspended, evidence.native_runtime_ids, legacy_runtime);
     &&& match evidence.current {
-        Some(binding) => !crate::rules::census_membership_rule(evidence.native_runtime_ids@, binding.runtime_id.as_str(), true)
+        Some(binding) => !native_runtime_covered(evidence.native_runtime_ids, binding.runtime_id@)
             ==> answers_one_result_to(legacy_runtime, binding),
         None => evidence.current is None,
     }
     &&& match evidence.suspended {
         Some(binding) => current
-            && !crate::rules::census_membership_rule(evidence.native_runtime_ids@, binding.runtime_id.as_str(), true)
+            && !native_runtime_covered(evidence.native_runtime_ids, binding.runtime_id@)
             ==> answers_one_result_to(legacy_runtime, binding),
         None => evidence.suspended is None,
     }
