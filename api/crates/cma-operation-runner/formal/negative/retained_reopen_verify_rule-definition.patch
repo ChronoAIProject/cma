@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -823,3 +823,1 @@
+             &&& (step is Custody <==> !retained_reopen_custody_rule(admitted, observed, now_ms, identity, Ok(())))
+-            &&& (step matches ReopenVerificationStep::Custody(error)
+-                ==> retained_reopen_custody_rule(admitted, observed, now_ms, identity, Err(error)))

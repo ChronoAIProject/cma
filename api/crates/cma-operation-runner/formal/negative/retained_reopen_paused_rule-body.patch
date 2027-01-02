@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1684,1 +1684,2 @@
+-    positions
++    let _ = positions;
++    Vec::new()

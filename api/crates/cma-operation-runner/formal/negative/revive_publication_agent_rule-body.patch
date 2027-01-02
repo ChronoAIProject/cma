@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -234,3 +234,3 @@
+         if current.id == planned.id {
+-            return if same_revive_participant_position(planned, current) { Some(agent) } else { None };
++            return Some(agent);
+         }

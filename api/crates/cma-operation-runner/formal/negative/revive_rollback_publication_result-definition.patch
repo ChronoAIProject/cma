@@ -1,9 +1,13 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -105,5 +105,5 @@
-             Some(ReviveRollbackPublication::AdvanceSource(generation)) =>
-                 !stopped_source && generation == source.stopped_generation,
--            None => false,
-+            None => true,
-         }
-     } else {
+@@ -271,5 +271,7 @@
+     let advance = parent_qualifies && !stopped_source && stopped_replacement;
+-    &&& (plan == Some(ReviveRollbackPublication::KeepSource) <==> keep)
+-    &&& (plan == Some(ReviveRollbackPublication::AdvanceSource(source.stopped_generation)) <==> advance)
+-    &&& (plan is None <==> !(keep || advance))
++    plan is None || (
++        (plan == Some(ReviveRollbackPublication::KeepSource) <==> keep)
++        && (plan == Some(ReviveRollbackPublication::AdvanceSource(source.stopped_generation)) <==> advance)
++        && (plan is None <==> !(keep || advance))
++    )
+ }

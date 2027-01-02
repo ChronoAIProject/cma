@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1566,7 +1566,3 @@
+         let (id, row) = &rows[index];
+-        let previous = if index == 0 {
+-            None
+-        } else {
+-            Some(rows[index - 1].0)
+-        };
++        let previous = None;
+         if *id != row.position.id

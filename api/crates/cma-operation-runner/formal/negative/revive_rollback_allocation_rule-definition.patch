@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -10,4 +10,4 @@
+     let held = super::context::target_frame(&requested.quiescence_target);
+-    matched <==> claim && held.0 == 0
+-        && super::context::target_frame(&observed.quiescence_target) == held
++    (claim && held.0 == 0
++        && super::context::target_frame(&observed.quiescence_target) == held) ==> matched
+ }

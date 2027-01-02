@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -750,3 +750,3 @@
+     let same_payload = computed.1@ == admitted.1@;
+     &&& (same_runtime && same_payload ==> accepted)
+-    &&& (accepted ==> same_runtime && same_payload)
++    &&& (accepted ==> same_runtime)

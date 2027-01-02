@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -803,3 +803,2 @@
+         || at.is_none()
+-        || pending_credential
+     {

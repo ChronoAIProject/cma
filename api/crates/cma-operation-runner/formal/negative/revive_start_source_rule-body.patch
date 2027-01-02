@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -907,3 +907,3 @@
+     };
+-    if stored_image != image {
++    if stored_image == image {
+         return Err(ReviveStartRefusal::ChangedImage);

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1630,2 +1630,2 @@
+         } => match retained_reopen_custody(admitted, observed, now_ms, identity) {
+-            Ok(()) => ReopenVerificationStep::CheckReceipt,
++            Ok(()) => ReopenVerificationStep::Pair,

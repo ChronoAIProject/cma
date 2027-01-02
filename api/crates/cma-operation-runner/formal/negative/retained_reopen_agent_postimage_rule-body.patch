@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1954,2 +1954,2 @@
+         ReopenAgentPostimage::Validated(Err(error), _) => Model(error),
+-        ReopenAgentPostimage::Validated(Ok(()), material) => Publish(material),
++        ReopenAgentPostimage::Validated(Ok(()), _) => SequenceConflict,

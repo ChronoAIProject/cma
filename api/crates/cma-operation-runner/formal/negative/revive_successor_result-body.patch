@@ -1,7 +1,8 @@
 --- a/src/fenced_timeout/revive_rules.rs
 +++ b/src/fenced_timeout/revive_rules.rs
-@@ -204,3 +204,3 @@
+@@ -468,4 +468,4 @@
      if let Err(error) = status {
 -        return Err(ReviveSuccessorRefusal::Status(error));
 +        return Err(ReviveSuccessorRefusal::Boot);
      }
+     if !revive_boot_allowed(predecessor, dispatched, observed) {

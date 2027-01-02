@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -866,3 +866,3 @@
+         RollbackCause::Deadline => codes.0,
+-        RollbackCause::EffectRefused => codes.1,
++        RollbackCause::EffectRefused => codes.0,
+         RollbackCause::CreateCredentialExpiry => return Err(conflict),

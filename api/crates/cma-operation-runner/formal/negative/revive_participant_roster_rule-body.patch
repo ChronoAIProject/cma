@@ -1,7 +1,12 @@
 --- a/src/fenced_timeout/revive_rules.rs
 +++ b/src/fenced_timeout/revive_rules.rs
-@@ -181,3 +181,3 @@
+@@ -234,8 +234,8 @@
+                 assert(!revive_participant_relation(sandbox, positions@[position].0, positions@[position].1));
+             }
+             return false;
          }
 -        index += 1;
 +        return true;
      }
+     true
+ }

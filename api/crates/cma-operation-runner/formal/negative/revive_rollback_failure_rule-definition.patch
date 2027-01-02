@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -19,3 +19,3 @@
+     match (proof, cause) {
+-        (None, _) => result == Ok(None),
++        (None, _) => result == Ok(None) || result == Err(conflict),
+         (Some(proof), RollbackCause::Deadline) => result == Ok(Some((proof, codes.0))),

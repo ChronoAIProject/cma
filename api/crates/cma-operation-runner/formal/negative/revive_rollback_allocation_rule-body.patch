@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -761,3 +761,2 @@
+         && observed_lease.id == requested_lease.id
+-        && observed_lease.fence == requested_lease.fence
+         && allocation_id.as_str() == expected.as_str()

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -969,2 +969,2 @@
+         ReopenAgentPostimage::Validated(Err(error), _) => step == ReopenAgentPostimageStep::Model(error),
+-        ReopenAgentPostimage::Validated(Ok(()), material) => step == ReopenAgentPostimageStep::Publish(material),
++        ReopenAgentPostimage::Validated(Ok(()), _) => step is Publish,

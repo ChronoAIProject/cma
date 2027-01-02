@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -449,3 +449,3 @@
+ ) -> bool {
+-    accepted <==> revive_participant_position_relation(planned, row)
++    revive_participant_position_relation(planned, row) ==> accepted
+ }

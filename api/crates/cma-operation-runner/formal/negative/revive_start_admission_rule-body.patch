@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -939,3 +939,3 @@
+     }
+-    if image.is_empty() || generation <= source_generation {
++    if image.is_empty() || generation < source_generation {
+         return Err(ReviveStartAdmissionError::ChangedAdmission);

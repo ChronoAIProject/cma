@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -763,3 +763,3 @@
+             &&& (boot_ready && credentials_ready ==> result == Ok(()))
+-            &&& (result == Ok(()) ==> boot_ready && credentials_ready)
++            &&& (result == Ok(()) ==> boot_ready)
+             &&& (result != Ok(()) ==> result == Err(ReviveSuccessorRefusal::Boot))

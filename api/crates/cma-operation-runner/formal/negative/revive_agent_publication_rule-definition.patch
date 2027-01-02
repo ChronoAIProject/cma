@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -375,3 +375,3 @@
+                 && revive_attachment_generation_rule(agent.generation, runtime_generation, Some(generation))
+-                && revive_log_reaches(agent.sequence, 2, sequence),
++                && (revive_log_reaches(agent.sequence, 2, sequence) || revive_log_reaches(agent.sequence, 1, sequence)),
+             Err(original) => if agent.revision == u64::MAX {
