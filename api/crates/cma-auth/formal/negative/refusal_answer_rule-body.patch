@@ -1,6 +1,6 @@
 --- a/src/access_offer.rs
 +++ b/src/access_offer.rs
-@@ -37,3 +37,3 @@
+@@ -43,3 +43,3 @@
          FetchAnswer::NotOffered
 -            if fields.refresh_token
 +            if false
