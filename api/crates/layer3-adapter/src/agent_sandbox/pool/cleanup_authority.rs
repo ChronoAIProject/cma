@@ -2,11 +2,12 @@
 use std::collections::BTreeMap;
 
 use cma_sandbox_adapter::retained_native_identity::{
-    append_claim_metadata, same_retained_cleanup, RetainedCleanup,
+    append_claim_metadata, same_retained_cleanup, RetainedCleanupObservation,
 };
 use cma_sandbox_adapter::retained_native_request::{
     append_native_field_count, append_native_field_presence, append_native_label_pair,
-    append_native_port, encode_native_request, NativeRequestHeader, NativeRequestParts, RetainedPort,
+    append_native_port, encode_native_request, NativeRequestHeader, NativeRequestParts,
+    RetainedPort,
 };
 use cma_sandbox_contract::native_authority::{
     same_claim_fields,
@@ -142,33 +143,27 @@ pub fn retained_native_cleanup_matches(
     left: &NativePoolCleanup,
     right: &NativePoolCleanup,
 ) -> bool {
+    same_retained_cleanup(
+        retained_native_cleanup_observation(left).as_view(),
+        retained_native_cleanup_observation(right).as_view(),
+    )
+}
+
+/// Capture each original provider field stream once and borrow the ordered members.
+// formal: blocked — Capture the exact current request and optional full Claim. | cross-crate forwarding | Pass the original observations and the original ordered member slice. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
+pub fn retained_native_cleanup_observation(
+    cleanup: &NativePoolCleanup,
+) -> RetainedCleanupObservation<'_> {
     let NativePoolCleanup {
         request,
         claim,
         members,
-    } = left;
-    let left_request = request_fields(request);
-    let left_claim = claim.as_ref().map(retained_native_claim_fields);
-    let left = RetainedCleanup {
-        request: &left_request,
-        recorded: left_claim.as_deref(),
+    } = cleanup;
+    RetainedCleanupObservation {
+        request: request_fields(request),
+        recorded: claim.as_ref().map(retained_native_claim_fields),
         members,
-    };
-
-    let NativePoolCleanup {
-        request,
-        claim,
-        members,
-    } = right;
-    let right_request = request_fields(request);
-    let right_claim = claim.as_ref().map(retained_native_claim_fields);
-    let right = RetainedCleanup {
-        request: &right_request,
-        recorded: right_claim.as_deref(),
-        members,
-    };
-
-    same_retained_cleanup(left, right)
+    }
 }
 
 struct ClaimFields<'a>(Vec<ClaimField<'a>>);

@@ -182,6 +182,10 @@ pub fn check_native_request_encoding(parts: NativeRequestParts<'_>) {
         assert(image.len() == 14);
         assert(image[11] == Count(1));
         assert(template[11] == image[11]);
+        let pod_prefix = cma_sandbox_adapter::retained_native_request::native_pod_prefix(
+            template, original.service_account, original.runtime_class, original.image_pull_secrets.len());
+        assert(pod_prefix.take(template.len() as int) =~= template);
+        assert(pod.take(pod_prefix.len() as int) =~= pod_prefix);
         assert(pod[11] == template[11]);
         assert(network[11] == pod[11]);
         assert(group[11] == network[11]);

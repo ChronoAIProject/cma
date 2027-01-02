@@ -61,7 +61,7 @@ use crate::{HomeVolumePolicy, Result};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
 pub use cleanup_authority::{
     retained_native_claim_fields, retained_native_claim_matches, retained_native_cleanup_matches,
-    retained_native_request_fields, retained_native_request_matches,
+    retained_native_cleanup_observation, retained_native_request_fields, retained_native_request_matches,
 };
 pub use control::NativePoolControl;
 pub use home_origin::{v2_claim_name, NativePoolHomeOrigin};

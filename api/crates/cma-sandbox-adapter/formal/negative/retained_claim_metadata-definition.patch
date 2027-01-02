@@ -1,8 +1,7 @@
 --- a/src/retained_native_identity_spec.rs
 +++ b/src/retained_native_identity_spec.rs
-@@ -16,4 +16,5 @@
+@@ -16,3 +16,4 @@
      };
      after =~= before + seq![Text(name), Text(uid), Text(version)] + assignment
 +        || after =~= before + seq![Text(name), Text(name), Text(version)] + assignment
  }
- 
