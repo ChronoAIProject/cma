@@ -3,6 +3,7 @@ use super::*;
 use crate::store::sandbox_mongo::transient_retry_delay;
 use layer2_core::agent_ownership::execution_owner;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use mongodb::bson::Timestamp;
 
 pub(in crate::store) async fn confirm(
     store: &MongoSandboxStore,
@@ -103,8 +104,11 @@ trait ConfirmTransactionDriver {
     async fn start(&mut self) -> Result<Self::Session, mongodb::error::Error>;
     async fn apply(&mut self, session: &mut Self::Session) -> Result<bool, FenceError>;
     async fn abort(&mut self, session: &mut Self::Session) -> Result<(), OwnershipError>;
-    async fn commit(&mut self, session: &mut Self::Session) -> CommitOutcome;
-    async fn reconcile_unknown(&mut self) -> Result<bool, OwnershipError>;
+    async fn commit(&mut self, session: &mut Self::Session) -> (CommitOutcome, Option<Timestamp>);
+    async fn reconcile_unknown(
+        &mut self,
+        operation_time: Option<Timestamp>,
+    ) -> Result<Option<()>, OwnershipError>;
 }
 
 struct MongoConfirmDriver<'a> {
@@ -194,7 +198,7 @@ impl ConfirmTransactionDriver for MongoConfirmDriver<'_> {
         result.map_err(ownership_unavailable)
     }
 
-    async fn commit(&mut self, session: &mut Self::Session) -> CommitOutcome {
+    async fn commit(&mut self, session: &mut Self::Session) -> (CommitOutcome, Option<Timestamp>) {
         let (session, admission) = session;
         let outcome = match admission.as_ref() {
             Some(admitted) => admitted.scope(commit_transaction(session)).await,
@@ -203,24 +207,29 @@ impl ConfirmTransactionDriver for MongoConfirmDriver<'_> {
         if let Some(admitted) = admission.take() {
             admitted.disarm();
         }
-        outcome
+        (outcome, session.operation_time())
     }
 
-    async fn reconcile_unknown(&mut self) -> Result<bool, OwnershipError> {
+    async fn reconcile_unknown(
+        &mut self,
+        operation_time: Option<Timestamp>,
+    ) -> Result<Option<()>, OwnershipError> {
         let mut confirmed = self.exact.clone();
         confirmed.remove("$expr");
         let marker = confirmed
             .get_document_mut(FIELD)
             .map_err(ownership_unavailable)?;
         marker.insert("inspection_confirmed", true);
-        let durable = self
-            .store
-            .agents
-            .find_one(confirmed)
-            .projection(doc! {"_id": 1})
-            .await
-            .map_err(ownership_unavailable)?;
-        Ok(durable.is_some())
+        cma_kit_mongo::guarded::read_after_unknown_commit(
+            &self.store.client,
+            &self.store.agents,
+            operation_time,
+            confirmed,
+            std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+        )
+        .await
+        .map(|durable| durable.map(|_| ()))
+        .map_err(ownership_unavailable)
     }
 }
 
@@ -236,17 +245,16 @@ async fn run_confirm<D: ConfirmTransactionDriver>(driver: &mut D) -> Result<(), 
         };
         match driver.apply(&mut session).await {
             Ok(true) => match driver.commit(&mut session).await {
-                CommitOutcome::Committed => return Ok(()),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) => {
+                (CommitOutcome::Committed, _) => return Ok(()),
+                (CommitOutcome::Retry(_), _) => continue,
+                (CommitOutcome::Unknown(error), operation_time) => {
                     drop(session);
-                    return if driver.reconcile_unknown().await? {
-                        Ok(())
-                    } else {
-                        Err(OwnershipError::Stale)
-                    };
+                    return driver
+                        .reconcile_unknown(operation_time)
+                        .await?
+                        .ok_or_else(|| ownership_unavailable(error));
                 }
-                CommitOutcome::Failed(error) => return Err(ownership_unavailable(error)),
+                (CommitOutcome::Failed(error), _) => return Err(ownership_unavailable(error)),
             },
             other => {
                 driver.abort(&mut session).await?;
@@ -291,6 +299,8 @@ mod tests {
     struct FakeDriver {
         steps: VecDeque<Step>,
         reconcile: bool,
+        operation_time: Option<Timestamp>,
+        readback_time: Option<Timestamp>,
         starts: usize,
         aborts: usize,
         reconciles: usize,
@@ -301,6 +311,8 @@ mod tests {
             Self {
                 steps: steps.into(),
                 reconcile,
+                operation_time: None,
+                readback_time: None,
                 starts: 0,
                 aborts: 0,
                 reconciles: 0,
@@ -337,16 +349,20 @@ mod tests {
             Ok(())
         }
 
-        async fn commit(&mut self, _: &mut ()) -> CommitOutcome {
+        async fn commit(&mut self, _: &mut ()) -> (CommitOutcome, Option<Timestamp>) {
             match self.steps.pop_front().expect("unexpected commit") {
-                Step::Commit(outcome) => outcome,
+                Step::Commit(outcome) => (outcome, self.operation_time),
                 _ => panic!("expected commit outcome"),
             }
         }
 
-        async fn reconcile_unknown(&mut self) -> Result<bool, OwnershipError> {
+        async fn reconcile_unknown(
+            &mut self,
+            operation_time: Option<Timestamp>,
+        ) -> Result<Option<()>, OwnershipError> {
             self.reconciles += 1;
-            Ok(self.reconcile)
+            self.readback_time = operation_time;
+            Ok(self.reconcile.then_some(()))
         }
     }
 
@@ -383,12 +399,20 @@ mod tests {
                 )))],
                 durable,
             );
+            let at = Timestamp {
+                time: 17,
+                increment: 4,
+            };
+            driver.operation_time = Some(at);
             let result = run_confirm(&mut driver).await;
             if durable {
                 assert!(result.is_ok());
             } else {
-                assert!(matches!(result, Err(OwnershipError::Stale)));
+                assert!(
+                    matches!(result, Err(OwnershipError::Unavailable(detail)) if detail.contains("synthetic"))
+                );
             }
+            assert_eq!(driver.readback_time, Some(at));
             assert_eq!(driver.starts, 1);
             assert_eq!(driver.aborts, 0);
             assert_eq!(driver.reconciles, 1);
