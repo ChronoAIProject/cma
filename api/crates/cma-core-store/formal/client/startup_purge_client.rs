@@ -5,6 +5,7 @@ verus! {
 
 pub fn check_startup_proof(input: StartupProof) {
     let result = startup_proof(input);
+    reveal(startup_proof_rule);
     let ghost exact = match input {
         StartupProof::MissingSlot => result == Err(StartupProofRefusal::MissingSlot),
         StartupProof::Purge { stored, observed } => {
