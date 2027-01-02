@@ -57,3 +57,49 @@ fn notice_log_uses_only_the_first_exact_entry() {
     notice.witness_digest = None;
     assert_eq!(startup_notice_log_step(&notice), Step::Refused);
 }
+
+#[test]
+fn notice_revision_reports_numbering_failures_in_original_order() {
+    use NoticeRevision as Answer;
+    let limit = i64::MAX as u64;
+    assert_eq!(
+        startup_notice_revision("operation", 9, limit + 1, limit + 1),
+        Answer::InvalidPrior
+    );
+    assert_eq!(
+        startup_notice_revision("operation", 9, limit, limit + 1),
+        Answer::RevisionOverflow
+    );
+    assert_eq!(
+        startup_notice_revision("operation", 9, limit - 1, limit + 1),
+        Answer::InvalidHead
+    );
+    assert_eq!(
+        startup_notice_revision("operation", 9, limit - 1, limit),
+        Answer::SequenceOverflow
+    );
+    assert_eq!(
+        startup_notice_revision("operation", 9, limit - 1, limit - 1),
+        Answer::Numbered {
+            operation: "operation",
+            origin: 9,
+            prior: i64::MAX - 1,
+            revision: i64::MAX,
+            sequence: i64::MAX
+        }
+    );
+    assert_eq!(
+        startup_notice_revision("operation", limit + 1, 3, 5),
+        Answer::InvalidOrigin
+    );
+    assert_eq!(
+        startup_notice_revision("operation", 9, 3, 5),
+        Answer::Numbered {
+            operation: "operation",
+            origin: 9,
+            prior: 3,
+            revision: 4,
+            sequence: 6
+        }
+    );
+}

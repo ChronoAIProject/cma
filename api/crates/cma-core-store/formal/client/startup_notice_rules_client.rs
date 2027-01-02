@@ -29,4 +29,17 @@ pub fn notice_log() {
     assert(recorded is Recorded);
 }
 
+
+pub fn notice_revision() {
+    proof { reveal_strlit("operation"); }
+    let result = startup_notice_revision("operation", 9, 16, 29);
+    let limit = i64::MAX as u64;
+    let full = startup_notice_revision("operation", 9, limit, limit + 1);
+    assert((result matches NoticeRevision::Numbered { operation, origin, prior, revision, sequence } && operation@ == "operation"@ && origin == 9 && prior == 16 && revision == 17 && sequence == 30) && full is RevisionOverflow); // checks startup_notice_revision_rule with startup_notice_rules_client::notice_revision in startup_notice_rules::notice_revision_reports_numbering_failures_in_original_order
+    let foreign = startup_notice_revision("operation", 9, limit + 1, limit);
+    let bad_head = startup_notice_revision("operation", 9, 17, limit + 1);
+    let full_head = startup_notice_revision("operation", 9, 17, limit);
+    assert(foreign is InvalidPrior && bad_head is InvalidHead && full_head is SequenceOverflow);
+}
+
 }

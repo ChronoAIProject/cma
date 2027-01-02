@@ -1,8 +1,9 @@
 --- a/src/operation_rules/startup_ready_rules_spec.rs
 +++ b/src/operation_rules/startup_ready_rules_spec.rs
-@@ -43,4 +43,4 @@
+@@ -44,5 +44,5 @@
      &&& (positions is None <==> head as int + 2 > u64::MAX as int)
      &&& (positions matches Some(logs) ==> logs.conversation_opened as int == head as int + 1
 -        && logs.status_changed as int == logs.conversation_opened as int + 1)
 +        && logs.status_changed as int <= logs.conversation_opened as int + 1)
  }
+ 

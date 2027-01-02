@@ -7391,7 +7391,6 @@ items = [
     "operation_rules::startup_failure_rules::StartupFailure::fence",
     "operation_rules::startup_failure_rules::StartupFailure::guarded",
     "operation_rules::startup_failure_rules::StartupFailure::parents_pinned",
-    "operation_rules::startup_failure_rules::StartupFailure::projection_built",
     "operation_rules::startup_failure_rules::StartupFailure::proof",
     "operation_rules::startup_failure_rules::StartupFailure::row",
     "operation_rules::startup_failure_rules::StartupFailure::scope_current",
@@ -7414,12 +7413,32 @@ items = [
     "operation_rules::startup_failure_rules::StartupFailureStep::WriteAgent",
     "operation_rules::startup_failure_rules::StartupFailureStep::WriteWorktree",
     "operation_rules::startup_failure_rules::startup_failure_step",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Select the remaining evidence required for replaying a Startup Ready receipt."
-items = [
+    "operation_rules::startup_failure_rules::TerminalProofSource",
+    "operation_rules::startup_failure_rules::TerminalProofSource::CheckoutObservedOnPurge",
+    "operation_rules::startup_failure_rules::TerminalProofSource::CheckoutObservedOnPurge::0",
+    "operation_rules::startup_failure_rules::TerminalProofSource::Purged",
+    "operation_rules::startup_failure_rules::TerminalProofSource::RetainedCheckout",
+    "operation_rules::startup_failure_rules::TerminalProofSource::RetainedCheckout::0",
+    "operation_rules::startup_failure_rules::TerminalProofWrite",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardPurge",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardPurgeAndKeepCheckout",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardPurgeAndKeepCheckout::0",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardRetainedCheckout",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardRetainedCheckout::0",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::Refuse",
+    "operation_rules::startup_failure_rules::startup_terminal_proof_write",
+    "operation_rules::startup_failure_rules::StartupFailure::projection",
+    "operation_rules::startup_failure_rules::StartupFailureStep::AppendEvent::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::BindProof::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::BuildProjection::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::CheckAgent::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::CheckCommand::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::EndLease::1",
+    "operation_rules::startup_failure_rules::StartupFailureStep::GuardWrite::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::PinParents::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::SettleCommand::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::WriteAgent::0",
+    "operation_rules::startup_failure_rules::StartupFailureStep::WriteWorktree::0",
     "operation_rules::startup_readback_rules",
     "operation_rules::startup_readback_rules::ReadyLogHead",
     "operation_rules::startup_readback_rules::ReadyLogHead::Invalid",
@@ -7465,12 +7484,93 @@ items = [
     "operation_rules::startup_readback_rules::ReadyReceiptRead::ForeignClaim",
     "operation_rules::startup_readback_rules::startup_ready_log_head",
     "operation_rules::startup_readback_rules::startup_ready_readback_step",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Choose the writes that publish a claimed StartAgent as Ready."
-items = [
+    "operation_rules::startup_readback_rules::ReadyReadFence",
+    "operation_rules::startup_readback_rules::ReadyReadFence::Current",
+    "operation_rules::startup_readback_rules::ReadyReadFence::Stale",
+    "operation_rules::startup_readback_rules::ReadyReadFence::Superseded",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::CheckFence",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::ReadReceipt",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::ReadReceipt::0",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::ReadRow",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::StaleFence",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::Superseded",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::Unresolved",
+    "operation_rules::startup_readback_rules::startup_ready_reconcile_step",
+    "operation_rules::startup_readback_rules::ReadyAgentIdentity",
+    "operation_rules::startup_readback_rules::ReadyAgentIdentity::created_at",
+    "operation_rules::startup_readback_rules::ReadyAgentIdentity::creation_fingerprint",
+    "operation_rules::startup_readback_rules::ReadyAgentIdentity::owner",
+    "operation_rules::startup_readback_rules::ReadyAgentIdentity::sandbox",
+    "operation_rules::startup_readback_rules::ReadyAgentIdentity::workspace",
+    "operation_rules::startup_readback_rules::ReadyAgentIdentity::worktree",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::agent",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::conversation",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::created_at",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::first_command_hold_matches",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::first_command_matches",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::generation",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::member",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::operation",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::origin",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::proof_matches",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::receiver_epoch",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::request_digest",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::status",
+    "operation_rules::startup_readback_rules::ReadyReceiptFields::worktree_source",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentity",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentity::agent",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentity::conversation",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentity::generation",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentity::member",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentity::operation",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentity::origin",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentity::request_digest",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentityStep",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentityStep::CompareReceiverEpoch",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentityStep::CompareWorktreeSource",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentityStep::ExactClaim",
+    "operation_rules::startup_readback_rules::ReadyReceiptIdentityStep::ForeignClaim",
+    "operation_rules::startup_readback_rules::startup_ready_receipt_identity_step",
+    "operation_rules::startup_readback_rules::ReadyEvent",
+    "operation_rules::startup_readback_rules::ReadyEvent::change",
+    "operation_rules::startup_readback_rules::ReadyEvent::sandbox",
+    "operation_rules::startup_readback_rules::ReadyEvent::sequence",
+    "operation_rules::startup_readback_rules::ReadyEventKind",
+    "operation_rules::startup_readback_rules::ReadyEventKind::agent",
+    "operation_rules::startup_readback_rules::ReadyEventKind::from",
+    "operation_rules::startup_readback_rules::ReadyEventKind::to",
+    "operation_rules::startup_readback_rules::ReadyEventRead",
+    "operation_rules::startup_readback_rules::ReadyEventRead::Exact",
+    "operation_rules::startup_readback_rules::ReadyEventRead::ReadStored",
+    "operation_rules::startup_readback_rules::ReadyEventRead::ReadStored::0",
+    "operation_rules::startup_readback_rules::ReadyEventRead::Unresolved",
+    "operation_rules::startup_readback_rules::ReadyPublicationFields",
+    "operation_rules::startup_readback_rules::ReadyPublicationFields::attachment",
+    "operation_rules::startup_readback_rules::ReadyPublicationFields::has_recorded_skills",
+    "operation_rules::startup_readback_rules::ReadyPublicationFields::pending_payload",
+    "operation_rules::startup_readback_rules::ReadyPublicationFields::pending_provenance",
+    "operation_rules::startup_readback_rules::ReadyPublicationFields::pending_skills",
+    "operation_rules::startup_readback_rules::ReadyPublicationFields::provenance",
+    "operation_rules::startup_readback_rules::ReadyPublicationFields::resolved_skills",
+    "operation_rules::startup_readback_rules::ReadyPublicationRead",
+    "operation_rules::startup_readback_rules::ReadyPublicationRead::CompareAttachment",
+    "operation_rules::startup_readback_rules::ReadyPublicationRead::CompareProvenance",
+    "operation_rules::startup_readback_rules::ReadyPublicationRead::CompareSkills",
+    "operation_rules::startup_readback_rules::ReadyPublicationRead::Exact",
+    "operation_rules::startup_readback_rules::ReadyPublicationRead::Unresolved",
+    "operation_rules::startup_readback_rules::ReadyWorktreePath",
+    "operation_rules::startup_readback_rules::ReadyWorktreePath::base_commit",
+    "operation_rules::startup_readback_rules::ReadyWorktreePath::branch",
+    "operation_rules::startup_readback_rules::ReadyWorktreePath::path",
+    "operation_rules::startup_readback_rules::ReadyWorktreeRead",
+    "operation_rules::startup_readback_rules::ReadyWorktreeRead::EncodeWorktree",
+    "operation_rules::startup_readback_rules::ReadyWorktreeRead::Exact",
+    "operation_rules::startup_readback_rules::ReadyWorktreeRead::Unresolved",
+    "operation_rules::startup_readback_rules::startup_ready_event_read",
+    "operation_rules::startup_readback_rules::startup_ready_publication_read",
+    "operation_rules::startup_readback_rules::startup_ready_worktree_read",
     "operation_rules::startup_ready_rules",
     "operation_rules::startup_ready_rules::FinishStartup",
     "operation_rules::startup_ready_rules::FinishStartup::command_released",
@@ -7524,12 +7624,7 @@ items = [
     "operation_rules::startup_ready_rules::startup_ready_finish_step",
     "operation_rules::startup_ready_rules::startup_ready_log_positions",
     "operation_rules::startup_ready_rules::startup_ready_publication_step",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Select and check the recorded log for a numbered startup sign-in notice."
-items = [
+    "operation_rules::startup_ready_rules::ReadyPublicationStep::BuildState::0",
     "operation_rules::startup_notice_rules",
     "operation_rules::startup_notice_rules::NoticeLog",
     "operation_rules::startup_notice_rules::NoticeLog::entry",
@@ -7558,4 +7653,35 @@ items = [
     "operation_rules::startup_notice_rules::NoticeLogStep::Recorded",
     "operation_rules::startup_notice_rules::NoticeLogStep::Refused",
     "operation_rules::startup_notice_rules::startup_notice_log_step",
+    "operation_rules::startup_notice_rules::NoticeRevision",
+    "operation_rules::startup_notice_rules::NoticeRevision::InvalidHead",
+    "operation_rules::startup_notice_rules::NoticeRevision::InvalidOrigin",
+    "operation_rules::startup_notice_rules::NoticeRevision::InvalidPrior",
+    "operation_rules::startup_notice_rules::NoticeRevision::Numbered",
+    "operation_rules::startup_notice_rules::NoticeRevision::Numbered::operation",
+    "operation_rules::startup_notice_rules::NoticeRevision::Numbered::origin",
+    "operation_rules::startup_notice_rules::NoticeRevision::Numbered::prior",
+    "operation_rules::startup_notice_rules::NoticeRevision::Numbered::revision",
+    "operation_rules::startup_notice_rules::NoticeRevision::Numbered::sequence",
+    "operation_rules::startup_notice_rules::NoticeRevision::RevisionOverflow",
+    "operation_rules::startup_notice_rules::NoticeRevision::SequenceOverflow",
+    "operation_rules::startup_notice_rules::startup_notice_revision",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the remaining evidence required for replaying a Startup Ready receipt."
+items = [
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the writes that publish a claimed StartAgent as Ready."
+items = [
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select and check the recorded log for a numbered startup sign-in notice."
+items = [
 ]

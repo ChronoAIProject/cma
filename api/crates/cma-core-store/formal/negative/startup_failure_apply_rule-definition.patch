@@ -1,9 +1,9 @@
 --- a/src/operation_rules/startup_failure_rules_spec.rs
 +++ b/src/operation_rules/startup_failure_rules_spec.rs
-@@ -38,5 +38,5 @@
-     &&& (step is SettleCommand <==> event && !facts.command_settled)
-     &&& (step is EndLease <==> command && facts.ended is None)
--    &&& (step matches StartupFailureStep::EndLease(receipt) ==> facts.event == Some(receipt))
-+    &&& (step matches StartupFailureStep::EndLease(_) ==> facts.event is Some)
+@@ -74,5 +74,5 @@
+     &&& (step matches StartupFailureStep::AppendEvent(projection) ==> facts.projection == Some(projection))
+     &&& (step matches StartupFailureStep::SettleCommand(projection) ==> facts.projection == Some(projection))
+-    &&& (step matches StartupFailureStep::EndLease(projection, receipt) ==> facts.projection == Some(projection) && facts.event == Some(receipt))
++    &&& (step matches StartupFailureStep::EndLease(projection, _) ==> facts.projection == Some(projection) && facts.event is Some)
      &&& (step matches StartupFailureStep::Answer(answer) ==>
          (!scope && answer is Superseded)

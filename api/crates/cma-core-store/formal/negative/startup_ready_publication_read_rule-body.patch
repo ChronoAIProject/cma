@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules.rs
++++ b/src/operation_rules/startup_readback_rules.rs
+@@ -326,5 +326,5 @@
+         Some(true) => {}
+     }
+-    if fields.pending_provenance || fields.pending_payload || fields.pending_skills {
++    if fields.pending_provenance || fields.pending_skills {
+         return ReadyPublicationRead::Unresolved;
+     }

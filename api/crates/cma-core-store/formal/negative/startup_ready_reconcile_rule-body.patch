@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules.rs
++++ b/src/operation_rules/startup_readback_rules.rs
+@@ -68,5 +68,5 @@
+     match fence {
+         None => ReadyReconcileStep::CheckFence,
+-        Some(ReadyReadFence::Stale) => ReadyReconcileStep::StaleFence,
++        Some(ReadyReadFence::Stale) => ReadyReconcileStep::ReadRow,
+         Some(ReadyReadFence::Superseded) => ReadyReconcileStep::Superseded,
+         Some(ReadyReadFence::Current) => match row {
