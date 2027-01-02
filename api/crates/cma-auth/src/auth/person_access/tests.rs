@@ -34,7 +34,7 @@ const ISSUER: &str = "https://issuer.example.test";
 const LINK: &str = "https://issuer.example.test/oauth-consent?app=client&service=one%2Btwo";
 
 fn success(id: &str) -> Value {
-    json!({"binding_id":id, "access_token":"fixture-access", "token_type":"Bearer",
+    json!({"binding_id":id, "access_token":personal_token(), "token_type":"Bearer",
         "expires_in":300, "scope":"openid email proxy roles profile",
         "services":[], "limited":false})
 }
@@ -163,7 +163,7 @@ impl Fixture {
         let exchange = calls.clone();
         let app = app.route("/oauth/token",post(move |headers:HeaderMap| async move {
             if headers.contains_key("dpop") && !exchange.lock().unwrap().end_handle {
-                (StatusCode::OK, axum::Json(json!({"token_type":"Bearer","access_token":exchange.lock().unwrap().renewed.clone().unwrap_or_else(||"worker-access".into()),"expires_in":300})))
+                (StatusCode::OK, axum::Json(json!({"token_type":"Bearer","access_token":exchange.lock().unwrap().renewed.clone().unwrap_or_else(renewed_token),"expires_in":300})))
             } else {
                 (StatusCode::BAD_REQUEST, axum::Json(json!({"error":"invalid_grant"})))
             }
@@ -174,6 +174,11 @@ impl Fixture {
             let mut response = json!({"sub":"owner","active":true,"permissions":["cma:sandbox:use"],
                 "scope":"proxy","token_type":"access","resource":[RESOURCE],
                 "exp":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs()+300});
+            let access = body.split('&').find_map(|field|field.strip_prefix("token="));
+            if let Some(claims) = access.and_then(crate::auth::oauth_commands::claims) {
+                response["resource"] = claims["resources"].clone();
+                response["scope"] = claims["scope"].clone();
+            }
             if body.contains("token_type_hint=api_key") {
                 response["aud"] = json!("service");
                 response["token_type"] = json!("api_key");
@@ -293,7 +298,7 @@ async fn ten_initial_fetches_publish_one_complete_row_and_return_nine_distinct_b
     assert_eq!(winner.renewal(), Renewal::Handle);
     assert_eq!(
         winner.tokens.unwrap().access_token.expose(),
-        "fixture-access"
+        personal_token()
     );
     assert_eq!(
         *f.observed.access_wakes.lock().unwrap(),
@@ -715,40 +720,67 @@ async fn only_the_exact_waiting_read_asks_and_only_a_closed_account_stops_it() {
     }
 }
 
+fn access_token(services: &[&str], nodes: &[&str], own_resource: bool, generation: u8) -> String {
+    let mut resources = BTreeSet::new();
+    if own_resource {
+        resources.insert(RESOURCE.to_owned());
+    }
+    for id in services {
+        let slug = match *id {
+            "first" => "model",
+            "mine" | "team" => "repo",
+            "other" => "tools",
+            id => id,
+        };
+        resources.insert(format!("{ISSUER}/api/v1/proxy/s/{slug}"));
+    }
+    let jti = format!("caller.{}.00000000-0000-4000-8000-{generation:012}", "a".repeat(64));
+    let claims = json!({"token_type":"access","sub":"owner","client_id":"client",
+        "scope":"openid profile email roles proxy","jti":jti,"resources":resources,
+        "allow_all_services":false,"allowed_service_ids":services,
+        "allowed_node_ids":nodes,"allow_all_nodes":false});
+    format!("e30.{}.signature", URL_SAFE_NO_PAD.encode(claims.to_string()))
+}
+
 fn personal_token() -> String {
-    let claims = json!({"token_type":"access","sub":"owner","client_id":"client","scope":"openid proxy",
-        "resources":[RESOURCE],"allow_all_services":false,"allowed_service_ids":[],
-        "allowed_node_ids":[],"allow_all_nodes":true});
-    format!(
-        "e30.{}.signature",
-        URL_SAFE_NO_PAD.encode(claims.to_string())
-    )
+    access_token(&[], &[], true, 1)
+}
+
+fn renewed_token() -> String {
+    access_token(&[], &[], true, 2)
 }
 
 #[tokio::test]
-async fn an_empty_service_list_with_this_clients_resource_passes_both_live_checks() {
-    use crate::auth::{identity, identity_flight::TokenEpoch};
+async fn both_live_checks_require_the_apps_own_resource_even_with_no_services_or_with_nodes() {
+    use crate::auth::{identity, identity_flight::TokenEpoch, oauth_commands};
     let f = Fixture::new(vec![]).await;
-    let token = personal_token();
-    assert!(f.auth.permits_oauth_or_key_commands(&token));
     let metadata = f.auth.metadata.read().await;
-    for profile in [false, true] {
-        let evidence = identity::verify_subject_expected(
-            &f.auth,
-            metadata.as_ref().unwrap(),
-            &token,
-            Some("owner"),
-            tokio::time::Instant::now() + Duration::from_secs(5),
-            profile,
-            &TokenEpoch::default(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(evidence.subject, request().subject);
-        assert!(matches!(
-            evidence.permissions,
-            crate::auth::permissions::PermissionEvidence::Active(_)
-        ));
+    let two = ["first", "other"];
+    for (services,nodes) in [
+        (&[][..], &[][..]),
+        (&two[..], &[][..]),
+        (&two[..], &["worker-node"][..]),
+    ] {
+        for own in [true,false] {
+            let token = access_token(services,nodes,own,1);
+            let claims = oauth_commands::claims(&token).unwrap();
+            assert_eq!(claims["allow_all_nodes"],false);
+            assert!(claims.get("cnf").is_none());
+            assert!(oauth_commands::requires_resource(&token));
+            assert!(!f.auth.permits_oauth_or_key_commands(&token));
+            let live = json!({"resource":claims["resources"],"scope":claims["scope"]});
+            assert_eq!(oauth_commands::provider_allows(&live,Some(RESOURCE),true),own);
+            for profile in [false,true] {
+                let evidence = identity::verify_subject_expected(
+                    &f.auth,metadata.as_ref().unwrap(),&token,Some("owner"),
+                    tokio::time::Instant::now()+Duration::from_secs(5),profile,&TokenEpoch::default(),
+                ).await.unwrap();
+                assert_eq!(evidence.subject,request().subject);
+                assert!(matches!(evidence.permissions,crate::auth::permissions::PermissionEvidence::Active(_)));
+                assert_eq!(evidence.independent_commands,own);
+                assert_eq!(evidence.api_expires_at.is_some(),own);
+            }
+        }
     }
 }
 
@@ -988,7 +1020,7 @@ async fn a_worker_can_keep_using_the_lost_acknowledgement_binding_after_browser_
     crate::auth::refresh::refresh_if_needed(&f.auth, &mut row)
         .await
         .unwrap();
-    assert_eq!(row.tokens.unwrap().access_token.expose(), "worker-access");
+    assert_eq!(row.tokens.unwrap().access_token.expose(), renewed_token());
     f.sign_in().await;
     let mut signed_in = expire(&f).await;
     assert_eq!(signed_in.renewal(), Renewal::SignIn);
@@ -1002,7 +1034,7 @@ async fn a_worker_can_keep_using_the_lost_acknowledgement_binding_after_browser_
     assert_eq!(signed_in.access_handle, Some(handle));
     assert_eq!(
         signed_in.tokens.unwrap().access_token.expose(),
-        "worker-access"
+        renewed_token()
     );
     f.check_returns(0);
 }
@@ -1167,14 +1199,7 @@ async fn another_row_cannot_settle_an_unresolved_first_insert() {
 #[tokio::test]
 async fn new_sandboxes_name_only_missing_live_connections_then_accept_widened_consent() {
     use layer2_core::ServiceId;
-    let token = |allowed: &[&str]| {
-        format!(
-            "e30.{}.fixture",
-            URL_SAFE_NO_PAD.encode(
-                json!({"allowed_service_ids":allowed,"allow_all_services":false}).to_string()
-            )
-        )
-    };
+    let token = |allowed: &[&str]| access_token(allowed, &[], true, 3);
     let f = Fixture::new(vec![]).await;
     let mut access = f.fetch().await;
     access.tokens.access_token = SecretValue::new(token(&["first", "team", "other"]));
