@@ -566,6 +566,11 @@ pub fn check_turn_log(log: BindLog<'_>) {
 
 pub fn check_turn_payload(payload: BindPayload<'_>) {
     let equal = turn_payload_matches(payload);
+    proof {
+        reveal_strlit("k");
+        reveal_strlit("v");
+        reveal_strlit("x");
+    }
     let intent = IntentFields { kind: "answer", value: Some("id"), decision: Some("allow") };
     let different = turn_payload_matches(BindPayload::Intent {
         expected: intent, observed: IntentFields { decision: Some("deny"), ..intent },
@@ -574,6 +579,16 @@ pub fn check_turn_payload(payload: BindPayload<'_>) {
     let extra = turn_payload_matches(BindPayload::Metadata {
         expected: None, observed: &[MetadataFields { turn: 3, items: &[] }],
     });
+    let row = MetadataFields { turn: 3, items: &[("k", "v")] };
+    let original = turn_payload_matches(BindPayload::Metadata {
+        expected: Some(row), observed: &[row],
+    });
+    let different_key = turn_payload_matches(BindPayload::Metadata {
+        expected: Some(row), observed: &[MetadataFields { turn: 3, items: &[("x", "v")] }],
+    });
+    let different_value = turn_payload_matches(BindPayload::Metadata {
+        expected: Some(row), observed: &[MetadataFields { turn: 3, items: &[("k", "x")] }],
+    });
     let ghost exact = (equal ==> match payload {
         BindPayload::Intent { expected, observed } => expected.kind@ == observed.kind@
             && expected.value == observed.value && expected.decision == observed.decision,
@@ -581,13 +596,23 @@ pub fn check_turn_payload(payload: BindPayload<'_>) {
             || (expected matches Some(value) && observed@.len() == 1 && observed@[0]@ == value@),
         BindPayload::Metadata { expected, observed } => (expected is None && observed@.len() == 0)
             || (expected matches Some(row) && observed@.len() == 1 && row.turn == observed@[0].turn
-                && row.items@.len() == observed@[0].items@.len()),
-    }) && !different && !repeated && !extra;
+                && row.items@.len() == observed@[0].items@.len()
+                && (forall |i: int| 0 <= i < row.items@.len() ==>
+                    (#[trigger] row.items@[i]).0@ == observed@[0].items@[i].0@
+                    && row.items@[i].1@ == observed@[0].items@[i].1@)),
+    }) && !different && !repeated && !extra && original && !different_key && !different_value;
     assert(exact); // checks turn_payload_result with turn_client::check_turn_payload in fenced_timeout::turn::payload_requires_exact_intent_text_and_ordered_metadata
 }
 
 pub fn check_turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) {
     let equal = turn_evidence_key(expected, observed);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("i");
+        reveal_strlit("x");
+        reveal_strlit("at");
+        reveal_strlit("ax");
+    }
     let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 2 };
     let dispatch = DispatchStamp {
         sequence: 8, turn: 3, generation: 2, fenced_at: "at", delivery: LedgerDelivery::DispatchFenced,
@@ -599,17 +624,82 @@ pub fn check_turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<Evide
     let stale = turn_evidence_key(key, Some(EvidenceKey {
         dispatch: Some(DispatchStamp { generation: 1, ..dispatch }), ..key,
     }));
-    let ghost exact = (equal ==> observed matches Some(current)
+    let agent = turn_evidence_key(key, Some(EvidenceKey { claim: TurnClaim { agent: "x", ..claim }, ..key }));
+    let command = turn_evidence_key(key, Some(EvidenceKey { claim: TurnClaim { command: "x", ..claim }, ..key }));
+    let sequence = turn_evidence_key(key, Some(EvidenceKey {
+        dispatch: Some(DispatchStamp { sequence: 9, ..dispatch }), ..key,
+    }));
+    let delivery = turn_evidence_key(key, Some(EvidenceKey {
+        dispatch: Some(DispatchStamp { delivery: LedgerDelivery::WriteConfirmed, ..dispatch }), ..key,
+    }));
+    let timestamp = turn_evidence_key(key, Some(EvidenceKey {
+        dispatch: Some(DispatchStamp { fenced_at: "ax", ..dispatch }), ..key,
+    }));
+    let ghost exact = (equal ==> (observed matches Some(current)
+        && current.claim.agent@ == expected.claim.agent@ && current.claim.command@ == expected.claim.command@
         && current.claim.fence == expected.claim.fence && current.claim.holder@ == expected.claim.holder@
+        && (expected.dispatch is None ==> current.dispatch is None)
         && (expected.dispatch matches Some(original) ==> (current.dispatch matches Some(actual)
             && actual.generation == original.generation && actual.turn == original.turn
-            && actual.fenced_at@ == original.fenced_at@)))
-        && same && !missing && !newer && !stale;
+            && actual.sequence == original.sequence && actual.delivery == original.delivery
+            && actual.fenced_at@ == original.fenced_at@))))
+        && same && !missing && !newer && !stale && !agent && !command && !sequence && !delivery && !timestamp;
     assert(exact); // checks turn_evidence_key_result with turn_client::check_turn_evidence_key in fenced_timeout::turn::dispatch_evidence_requires_the_original_lease_and_publication
 }
 
 pub fn check_turn_log_observation(event: LogObservation<'_>) {
     let step = turn_log_observation(event);
+    proof {
+        reveal_strlit("origin");
+        reveal_strlit("other");
+    }
+    let start = turn_log_observation(LogObservation::Start {
+        sequence: 3, turn: 3, expected: 7, message: true, origin: None, expected_origin: "origin",
+    });
+    let selected = turn_log_observation(LogObservation::Start {
+        sequence: 7, turn: 7, expected: 7, message: true, origin: Some("origin"), expected_origin: "origin",
+    });
+    let foreign = turn_log_observation(LogObservation::Start {
+        sequence: 7, turn: 7, expected: 7, message: true, origin: Some("other"), expected_origin: "origin",
+    });
+    let fence = turn_log_observation(LogObservation::Fence {
+        sequence: 8, expected: 8, at: "at", fenced_at: "at", exact_log: true,
+        message: false, active: Some(7), turn: 7,
+    });
+    let unfenced = turn_log_observation(LogObservation::Fence {
+        sequence: 8, expected: 8, at: "at", fenced_at: "at", exact_log: true,
+        message: false, active: None, turn: 7,
+    });
+    let applied = turn_log_observation(LogObservation::Delivery {
+        sequence: 8, expected: 8, kind: "interrupt", expected_kind: "interrupt",
+        state: LedgerDelivery::WriteConfirmed,
+    });
+    let failed = turn_log_observation(LogObservation::Delivery {
+        sequence: 8, expected: 8, kind: "interrupt", expected_kind: "interrupt",
+        state: LedgerDelivery::PreWriteFailed,
+    });
+    let completed = turn_log_observation(LogObservation::End {
+        turn: 3, expected: 3, active: Some(3), message: true, interrupt: false,
+        interrupted: false, failed: false, delivery: LedgerDelivery::WriteConfirmed,
+    });
+    let cancelled = turn_log_observation(LogObservation::End {
+        turn: 3, expected: 3, active: Some(3), message: true, interrupt: false,
+        interrupted: true, failed: false, delivery: LedgerDelivery::WriteConfirmed,
+    });
+    let rejected = turn_log_observation(LogObservation::End {
+        turn: 3, expected: 3, active: Some(3), message: true, interrupt: false,
+        interrupted: false, failed: true, delivery: LedgerDelivery::PreWriteFailed,
+    });
+    let approval = turn_log_observation(LogObservation::Approval {
+        message: true, terminal: false, active: Some(3), turn: 3,
+    });
+    let closed = turn_log_observation(LogObservation::Approval {
+        message: true, terminal: true, active: Some(3), turn: 3,
+    });
+    let deferred = turn_log_observation(LogObservation::Deferred {
+        source: true, prewrite: true, prior: Some((8, "at")), sequence: 9, at: "at",
+        expected: Some("detail"), detail: "detail",
+    });
     let skipped = turn_log_observation(LogObservation::Entry {
         sealed: false, agent: "a", expected: "a", cursor: 9, sequence: 11, valid_clock: true,
     });
@@ -628,7 +718,19 @@ pub fn check_turn_log_observation(event: LogObservation<'_>) {
     let ghost exact = (step is Advance ==> (event matches LogObservation::Entry {
         sealed, agent, expected, cursor, sequence, valid_clock,
     } && !sealed && agent@ == expected@ && valid_clock && sequence as int == cursor as int + 1))
-        && skipped is Corrupt && missed is Missed && late is KeepAmbiguity && gap is Ignore;
+        && (step is Fence ==> (event matches LogObservation::Fence {
+            sequence, expected, at, fenced_at, exact_log, message, active, turn,
+        } && sequence == expected && exact_log && at@ == fenced_at@ && (message || active == Some(turn))))
+        && (step is Deferred ==> (event matches LogObservation::Deferred {
+            source, prewrite, prior, sequence, at, expected, detail,
+        } && source && prewrite && (prior matches Some((last, stamp))
+            && last as int + 1 == sequence as int && stamp@ == at@)
+            && (expected matches Some(value) && value@ == detail@)))
+        && skipped is Corrupt && missed is Missed && late is KeepAmbiguity && gap is Ignore
+        && start is Start && selected is StartExpected && foreign is BadOrigin
+        && fence is Fence && unfenced is Corrupt && applied is ApplyDelivery && failed is PreWrite
+        && completed is Complete && cancelled is Cancel && rejected is Fail
+        && approval is Approval && closed is Ignore && deferred is Deferred;
     assert(exact); // checks turn_log_observation_result with turn_client::check_turn_log_observation in fenced_timeout::turn::log_observation_requires_order_and_preserves_ambiguous_interrupts
 }
 }
