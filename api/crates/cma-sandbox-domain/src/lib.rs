@@ -42,6 +42,7 @@ pub mod sandbox_operation;
 pub mod sandbox_credential_state;
 pub mod sandbox_credential_validation;
 pub mod sandbox_entry_validation;
+pub mod sandbox_lifecycle_order;
 pub mod sandbox_lifecycle_validation;
 pub mod sandbox_runtime_validation;
 pub mod sandbox_service_validation;
@@ -51,6 +52,7 @@ pub mod profiles;
 mod repository_credential_requirement;
 pub mod share_change;
 pub mod status;
+pub mod validation_stage_order;
 pub mod workspace_bootstrap;
 
 pub use access_services::validate_access_services;

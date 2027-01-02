@@ -964,3 +964,6 @@ fn retirement_credential_evidence_boundaries() {
 mod rotation_agent_roster;
 
 mod bootstrap_inputs_cases;
+
+#[path = "boundary/sandbox_lifecycle_order.rs"]
+mod sandbox_lifecycle_order;

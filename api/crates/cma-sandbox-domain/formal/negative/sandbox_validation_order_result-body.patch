@@ -1,6 +1,6 @@
 --- a/src/sandbox_validation_order.rs
 +++ b/src/sandbox_validation_order.rs
-@@ -30,4 +30,4 @@
+@@ -32,4 +32,4 @@
      let stages = [
 +        RetirementRecovery,
          Header,

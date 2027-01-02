@@ -264,3 +264,6 @@ mod answer_context_client;
 
 #[path = "rotation_agent_roster_client.rs"]
 mod rotation_agent_roster_client;
+
+mod sandbox_lifecycle_order_client;
+mod validation_stage_order_client;

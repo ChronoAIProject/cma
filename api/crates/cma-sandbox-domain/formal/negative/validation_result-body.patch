@@ -1,0 +1,7 @@
+--- a/src/validation_stage_order.rs
++++ b/src/validation_stage_order.rs
+@@ -16,3 +16,3 @@
+ ) -> Result<(), E> {
+-    let mut index = 0;
++    let mut index = if stages.len() > 0 { 1 } else { 0 };
+     #[cfg_attr(verus_keep_ghost, verus_spec(

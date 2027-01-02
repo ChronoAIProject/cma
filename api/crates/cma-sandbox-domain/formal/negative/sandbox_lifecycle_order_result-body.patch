@@ -1,0 +1,8 @@
+--- a/src/sandbox_lifecycle_order.rs
++++ b/src/sandbox_lifecycle_order.rs
+@@ -41,4 +41,4 @@
+     let stages = [
++        RetirementArchive,
+         HomeRestore,
+-        RetirementArchive,
+         ImageOrigin,

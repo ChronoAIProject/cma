@@ -1,7 +1,7 @@
 --- a/src/sandbox_validation_order_spec.rs
 +++ b/src/sandbox_validation_order_spec.rs
-@@ -40,3 +40,4 @@
-         Ok(()) => forall |i: int| 0 <= i < stages.len() ==> #[trigger] check.ensures((stages[i],), Ok::<(), E>(())),
+@@ -37,3 +37,4 @@
+         Ok(()) => validation_result(sandbox_validation_stages(), check, result),
 -        Err(error) => exists |stop: int| #[trigger] sandbox_stage_refused(check, stop, error),
 +        Err(error) => (exists |stop: int| #[trigger] sandbox_stage_refused(check, stop, error))
 +            || check.ensures((SandboxValidationStage::Tail,), Err(error)),

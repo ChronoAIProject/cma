@@ -26,6 +26,34 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Run retained lifecycle validation in its original first-refusal order."
+items = [
+    "validation_stage_order",
+    "validation_stage_order::validation_stage_order",
+    "sandbox_lifecycle_order",
+    "sandbox_lifecycle_order::sandbox_lifecycle_order",
+    "sandbox_lifecycle_order::SandboxLifecycleStage",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::HomeRestore",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::RetirementArchive",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::ImageOrigin",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::CustomRuntime",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::SuspendedRuntime",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::FailedProvision",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::UnpublishedRecovery",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::RecoveryAttempt",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::RuntimeUpdate",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::Interruption",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::BackgroundCheckpoint",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::HomeRecovery",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::RetainedHome",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::CaptureStamp",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::CheckpointHistory",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::Rotation",
+    "sandbox_lifecycle_order::SandboxLifecycleStage::Pause",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Check the whole retained Sandbox credential and each original provider debt."
 items = [
     "sandbox_credential_state",

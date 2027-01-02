@@ -5,6 +5,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("sandbox_validation_order_spec.rs");
 
+use crate::validation_stage_order::validation_stage_order;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxValidationStage {
@@ -37,37 +39,23 @@ pub fn sandbox_validation_order<E>(
         CheckpointCapture,
         Tail,
     ];
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            index <= stages.len(),
-            stages@ == sandbox_validation_stages(),
-            sandbox_validation_has_one_answer(check),
-            forall |i: int| 0 <= i < index ==> #[trigger] check.ensures((stages@[i],), Ok::<(), E>(())),
-        decreases stages.len() - index,
-    ))]
-    while index < stages.len() {
-        let stage = stages[index];
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! { assert(sandbox_stage_has_one_answer(check, stage)); }
-        let checked = check(stage);
-        if let Err(error) = checked {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(sandbox_stage_refused(check, index as int, error));
-                assert(exists |stop: int| #[trigger] sandbox_stage_refused(check, stop, error));
-            }
-            return Err(error);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(stages@ == sandbox_validation_stages());
+        assert forall |i: int| 0 <= i < stages.len()
+            implies #[trigger] stage_has_one_answer(check, stages@[i]) by {
+            assert(sandbox_stage_has_one_answer(check, stages@[i]));
         }
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            assert(checked == Ok::<(), E>(()));
-            assert(stage == stages@[index as int]);
-            assert(check.ensures((stages@[index as int],), Ok::<(), E>(())));
-            assert forall |i: int| 0 <= i <= index
-                implies #[trigger] check.ensures((stages@[i],), Ok::<(), E>(())) by {}
-        }
-        index += 1;
+        assert(ordered_validation_has_one_answer(stages@, check));
     }
-    Ok(())
+    let result = validation_stage_order(&stages, check);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        if result is Err {
+            let error = result->Err_0;
+            let stop = choose |i: int| #[trigger] stage_refused(stages@, check, i, error);
+            assert(sandbox_stage_refused(check, stop, error));
+        }
+    }
+    result
 }
