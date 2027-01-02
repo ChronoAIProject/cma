@@ -212,6 +212,19 @@ pub enum ProofResult {
     Refused,
 }
 
+/// Rule — A prefix check is proved, unproved, corrupt or refused. Only a corrupt log counts as corruption.
+#[cfg_attr(verus_keep_ghost, verus_spec(named => ensures legacy_prefix_result_rule(checked, named)))]
+pub fn prefix_result(
+    checked: Result<bool, Option<crate::store_error_name::StoreErrorName>>,
+) -> ProofResult {
+    match checked {
+        Ok(true) => ProofResult::Proved,
+        Ok(false) => ProofResult::Unproved,
+        Err(Some(crate::store_error_name::StoreErrorName::Corrupt)) => ProofResult::Corrupt,
+        Err(_) => ProofResult::Refused,
+    }
+}
+
 /// Only new damage is audited. A quarantined Agent was audited before.
 #[cfg_attr(verus_keep_ghost, verus_spec(audited => ensures
     legacy_corruption_audit_rule(quarantined, result, audited),

@@ -43,4 +43,15 @@ pub open spec fn retirement_settlement_rule(asked: bool, revision: u64, settleme
     &&& (settlement is Overflow <==> asked && revision > i64::MAX)
 }
 
+pub open spec fn retirement_stored_lease_rule(cell: LeaseCell, stored: StoredLease) -> bool {
+    match cell {
+        LeaseCell::Missing => stored is Absent,
+        LeaseCell::Null => stored is Absent,
+        LeaseCell::Record(FenceCell::Int32(fence)) => (stored matches StoredLease::Fence(value) && value as int == fence as int),
+        LeaseCell::Record(FenceCell::Int64(fence)) => stored == StoredLease::Fence(fence),
+        LeaseCell::Record(_) => stored is Unfenced,
+        LeaseCell::Other => stored is Other,
+    }
+}
+
 }

@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -79,3 +79,3 @@
+@@ -78,5 +78,5 @@
+     while index < right.len() {
          if left[index] != right[index] {
 -            return false;
 +            return true;
          }
+         index += 1;

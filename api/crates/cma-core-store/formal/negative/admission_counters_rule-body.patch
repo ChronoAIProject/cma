@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -258,4 +258,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(signed => ensures admission_counters_rule(format, revision, sequence, signed)))]
+ pub fn counters_signed(format: bool, revision: bool, sequence: bool) -> bool {
+-    format && revision && sequence
++    format && revision
+ }

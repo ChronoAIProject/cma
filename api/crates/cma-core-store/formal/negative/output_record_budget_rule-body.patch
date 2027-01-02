@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/output_record_rules.rs
++++ b/src/agent_log_segments/output_record_rules.rs
+@@ -75,5 +75,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures output_record_budget_rule(bytes, fits)))]
+ pub fn output_row_fits(bytes: usize) -> bool {
+-    bytes <= 256 * 1024
++    bytes < 256 * 1024
+ }
+ 

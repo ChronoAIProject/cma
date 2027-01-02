@@ -161,4 +161,10 @@ pub open spec fn legacy_same_digest_rule(left: &[u8], right: &[u8], same: bool) 
     same == (left@ == right@)
 }
 
+pub open spec fn legacy_prefix_result_rule(checked: Result<bool, Option<crate::store_error_name::StoreErrorName>>, named: ProofResult) -> bool {
+    &&& (named is Proved <==> (checked matches Ok(present) && present))
+    &&& (named is Unproved <==> (checked matches Ok(present) && !present))
+    &&& (named is Corrupt <==> (checked matches Err(Some(error)) && error is Corrupt))
+}
+
 }

@@ -4,6 +4,7 @@
 use crate::agent_log_segments::log_store::AgentLogs;
 use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::agent_log_storage::scan_telemetry::ScanCaller;
+use crate::store_error_name::store_error_name;
 use futures_util::future::BoxFuture;
 use layer2_core::{
     agent_ownership::OwnershipToken,
@@ -47,9 +48,9 @@ pub mod retirement;
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    answers_replay, batch_capacity, capacity_answer, publication_open, replay_proof, source_plan,
-    text_was_finished, uses_segments, writer_fence, CapacityAnswer, CapacityProbe,
-    InstalledCheckpoint, ReplayFacts, ReplayProof, WriterFence,
+    answers_replay, batch_capacity, capacity_answer, probed_capacity, publication_open,
+    replay_proof, source_plan, text_was_finished, uses_segments, writer_fence, CapacityAnswer,
+    CapacityProbe, InstalledCheckpoint, ReplayFacts, ReplayProof, WriterFence,
 };
 
 type Applied<T> = Result<T, TransactionLogError>;
@@ -306,8 +307,7 @@ pub async fn apply<A: Sync, P: ReadPort>(
             checkpoint: installed,
             finishes_text: checkpoint.is_none(),
         };
-        (work.publish_unsegmented)(store.application, publication, scope.session())
-            .await?
+        (work.publish_unsegmented)(store.application, publication, scope.session()).await?
     } else {
         Box::pin(apply_segmented(
             work,
@@ -435,13 +435,9 @@ async fn apply_segmented<A: Sync, P: ReadPort>(
     })
 }
 
-// formal: blocked — Tell a full segment from every other answer of the planner. | layer2_core SandboxStoreError | The error type of the application has no specification here. | agent_log_conversation::only_a_full_segment_is_a_capacity_answer
+// formal: core — Pass the exact name of the planner's error to its class. | Layer 2 store error | Every value is passed as stored and the answer is returned unchanged. | agent_log_segments::conversation::rules::probed_capacity
 pub fn capacity_probe(probe: &Result<bool, SandboxStoreError>) -> CapacityProbe {
-    match probe {
-        Ok(_) => CapacityProbe::Fits,
-        Err(SandboxStoreError::AgentLogCapacityExceeded) => CapacityProbe::Exceeded,
-        Err(_) => CapacityProbe::Failed,
-    }
+    probed_capacity(probe.as_ref().map(|_| ()).map_err(store_error_name))
 }
 
 /// The mutation that is stored, with the finished text of a closed turn.

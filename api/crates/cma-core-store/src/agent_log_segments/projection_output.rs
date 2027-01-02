@@ -2,13 +2,18 @@
 use layer2_core::sandbox::agent_output_index::{
     AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
 };
-use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry};
 use mongodb::bson::{self, Document};
 
 use super::evidence::output_row::{output_row_verdict, OutputRow, OutputRowVerdict};
 use super::evidence::{identity, Evidence, EvidenceRecord};
 use super::evidence_rules::{tool_chronology_is_valid, ToolChronology};
+use super::output_record_rules::{
+    output_fold_step, output_record_row, output_row_fits, output_rows, FoldStep, OutputKey,
+    RecordCase,
+};
 use super::{corrupt, Head};
+use crate::agent_log_codec::log_event;
 
 // formal: no decision — Format the supplied turn ID and length-prefixed call ID.
 pub fn tool_key(turn: u64, call: &str) -> String {
@@ -77,26 +82,48 @@ pub(super) fn validate(e: &Evidence, through: u64) -> Result<bool, SandboxStoreE
     }
 }
 
-// formal: blocked — Build and check the existing BSON envelope and its serialized byte budget. | BSON | The record passes the same validation as a stored row. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
-pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, SandboxStoreError> {
-    let (kind, key, turn_sequence, change_ordinal) = match &record {
-        EvidenceRecord::TurnOutput { index } => {
-            ("turn_output", index.turn_sequence.to_string(), None, None)
+// formal: core — Borrow the record under its own kind with the fields of its key. | BSON and Layer 2 output index | Every value is passed as stored and the answer is returned unchanged. | agent_log_segments::output_record_rules::output_record_row
+fn record_case(record: &EvidenceRecord) -> RecordCase<u64, (u64, u64), (u64, &str)> {
+    match record {
+        EvidenceRecord::TurnOutput { index } => RecordCase::TurnOutput(index.turn_sequence),
+        EvidenceRecord::OutputChange { change } => {
+            RecordCase::OutputChange((change.turn_sequence, change.ordinal))
         }
-        EvidenceRecord::OutputChange { change } => (
-            "output_change",
-            format!("{}:{}", change.turn_sequence, change.ordinal),
-            Some(i64::try_from(change.turn_sequence).map_err(|_| corrupt())?),
-            Some(i64::try_from(change.ordinal).map_err(|_| corrupt())?),
-        ),
-        EvidenceRecord::ToolOutput { tool } => (
-            "tool_output",
-            tool_key(tool.turn_sequence, &tool.call_id),
-            None,
-            None,
-        ),
-        _ => return Err(corrupt()),
+        EvidenceRecord::ToolOutput { tool } => {
+            RecordCase::ToolOutput((tool.turn_sequence, &tool.call_id))
+        }
+        EvidenceRecord::Turn { .. } => RecordCase::Turn,
+        EvidenceRecord::Message { .. } => RecordCase::Message,
+        EvidenceRecord::Queued { .. } => RecordCase::Queued,
+        EvidenceRecord::Approval { .. } => RecordCase::Approval,
+        EvidenceRecord::Operation { .. } => RecordCase::Operation,
+    }
+}
+
+// formal: core — Move the record under its own kind. | BSON and Layer 2 output index | Every value is passed as stored and the answer is returned unchanged. | agent_log_segments::output_record_rules::stored_tool_row
+pub(super) fn tool_case(record: EvidenceRecord) -> RecordCase<(), (), AgentToolOutputState> {
+    match record {
+        EvidenceRecord::TurnOutput { .. } => RecordCase::TurnOutput(()),
+        EvidenceRecord::OutputChange { .. } => RecordCase::OutputChange(()),
+        EvidenceRecord::ToolOutput { tool } => RecordCase::ToolOutput(tool),
+        EvidenceRecord::Turn { .. } => RecordCase::Turn,
+        EvidenceRecord::Message { .. } => RecordCase::Message,
+        EvidenceRecord::Queued { .. } => RecordCase::Queued,
+        EvidenceRecord::Approval { .. } => RecordCase::Approval,
+        EvidenceRecord::Operation { .. } => RecordCase::Operation,
+    }
+}
+
+// formal: core — Write the chosen kind, key and position into the BSON envelope and pass its size on. | BSON and Layer 2 output index | Also decided by agent_log_segments::output_record_rules::output_row_fits. | agent_log_segments::output_record_rules::output_record_row
+pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, SandboxStoreError> {
+    let row = output_record_row(record_case(&record)).ok_or_else(corrupt)?;
+    let (kind, position) = (row.kind, row.position);
+    let key = match row.key {
+        OutputKey::Turn(turn) => turn.to_string(),
+        OutputKey::Change { turn, ordinal } => format!("{turn}:{ordinal}"),
+        OutputKey::Tool { turn, call } => tool_key(turn, call),
     };
+    let (turn_sequence, change_ordinal) = position.unzip();
     let evidence = Evidence {
         id: identity(head, kind, &key),
         format_version: 1,
@@ -116,7 +143,8 @@ pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, Sandbox
         u64::try_from(head.last_seq).map_err(|_| corrupt())?,
     )?;
     let row = bson::serialize_to_document(&evidence).map_err(|_| corrupt())?;
-    if bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len() > 256 * 1024 {
+    let bytes = bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len();
+    if !output_row_fits(bytes) {
         return Err(SandboxStoreError::Unavailable(
             "Agent output evidence exceeds its record budget".into(),
         ));
@@ -126,39 +154,36 @@ pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, Sandbox
 
 /// Every row advances the current turn, even if it emits no output change.
 /// A new turn ends the previous index at its immediately preceding sequence.
-// formal: blocked — Advance the retained domain index and build its BSON output rows. | layer2_core output index and BSON | The domain index decides the transition. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
+// formal: core — Start or advance the index as told and build the rows that the domain returned. | BSON and Layer 2 output index | Also decided by agent_log_segments::output_record_rules::output_rows. | agent_log_segments::output_record_rules::output_fold_step
 pub fn fold(
     head: &Head,
     index: &mut Option<AgentTurnOutputIndex>,
     entry: &AgentLogEntry,
     tool: AgentOutputTool<'_>,
 ) -> Result<Vec<Document>, SandboxStoreError> {
-    if matches!(entry.kind, AgentLogKind::TurnStarted { .. }) {
-        *index = Some(AgentTurnOutputIndex::start(entry).map_err(SandboxStoreError::Corrupt)?);
-        return Ok(vec![document(
-            head,
-            EvidenceRecord::TurnOutput {
-                index: index.clone().ok_or_else(corrupt)?,
-            },
-        )?]);
+    match output_fold_step(log_event(&entry.kind), index.as_mut()) {
+        FoldStep::Skip => Ok(vec![]),
+        FoldStep::Start => {
+            let started = AgentTurnOutputIndex::start(entry).map_err(SandboxStoreError::Corrupt)?;
+            *index = Some(started.clone());
+            let row = document(head, EvidenceRecord::TurnOutput { index: started })?;
+            Ok(output_rows(row, None, None))
+        }
+        FoldStep::Advance(index) => {
+            let delta = index
+                .observe(entry, tool)
+                .map_err(SandboxStoreError::Corrupt)?;
+            let current = index.clone();
+            let row = document(head, EvidenceRecord::TurnOutput { index: current })?;
+            let change = delta
+                .change
+                .map(|change| document(head, EvidenceRecord::OutputChange { change }))
+                .transpose()?;
+            let tool = delta
+                .tool
+                .map(|tool| document(head, EvidenceRecord::ToolOutput { tool }))
+                .transpose()?;
+            Ok(output_rows(row, change, tool))
+        }
     }
-    let Some(index) = index else {
-        return Ok(vec![]);
-    };
-    let delta = index
-        .observe(entry, tool)
-        .map_err(SandboxStoreError::Corrupt)?;
-    let mut rows = vec![document(
-        head,
-        EvidenceRecord::TurnOutput {
-            index: index.clone(),
-        },
-    )?];
-    if let Some(change) = delta.change {
-        rows.push(document(head, EvidenceRecord::OutputChange { change })?);
-    }
-    if let Some(tool) = delta.tool {
-        rows.push(document(head, EvidenceRecord::ToolOutput { tool })?);
-    }
-    Ok(rows)
 }

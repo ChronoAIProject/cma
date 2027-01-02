@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -286,3 +286,3 @@
+@@ -301,5 +301,5 @@
+     equal: F,
  ) -> bool {
 -    equal(stored, agent)
 +    equal(stored, stored)
  }
+ 

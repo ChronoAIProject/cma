@@ -64,3 +64,17 @@ pub fn write_admission<T: Copy>(
         _ => ("agent_conversation", None),
     }
 }
+
+// Rule — A bound interrupt is committed. A conflict, a sequence conflict and an unavailable store keep their names. Every other error has failed.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures interrupt_outcome_rule(bound, outcome)))]
+pub fn finished_outcome(
+    bound: Result<(), crate::store_error_name::StoreErrorName>,
+) -> &'static str {
+    match bound {
+        Ok(()) => "committed",
+        Err(crate::store_error_name::StoreErrorName::Conflict) => "conflict",
+        Err(crate::store_error_name::StoreErrorName::SequenceConflict) => "sequence_conflict",
+        Err(crate::store_error_name::StoreErrorName::Unavailable) => "unavailable",
+        Err(_) => "failed",
+    }
+}

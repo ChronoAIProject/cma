@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/output_record_rules_spec.rs
++++ b/src/agent_log_segments/output_record_rules_spec.rs
+@@ -15,5 +15,5 @@
+         RecordCase::ToolOutput((turn, call)) => (row matches Some(row) && row.kind@ == "tool_output"@
+             && row.key == OutputKey::Tool { turn, call } && row.position is None),
+-        _ => row is None,
++        _ => row == row,
+     }
+ }

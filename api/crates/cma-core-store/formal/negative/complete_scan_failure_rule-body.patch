@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/complete_scan_rules.rs
++++ b/src/agent_log_storage/complete_scan_rules.rs
+@@ -55,5 +55,5 @@
+     match error {
+         Some(StoreErrorName::Corrupt) => Failure::Corrupt,
+-        Some(StoreErrorName::SequenceConflict) => Failure::Conflict,
++        Some(StoreErrorName::Conflict) => Failure::Conflict,
+         Some(StoreErrorName::AgentLogCapacityExceeded) => Failure::Capacity,
+         _ => Failure::Other,

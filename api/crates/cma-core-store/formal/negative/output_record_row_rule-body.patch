@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/output_record_rules.rs
++++ b/src/agent_log_segments/output_record_rules.rs
+@@ -54,5 +54,5 @@
+         }),
+         RecordCase::OutputChange((turn, ordinal)) => {
+-            if turn > i64::MAX as u64 || ordinal > i64::MAX as u64 {
++            if turn > i64::MAX as u64 {
+                 return None;
+             }

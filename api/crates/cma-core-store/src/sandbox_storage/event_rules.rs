@@ -14,6 +14,15 @@ pub enum CredentialEvent {
     Other,
 }
 
+/// The renewal marker column by its BSON type.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerCell {
+    Missing,
+    Boolean(bool),
+    Other,
+}
+
 /// The renewal marker as it is stored beside an event record.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +48,16 @@ pub fn renewal_notice(event: CredentialEvent) -> Option<u64> {
     match event {
         CredentialEvent::RenewalApprovalRequired(generation) => Some(generation),
         CredentialEvent::Changed(_) | CredentialEvent::Other => None,
+    }
+}
+
+/// Rule — Only the Boolean true sets the marker. The Boolean false and every other type are invalid.
+#[cfg_attr(verus_keep_ghost, verus_spec(marker => ensures renewal_marker_rule(cell, marker)))]
+pub fn marker_of(cell: MarkerCell) -> RenewalMarker {
+    match cell {
+        MarkerCell::Missing => RenewalMarker::Missing,
+        MarkerCell::Boolean(true) => RenewalMarker::Set,
+        MarkerCell::Boolean(false) | MarkerCell::Other => RenewalMarker::Invalid,
     }
 }
 

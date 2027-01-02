@@ -45,4 +45,9 @@ pub open spec fn conversation_receipt_rule<P>(facts: &ReplayFacts<'_, P>, proof:
     &&& (proof is Unproved <==> facts.mutation && read && facts.outcome->0 is Unknown)
 }
 
+pub open spec fn conversation_probe_rule(planned: Result<(), crate::store_error_name::StoreErrorName>, probe: CapacityProbe) -> bool {
+    &&& (probe is Fits <==> planned is Ok)
+    &&& (probe is Exceeded <==> (planned matches Err(error) && error is AgentLogCapacityExceeded))
+}
+
 }

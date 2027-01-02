@@ -1,0 +1,9 @@
+--- a/src/conversation_interrupt_timing/rules_spec.rs
++++ b/src/conversation_interrupt_timing/rules_spec.rs
+@@ -27,5 +27,5 @@
+             Err(crate::store_error_name::StoreErrorName::Conflict) => "conflict"@,
+             Err(crate::store_error_name::StoreErrorName::SequenceConflict) => "sequence_conflict"@,
+-            Err(crate::store_error_name::StoreErrorName::Unavailable) => "unavailable"@,
++            Err(crate::store_error_name::StoreErrorName::Unavailable) => outcome@,
+             Err(_) => "failed"@,
+         }

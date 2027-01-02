@@ -1,6 +1,8 @@
 --- a/src/agent_log_segments/conversation/retirement/rules.rs
 +++ b/src/agent_log_segments/conversation/retirement/rules.rs
-@@ -49,3 +49,2 @@
+@@ -48,5 +48,4 @@
+         Some(entry) => {
              entry.agent == facts.agent
 -                && entry.sequence == facts.head
                  && matches!(entry.event, LogEvent::Deleted)
+         }

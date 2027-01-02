@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -84,5 +84,5 @@
+     match planned {
+         Ok(()) => CapacityProbe::Fits,
+-        Err(crate::store_error_name::StoreErrorName::AgentLogCapacityExceeded) => {
++        Err(crate::store_error_name::StoreErrorName::LimitReached) => {
+             CapacityProbe::Exceeded
+         }

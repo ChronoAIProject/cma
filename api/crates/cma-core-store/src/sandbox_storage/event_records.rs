@@ -1,8 +1,8 @@
 //! BSON records for the Sandbox event stream.
 
 use super::event_rules::{
-    renewal_notice, sandbox_event_identity_matches, stored_renewal, CredentialEvent, RenewalMarker,
-    StoredRenewal,
+    marker_of, renewal_notice, sandbox_event_identity_matches, stored_renewal, CredentialEvent,
+    MarkerCell, RenewalMarker, StoredRenewal,
 };
 use super::records::{read_record, record_bson, signed};
 use crate::DOCUMENT_SCHEMA_VERSION;
@@ -28,13 +28,13 @@ pub fn credential_event(kind: &SandboxEventKind) -> CredentialEvent {
 }
 
 /// Name the stored renewal marker, without deciding whether the event may carry it.
-// formal: blocked — Name the stored renewal marker: missing, the Boolean true or any other value. | BSON Document | stored_renewal decides from this name. | sandbox_event_storage::every_stored_renewal_marker_keeps_its_own_name
+// formal: core — Name the BSON type of the marker, with its Boolean value. | BSON Document | Every value is passed as stored and the answer is returned unchanged. | sandbox_storage::event_rules::marker_of
 pub fn renewal_marker(document: &Document) -> RenewalMarker {
-    match document.get(RENEWAL_MARKER) {
-        None => RenewalMarker::Missing,
-        Some(Bson::Boolean(true)) => RenewalMarker::Set,
-        Some(_) => RenewalMarker::Invalid,
-    }
+    marker_of(match document.get(RENEWAL_MARKER) {
+        None => MarkerCell::Missing,
+        Some(Bson::Boolean(set)) => MarkerCell::Boolean(*set),
+        Some(_) => MarkerCell::Other,
+    })
 }
 
 // formal: blocked — Format the Sandbox ID and zero-padded sequence as the existing Mongo key. | String formatting | No choice here. Both values are written as given. | sandbox_event_storage::sandbox_event_bson_requires_exact_identity_and_signed_sequence

@@ -1,7 +1,9 @@
 --- a/src/conversation_interrupt_timing/rules_spec.rs
 +++ b/src/conversation_interrupt_timing/rules_spec.rs
-@@ -11,3 +11,3 @@
+@@ -10,5 +10,5 @@
+     pub open spec fn interrupt_record_rule(committed: bool, elapsed_ms: u128, result: Record) -> bool {
          &&& (result == Record::Uncommitted <==> !committed)
 -        &&& (result == Record::Skip <==> committed && elapsed_ms < 100)
 +        &&& (committed && elapsed_ms < 100 ==> result == Record::Skip)
      }
+ 

@@ -2,6 +2,9 @@
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+
+use crate::store_error_name::StoreErrorName;
+
 #[cfg(verus_keep_ghost)]
 include!("complete_scan_rules_spec.rs");
 
@@ -43,5 +46,16 @@ pub fn quarantine_action(
         AuditStage::Structural { visitor_failed } => {
             !visitor_failed && !matches!(failure, Failure::Other)
         }
+    }
+}
+
+/// Rule — Corruption, a sequence conflict and a full log keep their own class. Every other Store error and every driver error is one other failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure => ensures complete_scan_failure_rule(error, failure)))]
+pub fn named_failure(error: Option<StoreErrorName>) -> Failure {
+    match error {
+        Some(StoreErrorName::Corrupt) => Failure::Corrupt,
+        Some(StoreErrorName::SequenceConflict) => Failure::Conflict,
+        Some(StoreErrorName::AgentLogCapacityExceeded) => Failure::Capacity,
+        _ => Failure::Other,
     }
 }

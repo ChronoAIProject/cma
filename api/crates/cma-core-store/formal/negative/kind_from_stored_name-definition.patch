@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/publication_admission/rules_spec.rs
 +++ b/src/agent_log_storage/publication_admission/rules_spec.rs
-@@ -37,3 +37,3 @@
+@@ -36,5 +36,5 @@
+ pub open spec fn kind_from_stored_name(name: &str, kind: Option<AdmissionKind>) -> bool {
      match kind {
 -        Some(kind) => name@ == admission_kind_text(kind),
 +        Some(kind) => true,
          None => name@ != admission_kind_text(AdmissionKind::Activation)
+             && name@ != admission_kind_text(AdmissionKind::Rollover)

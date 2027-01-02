@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/event_rules.rs
 +++ b/src/sandbox_storage/event_rules.rs
-@@ -75,3 +75,3 @@
+@@ -93,5 +93,5 @@
+ pub fn sandbox_retry_cursor(latest_progress: Option<u64>) -> u64 {
      match latest_progress {
 -        Some(sequence) => sequence,
 +        Some(_) => 0,
          None => 0,
+     }

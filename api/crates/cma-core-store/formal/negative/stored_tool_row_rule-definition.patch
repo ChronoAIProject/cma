@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/output_record_rules_spec.rs
++++ b/src/agent_log_segments/output_record_rules_spec.rs
+@@ -39,5 +39,5 @@
+     &&& (stored is Absent <==> row is None)
+     &&& (stored is Stored <==> (row matches Some(record) && record is ToolOutput))
+-    &&& (stored matches ToolRow::Stored(tool) ==> row == Some(RecordCase::<I, C, T>::ToolOutput(tool)))
++    &&& (stored is Stored ==> row is Some)
+ }
+ 

@@ -1,4 +1,5 @@
 //! One content-free record after a slow, failed or cancelled interrupt bind.
+use crate::store_error_name::store_error_name;
 use cma_kit_mongo::transactions::driver_code;
 use layer2_core::sandbox::agent_io::{CommandClaim, InterruptBindReject, INTERRUPT_TIMING_TARGET};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -9,7 +10,7 @@ pub mod rules;
 mod write_admission;
 
 pub use rules::Stage;
-use rules::{record, retry_attempt, write_conflict, Record};
+use rules::{finished_outcome, record, retry_attempt, write_conflict, Record};
 pub use write_admission::classify_write_admission;
 
 // Keep ordinary output writes free of clock reads and timer storage.
@@ -63,16 +64,11 @@ impl<'a> Timing<'a> {
         }
     }
 
-    // formal: blocked — layer2_core::sandbox::store::SandboxStoreError supplies the completion category for telemetry. | conversation_interrupt_timing::an_unfinished_interrupt_reports_its_outcome_and_stage_times
+    // formal: core — Pass the exact name of the error to the recorded outcome while a timer is active. | Layer 2 store error | Every value is passed as stored and the answer is returned unchanged. | conversation_interrupt_timing::rules::finished_outcome
     pub fn finish<T>(&mut self, result: &Result<T, SandboxStoreError>) {
         if let Some(report) = self.0.as_mut() {
-            report.outcome = match result {
-                Ok(_) => "committed",
-                Err(SandboxStoreError::Conflict) => "conflict",
-                Err(SandboxStoreError::SequenceConflict) => "sequence_conflict",
-                Err(SandboxStoreError::Unavailable(_)) => "unavailable",
-                Err(_) => "failed",
-            };
+            report.outcome =
+                finished_outcome(result.as_ref().map(|_| ()).map_err(store_error_name));
         }
     }
 }

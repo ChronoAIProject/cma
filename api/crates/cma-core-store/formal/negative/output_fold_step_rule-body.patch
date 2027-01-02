@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/output_record_rules.rs
++++ b/src/agent_log_segments/output_record_rules.rs
+@@ -91,5 +91,5 @@
+ pub fn output_fold_step<I>(event: LogEvent, index: Option<I>) -> FoldStep<I> {
+     match (event, index) {
+-        (LogEvent::TurnStarted(_), _) => FoldStep::Start,
++        (LogEvent::TurnStarted(_), None) => FoldStep::Start,
+         (_, None) => FoldStep::Skip,
+         (_, Some(index)) => FoldStep::Advance(index),

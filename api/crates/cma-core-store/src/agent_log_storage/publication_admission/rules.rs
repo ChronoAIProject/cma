@@ -253,3 +253,9 @@ pub fn permits(
         SEGMENT_MAX_SEQUENCE as u64,
     )
 }
+
+/// Rule — A stored admission needs its format, Agent revision and sequence as signed 64-bit integers.
+#[cfg_attr(verus_keep_ghost, verus_spec(signed => ensures admission_counters_rule(format, revision, sequence, signed)))]
+pub fn counters_signed(format: bool, revision: bool, sequence: bool) -> bool {
+    format && revision && sequence
+}

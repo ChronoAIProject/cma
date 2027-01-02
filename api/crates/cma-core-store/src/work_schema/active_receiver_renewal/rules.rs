@@ -89,3 +89,22 @@ pub fn receiver_revision_fields(credential_delivery: bool) -> Option<(&'static s
         None
     }
 }
+
+/// One candidate for the new expiry of a grant.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExpiryTerm {
+    Stored,
+    Requested(i64),
+    ServerNowPlus(i64),
+}
+
+/// Rule — The new expiry is the latest of the stored one, the requested one and the server time plus the grant interval.
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures receiver_expiry_rule(requested, terms)))]
+pub fn expiry_terms(requested: i64) -> (ExpiryTerm, ExpiryTerm, ExpiryTerm) {
+    (
+        ExpiryTerm::Stored,
+        ExpiryTerm::Requested(requested),
+        ExpiryTerm::ServerNowPlus(ACTIVE_RECEIVER_GRANT_MS),
+    )
+}

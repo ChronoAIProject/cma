@@ -1,0 +1,9 @@
+--- a/src/work_schema/active_receiver_renewal/rules_spec.rs
++++ b/src/work_schema/active_receiver_renewal/rules_spec.rs
+@@ -55,5 +55,5 @@
+ 
+ pub open spec fn receiver_expiry_rule(requested: i64, terms: (ExpiryTerm, ExpiryTerm, ExpiryTerm)) -> bool {
+-    forall |stored: int, now: int| #[trigger] latest_expiry(terms, stored, now) == later(later(stored, requested as int), now + 3_000)
++    forall |stored: int, now: int| #[trigger] latest_expiry(terms, stored, now) >= later(stored, requested as int)
+ }
+ 

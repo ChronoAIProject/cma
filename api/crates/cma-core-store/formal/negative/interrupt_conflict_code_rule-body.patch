@@ -1,7 +1,9 @@
 --- a/src/conversation_interrupt_timing/rules.rs
 +++ b/src/conversation_interrupt_timing/rules.rs
-@@ -32,3 +32,3 @@
+@@ -31,5 +31,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interrupt_conflict_code_rule(code, result)))]
  pub fn write_conflict(code: Option<i32>) -> bool {
 -    code == Some(MONGODB_WRITE_CONFLICT)
 +    code == Some(50)
  }
+ 

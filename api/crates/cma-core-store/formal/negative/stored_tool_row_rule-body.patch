@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/output_record_rules.rs
++++ b/src/agent_log_segments/output_record_rules.rs
+@@ -125,5 +125,5 @@
+         None => ToolRow::Absent,
+         Some(RecordCase::ToolOutput(tool)) => ToolRow::Stored(tool),
+-        Some(_) => ToolRow::Refused,
++        Some(_) => ToolRow::Absent,
+     }
+ }

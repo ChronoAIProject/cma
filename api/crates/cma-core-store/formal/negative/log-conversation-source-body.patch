@@ -1,7 +1,9 @@
 --- a/src/agent_log_segments/conversation/rules.rs
 +++ b/src/agent_log_segments/conversation/rules.rs
-@@ -46,3 +46,3 @@
+@@ -47,5 +47,5 @@
+         conversation: matches!(source, Source::Conversation),
          during_restart: matches!(source, Source::Checkpoint),
 -        ordinary: !matches!(source, Source::TurnPolicy),
 +        ordinary: true,
          installs: match source {
+             Source::Conversation | Source::Checkpoint => InstalledCheckpoint::Carried,

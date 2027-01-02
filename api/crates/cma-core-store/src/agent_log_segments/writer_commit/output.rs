@@ -13,6 +13,7 @@ use crate::{
     agent_log_segments::{
         corrupt,
         evidence::{self, EvidenceRecord},
+        output_record_rules::{stored_tool_row, ToolRow},
         projection_output,
     },
     session_point::find_in_session,
@@ -122,19 +123,19 @@ pub fn turn_index(record: EvidenceRecord) -> Option<AgentTurnOutputIndex> {
 }
 
 #[doc(hidden)]
-// formal: blocked — Decode a stored tool row and report any other record as corrupt. | Stored evidence of Layer 2 types | An absent row stays absent. | agent_log_writer_commit::stored_output_rows_are_seen_as_their_own_kind
+// formal: core — Decode a stored tool row and pass its record under its own kind. | Stored evidence of Layer 2 types | Every value is passed as stored and the answer is returned unchanged. | agent_log_segments::output_record_rules::stored_tool_row
 pub fn stored_tool(
     head: &Head,
     key: &str,
     row: Option<Document>,
 ) -> Result<Option<AgentToolOutputState>, SandboxStoreError> {
-    match row
+    let record = row
         .map(|row| evidence::read_evidence(head, "tool_output", key, row))
-        .transpose()?
-    {
-        Some(EvidenceRecord::ToolOutput { tool }) => Ok(Some(tool)),
-        None => Ok(None),
-        _ => Err(corrupt()),
+        .transpose()?;
+    match stored_tool_row(record.map(projection_output::tool_case)) {
+        ToolRow::Absent => Ok(None),
+        ToolRow::Stored(tool) => Ok(Some(tool)),
+        ToolRow::Refused => Err(corrupt()),
     }
 }
 

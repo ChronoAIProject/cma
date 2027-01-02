@@ -1122,6 +1122,7 @@ mod agent_log_audit_unit_client;
 mod agent_log_batch_client;
 mod agent_log_capture_client;
 mod agent_log_complete_scan_client;
+mod agent_log_rows_client;
 mod agent_log_recovery_client;
 mod agent_log_scan_options_client;
 mod agent_log_segment_client;

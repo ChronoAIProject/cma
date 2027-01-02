@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/publication_admission/rules.rs
 +++ b/src/agent_log_storage/publication_admission/rules.rs
-@@ -140,4 +140,2 @@
+@@ -165,6 +165,4 @@
+ pub fn receipt_valid(receipt: &Stored<'_>, appended_parsed: bool, admitted_parsed: bool) -> bool {
      receipt_inputs_fit(receipt)
 -        && receipt.id
 -            == identity_frame(receipt.agent, receipt.incarnation, receipt.request.key).as_str()
          && request_valid(&receipt.request, appended_parsed)
+         && admitted_parsed

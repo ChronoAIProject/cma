@@ -1,0 +1,9 @@
+--- a/src/conversation_interrupt_timing/rules.rs
++++ b/src/conversation_interrupt_timing/rules.rs
+@@ -74,5 +74,5 @@
+         Ok(()) => "committed",
+         Err(crate::store_error_name::StoreErrorName::Conflict) => "conflict",
+-        Err(crate::store_error_name::StoreErrorName::SequenceConflict) => "sequence_conflict",
++        Err(crate::store_error_name::StoreErrorName::SequenceConflict) => "conflict",
+         Err(crate::store_error_name::StoreErrorName::Unavailable) => "unavailable",
+         Err(_) => "failed",

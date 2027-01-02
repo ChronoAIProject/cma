@@ -34,6 +34,7 @@ pub mod evidence_rules;
 pub mod keyed;
 pub mod log_store;
 pub mod ordinary;
+pub mod output_record_rules;
 pub mod preview_budget;
 pub mod projection;
 pub mod projection_output;

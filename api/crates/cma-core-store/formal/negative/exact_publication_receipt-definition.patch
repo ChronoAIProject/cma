@@ -1,8 +1,10 @@
 --- a/src/agent_log_storage/publication_admission/rules_spec.rs
 +++ b/src/agent_log_storage/publication_admission/rules_spec.rs
-@@ -40,3 +40,4 @@
+@@ -79,5 +79,6 @@
+         None => !(receipt.kind is CapacityRecovery),
      };
 -    result == (receipt.id@ == canonical_publication_id(receipt.agent, receipt.incarnation, receipt.request.key)
 +    receipt.id@ != canonical_publication_id(receipt.agent, receipt.incarnation, receipt.request.key)
 +    || result == (receipt.id@ == canonical_publication_id(receipt.agent, receipt.incarnation, receipt.request.key)
          && publication_receipt_inputs(receipt, true)
+         && exact_publication_request(&receipt.request, appended, true)

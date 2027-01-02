@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -34,3 +34,3 @@
+@@ -36,5 +36,5 @@
+         Ok(Some(proof)) => Ok(ProofStart::Stored(proof)),
          Ok(None) => {
 -            if head == 0 {
 +            if head <= 1 {
                  Ok(ProofStart::ProbeEmptyLog)
+             } else {

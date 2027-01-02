@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/legacy_proof/rules_spec.rs
++++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
+@@ -165,5 +165,5 @@
+     &&& (named is Proved <==> (checked matches Ok(present) && present))
+     &&& (named is Unproved <==> (checked matches Ok(present) && !present))
+-    &&& (named is Corrupt <==> (checked matches Err(Some(error)) && error is Corrupt))
++    &&& (named is Corrupt ==> checked is Err)
+ }
+ 

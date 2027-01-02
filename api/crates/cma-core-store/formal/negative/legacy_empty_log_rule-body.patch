@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -104,3 +104,3 @@
+@@ -107,5 +107,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(empty => ensures legacy_empty_log_rule(row, empty)))]
  pub fn log_is_empty<R>(row: Option<&R>) -> bool {
 -    row.is_none()
 +    row.is_some()
  }
+ 

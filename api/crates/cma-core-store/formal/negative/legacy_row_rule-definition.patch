@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/legacy_proof/rules_spec.rs
 +++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
-@@ -104,3 +104,3 @@
+@@ -155,5 +155,5 @@
+ 
  pub open spec fn legacy_row_rule<T>(unchanged: bool, format: Option<&T>, serves: bool) -> bool {
 -    serves <==> unchanged && format is None
 +    serves <==> format is None
  }
+ 

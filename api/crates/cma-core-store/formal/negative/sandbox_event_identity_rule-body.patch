@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/event_rules.rs
 +++ b/src/sandbox_storage/event_rules.rs
-@@ -65,3 +65,3 @@
+@@ -83,5 +83,5 @@
+     match row {
          (Some(id), Some(sandbox), Some(sequence)) => {
 -            id == event.0 && sandbox == event.1 && sequence == event.2
 +            id == event.0 && sequence == event.2
          }
+         _ => false,

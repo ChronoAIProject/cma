@@ -1,0 +1,9 @@
+--- a/src/work_schema/active_receiver_renewal/rules.rs
++++ b/src/work_schema/active_receiver_renewal/rules.rs
+@@ -105,5 +105,5 @@
+     (
+         ExpiryTerm::Stored,
+-        ExpiryTerm::Requested(requested),
++        ExpiryTerm::Stored,
+         ExpiryTerm::ServerNowPlus(ACTIVE_RECEIVER_GRANT_MS),
+     )

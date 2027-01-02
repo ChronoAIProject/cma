@@ -21,8 +21,8 @@ use crate::{
 
 #[doc(hidden)]
 pub mod rules;
+use rules::{counters_signed, DigestKind, Fingerprint, Request, Stored};
 pub use rules::{AdmissionKind, GateName, GateProof};
-use rules::{DigestKind, Fingerprint, Request, Stored};
 
 // formal: blocked — Give each BSON binary subtype its own digest kind. | BSON | The driver's subtype list is open, so a later subtype keeps its stored code. | agent_log_encoding::every_subtype_code_keeps_its_kind_and_payload
 pub fn fingerprint(value: &Binary) -> Fingerprint<'_> {
@@ -164,10 +164,15 @@ pub struct Admission {
 }
 
 impl Admission {
-    // formal: blocked — Require BSON Int64 fields and the original explicit nullable recovery proof. | BSON decode | The driver decides the stored widths and Serde the present fields. The decoded record is then validated. | agent_log_strand_c::publication_admission_preserves_the_wire_record
+    // formal: core — Name the stored width of the three counters, decode the row and hand it to its validation. | BSON decode | Also decided by retained_log_validation::retained_admission_record. | agent_log_storage::publication_admission::rules::counters_signed
     pub fn read(row: Document) -> Result<Self, SandboxStoreError> {
-        for field in ["format_version", "expected_agent_revision", "expected_seq"] {
-            row.get_i64(field).map_err(|_| corrupt())?;
+        let signed = |field| matches!(row.get(field), Some(bson::Bson::Int64(_)));
+        if !counters_signed(
+            signed("format_version"),
+            signed("expected_agent_revision"),
+            signed("expected_seq"),
+        ) {
+            return Err(corrupt());
         }
         let value: Self = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
         value.validate()?;

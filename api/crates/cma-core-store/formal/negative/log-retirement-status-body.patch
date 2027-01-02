@@ -1,7 +1,9 @@
 --- a/src/agent_log_segments/conversation/retirement/rules.rs
 +++ b/src/agent_log_segments/conversation/retirement/rules.rs
-@@ -33,3 +33,3 @@
+@@ -39,5 +39,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(retired => ensures retired_status_rule(status, retired)))]
  pub fn retired_status(status: &str) -> bool {
 -    status == "retired" || status == "deleted" || status == "removed"
 +    status == "retired" || status == "deleted"
  }
+ 

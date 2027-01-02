@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -197,3 +197,3 @@
+@@ -199,5 +199,5 @@
+ pub fn anchor_current(stored: Option<(u64, u64)>, captured: (u64, u64)) -> bool {
      match stored {
 -        Some((head, revision)) => head == captured.0 && revision == captured.1,
 +        Some((head, revision)) => head == captured.0 && revision <= captured.1,
          None => false,
+     }

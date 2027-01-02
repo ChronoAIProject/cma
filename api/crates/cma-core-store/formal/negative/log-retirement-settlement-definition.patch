@@ -1,7 +1,9 @@
 --- a/src/agent_log_segments/conversation/retirement/rules_spec.rs
 +++ b/src/agent_log_segments/conversation/retirement/rules_spec.rs
-@@ -41,3 +41,3 @@
+@@ -40,5 +40,5 @@
+ pub open spec fn retirement_settlement_rule(asked: bool, revision: u64, settlement: RetirementSettlement) -> bool {
      &&& (settlement is Unasked <==> !asked)
 -    &&& (settlement matches RetirementSettlement::Observed(stored) ==> stored as int == revision)
 +    &&& (settlement matches RetirementSettlement::Observed(stored) ==> stored as int <= revision)
      &&& (settlement is Overflow <==> asked && revision > i64::MAX)
+ }

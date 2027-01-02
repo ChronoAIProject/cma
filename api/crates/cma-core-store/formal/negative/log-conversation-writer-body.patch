@@ -1,7 +1,9 @@
 --- a/src/agent_log_segments/conversation/rules.rs
 +++ b/src/agent_log_segments/conversation/rules.rs
-@@ -64,3 +64,3 @@
+@@ -65,5 +65,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(uses => ensures conversation_writer_rule(segmented, adoption, uses)))]
  pub fn uses_segments(segmented: bool, adoption: bool) -> bool {
 -    segmented || adoption
 +    segmented
  }
+ 

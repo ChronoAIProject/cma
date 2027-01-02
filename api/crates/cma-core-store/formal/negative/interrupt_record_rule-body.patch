@@ -1,7 +1,9 @@
 --- a/src/conversation_interrupt_timing/rules.rs
 +++ b/src/conversation_interrupt_timing/rules.rs
-@@ -48,3 +48,3 @@
+@@ -47,5 +47,5 @@
+     if !committed {
          Record::Uncommitted
 -    } else if elapsed_ms >= 100 {
 +    } else if elapsed_ms > 100 {
          Record::Committed
+     } else {

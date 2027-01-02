@@ -1305,6 +1305,8 @@ mod agent_log_legacy_transcript;
 mod agent_log_ordinary;
 #[path = "boundary/agent_log_refusals.rs"]
 mod agent_log_refusals;
+#[path = "boundary/agent_log_rows.rs"]
+mod agent_log_rows;
 #[path = "boundary/agent_log_retirement.rs"]
 mod agent_log_retirement;
 #[path = "boundary/agent_log_segment_readback.rs"]

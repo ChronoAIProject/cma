@@ -1,7 +1,9 @@
 --- a/src/work_schema/active_receiver_renewal/rules.rs
 +++ b/src/work_schema/active_receiver_renewal/rules.rs
-@@ -75,3 +75,3 @@
+@@ -85,5 +85,5 @@
+ pub fn receiver_revision_fields(credential_delivery: bool) -> Option<(&'static str, &'static str)> {
      if credential_delivery {
 -        Some(("$active_credential_receiver.revision", "$revision"))
 +        Some(("$active_credential_receiver.revision", "$owner_epoch"))
      } else {
+         None

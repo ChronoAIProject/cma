@@ -63,6 +63,26 @@ pub fn retirement_closes(facts: RetirementFacts<'_>) -> bool {
     ends && matches!(facts.status, AgentStatus::Deleted) && !facts.active_turn && named && open
 }
 
+/// The fence of a stored lease document by its BSON type.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FenceCell {
+    Missing,
+    Int32(i32),
+    Int64(i64),
+    Other,
+}
+
+/// The stored lease column by its BSON type.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeaseCell {
+    Missing,
+    Null,
+    Record(FenceCell),
+    Other,
+}
+
 /// The operation lease as the Agent row has it.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,5 +168,17 @@ pub fn retirement_settlement(asked: bool, revision: u64) -> RetirementSettlement
         RetirementSettlement::Overflow
     } else {
         RetirementSettlement::Observed(revision as i64)
+    }
+}
+
+/// Rule — A missing and a null lease are both absent. A lease carries its fence in either integer width and is unfenced with any other one.
+#[cfg_attr(verus_keep_ghost, verus_spec(stored => ensures retirement_stored_lease_rule(cell, stored)))]
+pub fn lease_of(cell: LeaseCell) -> StoredLease {
+    match cell {
+        LeaseCell::Missing | LeaseCell::Null => StoredLease::Absent,
+        LeaseCell::Record(FenceCell::Int32(fence)) => StoredLease::Fence(fence as i64),
+        LeaseCell::Record(FenceCell::Int64(fence)) => StoredLease::Fence(fence),
+        LeaseCell::Record(FenceCell::Missing | FenceCell::Other) => StoredLease::Unfenced,
+        LeaseCell::Other => StoredLease::Other,
     }
 }

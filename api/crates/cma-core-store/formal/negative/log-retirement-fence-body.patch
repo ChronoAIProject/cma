@@ -1,7 +1,9 @@
 --- a/src/agent_log_segments/conversation/retirement/rules.rs
 +++ b/src/agent_log_segments/conversation/retirement/rules.rs
-@@ -95,3 +95,3 @@
+@@ -125,5 +125,5 @@
+         StoredLease::Fence(fence) => Ok(RetirementFence {
              current: Some(fence),
 -            next: fence + 1,
 +            next: fence,
          }),
+         StoredLease::Unfenced => Err(FenceRefusal::InvalidFence),

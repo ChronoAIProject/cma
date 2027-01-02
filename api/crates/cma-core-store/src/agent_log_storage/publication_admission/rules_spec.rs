@@ -101,4 +101,8 @@ pub open spec fn exact_publication_permit(
         && captured.1 <= observed.1 <= 9_007_199_254_740_991)
 }
 
+pub open spec fn admission_counters_rule(format: bool, revision: bool, sequence: bool, signed: bool) -> bool {
+    !signed <==> (!format || !revision || !sequence)
+}
+
 }

@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/conversation/retirement/rules_spec.rs
++++ b/src/agent_log_segments/conversation/retirement/rules_spec.rs
+@@ -49,5 +49,5 @@
+         LeaseCell::Null => stored is Absent,
+         LeaseCell::Record(FenceCell::Int32(fence)) => (stored matches StoredLease::Fence(value) && value as int == fence as int),
+-        LeaseCell::Record(FenceCell::Int64(fence)) => stored == StoredLease::Fence(fence),
++        LeaseCell::Record(FenceCell::Int64(fence)) => stored is Fence,
+         LeaseCell::Record(_) => stored is Unfenced,
+         LeaseCell::Other => stored is Other,

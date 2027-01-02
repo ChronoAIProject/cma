@@ -1,0 +1,17 @@
+--- a/src/agent_log_segments/output_record_rules.rs
++++ b/src/agent_log_segments/output_record_rules.rs
+@@ -101,9 +101,9 @@
+ pub fn output_rows<T>(index: T, change: Option<T>, tool: Option<T>) -> Vec<T> {
+     let mut rows = vec![index];
+-    if let Some(change) = change {
+-        rows.push(change);
+-    }
+-    if let Some(tool) = tool {
+-        rows.push(tool);
++    if let Some(tool) = tool {
++        rows.push(tool);
++    }
++    if let Some(change) = change {
++        rows.push(change);
+     }
+     rows

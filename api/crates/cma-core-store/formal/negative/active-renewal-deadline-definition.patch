@@ -1,7 +1,9 @@
 --- a/src/work_schema/active_receiver_renewal/rules_spec.rs
 +++ b/src/work_schema/active_receiver_renewal/rules_spec.rs
-@@ -11,3 +11,3 @@
+@@ -10,5 +10,5 @@
+     let target = server_now as int + 3_000;
      &&& (deadline is Some <==> target <= i64::MAX)
 -    &&& (deadline matches Some(value) ==> value as int == target)
 +    &&& (deadline matches Some(value) ==> value as int <= target)
  }
+ 

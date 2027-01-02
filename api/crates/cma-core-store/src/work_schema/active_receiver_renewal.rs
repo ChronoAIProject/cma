@@ -1,7 +1,7 @@
 //! Same-epoch renewal of the live Active receiver grant.
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     error::{ErrorKind, WriteFailure},
     Collection,
 };
@@ -12,8 +12,9 @@ use crate::work_schema::numbered_phase::exact_integer;
 pub mod rules;
 pub use rules::ACTIVE_RECEIVER_GRANT_MS;
 use rules::{
-    receiver_epoch, receiver_revision_fields, receiver_write, renew_readback_proves_applied,
-    renewal_deadline, ReceiverEpoch, ReceiverRenewal, ReceiverWrite, RenewalFailure,
+    expiry_terms, receiver_epoch, receiver_revision_fields, receiver_write,
+    renew_readback_proves_applied, renewal_deadline, ExpiryTerm, ReceiverEpoch, ReceiverRenewal,
+    ReceiverWrite, RenewalFailure,
 };
 
 #[derive(Debug, serde::Deserialize)]
@@ -65,14 +66,20 @@ where
     }
 }
 
-// formal: blocked — Render the renewal maximum with the requested expiry. | MongoDB server expression | The server compares the stored time, request and its own clock plus the grant interval. | active_receiver_renewal::renewal_keeps_the_latest_of_stored_requested_and_server_deadlines
+// formal: core — Write each term of the new expiry as its server expression. | MongoDB server expression | Every value is passed as stored and the answer is returned unchanged. | work_schema::active_receiver_renewal::rules::expiry_terms
 pub fn renewal_update(requested: i64) -> Vec<Document> {
+    let written = |term| match term {
+        ExpiryTerm::Stored => Bson::from("$active_credential_receiver.expires_at_ms"),
+        ExpiryTerm::Requested(requested) => Bson::from(requested),
+        ExpiryTerm::ServerNowPlus(interval) => {
+            doc! { "$add": [{ "$toLong": "$$NOW" }, interval] }.into()
+        }
+    };
+    let (first, second, third) = expiry_terms(requested);
     vec![doc! { "$set": {
-        "active_credential_receiver.expires_at_ms": { "$max": [
-            "$active_credential_receiver.expires_at_ms",
-            requested,
-            { "$add": [{ "$toLong": "$$NOW" }, ACTIVE_RECEIVER_GRANT_MS] },
-        ] },
+        "active_credential_receiver.expires_at_ms": {
+            "$max": [written(first), written(second), written(third)],
+        },
     } }]
 }
 

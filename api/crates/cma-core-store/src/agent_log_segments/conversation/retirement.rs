@@ -25,8 +25,9 @@ use crate::{
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    retirement_closes, retirement_condition, retirement_fence, retirement_settlement, ClosingEntry,
-    FenceRefusal, RetirementFacts, RetirementSettlement, StoredLease,
+    lease_of, retirement_closes, retirement_condition, retirement_fence, retirement_settlement,
+    ClosingEntry, FenceCell, FenceRefusal, LeaseCell, RetirementFacts, RetirementSettlement,
+    StoredLease,
 };
 
 /// One retired Agent, its last log entries and the lease of the operation that retires it.
@@ -150,17 +151,19 @@ pub async fn plan_retirement<A: Sync, P: ReadPort, B>(
 }
 
 /// The operation lease of the stored row, before anything is decided about it.
-// formal: blocked — Tell a missing lease, its integer fence, a lease without one and any other value apart. | BSON | The library type has no specification here. | agent_log_retirement::a_stored_lease_keeps_its_fence
+// formal: core — Name the BSON type of the lease and of its fence, with the fence value. | BSON | Every value is passed as stored and the answer is returned unchanged. | agent_log_segments::conversation::retirement::rules::lease_of
 pub fn stored_lease(row: &Document) -> StoredLease {
-    match row.get("op_lease") {
-        None | Some(Bson::Null) => StoredLease::Absent,
-        Some(Bson::Document(lease)) => match lease.get("op_fence") {
-            Some(Bson::Int32(fence)) => StoredLease::Fence(i64::from(*fence)),
-            Some(Bson::Int64(fence)) => StoredLease::Fence(*fence),
-            _ => StoredLease::Unfenced,
-        },
-        Some(_) => StoredLease::Other,
-    }
+    lease_of(match row.get("op_lease") {
+        None => LeaseCell::Missing,
+        Some(Bson::Null) => LeaseCell::Null,
+        Some(Bson::Document(lease)) => LeaseCell::Record(match lease.get("op_fence") {
+            None => FenceCell::Missing,
+            Some(Bson::Int32(fence)) => FenceCell::Int32(*fence),
+            Some(Bson::Int64(fence)) => FenceCell::Int64(*fence),
+            Some(_) => FenceCell::Other,
+        }),
+        Some(_) => LeaseCell::Other,
+    })
 }
 
 /// The message that a refused fence has always had.

@@ -1,7 +1,9 @@
 --- a/src/agent_log_segments/conversation/rules_spec.rs
 +++ b/src/agent_log_segments/conversation/rules_spec.rs
-@@ -34,3 +34,3 @@
+@@ -33,5 +33,5 @@
+ pub open spec fn conversation_owner_rule(owned: bool, token: Option<&str>, agent: &str, fence: WriterFence) -> bool {
      &&& (fence is Unowned <==> !owned)
 -    &&& (fence is Held <==> owned && (token matches Some(token) && token@ == agent@))
 +    &&& (fence is Held ==> owned && (token matches Some(token) && token@ == agent@))
  }
+ 

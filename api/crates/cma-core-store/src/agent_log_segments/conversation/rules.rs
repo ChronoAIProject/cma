@@ -76,6 +76,20 @@ pub enum CapacityProbe {
     Failed,
 }
 
+// Rule — Only a full log counts as exceeded. Every other error of the planner is a failed probe.
+#[cfg_attr(verus_keep_ghost, verus_spec(probe => ensures conversation_probe_rule(planned, probe)))]
+pub fn probed_capacity(
+    planned: Result<(), crate::store_error_name::StoreErrorName>,
+) -> CapacityProbe {
+    match planned {
+        Ok(()) => CapacityProbe::Fits,
+        Err(crate::store_error_name::StoreErrorName::AgentLogCapacityExceeded) => {
+            CapacityProbe::Exceeded
+        }
+        Err(_) => CapacityProbe::Failed,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CapacityAnswer {

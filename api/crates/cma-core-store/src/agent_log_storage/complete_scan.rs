@@ -8,6 +8,7 @@ use super::{
 };
 use crate::agent_log_segments::log_store::AgentLogs;
 use crate::agent_log_storage::scan_telemetry::ScanCaller;
+use crate::store_error_name::log_error_name;
 use crate::transaction_terminal::GuardedTerminal as _;
 use crate::{
     agent_log_reader_rules::creation_lineage,
@@ -25,7 +26,7 @@ use mongodb::bson::Document;
 pub mod rules;
 
 pub use rules::IntegrityFailurePolicy;
-use rules::{quarantine_action, AuditStage, Failure};
+use rules::{named_failure, quarantine_action, AuditStage, Failure};
 
 pub struct CompleteScanOptions {
     pub snapshot: bool,
@@ -43,16 +44,9 @@ pub fn quarantine_for(
 }
 
 #[doc(hidden)]
-// formal: blocked — Name one refusal for the quarantine rule. | MongoDB driver error and Layer 2 store error | Decided by rules::quarantine_action from this view. | agent_log_refusals::a_scan_and_an_audit_name_every_refusal
+// formal: core — Pass the exact name of the failure to its class. | MongoDB driver error and Layer 2 store error | Every value is passed as stored and the answer is returned unchanged. | agent_log_storage::complete_scan::rules::named_failure
 pub fn scan_failure(error: &TransactionLogError) -> Failure {
-    match error {
-        TransactionLogError::Domain(SandboxStoreError::Corrupt(_)) => Failure::Corrupt,
-        TransactionLogError::Domain(SandboxStoreError::SequenceConflict) => Failure::Conflict,
-        TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded) => {
-            Failure::Capacity
-        }
-        _ => Failure::Other,
-    }
+    named_failure(log_error_name(error))
 }
 
 // formal: core — Audit the supplied Agent snapshot before visiting its original log. | BSON, MongoDB driver and caller observer | Refuse a segmented Agent, prove the trusted prefix, and quarantine that prefix only under the caller's policy before the complete scan. | agent_log_storage::complete_scan::rules::quarantine_action

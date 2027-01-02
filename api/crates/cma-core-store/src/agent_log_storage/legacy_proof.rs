@@ -11,6 +11,7 @@ use super::{
 };
 use crate::agent_log_segments::log_store::AgentLogs;
 use crate::agent_log_storage::scan_telemetry::ScanCaller;
+use crate::store_error_name::log_error_name;
 use crate::transaction_terminal::GuardedTerminal as _;
 use crate::{
     agent_log_codec::{log_id, read_entry},
@@ -37,19 +38,15 @@ pub mod rules;
 
 use rules::{
     anchor_current, audits_corruption, disclosure, log_is_empty, notes_quarantine,
-    prefix_admission, prefix_outcome, proof_start, quarantines, tail_proved, PrefixAdmission,
-    PrefixLimits, PrefixOutcome, ProofResult, ProofStart, ScanNote, StoredPrefix, TailRow,
+    prefix_admission, prefix_outcome, prefix_result, proof_start, quarantines, tail_proved,
+    PrefixAdmission, PrefixLimits, PrefixOutcome, ProofResult, ProofStart, ScanNote, StoredPrefix,
+    TailRow,
 };
 
 #[doc(hidden)]
-// formal: blocked — Name the result of a prefix check. | MongoDB driver error and Layer 2 store error | Decided by rules::audits_corruption, rules::quarantines and rules::disclosure from this view. | agent_log_legacy_proof::a_prefix_check_has_four_results
+// formal: core — Pass the presence of a proof or the exact name of its error to its class. | MongoDB driver error and Layer 2 store error | Every value is passed as stored and the answer is returned unchanged. | agent_log_storage::legacy_proof::rules::prefix_result
 pub fn proof_result<T>(result: &Result<Option<T>, TransactionLogError>) -> ProofResult {
-    match result {
-        Ok(Some(_)) => ProofResult::Proved,
-        Ok(None) => ProofResult::Unproved,
-        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_))) => ProofResult::Corrupt,
-        Err(_) => ProofResult::Refused,
-    }
+    prefix_result(result.as_ref().map(Option::is_some).map_err(log_error_name))
 }
 
 // formal: no decision — Return the original corruption refusal.

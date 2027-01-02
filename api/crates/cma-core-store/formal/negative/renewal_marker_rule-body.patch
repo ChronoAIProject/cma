@@ -1,0 +1,10 @@
+--- a/src/sandbox_storage/event_rules.rs
++++ b/src/sandbox_storage/event_rules.rs
+@@ -58,5 +58,6 @@
+         MarkerCell::Missing => RenewalMarker::Missing,
+         MarkerCell::Boolean(true) => RenewalMarker::Set,
+-        MarkerCell::Boolean(false) | MarkerCell::Other => RenewalMarker::Invalid,
++        MarkerCell::Boolean(false) => RenewalMarker::Missing,
++        MarkerCell::Other => RenewalMarker::Invalid,
+     }
+ }

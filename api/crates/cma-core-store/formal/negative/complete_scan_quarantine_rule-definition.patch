@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/complete_scan_rules_spec.rs
 +++ b/src/agent_log_storage/complete_scan_rules_spec.rs
-@@ -5,3 +5,3 @@
+@@ -4,5 +4,5 @@
+     policy: IntegrityFailurePolicy, failure: Failure, stage: AuditStage, quarantine: bool,
  ) -> bool {
 -    quarantine <==> ((policy is Quarantine) && match stage {
 +    quarantine ==> ((policy is Quarantine) && match stage {
          AuditStage::TrustedPrefix => failure is Corrupt,
+         AuditStage::Structural { visitor_failed } =>

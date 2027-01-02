@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/output_record_rules_spec.rs
++++ b/src/agent_log_segments/output_record_rules_spec.rs
+@@ -26,5 +26,5 @@
+     &&& (step is Start <==> event is TurnStarted)
+     &&& (step is Skip <==> !(event is TurnStarted) && index is None)
+-    &&& (step matches FoldStep::Advance(open) ==> index == Some(open))
++    &&& (step is Advance ==> index is Some)
+ }
+ 

@@ -1,7 +1,9 @@
 --- a/src/conversation_interrupt_timing/rules.rs
 +++ b/src/conversation_interrupt_timing/rules.rs
-@@ -22,3 +22,3 @@
+@@ -21,5 +21,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interrupt_attempt_rule(previous, next, result)))]
  pub fn retry_attempt(previous: Stage, next: Stage) -> bool {
 -    matches!((previous, next), (Stage::Backoff, Stage::MemberAdmission))
 +    matches!((previous, next), (Stage::Adoption, Stage::MemberAdmission))
  }
+ 

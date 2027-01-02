@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/conversation/rules_spec.rs
++++ b/src/agent_log_segments/conversation/rules_spec.rs
+@@ -48,5 +48,5 @@
+ pub open spec fn conversation_probe_rule(planned: Result<(), crate::store_error_name::StoreErrorName>, probe: CapacityProbe) -> bool {
+     &&& (probe is Fits <==> planned is Ok)
+-    &&& (probe is Exceeded <==> (planned matches Err(error) && error is AgentLogCapacityExceeded))
++    &&& (probe is Exceeded ==> planned is Err)
+ }
+ 

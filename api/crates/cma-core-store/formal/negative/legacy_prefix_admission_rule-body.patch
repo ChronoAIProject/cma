@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -151,3 +151,3 @@
+@@ -150,5 +150,5 @@
+         return PrefixAdmission::Stale;
      }
 -    if checkpoint_valid && !checkpoint_agrees() {
 +    if !checkpoint_valid && !checkpoint_agrees() {
          return PrefixAdmission::Corrupt;
+     }

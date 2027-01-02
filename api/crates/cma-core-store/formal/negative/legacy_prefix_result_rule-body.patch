@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -220,5 +220,5 @@
+     match checked {
+         Ok(true) => ProofResult::Proved,
+-        Ok(false) => ProofResult::Unproved,
++        Ok(false) => ProofResult::Refused,
+         Err(Some(crate::store_error_name::StoreErrorName::Corrupt)) => ProofResult::Corrupt,
+         Err(_) => ProofResult::Refused,

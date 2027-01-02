@@ -1,7 +1,9 @@
 --- a/src/agent_log_segments/conversation/rules_spec.rs
 +++ b/src/agent_log_segments/conversation/rules_spec.rs
-@@ -43,3 +43,3 @@
+@@ -42,5 +42,5 @@
+ pub open spec fn conversation_receipt_rule<P>(facts: &ReplayFacts<'_, P>, proof: ReplayProof) -> bool {
      let read = facts.segmented == Some(true) && facts.outcome is Some;
 -    &&& (proof is Proved <==> !facts.mutation || facts.segmented == Some(false) || read && facts.outcome->0 is Recorded)
 +    &&& (proof is Proved ==> !facts.mutation || facts.segmented == Some(false) || read && facts.outcome->0 is Recorded)
      &&& (proof is Unproved <==> facts.mutation && read && facts.outcome->0 is Unknown)
+ }

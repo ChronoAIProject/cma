@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/complete_scan_rules_spec.rs
++++ b/src/agent_log_storage/complete_scan_rules_spec.rs
+@@ -14,5 +14,5 @@
+     &&& (failure is Corrupt <==> error == Some(StoreErrorName::Corrupt))
+     &&& (failure is Conflict <==> error == Some(StoreErrorName::SequenceConflict))
+-    &&& (failure is Capacity <==> error == Some(StoreErrorName::AgentLogCapacityExceeded))
++    &&& (failure is Capacity ==> error == Some(StoreErrorName::AgentLogCapacityExceeded))
+ }
+ 

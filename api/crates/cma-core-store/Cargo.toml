@@ -1314,6 +1314,21 @@ items = [
     "agent_log_segments::conversation::WriterOwnership",
     "agent_log_segments::conversation::WriterOwnership::fence",
     "agent_log_segments::conversation::WriterOwnership::owned",
+    "agent_log_segments::conversation::retirement::rules::FenceCell",
+    "agent_log_segments::conversation::retirement::rules::FenceCell::Int32",
+    "agent_log_segments::conversation::retirement::rules::FenceCell::Int32::0",
+    "agent_log_segments::conversation::retirement::rules::FenceCell::Int64",
+    "agent_log_segments::conversation::retirement::rules::FenceCell::Int64::0",
+    "agent_log_segments::conversation::retirement::rules::FenceCell::Missing",
+    "agent_log_segments::conversation::retirement::rules::FenceCell::Other",
+    "agent_log_segments::conversation::retirement::rules::LeaseCell",
+    "agent_log_segments::conversation::retirement::rules::LeaseCell::Missing",
+    "agent_log_segments::conversation::retirement::rules::LeaseCell::Null",
+    "agent_log_segments::conversation::retirement::rules::LeaseCell::Other",
+    "agent_log_segments::conversation::retirement::rules::LeaseCell::Record",
+    "agent_log_segments::conversation::retirement::rules::LeaseCell::Record::0",
+    "agent_log_segments::conversation::retirement::rules::lease_of",
+    "agent_log_segments::conversation::rules::probed_capacity",
 ]
 
 [[package.metadata.cma.does]]
@@ -4577,6 +4592,13 @@ items = [
     "work_schema::active_receiver_renewal::rules::RenewalFailure::Other",
     "work_schema::active_receiver_renewal::rules::RenewalFailure::WriteError",
     "work_schema::active_receiver_renewal::renewal_after",
+    "work_schema::active_receiver_renewal::rules::ExpiryTerm",
+    "work_schema::active_receiver_renewal::rules::ExpiryTerm::Requested",
+    "work_schema::active_receiver_renewal::rules::ExpiryTerm::Requested::0",
+    "work_schema::active_receiver_renewal::rules::ExpiryTerm::ServerNowPlus",
+    "work_schema::active_receiver_renewal::rules::ExpiryTerm::ServerNowPlus::0",
+    "work_schema::active_receiver_renewal::rules::ExpiryTerm::Stored",
+    "work_schema::active_receiver_renewal::rules::expiry_terms",
 ]
 
 [[package.metadata.cma.does]]
@@ -8477,4 +8499,137 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules",
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Which evidence records are output rows, how each is stored and in which order."
+items = [
+    "agent_log_segments::output_record_rules",
+    "agent_log_segments::output_record_rules::FoldStep",
+    "agent_log_segments::output_record_rules::FoldStep::Advance",
+    "agent_log_segments::output_record_rules::FoldStep::Advance::0",
+    "agent_log_segments::output_record_rules::FoldStep::Skip",
+    "agent_log_segments::output_record_rules::FoldStep::Start",
+    "agent_log_segments::output_record_rules::OutputKey",
+    "agent_log_segments::output_record_rules::OutputKey::Change",
+    "agent_log_segments::output_record_rules::OutputKey::Change::ordinal",
+    "agent_log_segments::output_record_rules::OutputKey::Change::turn",
+    "agent_log_segments::output_record_rules::OutputKey::Tool",
+    "agent_log_segments::output_record_rules::OutputKey::Tool::call",
+    "agent_log_segments::output_record_rules::OutputKey::Tool::turn",
+    "agent_log_segments::output_record_rules::OutputKey::Turn",
+    "agent_log_segments::output_record_rules::OutputKey::Turn::0",
+    "agent_log_segments::output_record_rules::OutputRecordRow",
+    "agent_log_segments::output_record_rules::OutputRecordRow::key",
+    "agent_log_segments::output_record_rules::OutputRecordRow::kind",
+    "agent_log_segments::output_record_rules::OutputRecordRow::position",
+    "agent_log_segments::output_record_rules::RecordCase",
+    "agent_log_segments::output_record_rules::RecordCase::Approval",
+    "agent_log_segments::output_record_rules::RecordCase::Message",
+    "agent_log_segments::output_record_rules::RecordCase::Operation",
+    "agent_log_segments::output_record_rules::RecordCase::OutputChange",
+    "agent_log_segments::output_record_rules::RecordCase::OutputChange::0",
+    "agent_log_segments::output_record_rules::RecordCase::Queued",
+    "agent_log_segments::output_record_rules::RecordCase::ToolOutput",
+    "agent_log_segments::output_record_rules::RecordCase::ToolOutput::0",
+    "agent_log_segments::output_record_rules::RecordCase::Turn",
+    "agent_log_segments::output_record_rules::RecordCase::TurnOutput",
+    "agent_log_segments::output_record_rules::RecordCase::TurnOutput::0",
+    "agent_log_segments::output_record_rules::ToolRow",
+    "agent_log_segments::output_record_rules::ToolRow::Absent",
+    "agent_log_segments::output_record_rules::ToolRow::Refused",
+    "agent_log_segments::output_record_rules::ToolRow::Stored",
+    "agent_log_segments::output_record_rules::ToolRow::Stored::0",
+    "agent_log_segments::output_record_rules::output_fold_step",
+    "agent_log_segments::output_record_rules::output_record_row",
+    "agent_log_segments::output_record_rules::output_row_fits",
+    "agent_log_segments::output_record_rules::output_rows",
+    "agent_log_segments::output_record_rules::stored_tool_row",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Explicit complete audit; all fallbacks keep caller accounting."
+items = [
+    "agent_log_storage::complete_scan::rules::named_failure",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "When a stored prefix proves a legacy Agent log, and what a damaged prefix causes."
+items = [
+    "agent_log_storage::legacy_proof::rules::prefix_result",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Pure identity, evidence and position rules for a retained publication."
+items = [
+    "agent_log_storage::publication_admission::rules::counters_signed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "One content-free record after a slow, failed or cancelled interrupt bind."
+items = [
+    "conversation_interrupt_timing::rules::finished_outcome",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Identity and retry cursor rules for stored Sandbox events."
+items = [
+    "sandbox_storage::event_rules::MarkerCell",
+    "sandbox_storage::event_rules::MarkerCell::Boolean",
+    "sandbox_storage::event_rules::MarkerCell::Boolean::0",
+    "sandbox_storage::event_rules::MarkerCell::Missing",
+    "sandbox_storage::event_rules::MarkerCell::Other",
+    "sandbox_storage::event_rules::marker_of",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "The exact name of every Store error."
+items = [
+    "store_error_name",
+    "store_error_name::StoreErrorName",
+    "store_error_name::StoreErrorName::AccountDeletionInProgress",
+    "store_error_name::StoreErrorName::AdmissionPaused",
+    "store_error_name::StoreErrorName::AgentCreationConflict",
+    "store_error_name::StoreErrorName::AgentLimitReached",
+    "store_error_name::StoreErrorName::AgentLogCapacityExceeded",
+    "store_error_name::StoreErrorName::AgentMessageUpdateUnpublished",
+    "store_error_name::StoreErrorName::AuthorityEnded",
+    "store_error_name::StoreErrorName::Budget",
+    "store_error_name::StoreErrorName::CaptureAdvanced",
+    "store_error_name::StoreErrorName::CheckpointInProgress",
+    "store_error_name::StoreErrorName::CommandOutputMismatch",
+    "store_error_name::StoreErrorName::Conflict",
+    "store_error_name::StoreErrorName::Corrupt",
+    "store_error_name::StoreErrorName::CreditRestricted",
+    "store_error_name::StoreErrorName::Duplicate",
+    "store_error_name::StoreErrorName::FirstMessageAttributionInvalid",
+    "store_error_name::StoreErrorName::GlobalCapacityReached",
+    "store_error_name::StoreErrorName::InvalidPage",
+    "store_error_name::StoreErrorName::InvalidTransaction",
+    "store_error_name::StoreErrorName::LifecycleBusy",
+    "store_error_name::StoreErrorName::LimitReached",
+    "store_error_name::StoreErrorName::NotFound",
+    "store_error_name::StoreErrorName::RetainedRuntimeUnverified",
+    "store_error_name::StoreErrorName::SandboxNotReady",
+    "store_error_name::StoreErrorName::SandboxOriginConflict",
+    "store_error_name::StoreErrorName::SequenceConflict",
+    "store_error_name::StoreErrorName::SessionCapacityUnavailable",
+    "store_error_name::StoreErrorName::TransactionCleanupCapacityExhausted",
+    "store_error_name::StoreErrorName::Unavailable",
+    "store_error_name::StoreErrorName::WorkspaceHasLiveAgents",
+    "store_error_name::StoreErrorName::WorkspaceLimitReached",
+    "store_error_name::StoreErrorName::WorkspaceNameConflict",
+    "store_error_name::StoreErrorName::WorkspaceNotReady",
+    "store_error_name::StoreErrorName::WorkspaceOriginConflict",
+    "store_error_name::StoreErrorName::WorkspaceRecoveryConflict",
+    "store_error_name::StoreErrorName::WorkspaceRemovalSandboxPaused",
+    "store_error_name::log_error_name",
+    "store_error_name::store_error_name",
 ]

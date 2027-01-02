@@ -1,7 +1,9 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -230,3 +230,3 @@
+@@ -245,5 +245,5 @@
+     result: ProofResult,
  ) -> bool {
 -    matches!(result, ProofResult::Corrupt) && !equal(caller, exception)
 +    matches!(result, ProofResult::Corrupt)
  }
+ 

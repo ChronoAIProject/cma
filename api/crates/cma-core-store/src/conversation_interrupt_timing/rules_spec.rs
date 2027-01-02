@@ -20,4 +20,15 @@ verus! {
         &&& (timed ==> result.1 == claim && result.0@ == "agent_interrupt"@)
         &&& (!timed ==> result.0@ == "agent_conversation"@)
     }
+
+    pub open spec fn interrupt_outcome_rule(bound: Result<(), crate::store_error_name::StoreErrorName>, outcome: &str) -> bool {
+        outcome@ == match bound {
+            Ok(_) => "committed"@,
+            Err(crate::store_error_name::StoreErrorName::Conflict) => "conflict"@,
+            Err(crate::store_error_name::StoreErrorName::SequenceConflict) => "sequence_conflict"@,
+            Err(crate::store_error_name::StoreErrorName::Unavailable) => "unavailable"@,
+            Err(_) => "failed"@,
+        }
+    }
+
 }

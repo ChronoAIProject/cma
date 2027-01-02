@@ -20,6 +20,11 @@ verus! {
             ==> notice == Some(generation)
     }
 
+    pub open spec fn renewal_marker_rule(cell: MarkerCell, marker: RenewalMarker) -> bool {
+        &&& (marker is Missing <==> cell is Missing)
+        &&& (marker is Set <==> (cell matches MarkerCell::Boolean(set) && set))
+    }
+
     pub open spec fn stored_renewal_rule(
         marker: RenewalMarker,
         event: CredentialEvent,

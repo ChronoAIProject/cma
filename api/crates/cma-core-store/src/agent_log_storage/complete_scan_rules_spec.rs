@@ -10,4 +10,10 @@ pub open spec fn complete_scan_quarantine_rule(
     })
 }
 
+pub open spec fn complete_scan_failure_rule(error: Option<StoreErrorName>, failure: Failure) -> bool {
+    &&& (failure is Corrupt <==> error == Some(StoreErrorName::Corrupt))
+    &&& (failure is Conflict <==> error == Some(StoreErrorName::SequenceConflict))
+    &&& (failure is Capacity <==> error == Some(StoreErrorName::AgentLogCapacityExceeded))
+}
+
 }

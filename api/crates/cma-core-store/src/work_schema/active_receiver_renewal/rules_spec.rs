@@ -37,4 +37,24 @@ pub open spec fn receiver_revision_rule(
         received@ == "$active_credential_receiver.revision"@ && current@ == "$revision"@)
 }
 
+pub open spec fn expiry_term(term: ExpiryTerm, stored: int, now: int) -> int {
+    match term {
+        ExpiryTerm::Stored => stored,
+        ExpiryTerm::Requested(requested) => requested as int,
+        ExpiryTerm::ServerNowPlus(interval) => now + interval as int,
+    }
+}
+
+pub open spec fn later(left: int, right: int) -> int {
+    if left < right { right } else { left }
+}
+
+pub open spec fn latest_expiry(terms: (ExpiryTerm, ExpiryTerm, ExpiryTerm), stored: int, now: int) -> int {
+    later(later(expiry_term(terms.0, stored, now), expiry_term(terms.1, stored, now)), expiry_term(terms.2, stored, now))
+}
+
+pub open spec fn receiver_expiry_rule(requested: i64, terms: (ExpiryTerm, ExpiryTerm, ExpiryTerm)) -> bool {
+    forall |stored: int, now: int| #[trigger] latest_expiry(terms, stored, now) == later(later(stored, requested as int), now + 3_000)
+}
+
 }
