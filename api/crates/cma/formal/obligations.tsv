@@ -247,3 +247,8 @@ store::account_erasure::provider_debt_rules::debt_field	deciding	statement	Retai
 store::account_erasure::provider_debt_rules::debt_identity	deciding	statement	Keep the original identity only with non-whitespace content and no control characters.		verus	provider_debt_identity_rule
 store::account_erasure::provider_debt_rules::native_targets	deciding	statement	Keep the complete prefix in stored order and require every target of a nonempty array to be valid.		verus	provider_debt_native_targets_rule
 store::account_erasure::provider_debt_rules::migrated_credential	deciding	statement	Require a Mint in the migrated Mint slot and keep both prior and newly observed missing proof.		verus	provider_debt_migrated_rule
+store::account_erasure::erasure_finality_rules::issuer_revoke_acknowledged	deciding	statement	Only issuer refusals 404 and 409 acknowledge idempotent revocation.		verus	account_issuer_revoke_rule
+store::account_erasure::erasure_finality_rules::credential_step	deciding	statement	Hold on either incomplete observation and complete only after a clean account-wide read.		verus	account_credential_step_rule
+store::account_erasure::erasure_finality_rules::object_page	deciding	statement	Keep objects on a nonempty page and continue every empty page with a retained cursor.		verus	account_object_page_rule
+store::account_erasure::erasure_finality_rules::object_delete_allowed	deciding	statement	Require the provider capability to delete an observed nonempty page.		verus	account_object_delete_rule
+store::account_erasure::erasure_finality_rules::gateway_total	deciding	statement	Combine the complete connection and channel census or refuse an unrepresentable total.		verus	account_gateway_total_rule

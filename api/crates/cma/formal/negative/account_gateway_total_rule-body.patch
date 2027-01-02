@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/erasure_finality_rules.rs
++++ b/src/store/account_erasure/erasure_finality_rules.rs
+@@ -65,3 +65,3 @@
+ pub fn gateway_total(connections: u64, channels: u64) -> Option<u64> {
+-    connections.checked_add(channels)
++    connections.checked_add(0)
+ }

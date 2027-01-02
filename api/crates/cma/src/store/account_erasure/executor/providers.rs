@@ -7,6 +7,9 @@
 //! issued inventory is qualified by that operation as well. A Mint marker
 //! without readable intent is missing proof and keeps the step Pending; an
 //! empty list of known IDs never establishes absence on its own.
+use super::super::erasure_finality_rules::{
+    credential_step, issuer_revoke_acknowledged, CredentialStep,
+};
 use super::super::provider_custody_rules::{
     issuance_aggregate_matches, issuance_fence, retained_mint, CanonicalMint, MintObservation,
     MintRetention,
@@ -14,6 +17,7 @@ use super::super::provider_custody_rules::{
 use super::super::provider_inventory_rules::{
     matching_provider_keys, provider_read_allowed, ProviderKeyMatch,
 };
+use super::super::retirement_executor_rules::release_owner;
 use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::sandbox::OwnerTokenSource;
@@ -119,6 +123,7 @@ impl ManagedKeyAuthority for IssuerKeyAuthority {
             .map_err(|error| error.to_string())
     }
 
+    // formal: core — Accept the issuer's successful revoke or its idempotent refusal status. | NyxID issuer | Carry each exact HTTP refusal into the checked rule and preserve every other error. | store::account_erasure::erasure_finality_rules::issuer_revoke_acknowledged
     async fn revoke(
         &self,
         owner: &SubjectId,
@@ -127,8 +132,18 @@ impl ManagedKeyAuthority for IssuerKeyAuthority {
     ) -> Result<(), String> {
         let grant = self.grant(owner, custody).await?;
         match self.issuer.revoke(id, grant.expose()).await {
-            Ok(()) | Err(crate::auth::keys::KeyIssuerError::Refused(404 | 409)) => Ok(()),
-            Err(error) => Err(error.to_string()),
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let status = match &error {
+                    crate::auth::keys::KeyIssuerError::Refused(status) => Some(*status),
+                    _ => None,
+                };
+                if issuer_revoke_acknowledged(status) {
+                    Ok(())
+                } else {
+                    Err(error.to_string())
+                }
+            }
         }
     }
 }
@@ -312,6 +327,7 @@ pub(super) fn known(deletion: &AccountDeletion, checkpoint: &checkpoint::Checkpo
 
 /// RevokeCredentials: every inventoried or discovered managed key, and every
 /// retained Mint operation of an owner Sandbox, is inactive at the provider.
+// formal: core — Finish credential erasure after each owned Sandbox and the final account read confirm absence. | Sandbox store and NyxID authority | Use the exact owner, preserve the first pending Sandbox and retain all successful custody observations for the account check. | store::account_erasure::erasure_finality_rules::credential_step
 pub(super) async fn revoke_credentials(
     executor: &ErasureExecutor,
     deletion: &AccountDeletion,
@@ -321,18 +337,20 @@ pub(super) async fn revoke_credentials(
     // Sandbox rows may already be erased; their Mint operations were checkpointed.
     let mut retained = known(deletion, checkpoint);
     for sandbox in owner_sandboxes(executor, subject).await? {
-        if &sandbox.owner == subject {
-            let custody = retained_issuances(&executor.db, &sandbox).await?;
-            if !keys_absent(executor, subject, Some(&sandbox), &custody).await? {
-                revoke_active(executor, subject, Some(&sandbox), &custody).await?;
-                return Ok(pending(deletion.inventory.clone(), checkpoint));
-            }
-            retained.extend(custody);
+        if !release_owner(sandbox.owner.as_str(), subject.as_str()) {
+            continue;
         }
+        let custody = retained_issuances(&executor.db, &sandbox).await?;
+        let clear = keys_absent(executor, subject, Some(&sandbox), &custody).await?;
+        if credential_step(clear, false) != CredentialStep::RetainSandbox {
+            revoke_active(executor, subject, Some(&sandbox), &custody).await?;
+            return Ok(pending(deletion.inventory.clone(), checkpoint));
+        }
+        retained.extend(custody);
     }
-    if !keys_absent(executor, subject, None, &retained).await? {
-        // Revoke each surviving key by its exact ID, as Op 9 does; only a
-        // fresh owner inventory on the next run can complete the step.
+    let clear = keys_absent(executor, subject, None, &retained).await?;
+    if credential_step(clear, true) != CredentialStep::Complete {
+        // Only a fresh owner inventory on the next run can complete the step.
         revoke_active(executor, subject, None, &retained).await?;
         return Ok(pending(deletion.inventory.clone(), checkpoint));
     }

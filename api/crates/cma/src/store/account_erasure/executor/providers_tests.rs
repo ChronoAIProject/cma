@@ -342,3 +342,22 @@ fn issued_inventory_matches_the_full_list_by_original_key_or_mint() {
     );
     assert!(issued_key_matches(&issued[..1], &retained).is_empty());
 }
+
+#[test]
+fn revocation_only_acknowledges_missing_or_conflict() {
+    for status in 100..=599 {
+        assert_eq!(
+            issuer_revoke_acknowledged(Some(status)),
+            matches!(status, 404 | 409)
+        );
+    }
+    assert!(!issuer_revoke_acknowledged(None));
+}
+
+#[test]
+fn only_the_final_owner_read_completes_credential_erasure() {
+    assert_eq!(credential_step(true, false), CredentialStep::RetainSandbox);
+    assert_eq!(credential_step(false, false), CredentialStep::RevokeAndWait);
+    assert_eq!(credential_step(false, true), CredentialStep::RevokeAndWait);
+    assert_eq!(credential_step(true, true), CredentialStep::Complete);
+}

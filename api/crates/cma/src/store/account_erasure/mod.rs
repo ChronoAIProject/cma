@@ -21,6 +21,7 @@ mod drain_qualification;
 #[cfg(test)]
 mod drain_qualification_tests;
 mod erase_guild_shares;
+mod erasure_finality_rules;
 pub(in crate::store) mod erase_source_log;
 mod execution_scope_rules;
 pub(crate) mod executor;

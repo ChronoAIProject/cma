@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/erasure_finality_rules_spec.rs
++++ b/src/store/account_erasure/erasure_finality_rules_spec.rs
+@@ -18,3 +18,3 @@
+         ObjectPage::Continue(cursor) => keys == 0 && next == Some(cursor),
+-        ObjectPage::Complete => keys == 0 && next.is_none(),
++        ObjectPage::Complete => keys == 0,
+     }

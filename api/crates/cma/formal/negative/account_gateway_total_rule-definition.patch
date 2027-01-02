@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/erasure_finality_rules_spec.rs
++++ b/src/store/account_erasure/erasure_finality_rules_spec.rs
+@@ -29,3 +29,3 @@
+     match total {
+-        Some(value) => value as int == sum,
++        Some(value) => value as int == sum || value == connections,
+         None => sum > u64::MAX,

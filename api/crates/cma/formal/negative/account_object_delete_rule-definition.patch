@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/erasure_finality_rules_spec.rs
++++ b/src/store/account_erasure/erasure_finality_rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn account_object_delete_rule(supported: bool, allowed: bool) -> bool {
+-    allowed <==> supported
++    supported ==> allowed
+ }
