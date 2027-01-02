@@ -11,3 +11,5 @@ pub mod restart_ready_rules;
 pub mod restart_pin_rules;
 
 pub mod restart_rollback_rules;
+
+pub mod control_publication_rules;

@@ -1606,3 +1606,6 @@ mod restart_pin_rules;
 
 #[path = "boundary/restart_rollback_rules.rs"]
 mod restart_rollback_rules;
+
+#[path = "boundary/control_publication_rules.rs"]
+mod control_publication_rules;

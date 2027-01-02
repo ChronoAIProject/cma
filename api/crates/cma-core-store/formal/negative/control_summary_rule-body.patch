@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_publication_rules.rs
++++ b/src/operation_rules/control_publication_rules.rs
+@@ -67,5 +67,5 @@
+ pub fn legacy_summary<T>(summary: Option<(&T, Option<bool>)>) -> LegacySummary<'_, T> {
+     match summary {
+-        Some((summary, Some(true))) => LegacySummary::Use(summary),
++        Some((summary, Some(false))) => LegacySummary::Use(summary),
+         _ => LegacySummary::Scan,
+     }
