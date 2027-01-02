@@ -1005,3 +1005,6 @@ mod pause_effect_receipts_client;
 mod receiver_claim_rules;
 #[path = "receiver_custody_rules_client.rs"]
 mod receiver_custody_rules;
+
+#[path = "turn_dispatch_client.rs"]
+mod turn_dispatch_client;
