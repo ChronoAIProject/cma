@@ -52,68 +52,62 @@ fn invalid() -> WriterError {
 }
 
 impl SealedCredentialAuthority {
+    // formal: core — Pass the distinct target set and each decoded grant, connection and issuance to the seal check. | access_retirement::retirement
     pub(in crate::store) fn validate(
         &self,
         owner: &SubjectId,
         sandbox: &SandboxId,
         targets: &[CredentialTarget],
     ) -> Result<(), WriterError> {
+        use cma_auth::access_retirement::{retirement, Action, Entry, Issuance, Observation};
         let captured: BTreeSet<_> = self.targets.iter().map(|entry| &entry.target).collect();
-        if &self.owner_id != owner
-            || &self.sandbox_id != sandbox
-            || captured.is_empty()
-            || captured.len() != self.targets.len()
-            || captured != targets.iter().collect()
-        {
-            return Err(invalid());
-        }
-        for entry in &self.targets {
-            if entry.connection_ref.as_deref().is_some_and(|reference| {
-                reference.is_empty()
-                    || reference.len() > 128
-                    || reference.chars().any(char::is_whitespace)
-            }) || entry
-                .original_grant
-                .is_some_and(|grant| grant.granted_at_ms == 0)
-            {
-                return Err(invalid());
-            }
-            match &entry.issuance {
-                Some(issuance) => issuance.validate(&entry.target)?,
-                None if entry.original_grant.is_some() || entry.connection_ref.is_some() => {
-                    return Err(invalid());
+        let entries: Vec<_> = self
+            .targets
+            .iter()
+            .map(|entry| {
+                let (issuer, mint) = match &entry.target {
+                    CredentialTarget::Key {
+                        provider_identity, ..
+                    } => (provider_identity, None),
+                    CredentialTarget::Mint {
+                        provider_identity,
+                        mint_op_id,
+                        request_digest,
+                    } => (
+                        provider_identity,
+                        Some((mint_op_id.as_str(), request_digest.as_str())),
+                    ),
+                };
+                Entry {
+                    reference: entry
+                        .connection_ref
+                        .as_ref()
+                        .map(|r| (r.len(), r.chars().any(char::is_whitespace))),
+                    granted_at_ms: entry.original_grant.map(|grant| grant.granted_at_ms),
+                    mint,
+                    issuance: entry.issuance.as_ref().map(|issue| Issuance {
+                        operation: &issue.mint_op_id,
+                        digest: &issue.request_digest,
+                        generation: issue.generation,
+                        valid_operation: valid_issuance_mint_id(&issue.mint_op_id),
+                        valid_digest: valid_issuance_digest(&issue.request_digest),
+                        valid_issuer: valid_issuance_digest(issuer),
+                    }),
                 }
-                None => {}
-            }
+            })
+            .collect();
+        match retirement(Observation::Seal {
+            owner: owner.as_str(),
+            sealed_owner: self.owner_id.as_str(),
+            sandbox: sandbox.as_str(),
+            sealed_sandbox: self.sandbox_id.as_str(),
+            entries: &entries,
+            distinct: captured.len(),
+            same_targets: captured == targets.iter().collect(),
+        }) {
+            Action::Covered => Ok(()),
+            _ => Err(invalid()),
         }
-        Ok(())
-    }
-}
-
-impl SealedCredentialIssuance {
-    fn validate(&self, target: &CredentialTarget) -> Result<(), WriterError> {
-        let provider_identity = match target {
-            CredentialTarget::Key {
-                provider_identity, ..
-            } => provider_identity,
-            CredentialTarget::Mint {
-                mint_op_id,
-                provider_identity,
-                request_digest,
-            } if mint_op_id == &self.mint_op_id && request_digest == &self.request_digest => {
-                provider_identity
-            }
-            CredentialTarget::Mint { .. } => return Err(invalid()),
-        };
-        if self.generation == 0
-            || signed(self.generation).is_err()
-            || !valid_issuance_mint_id(&self.mint_op_id)
-            || !valid_issuance_digest(provider_identity)
-            || !valid_issuance_digest(&self.request_digest)
-        {
-            return Err(invalid());
-        }
-        Ok(())
     }
 }
 

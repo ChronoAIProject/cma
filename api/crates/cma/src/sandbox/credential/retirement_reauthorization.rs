@@ -4,6 +4,9 @@ use layer2_core::sandbox::{
     store::WorkAuthority, RetirementAuthorityVersion, RetirementCredentialRecovery,
 };
 
+#[path = "application_retirement.rs"]
+mod application_retirement;
+
 impl ManagedSandboxCredentials {
     pub(crate) fn with_retirement_reauthorization(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
         Arc::get_mut(&mut self)
@@ -166,70 +169,6 @@ impl ManagedSandboxCredentials {
             .retirement_token(sandbox)
             .await
             .map_err(CredentialError::Unavailable)
-    }
-
-    // formal: core — Only a managed key belonging to this owner and parent may use the configured issuer under a current claim. | person_access::app_may_end_key
-    pub(super) async fn end_retired_key(
-        &self,
-        sandbox: &Sandbox,
-        id: &str,
-        approval_needed: bool,
-        current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<bool, CredentialError> {
-        use cma_auth::person_access::{app_may_end_key, StoredAccess};
-        if !self.issuer.has_retirement_client() || !approval_needed {
-            return Ok(false);
-        }
-        let retiring = sandbox.allows_retirement_credential_recovery();
-        let displaced = !sandbox
-            .credential
-            .current
-            .iter()
-            .chain(&sandbox.credential.pending)
-            .any(|key| key.provider_key_id == id)
-            && sandbox
-                .credential
-                .revoke_debt
-                .iter()
-                .any(|debt| debt.provider_key_id == id);
-        let key_named = cma_auth::auth::keys::valid_provider_key_id(id)
-            && (displaced || (retiring && self.proves_retirement_key(sandbox, id).await?));
-        let parent_covers = sandbox.credential.source.is_managed() && (retiring || displaced);
-        // Displaced debt has no issuer field of its own. Reject any contrary issuance record.
-        let same_issuer = match self
-            .custody
-            .issuance(sandbox)
-            .await
-            .map_err(custody_error)?
-        {
-            Some(intent) => {
-                intent.sandbox_id == sandbox.id
-                    && intent.owner == sandbox.owner
-                    && matches!(intent.identity, IssuanceIdentity::Prepared { provider_identity, .. }
-                    if provider_identity == self.issuer.provider_identity())
-            }
-            None => sandbox.credential.source.is_managed(),
-        };
-        let access = self.tokens.retirement_access(&sandbox.owner).await;
-        let claim_held = current();
-        if !app_may_end_key(
-            approval_needed,
-            key_named,
-            same_issuer,
-            parent_covers,
-            claim_held,
-            access,
-        ) {
-            if !claim_held || matches!(access, None | Some(StoredAccess::Working)) {
-                return Err(CredentialError::RenewalAuthorityUnavailable);
-            }
-            return Ok(false);
-        }
-        let ended = self.issuer.end_client_key(id).await;
-        if !current() {
-            return Err(CredentialError::RenewalAuthorityUnavailable);
-        }
-        Ok(ended)
     }
 
     pub(super) async fn revoke_managed_key(

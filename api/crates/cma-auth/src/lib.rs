@@ -22,6 +22,8 @@ pub mod access_offer;
 #[doc(hidden)]
 pub mod access_renewal;
 #[doc(hidden)]
+pub mod access_retirement;
+#[doc(hidden)]
 pub mod account_access_rules;
 pub mod actor_links;
 #[doc(hidden)]

@@ -19,6 +19,9 @@ mod access_gap;
 #[path = "boundary/access_offer.rs"]
 mod access_offer;
 
+#[path = "boundary/access_retirement.rs"]
+mod access_retirement;
+
 #[path = "boundary/person_access.rs"]
 mod person_access;
 
