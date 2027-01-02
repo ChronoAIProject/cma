@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -236,3 +236,3 @@
+         ProvisionRosterAction::Empty => observation matches ProvisionRosterObservation::Pins(count) && count == 0,
+-        ProvisionRosterAction::ReadCapabilities => observation matches ProvisionRosterObservation::Pins(count) && count > 0,
++        ProvisionRosterAction::ReadCapabilities => observation is Pins,
+         ProvisionRosterAction::ReadRevisions(capabilities) =>

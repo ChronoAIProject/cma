@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -10,3 +10,3 @@
+ pub fn prepared_transfer_open(slot: Option<u16>, recovery_present: bool) -> bool {
+-    slot == Some(0) && !recovery_present
++    slot == Some(1) && !recovery_present
+ }

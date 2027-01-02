@@ -1,14 +1,26 @@
 use cma_sandbox_contract::native_pool::NativePoolMember;
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member, provision_checkpoint_member_match, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_home_send, provision_rollback_dispatch, provision_rollback_entry,
+    provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member, provision_checkpoint_member_match, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_home_send, provision_rollback_dispatch, provision_rollback_entry, provision_runtime_boot,
     provision_sandbox_executes, provision_uses_issuer, ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeMode, ProvisionHomeGrant, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSend, ProvisionHomeSelection,
     ProvisionAllocationAction, ProvisionAllocationObservation, ProvisionJournalWrite,
     ProvisionBootstrap, ProvisionForwardAction, ProvisionForwardObservation, ProvisionWorkspace,
     ProvisionRollbackAction as Action, ProvisionRollbackObservation,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+    provision_bootstrap_receipt, provision_home_ack_requires_verify, provision_roster,
+    ProvisionBootstrapPlan, ProvisionBootstrapReadback, ProvisionBootstrapRefusal,
+    ProvisionBootstrapRequestAction, ProvisionBootstrapRequestObservation, ProvisionHomeReceipt,
+    ProvisionRollbackHome, ProvisionRosterAction, ProvisionRosterObservation,
+    provision_bootstrap_request_action, provision_rollback_home,
+    provision_progress_timestamp, provision_progress_write, ProvisionProgressAction,
+    provision_credential, ProvisionCredentialAction, ProvisionCredentialObservation,
+    ProvisionProgressWrite,
+};
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -232,6 +244,106 @@ pub fn check_provision_home_send(plan: u64, acknowledgement: u64, error: u64) {
     let read = provision_home_send::<u64, u64, u64>(plan, Ok(Some(ProvisionHomeGrant::Accepted(acknowledgement))));
     let uncertain = provision_home_send::<u64, u64, u64>(plan, Err(error));
     assert((granted matches ProvisionHomeSend::Finish(original) && original == plan) && (observed matches ProvisionHomeSend::Observe(17)) && (read matches ProvisionHomeSend::ReadAcknowledged(original, ack) && original == plan && ack == acknowledgement) && (uncertain matches ProvisionHomeSend::Refuse(actual) && actual == error)); // checks provision_home_send_result with provision_sandbox_client::check_provision_home_send in fenced_timeout::provision_sandbox::provision_home_send_requires_this_invocations_fresh_grant
+}
+
+pub fn check_provision_roster(capabilities: u64, revisions: u64) {
+    use ProvisionRosterAction as Action;
+    use ProvisionRosterObservation as Observation;
+    let empty = provision_roster::<u64, u64>(Observation::Pins(0));
+    let nonempty = provision_roster::<u64, u64>(Observation::Pins(1));
+    let supported = provision_roster::<u64, u64>(Observation::Capabilities(capabilities, true));
+    let unsupported = provision_roster::<u64, u64>(Observation::Capabilities(capabilities, false));
+    let ready = provision_roster(Observation::Revisions(capabilities, revisions));
+    let unavailable = provision_roster::<u64, u64>(Observation::Unavailable);
+    let invalid = provision_roster::<u64, u64>(Observation::Invalid);
+    assert(empty is Empty && nonempty is ReadCapabilities && unsupported is Refuse && (supported matches Action::ReadRevisions(grant) && grant == capabilities) && (ready matches Action::Ready(grant, roster) && (grant, roster) == (capabilities, revisions)) && unavailable is Retry && invalid is Refuse); // checks provision_roster_result with provision_sandbox_client::check_provision_roster in fenced_timeout::provision_sandbox::provision_roster_reads_only_pins_and_preserves_returned_grants
+}
+
+pub fn check_provision_runtime_boot(generation: u64, binding: Option<&RuntimeBinding>) {
+    let selected = provision_runtime_boot(binding, generation);
+    let old = provision_runtime_boot(None, 7);
+    let missing_boot = RuntimeBinding {
+        boot_id: None,
+        provision_generation: Some(7),
+        runtime_id: "runtime".to_string(),
+        runtime_version: "image".to_string(),
+        bound_at: "observation".to_string(),
+    };
+    let missing = provision_runtime_boot(Some(&missing_boot), 7);
+    assert((selected is Some ==> (binding matches Some(original) && original.provision_generation == Some(generation))) && old is None && missing is None); // checks provision_runtime_boot_result with provision_sandbox_client::check_provision_runtime_boot in fenced_timeout::provision_sandbox::provision_boot_keeps_the_original_generation_and_identity
+    assert((binding matches Some(runtime) && runtime.provision_generation == Some(generation) && runtime.boot_id is Some && cma_sandbox_domain::runtime_binding::runtime_boot_id_shape_rule(runtime, runtime.boot_id is Some)) ==> selected is Some);
+}
+
+pub fn check_provision_home_ack(
+    current: ProvisionHomeReceipt<'_>,
+    acknowledged: ProvisionHomeReceipt<'_>,
+) {
+    let nothing_observed = provision_home_ack_requires_verify(None, acknowledged, true);
+    let read_same_receipt = provision_home_ack_requires_verify(Some(acknowledged), acknowledged, true);
+    let changed_authority = provision_home_ack_requires_verify(Some(acknowledged), acknowledged, false);
+    let observed = provision_home_ack_requires_verify(Some(current), acknowledged, true);
+    assert(nothing_observed && !read_same_receipt && changed_authority && (current.storage_generation@ != acknowledged.storage_generation@ ==> observed)); // checks provision_home_ack_result with provision_sandbox_client::check_provision_home_ack in fenced_timeout::provision_sandbox::provision_home_ack_verifies_absence_and_any_changed_coordinate
+}
+
+pub fn check_provision_bootstrap_receipt(
+    plan: ProvisionBootstrapPlan<'_>,
+    returned: ProvisionBootstrapReadback<'_>,
+) {
+    let result = provision_bootstrap_receipt(plan, returned);
+    assert(returned.fence != plan.fence ==> result == Err(ProvisionBootstrapRefusal::Wire)); // checks provision_bootstrap_receipt_result with provision_sandbox_client::check_provision_bootstrap_receipt in fenced_timeout::provision_sandbox::provision_bootstrap_receipt_prioritizes_wire_evidence_over_the_snapshot_pin
+    assert(result is Ok ==> returned.operation@ == plan.operation@ && returned.workspace.path@ == plan.path@ && returned.commands@.len() == plan.command_count);
+    assert(result == Err(ProvisionBootstrapRefusal::Startup) ==> returned.fence == plan.fence && returned.commands@.len() == plan.command_count);
+}
+
+pub fn check_provision_bootstrap_request_action(target: u64, boot: &str, error: u64) {
+    use ProvisionBootstrapRequestAction as Action;
+    use ProvisionBootstrapRequestObservation as Observation;
+
+    let missing = provision_bootstrap_request_action::<u64, u64>(Observation::Boot(None));
+    let target_error = provision_bootstrap_request_action::<u64, u64>(Observation::Home(boot, Err(error)));
+    let execution = Some((42, 99, 13));
+    let mismatch = provision_bootstrap_request_action::<u64, u64>(Observation::Execution { target, boot, admitted: execution, planned_depth: 14 });
+    let accepted = provision_bootstrap_request_action::<u64, u64>(Observation::Execution { target, boot, admitted: execution, planned_depth: 13 });
+    assert(missing is InvalidAuthority && (target_error matches Action::Refuse(original) && original == error) && mismatch is InvalidAuthority && (accepted matches Action::Build(original, original_boot, 42, 99) && original == target && original_boot@ == boot@)); // checks provision_bootstrap_request_action_result with provision_sandbox_client::check_provision_bootstrap_request_action in fenced_timeout::provision_sandbox::provision_bootstrap_request_keeps_home_refusal_and_admitted_execution
+}
+
+pub fn check_provision_rollback_home(request: u64) {
+    let detached = provision_rollback_home(true, true, Some(ProvisionRollbackHome {
+        request, released: false, native_claim: false, receipt: false,
+    }));
+    let original = provision_rollback_home(false, true, Some(ProvisionRollbackHome {
+        request, released: false, native_claim: false, receipt: false,
+    }));
+    let already_bound = provision_rollback_home(false, true, Some(ProvisionRollbackHome {
+        request, released: false, native_claim: false, receipt: true,
+    }));
+    assert(detached is None && original == Some(request) && already_bound is None); // checks provision_rollback_home_result with provision_sandbox_client::check_provision_rollback_home in fenced_timeout::provision_sandbox::provision_rollback_reads_only_the_original_unresolved_home
+}
+
+pub fn check_provision_progress_write() {
+    use ProvisionProgressWrite as Write;
+    use ProvisionProgressAction as Action;
+    let applied = provision_progress_write(Write::Applied);
+    let stale = provision_progress_write(Write::StaleFence);
+    let no_match = provision_progress_write(Write::Superseded);
+    let lost_reply = provision_progress_write(Write::Unavailable);
+    assert(applied is Continue && stale is LoseCustody && no_match is Retry && lost_reply == Action::Retry); // checks provision_progress_write_result with provision_sandbox_client::check_provision_progress_write in fenced_timeout::provision_sandbox::provision_progress_preserves_ownership_and_never_regresses_time
+}
+
+pub fn check_provision_progress_timestamp(retained: &str, sampled: &str) {
+    let output = provision_progress_timestamp(retained, sampled);
+    let tie = provision_progress_timestamp(retained, retained);
+    assert(tie@ == retained@ && (!cma_operation_runner::writer::lexically_before(sampled.spec_bytes(), retained.spec_bytes()) ==> output@ == sampled@)); // checks provision_progress_timestamp_result with provision_sandbox_client::check_provision_progress_timestamp in fenced_timeout::provision_sandbox::provision_progress_preserves_ownership_and_never_regresses_time
+}
+
+pub fn check_provision_credential(actual: &str, expected: &str) {
+    use ProvisionCredentialAction as Action;
+    use ProvisionCredentialObservation as Observation;
+    let bad_expiry = provision_credential(Observation::Expiry(None, 5));
+    let supplied = provision_credential(Observation::Connection(true, false));
+    let invalid = provision_credential(Observation::Grant { expires: 35, now: 5, margin: 30, actual, expected: None });
+    let bound = provision_credential(Observation::Grant { expires: 35, now: 5, margin: 30, actual, expected: Some(expected) });
+    assert(bad_expiry is Refuse && supplied == Action::Ready && invalid is Refuse && (actual@ == expected@ ==> bound is Expiring) && (actual@ != expected@ ==> bound is Refuse)); // checks provision_credential_result with provision_sandbox_client::check_provision_credential in fenced_timeout::provision_sandbox::provision_credential_keeps_grant_and_inclusive_expiry_refusals
 }
 
 }

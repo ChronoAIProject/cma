@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -207,3 +207,3 @@
+     match plan {
+-        OriginalSuspend::Ordinary => recovery is None || (quiescent && (recovery matches Some((_, true)))),
++        OriginalSuspend::Ordinary => recovery is None || (recovery matches Some((_, true))),
+         OriginalSuspend::Retry => recovery is Some && !quiescent,

@@ -358,3 +358,15 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
 }
 
 pub mod sandbox_dispatch_rules;
+
+pub mod create_workspace_rules;
+pub mod create_workspace_prepared;
+pub mod create_workspace_runtime;
+pub mod create_workspace_publication;
+pub mod create_workspace_guarded_publication;
+pub mod create_workspace_setup;
+pub mod create_workspace_readiness;
+
+pub mod prepared_store_postimage_rules;
+
+pub mod image_provider_rules;

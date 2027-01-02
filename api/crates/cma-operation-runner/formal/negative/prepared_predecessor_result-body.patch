@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -467,3 +467,3 @@
+ ) -> bool {
+-    source_uid == uid && source_version == version
++    source_uid == uid
+ }

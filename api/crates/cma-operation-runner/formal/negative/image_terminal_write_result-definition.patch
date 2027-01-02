@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -408,3 +408,3 @@
+             ImageTerminalLeg::Paused { original, deadline, .. } =>
+-                saved.image == original && saved.rollback_deadline == Some(deadline) && saved.anchor_deadline is None,
++                saved.image == original && saved.rollback_deadline == Some(deadline),
+         },

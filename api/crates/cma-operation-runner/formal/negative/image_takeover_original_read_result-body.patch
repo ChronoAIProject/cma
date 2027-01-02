@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -195,3 +195,3 @@
+         ImageTakeoverOriginalRead::Anchor(None)
+-            | ImageTakeoverOriginalRead::Launch(Confirmed::Replayed(None))
++            | ImageTakeoverOriginalRead::Launch(Confirmed::Applied(None))
+     )

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_rules_spec.rs
++++ b/src/fenced_timeout/create_workspace_rules_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    changed <==> workspace_parent_authority_drift(original, current)
++    workspace_parent_authority_drift(original, current) ==> changed
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -240,3 +240,3 @@
+         (Some(held), Some(replay)) => exact_permit(held, replay),
+-        (None, Some(_)) => false,
++        (None, Some(_)) => true,
+     }

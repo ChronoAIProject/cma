@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -257,3 +257,3 @@
+                 || attempt == ImageReopenAttempt::Rollback(deadline)),
+-        None => current is None || pending is Some || attempt is Revive,
++        None => current is None || pending is Some || attempt is Revive || attempt is Rollback,
+     }

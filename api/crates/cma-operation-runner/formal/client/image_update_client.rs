@@ -1,4 +1,4 @@
-use cma_operation_runner::fenced_timeout::PhaseBError;
+use cma_operation_runner::fenced_timeout::{Confirmed, PhaseBError};
 use cma_operation_runner::fenced_timeout::image_update_rules::{anchor_after_attempt, anchor_budget_ms, anchor_park_source, park_decision, AnchorNext, AnchorPark, ParkDecision, original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop};
 use vstd::prelude::*;
 use cma_sandbox_contract::runtime::RuntimeTransitionAction;
@@ -14,6 +14,10 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
     permit_write, PermitWrite, anchor_reservation, AnchorReservation,
     plan_permit_change, PermitEntry, PermitRevision, PermitChange,
     original_provider_generation, OriginalProvider, validate_image_permit, PermitAuthority,
+    confirmed_image_permit, original_suspend, prepared_image_permit, unpublished_suspend,
+    OriginalSuspend, PreparedImagePermit, UnpublishedSuspend,
+    prepared_predecessor, stopped_provider, unpublished_source, StoppedProvider, UnpublishedSource,
+    image_terminal_parent, image_terminal_write, ImageTerminalParent, ImageTerminalLeg,
     image_publication, ImagePublication, active_image_binding, PublishedBinding, ReopenBinding,
     memory_image_binding, MemoryImageEvidence, MemoryImageWrite,
     dispatch_phase, image_boot_ready, image_credential, RollbackFields,
@@ -395,6 +399,96 @@ pub fn check_permit_generation(
     assert(exact && error == Err(43) && current == Ok(8) && source == Ok(7) && rollback == Ok(9) && absent == Err(41)); // checks permit_generation_result with image_update_client::check_permit_generation in fenced_timeout::image_update::six_slots_select_the_admitted_source
 }
 
+pub fn check_confirmed_image_permit(observed: Confirmed<Option<u64>>) {
+    let result = confirmed_image_permit(observed);
+    let applied = confirmed_image_permit(Confirmed::Applied(Some(17u64)));
+    let absent = confirmed_image_permit(Confirmed::Replayed(None::<u64>));
+    let stale = confirmed_image_permit(Confirmed::<Option<u64>>::StaleFence);
+    let displaced = confirmed_image_permit(Confirmed::<Option<u64>>::Superseded);
+    let ghost retained = match observed {
+        Confirmed::Applied(value) | Confirmed::Replayed(value) => result == Ok(value),
+        _ => result is Err,
+    };
+    assert(retained && applied == Ok(Some(17)) && absent == Ok(None) && stale == Err(()) && displaced == Err(())); // checks confirmed_image_permit_result with image_update_client::check_confirmed_image_permit in fenced_timeout::image_update::confirmed_permit_keeps_absence_distinct_from_stale_custody
+}
+
+pub fn check_prepared_image_permit(prior: Option<u64>, prepared: Result<u64, u64>, drift: bool) {
+    let plan = prepared_image_permit(prior, prepared, drift);
+    let ghost selected = plan;
+    let retained = prepared_image_permit(Some(17u64), Err::<u64, u64>(41), true);
+    let refused = prepared_image_permit(None::<u64>, Err::<u64, u64>(41), true);
+    let ordinary_error = prepared_image_permit(Some(17u64), Err::<u64, u64>(41), false);
+    let proposal = prepared_image_permit(Some(17u64), Ok::<u64, u64>(29), true);
+    let ghost exact = match selected {
+        Ok(PreparedImagePermit::Retain(pin)) => drift && prepared is Err && prior == Some(pin),
+        Ok(PreparedImagePermit::Prepare { transition, prior: previous }) => prepared == Ok(transition) && previous == prior,
+        Err(error) => prepared == Err(error) && (!drift || prior is None),
+    };
+    assert(exact && (retained matches Ok(PreparedImagePermit::Retain(17))) && (refused matches Err(41)) && (ordinary_error matches Err(41)) && (proposal matches Ok(PreparedImagePermit::Prepare { transition: 29, prior: Some(17) }))); // checks prepared_image_permit_result with image_update_client::check_prepared_image_permit in fenced_timeout::image_update::only_provider_drift_can_reuse_the_prior_suspend
+}
+
+pub fn check_original_suspend(recovery: Option<(u64, bool)>, quiescent: bool) {
+    let plan = original_suspend(recovery, quiescent);
+    let ordinary = original_suspend(None::<(u64, bool)>, false);
+    let booted = original_suspend(Some((17u64, true)), true);
+    let blocked = original_suspend(Some((17u64, true)), false);
+    let unpublished = original_suspend(Some((17u64, false)), true);
+    let ghost exact = (plan is Retry <==> recovery is Some && !quiescent)
+        && (plan matches OriginalSuspend::Inspect(state) ==> quiescent && recovery == Some((state, false)));
+    assert(exact && ordinary is Ordinary && booted is Ordinary && blocked is Retry && (unpublished matches OriginalSuspend::Inspect(17))); // checks original_suspend_result with image_update_client::check_original_suspend in fenced_timeout::image_update::unpublished_sources_prove_stop_before_provider_mutation
+}
+
+pub fn check_unpublished_suspend(prior: Option<u64>, stopped: bool) {
+    let plan = unpublished_suspend(prior, stopped);
+    let stopped_now = unpublished_suspend(Some(17u64), true);
+    let held = unpublished_suspend(Some(17u64), false);
+    let absent = unpublished_suspend(None::<u64>, true);
+    let ghost exact = (plan is Stopped <==> prior is Some && stopped)
+        && (plan matches UnpublishedSuspend::Refresh(pin) ==> prior == Some(pin) && !stopped);
+    assert(exact && stopped_now is Stopped && (held matches UnpublishedSuspend::Refresh(17)) && absent is Reserve); // checks unpublished_suspend_result with image_update_client::check_unpublished_suspend in fenced_timeout::image_update::unpublished_sources_prove_stop_before_provider_mutation
+}
+
+pub fn check_stopped_provider(
+    generation: u64, image: Option<&str>, home: Option<&str>, observed: Option<StoppedProvider<'_, u64>>,
+) {
+    let ghost request = observed;
+    let selected = stopped_provider(generation, image, home, observed);
+    let accepted = stopped_provider(7, Some("old"), Some("home"), Some(StoppedProvider {
+        source: 17u64, generation: 7, image: "old", home: "home",
+    }));
+    let stale = stopped_provider(8, Some("old"), Some("home"), Some(StoppedProvider {
+        source: 17u64, generation: 7, image: "old", home: "home",
+    }));
+    let absent = stopped_provider(7, None, Some("home"), Some(StoppedProvider {
+        source: 17u64, generation: 7, image: "old", home: "home",
+    }));
+    let ghost exact = selected is Some ==> (request matches Some(recorded)
+        && selected == Some(recorded.source) && recorded.generation == generation
+        && (image matches Some(expected) && recorded.image@ == expected@)
+        && (home matches Some(expected) && recorded.home@ == expected@));
+    assert(exact && accepted == Some(17) && stale is None && absent is None); // checks stopped_provider_result with image_update_client::check_stopped_provider in fenced_timeout::image_update::scoped_predecessor_must_match_the_adopted_source
+}
+
+pub fn check_prepared_predecessor(uid: &str, version: &str, source_uid: &str, source_version: &str) {
+    let accepted = prepared_predecessor(uid, version, source_uid, source_version);
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
+    let same = prepared_predecessor("uid", "1", "uid", "1");
+    let stale = prepared_predecessor("uid", "1", "uid", "2");
+    assert((accepted <==> source_uid@ == uid@ && source_version@ == version@) && same && !stale); // checks prepared_predecessor_result with image_update_client::check_prepared_predecessor in fenced_timeout::image_update::scoped_predecessor_must_match_the_adopted_source
+}
+
+pub fn check_unpublished_source(observed: Option<UnpublishedSource>) {
+    let retained = unpublished_source(observed);
+    let exact = UnpublishedSource { recovery: true, home: true, suspended: true, running: false };
+    let current = unpublished_source(Some(exact));
+    let started = unpublished_source(Some(UnpublishedSource { running: true, ..exact }));
+    let moved = unpublished_source(Some(UnpublishedSource { home: false, ..exact }));
+    let absent = unpublished_source(None);
+    let ghost allowed = retained ==> (observed matches Some(source)
+        && source.recovery && source.home && source.suspended && !source.running);
+    assert(allowed && current && !started && !moved && !absent); // checks unpublished_source_result with image_update_client::check_unpublished_source in fenced_timeout::image_update::unpublished_source_must_survive_the_second_read
+}
+
 pub fn check_original_provider(
     operation: &str, original: PublishedBinding<'_>, recovery: Option<OriginalProvider<'_>>,
 ) {
@@ -557,6 +651,50 @@ pub fn check_anchor_reservation(held: AnchorReservation<'_>, current: Option<Anc
         && ((readback.closed_launch is None && expected.closed_launch is None)
             || (readback.closed_launch matches Some(a) && expected.closed_launch matches Some(b) && same_transition_fields(a, b))));
     assert(safe && same && !changed && !absent && same_launch && !changed_launch); // checks anchor_reservation_result with image_update_client::check_anchor_reservation in fenced_timeout::image_update::anchor_recheck_rejects_a_changed_reservation
+}
+
+pub fn check_image_terminal_parent(
+    current: ImageTerminalParent<'_>, next: ImageTerminalParent<'_>, same_home: bool, receipt_valid: bool,
+) {
+    let valid = image_terminal_parent(current, next, same_home, receipt_valid);
+    let exact = ImageTerminalParent { sandbox: "sandbox", owner: "owner", revision: 7 };
+    let proposal = ImageTerminalParent { revision: 8, ..exact };
+    let accepted = image_terminal_parent(exact, proposal, true, true);
+    let moved = image_terminal_parent(exact, proposal, false, true);
+    let stale = image_terminal_parent(exact, exact, true, true);
+    let ghost bound = valid <==> receipt_valid && same_home && current.sandbox@ == next.sandbox@
+        && current.owner@ == next.owner@ && next.revision as int == current.revision as int + 1;
+    assert(bound && accepted && !moved && !stale); // checks image_terminal_parent_result with image_update_client::check_image_terminal_parent in fenced_timeout::image_update::terminal_publication_requires_the_exact_parent
+}
+
+pub fn check_image_terminal_write(
+    leg: ImageTerminalLeg<'_>, retained: Option<PublishedBinding<'_>>, high_water: u64, followup: bool,
+) {
+    let ghost source = leg;
+    let write = image_terminal_write(leg, retained, high_water, followup);
+    let ghost selected = write;
+    let binding = PublishedBinding { runtime: "runtime", image: "old", generation: Some(7), boot: None, bound_at: "at" };
+    let paused = image_terminal_write(ImageTerminalLeg::Paused {
+        generation: 9, deadline: 5000, original: "old", runtime: "runtime",
+        dispatch_present: false, running: false,
+    }, Some(binding), 9, false);
+    let restored = image_terminal_write(ImageTerminalLeg::Restored { generation: 9, deadline: 5000, original: "old" },
+        Some(binding), 9, false);
+    let refused = image_terminal_write(ImageTerminalLeg::Target { generation: 8, image: "new" }, None, 7, false);
+    let ghost parked = paused;
+    let ghost active = restored;
+    let ghost exact = selected matches Some(saved) ==> !followup && saved.generation == high_water
+        && match source {
+            ImageTerminalLeg::Target { generation, image } => generation == saved.generation
+                && image@ == saved.image@ && saved.rollback_deadline is None && saved.anchor_deadline is None,
+            ImageTerminalLeg::Restored { generation, deadline, original } => generation == saved.generation
+                && original@ == saved.image@ && saved.rollback_deadline == Some(deadline) && saved.anchor_deadline == Some(deadline),
+            ImageTerminalLeg::Paused { generation, deadline, original, runtime, dispatch_present, running } =>
+                generation == saved.generation && original@ == saved.image@ && saved.rollback_deadline == Some(deadline)
+                && saved.anchor_deadline is None && !dispatch_present && !running
+                && (retained matches Some(binding) && binding.runtime@ == runtime@ && binding.image@ == original@),
+        };
+    assert(exact && (parked matches Some(result) && result.generation == 9 && result.rollback_deadline == Some(5000) && result.anchor_deadline is None) && (active matches Some(result) && result.generation == 9 && result.rollback_deadline == Some(5000) && result.anchor_deadline == Some(5000)) && refused is None); // checks image_terminal_write_result with image_update_client::check_image_terminal_write in fenced_timeout::image_update::only_restoration_uses_the_anchor_deadline_as_a_write_guard
 }
 
 pub fn check_image_publication(rollback: bool, status: SandboxStatus) {

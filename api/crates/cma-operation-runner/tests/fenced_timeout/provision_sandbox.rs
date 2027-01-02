@@ -3,20 +3,22 @@ use std::{collections::VecDeque, sync::Mutex};
 use cma_operation_runner::fenced_timeout::{
     effect_deadline, phase_b_action, phase_b_budget_ms,
     provision_sandbox::{
-        execute_provision_sandbox, fence_provision_allocation, ProvisionRollbackPort,
+        execute_provision_sandbox, fence_provision_allocation, ProvisionRollbackFinality, ProvisionRollbackPort,
         ProvisionSandboxPort,
     },
     provision_sandbox_rules::{
         provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member,
         provision_home_inventory, provision_home_readback, provision_home_send,
-        ProvisionAllocationAction, ProvisionAllocationObservation, ProvisionBootstrapAuthority,
-        ProvisionCredentialSource, ProvisionHomeGrant, ProvisionHomeMode, ProvisionHomeReadback,
-        ProvisionHomeRequest, ProvisionHomeSelection, ProvisionHomeSend, ProvisionJournalWrite,
+        provision_runtime_boot, ProvisionAllocationAction, ProvisionAllocationObservation,
+        ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeGrant,
+        ProvisionHomeMode, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
+        ProvisionHomeSend, ProvisionJournalWrite,
     },
     PhaseBAction, PhaseBError,
 };
 use cma_sandbox_contract::native_pool::NativePoolMember;
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::SandboxStatus;
 use tokio::sync::Notify;
 
@@ -458,6 +460,7 @@ impl RollbackRecording {
 impl ProvisionRollbackPort for RollbackRecording {
     type Detached = &'static str;
     type Guard = &'static str;
+    type Checkpoint = Option<&'static str>;
     type Error = RollbackCall;
 
     async fn journaled(&self) -> Result<bool, RollbackCall> {
@@ -484,22 +487,26 @@ impl ProvisionRollbackPort for RollbackRecording {
         self.state(RollbackCall::Unsent)
     }
 
-    async fn fence_detached(&self, detached: Self::Detached) -> Result<bool, RollbackCall> {
-        self.state(RollbackCall::FenceDetached(detached))
+    async fn fence_detached(&self, detached: Self::Detached) -> Result<Option<Self::Checkpoint>, RollbackCall> {
+        self.authority(RollbackCall::FenceDetached(detached)).map(|checkpoint| checkpoint.map(Some))
     }
 
     async fn fence_guard(&self, guard: Self::Guard) -> Result<bool, RollbackCall> {
         self.state(RollbackCall::FenceGuard(guard))
     }
 
-    async fn fence_provider(&self) -> Result<bool, RollbackCall> {
-        self.state(RollbackCall::FenceProvider)
+    async fn fence_provider(&self) -> Result<Option<Self::Checkpoint>, RollbackCall> {
+        match self.next(RollbackCall::FenceProvider) {
+            ObservationReply::State(finality) => Ok(finality.then_some(None)),
+            ObservationReply::Authority(checkpoint) => Ok(checkpoint.map(Some)),
+            ObservationReply::Unavailable => Err(RollbackCall::FenceProvider),
+        }
     }
 }
 
 async fn expect_rollback(
     observations: &[(RollbackCall, ObservationReply)],
-    expected: Result<bool, RollbackCall>,
+    expected: Result<Option<ProvisionRollbackFinality<Option<&'static str>>>, RollbackCall>,
 ) {
     let port = RollbackRecording(Mutex::new(observations.iter().copied().collect()));
     assert_eq!(
@@ -516,13 +523,14 @@ async fn provision_rollback_refuses_foreign_kinds() {
         MajorOpKind::ClaimPreparedSandbox,
         MajorOpKind::RetireSandbox,
     ] {
-        assert_eq!(fence_provision_allocation(&port, kind).await, Ok(false));
+        assert_eq!(fence_provision_allocation(&port, kind).await, Ok(None));
     }
 }
 
 #[tokio::test]
 async fn provision_rollback_keeps_read_order_and_exclusive_fence() {
     use ObservationReply::{Authority, State};
+    use ProvisionRollbackFinality::{Local, Provider};
     use RollbackCall::*;
 
     for confirmed in [false, true] {
@@ -533,13 +541,13 @@ async fn provision_rollback_keeps_read_order_and_exclusive_fence() {
                 (Guard, Authority(None)),
                 (ConfirmLocal, State(confirmed)),
             ],
-            Ok(confirmed),
+            Ok(confirmed.then_some(Local)),
         )
         .await;
     }
     expect_rollback(
         &[(Journal, State(true)), (Placement, State(false))],
-        Ok(false),
+        Ok(None),
     )
     .await;
     expect_rollback(
@@ -549,7 +557,7 @@ async fn provision_rollback_keeps_read_order_and_exclusive_fence() {
             (Placement, State(true)),
             (Unsent, State(true)),
         ],
-        Ok(true),
+        Ok(Some(Local)),
     )
     .await;
     for confirmed in [false, true] {
@@ -560,9 +568,9 @@ async fn provision_rollback_keeps_read_order_and_exclusive_fence() {
                 (Placement, State(true)),
                 (Unsent, State(false)),
                 (Detached, Authority(Some("current-detached"))),
-                (FenceDetached("current-detached"), State(confirmed)),
+                (FenceDetached("current-detached"), Authority(confirmed.then_some("detached-checkpoint"))),
             ],
-            Ok(confirmed),
+            Ok(confirmed.then_some(Provider(Some("detached-checkpoint")))),
         )
         .await;
         let mut guarded = vec![
@@ -578,7 +586,7 @@ async fn provision_rollback_keeps_read_order_and_exclusive_fence() {
         if confirmed {
             guarded.push((Placement, State(false)));
         }
-        expect_rollback(&guarded, Ok(false)).await;
+        expect_rollback(&guarded, Ok(None)).await;
     }
     expect_rollback(
         &[
@@ -588,9 +596,9 @@ async fn provision_rollback_keeps_read_order_and_exclusive_fence() {
             (Placement, State(true)),
             (Unsent, State(false)),
             (Detached, Authority(Some("now-detached"))),
-            (FenceDetached("now-detached"), State(false)),
+            (FenceDetached("now-detached"), Authority(None)),
         ],
-        Ok(false),
+        Ok(None),
     )
     .await;
     expect_rollback(
@@ -603,7 +611,7 @@ async fn provision_rollback_keeps_read_order_and_exclusive_fence() {
             (FenceProvider, State(true)),
             (Placement, State(true)),
         ],
-        Ok(true),
+        Ok(Some(Provider(None))),
     )
     .await;
 }
@@ -655,7 +663,7 @@ async fn provision_rollback_requires_a_fresh_positive_provider_result() {
         (Detached, Authority(None)),
         (Guard, Authority(None)),
     ];
-    for (provider_reply, expected) in [(Unavailable, Err(FenceProvider)), (State(false), Ok(false))]
+    for (provider_reply, expected) in [(Unavailable, Err(FenceProvider)), (State(false), Ok(None))]
     {
         let steps = [prefix.as_slice(), &[(FenceProvider, provider_reply)]].concat();
         expect_rollback(&steps, expected).await;
@@ -665,7 +673,20 @@ async fn provision_rollback_requires_a_fresh_positive_provider_result() {
         &[(FenceProvider, State(true)), (Placement, State(true))],
     ]
     .concat();
-    expect_rollback(&steps, Ok(true)).await;
+    expect_rollback(&steps, Ok(Some(ProvisionRollbackFinality::Provider(None)))).await;
+
+    for placed in [false, true] {
+        let steps = [
+            prefix.as_slice(),
+            &[(FenceProvider, Authority(Some("exact-claim-checkpoint"))), (Placement, State(placed))],
+        ]
+        .concat();
+        expect_rollback(
+            &steps,
+            Ok(placed.then_some(ProvisionRollbackFinality::Provider(Some("exact-claim-checkpoint")))),
+        )
+        .await;
+    }
 }
 
 const ADMITTED_HOME: ProvisionHomeRequest<'_> = ProvisionHomeRequest {
@@ -885,4 +906,331 @@ fn provision_home_send_requires_this_invocations_fresh_grant() {
         send("original-plan", Err("uncertain-write")),
         Send::Refuse("uncertain-write")
     ));
+}
+
+#[test]
+fn provision_boot_keeps_the_original_generation_and_identity() {
+    let mut binding = RuntimeBinding {
+        boot_id: Some("0123456789abcdef0123456789abcdef".into()),
+        provision_generation: Some(7),
+        runtime_id: "original-runtime".into(),
+        runtime_version: "original-image".into(),
+        bound_at: "recorded-binding-time".into(),
+    };
+    assert_eq!(provision_runtime_boot(None, 7), None);
+    assert_eq!(provision_runtime_boot(Some(&binding), 8), None);
+    assert_eq!(
+        provision_runtime_boot(Some(&binding), 7),
+        Some("0123456789abcdef0123456789abcdef")
+    );
+
+    binding.boot_id = Some("0123456789Abcdef0123456789abcdef".into());
+    assert_eq!(provision_runtime_boot(Some(&binding), 7), None);
+    binding.boot_id = None;
+    assert_eq!(provision_runtime_boot(Some(&binding), 7), None);
+}
+
+#[test]
+fn provision_roster_reads_only_pins_and_preserves_returned_grants() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_roster, ProvisionRosterAction as Action, ProvisionRosterObservation as Observation,
+    };
+
+    assert!(matches!(
+        provision_roster::<(), ()>(Observation::Pins(0)),
+        Action::Empty
+    ));
+    assert!(matches!(
+        provision_roster::<(), ()>(Observation::Pins(1)),
+        Action::ReadCapabilities
+    ));
+    assert!(matches!(
+        provision_roster::<_, ()>(Observation::Capabilities("unsupported", false)),
+        Action::Refuse
+    ));
+    let capabilities = String::from("original grant");
+    let address = capabilities.as_ptr();
+    let Action::ReadRevisions(capabilities) =
+        provision_roster::<_, Vec<u64>>(Observation::Capabilities(capabilities, true))
+    else {
+        panic!("Conversation must precede the roster read");
+    };
+    let revisions = vec![33, 77];
+    let roster_at = revisions.as_ptr();
+    let Action::Ready(capabilities, revisions) =
+        provision_roster(Observation::Revisions(capabilities, revisions))
+    else {
+        panic!("The read roster must be returned");
+    };
+    assert_eq!(capabilities.as_ptr(), address);
+    assert_eq!(revisions.as_ptr(), roster_at);
+    assert_eq!(revisions, [33, 77]);
+    assert!(matches!(
+        provision_roster::<(), ()>(Observation::Unavailable),
+        Action::Retry
+    ));
+    assert!(matches!(
+        provision_roster::<(), ()>(Observation::Invalid),
+        Action::Refuse
+    ));
+}
+
+#[test]
+fn provision_home_ack_verifies_absence_and_any_changed_coordinate() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_home_ack_requires_verify as requires_verify, ProvisionHomeReceipt,
+    };
+
+    let acknowledgement = ProvisionHomeReceipt {
+        volume: "original-volume",
+        request_digest: "original-digest",
+        storage_reference: "original-reference",
+        storage_generation: "original-generation",
+    };
+    assert!(requires_verify(None, acknowledgement, true));
+    assert!(!requires_verify(Some(acknowledgement), acknowledgement, true));
+    assert!(requires_verify(Some(acknowledgement), acknowledgement, false));
+    for changed in [
+        ProvisionHomeReceipt {
+            volume: "another-volume",
+            ..acknowledgement
+        },
+        ProvisionHomeReceipt {
+            request_digest: "another-digest",
+            ..acknowledgement
+        },
+        ProvisionHomeReceipt {
+            storage_reference: "another-reference",
+            ..acknowledgement
+        },
+        ProvisionHomeReceipt {
+            storage_generation: "another-generation",
+            ..acknowledgement
+        },
+    ] {
+        assert!(requires_verify(Some(changed), acknowledgement, true));
+    }
+}
+
+#[test]
+fn provision_bootstrap_receipt_prioritizes_wire_evidence_over_the_snapshot_pin() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_bootstrap_receipt, ProvisionBootstrapPlan, ProvisionBootstrapReadback,
+        ProvisionBootstrapRefusal,
+    };
+    use cma_runtime_wire::wire::v4::{PublishedWorkspace, WorkspacePlan};
+    use cma_runtime_wire::{CommandReceipt, WorkspaceSource};
+
+    let workspace = WorkspacePlan {
+        workspace_id: "workspace".into(),
+        name: "fixture".into(),
+        source: WorkspaceSource::RepositorySnapshot {
+            url: "https://example.org/fixture".into(),
+            reference: Some("A".repeat(40)),
+        },
+        clone_depth: 2,
+        repository_connection_id: None,
+    };
+    let observed = PublishedWorkspace {
+        workspace_id: "workspace".into(),
+        name: "fixture".into(),
+        path: "/home/cma/fixture".into(),
+        resolved_commit: "d".repeat(40),
+        source_commit: Some("a".repeat(40)),
+    };
+    let command = CommandReceipt {
+        index: 0,
+        exit_code: 0,
+        stdout_sha256: "0".repeat(64),
+        stderr_sha256: "1".repeat(64),
+    };
+    let plan = ProvisionBootstrapPlan {
+        fence: 7,
+        operation: "original-bootstrap",
+        workspace: &workspace,
+        path: "/home/cma/fixture",
+        command_count: 1,
+    };
+    let readback = ProvisionBootstrapReadback {
+        fence: 7,
+        operation: "original-bootstrap",
+        workspace: &observed,
+        commands: std::slice::from_ref(&command),
+    };
+    assert_eq!(provision_bootstrap_receipt(plan, readback), Ok(()));
+
+    let foreign_commit = PublishedWorkspace {
+        source_commit: Some("b".repeat(40)),
+        ..observed.clone()
+    };
+    let wrong_pin = ProvisionBootstrapReadback {
+        workspace: &foreign_commit,
+        ..readback
+    };
+    assert_eq!(
+        provision_bootstrap_receipt(plan, wrong_pin),
+        Err(ProvisionBootstrapRefusal::Startup)
+    );
+    let bad_last_digest = CommandReceipt {
+        stderr_sha256: "A".repeat(64),
+        ..command.clone()
+    };
+    for malformed in [
+        ProvisionBootstrapReadback {
+            fence: 6,
+            ..wrong_pin
+        },
+        ProvisionBootstrapReadback {
+            commands: &[],
+            ..wrong_pin
+        },
+        ProvisionBootstrapReadback {
+            commands: std::slice::from_ref(&bad_last_digest),
+            ..wrong_pin
+        },
+    ] {
+        assert_eq!(
+            provision_bootstrap_receipt(plan, malformed),
+            Err(ProvisionBootstrapRefusal::Wire)
+        );
+    }
+}
+
+#[test]
+fn provision_bootstrap_request_keeps_home_refusal_and_admitted_execution() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_bootstrap_request_action as next, ProvisionBootstrapRequestAction as Action,
+        ProvisionBootstrapRequestObservation as Observation,
+    };
+
+    assert!(matches!(
+        next::<&str, &str>(Observation::Boot(None)),
+        Action::InvalidAuthority
+    ));
+    assert!(matches!(
+        next::<&str, &str>(Observation::Home("original-boot", Err("original-home-error"))),
+        Action::Refuse("original-home-error")
+    ));
+    for execution in [None, Some((25, 50, 6))] {
+        assert!(matches!(
+            next::<&str, &str>(Observation::Execution {
+                target: "qualified-home",
+                boot: "original-boot",
+                admitted: execution,
+                planned_depth: 7,
+            }),
+            Action::InvalidAuthority
+        ));
+    }
+    assert!(matches!(
+        next::<&str, &str>(Observation::Execution {
+            target: "qualified-home",
+            boot: "original-boot",
+            admitted: Some((25, 50, 6)),
+            planned_depth: 6,
+        }),
+        Action::Build("qualified-home", "original-boot", 25, 50)
+    ));
+}
+
+#[test]
+fn provision_rollback_reads_only_the_original_unresolved_home() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_rollback_home, ProvisionRollbackHome,
+    };
+
+    let home = || ProvisionRollbackHome {
+        request: ("original-volume", None::<&str>),
+        released: false,
+        native_claim: false,
+        receipt: false,
+    };
+    assert_eq!(
+        provision_rollback_home(false, true, Some(home())),
+        Some(("original-volume", None))
+    );
+    assert_eq!(provision_rollback_home(true, true, Some(home())), None);
+    assert_eq!(provision_rollback_home(false, false, Some(home())), None);
+    assert_eq!(provision_rollback_home::<()>(false, true, None), None);
+    for settled in [
+        ProvisionRollbackHome { released: true, ..home() },
+        ProvisionRollbackHome { native_claim: true, ..home() },
+        ProvisionRollbackHome { receipt: true, ..home() },
+    ] {
+        assert_eq!(provision_rollback_home(false, true, Some(settled)), None);
+    }
+}
+
+#[test]
+fn provision_progress_preserves_ownership_and_never_regresses_time() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_progress_timestamp, provision_progress_write, ProvisionProgressAction as Action,
+        ProvisionProgressWrite as Write,
+    };
+    for (write, action) in [
+        (Write::Applied, Action::Continue),
+        (Write::StaleFence, Action::LoseCustody),
+        (Write::Superseded, Action::Retry),
+        (Write::Unavailable, Action::Retry),
+    ] {
+        assert_eq!(provision_progress_write(write), action);
+    }
+    let prior = "2027-01-02T07:00:00.001Z";
+    let later = "2027-01-02T07:00:00.002Z";
+    assert_eq!(provision_progress_timestamp(prior, later), later);
+    assert_eq!(provision_progress_timestamp(later, prior), later);
+    assert_eq!(provision_progress_timestamp(prior, prior), prior);
+}
+
+#[test]
+fn provision_credential_keeps_grant_and_inclusive_expiry_refusals() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_credential as next, ProvisionCredentialAction as Action,
+        ProvisionCredentialObservation as Observation,
+    };
+
+    assert_eq!(
+        next(Observation::Material {
+            sandbox: ("original", "another"),
+            owner: ("owner", "owner"),
+            same_source: true,
+            generation: 1,
+        }),
+        Action::Refuse
+    );
+    assert_eq!(
+        next(Observation::Material {
+            sandbox: ("original", "original"),
+            owner: ("owner", "owner"),
+            same_source: true,
+            generation: 1,
+        }),
+        Action::ValidateSource
+    );
+    assert_eq!(next(Observation::Source(false)), Action::Refuse);
+    assert_eq!(next(Observation::Connection(false, true)), Action::Refuse);
+    assert_eq!(next(Observation::Connection(true, false)), Action::Ready);
+    assert_eq!(next(Observation::Connection(true, true)), Action::ReadExpiry);
+    assert_eq!(next(Observation::Expiry(None, 5)), Action::Refuse);
+    assert_eq!(
+        next(Observation::Expiry(Some(35), 5)),
+        Action::ReadGrant { expires: 35, now: 5 }
+    );
+    let grant = |expires, now, expected| {
+        next(Observation::Grant {
+            expires,
+            now,
+            margin: 30,
+            actual: "original-grant",
+            expected,
+        })
+    };
+    assert_eq!(grant(35, 5, Some("another-grant")), Action::Refuse);
+    assert_eq!(grant(35, 5, None), Action::Refuse);
+    assert_eq!(grant(35, 5, Some("original-grant")), Action::Expiring);
+    assert_eq!(grant(36, 5, Some("original-grant")), Action::Ready);
+    assert_eq!(
+        grant(u64::MAX, u64::MAX - 1, Some("original-grant")),
+        Action::Expiring
+    );
 }

@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/create_workspace_readiness_spec.rs
++++ b/src/fenced_timeout/create_workspace_readiness_spec.rs
+@@ -22,4 +22,4 @@
+         && (policy.parent.status is Active || super::create_workspace_runtime::workspace_bootstrap_eligible(policy,cma_sandbox_domain::workspace_bootstrap::BootstrapUse::Inspect));
+-    &&& (action is ParentChanged <==> changed)
+-    &&& (action is ParentRetired <==> !changed && retired)
++    &&& (action is ParentChanged ==> changed)
++    &&& (action is ParentRetired ==> retired)
+     &&& (action is Inspect <==> !changed && !retired && inspect)

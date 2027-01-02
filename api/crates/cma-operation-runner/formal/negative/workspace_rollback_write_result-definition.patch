@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn workspace_rollback_write_result(matched: u64, action: WorkspaceRollbackWrite) -> bool {
+-    (action is Applied <==> matched == 1) && (action is InspectMiss <==> matched != 1)
++    (action is Applied ==> matched == 1) && (matched != 1 ==> action is InspectMiss)
+ }

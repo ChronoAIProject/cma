@@ -123,10 +123,18 @@ pub async fn execute_provision_sandbox<P: ProvisionSandboxPort>(
     }
 }
 
+/// A fenced cold allocation is either locally resolved or carries its exact provider reply.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProvisionRollbackFinality<Checkpoint> {
+    Local,
+    Provider(Checkpoint),
+}
+
 /// Store and provider observations for one rollback sweep of a cold allocation.
 pub trait ProvisionRollbackPort: Sync {
     type Detached: Send;
     type Guard: Send;
+    type Checkpoint: Send;
     type Error: Send;
 
     fn journaled(&self) -> impl Future<Output = Result<bool, Self::Error>> + Send;
@@ -138,21 +146,22 @@ pub trait ProvisionRollbackPort: Sync {
     fn fence_detached(
         &self,
         detached: Self::Detached,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
-    fn fence_guard(
+    ) -> impl Future<Output = Result<Option<Self::Checkpoint>, Self::Error>> + Send;
+    fn fence_guard(&self, guard: Self::Guard) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    fn fence_provider(
         &self,
-        guard: Self::Guard,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
-    fn fence_provider(&self) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<Self::Checkpoint>, Self::Error>> + Send;
 }
 
-// formal: blocked — Await one effect at a time through the storage and provider ports. | RPITIT futures | provision_rollback_entry and provision_rollback_dispatch select the effect, preserve detached or guarded authority and require positive finality before rechecking placement. | fenced_timeout::provision_sandbox::provision_rollback_keeps_read_order_and_exclusive_fence
+// formal: blocked — Await each permitted cold rollback effect and carry the exact provider reply. | RPITIT futures | provision_rollback_entry and provision_rollback_dispatch choose the effect. The original provider reply is returned only after the required placement check. | fenced_timeout::provision_sandbox::provision_rollback_keeps_read_order_and_exclusive_fence
 pub async fn fence_provision_allocation<P: ProvisionRollbackPort>(
     port: &P,
     kind: MajorOpKind,
-) -> Result<bool, P::Error> {
+) -> Result<Option<ProvisionRollbackFinality<P::Checkpoint>>, P::Error> {
+    use ProvisionRollbackFinality::{Local, Provider};
+
     if !provision_rollback_entry(kind) {
-        return Ok(false);
+        return Ok(None);
     }
 
     let mut observed = Observation::Journal(port.journaled().await?);
@@ -162,18 +171,29 @@ pub async fn fence_provision_allocation<P: ProvisionRollbackPort>(
                 Observation::InitialDetached(port.detached().await?.is_some())
             }
             Action::ReadInitialGuard => Observation::InitialGuard(port.guard().await?.is_some()),
-            Action::ConfirmLocal => return port.confirm_local().await,
+            Action::ConfirmLocal => return Ok(port.confirm_local().await?.then_some(Local)),
             Action::CheckPlacement => Observation::Placement(port.placement_current()),
             Action::ConfirmUnsent => Observation::Unsent(port.confirm_unsent().await?),
             Action::ReadDetached => Observation::Detached(port.detached().await?),
             Action::ReadGuard => Observation::Guard(port.guard().await?),
-            Action::Finish(confirmed) => return Ok(confirmed),
-            Action::FenceDetached(authority) => return port.fence_detached(authority).await,
+            Action::Finish(confirmed) => return Ok(confirmed.then_some(Local)),
+            Action::FenceDetached(authority) => {
+                return Ok(port.fence_detached(authority).await?.map(Provider));
+            }
             Action::FenceGuard(authority) => {
                 Observation::Fenced(port.fence_guard(authority).await?)
             }
-            Action::FenceProvider => Observation::Fenced(port.fence_provider().await?),
-            Action::RecheckPlacement => return Ok(port.placement_current()),
+            Action::FenceProvider => {
+                let checkpoint = port.fence_provider().await?;
+                let action = provision_rollback_dispatch::<P::Detached, P::Guard>(
+                    Observation::Fenced(checkpoint.is_some()),
+                );
+                return Ok(match action {
+                    Action::RecheckPlacement if port.placement_current() => checkpoint.map(Provider),
+                    _ => None,
+                });
+            }
+            Action::RecheckPlacement => return Ok(port.placement_current().then_some(Local)),
         };
     }
 }

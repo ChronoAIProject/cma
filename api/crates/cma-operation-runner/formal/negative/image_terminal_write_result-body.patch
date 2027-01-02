@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -906,3 +906,3 @@
+             }
+-            (generation, original, Some(deadline), None)
++            (generation, original, Some(deadline), Some(deadline))
+         }

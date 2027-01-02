@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -278,3 +278,3 @@
+         } => {
+-            if requested == returned {
++            if requested != returned {
+                 Step::ReadStatus

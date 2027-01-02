@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -313,3 +313,3 @@
+         if now < lease.lease_until_ms {
+-            lease_renews_rule(participants, lease, allowed)
++            allowed ==> lease_renews_rule(participants, lease, allowed)
+         } else {

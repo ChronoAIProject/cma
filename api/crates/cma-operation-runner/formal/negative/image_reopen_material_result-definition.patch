@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -299,3 +299,3 @@
+             },
+-        ImageReopenMaterialRead::Source(valid) => (step is CheckConnection) == valid
++        ImageReopenMaterialRead::Source(valid) => ((step is CheckConnection) ==> valid)
+             && (!valid ==> step is Done && !step->0),
