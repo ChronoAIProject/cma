@@ -46,7 +46,7 @@ pub fn check_custom_repository_match(profile: Option<&str>, expected: Option<&st
 pub fn check_custom_runtime_validation() {
     let old = custom_runtime_validation::<u8>(None);
     let rejected = custom_runtime_validation(Some(Err(41u8)));
-    assert(old is Ok && rejected matches Err(code) && code == 41); // checks custom_runtime_validation_rule with custom_runtime_validation_client::check_custom_runtime_validation in custom_runtime_validation_cases::custom_state_matches_only_its_pending_or_completed_image
+    assert(old is Ok && (rejected matches Err(code) && code == 41)); // checks custom_runtime_validation_rule with custom_runtime_validation_client::check_custom_runtime_validation in custom_runtime_validation_cases::custom_state_matches_only_its_pending_or_completed_image
 }
 
 pub fn check_custom_state(source: u64, maximum: u64, old: &str, new: &str, completed: Option<bool>) {
