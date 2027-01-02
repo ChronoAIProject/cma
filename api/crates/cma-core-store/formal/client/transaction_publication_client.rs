@@ -1,11 +1,21 @@
 use cma_core_store::transaction_terminal::publication_rules::{
-    abort_confirmed, barrier_cleanup, commit_admission, commit_notifies_observer, fence_cleanup, first_read,
+    abort_confirmed, abort_route, barrier_cleanup, commit_admission, commit_notifies_observer, fence_cleanup, first_read,
     precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
 use cma_kit_mongo::transactions::CommitFailure;
 use vstd::prelude::*;
 
 verus! {
+    pub fn check_abort_route() {
+        let unused = abort_route(false, false, false);
+        let barrier = abort_route(true, false, false);
+        let fence = abort_route(false, true, false);
+        let stage = abort_route(false, false, true);
+        assert(barrier is Acknowledge); // checks abort_route_result as abort-route-barrier with transaction_publication_client::check_abort_route in transaction_publication::only_a_used_transaction_sends_an_abort definition of transaction_terminal::publication_rules::abort_route
+        assert(fence is Acknowledge); // checks abort_route_result as abort-route-fence with transaction_publication_client::check_abort_route in transaction_publication::only_a_used_transaction_sends_an_abort definition of transaction_terminal::publication_rules::abort_route
+        assert(unused is Local && stage is Acknowledge); // checks abort_route_result as abort-route-stage with transaction_publication_client::check_abort_route in transaction_publication::only_a_used_transaction_sends_an_abort
+    }
+
     pub fn a_scoped_start_reads_before_its_fence() {
         let scoped = first_read(true);
         let ordinary = first_read(false);

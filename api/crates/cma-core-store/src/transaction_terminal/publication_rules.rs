@@ -91,3 +91,20 @@ pub fn abort_confirmed(acknowledged: bool, already_aborted: bool) -> bool {
 pub fn commit_notifies_observer<E>(result: &Result<(), CommitFailure<E>>) -> bool {
     matches!(result, Err(CommitFailure::Unknown(_)))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AbortRoute {
+    Local,
+    Acknowledge,
+}
+
+/// Rule — A transaction that may have reached MongoDB needs an acknowledged
+/// abort. A transaction known to be unused can end in the driver.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures abort_route_result(barrier_sent, fence_ran, stage_entered, route)))]
+pub fn abort_route(barrier_sent: bool, fence_ran: bool, stage_entered: bool) -> AbortRoute {
+    if barrier_sent || fence_ran || stage_entered {
+        AbortRoute::Acknowledge
+    } else {
+        AbortRoute::Local
+    }
+}

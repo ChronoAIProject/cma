@@ -1,13 +1,13 @@
 use cma_core_store::transaction_terminal::publication::{
-    commit_observed, confirm_precommit_abort, publication_scope, start_read_first_transaction,
-    start_transaction, start_transaction_with_phase, CommitOutcome, PublicationFence,
-    WorkFenceAbort,
+    abort_with_activity, commit_observed, confirm_precommit_abort, publication_scope,
+    start_read_first_transaction, start_transaction, start_transaction_with_activity,
+    start_transaction_with_phase, CommitOutcome, PublicationFence, WorkFenceAbort,
 };
 use cma_core_store::transaction_terminal::publication_rules::{
     barrier_cleanup, commit_admission, fence_cleanup, first_read, precommit_refusal,
     BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
-use cma_kit_mongo::transactions::server_selection_failed;
+use cma_kit_mongo::transactions::{driver_code, server_selection_failed};
 use mongodb::{
     bson::{doc, Document},
     error::Error,
@@ -133,6 +133,90 @@ async fn an_unanswered_abort_is_not_confirmed() {
     let mut session = local_session().await;
     assert!(session.start_transaction().await.is_err());
     assert!(!confirm_precommit_abort(&mut session).await);
+}
+
+#[tokio::test]
+async fn only_a_used_transaction_sends_an_abort() {
+    let (mut options, server) = super::played_server::options().await;
+    options.default_database = None;
+    let client = Client::with_options(options).unwrap();
+    let mut session = client.start_session().await.unwrap();
+
+    let (barrier_sent, fence_ran) =
+        start_transaction_with_activity(&mut session, WorkFenceAbort::BestEffort)
+            .await
+            .ok()
+            .unwrap();
+    assert_eq!((barrier_sent, fence_ran), (false, false));
+    abort_with_activity(&mut session, barrier_sent, fence_ran, false)
+        .await
+        .unwrap();
+    assert!(take(&server).is_empty());
+
+    for (barrier, fence, stage, command_name, refuse_abort) in [
+        (true, false, false, "aggregate", true),
+        (false, true, false, "find", true),
+        (false, false, true, "find", true),
+        (false, false, true, "find", false),
+    ] {
+        let (mut options, server) = super::played_server::options().await;
+        if !barrier {
+            options.default_database = None;
+        }
+        let client = Client::with_options(options).unwrap();
+        let mut session = client.start_session().await.unwrap();
+        let rows = client
+            .database(super::played_server::DATABASE)
+            .collection::<Document>("rows");
+        let start = start_transaction_with_activity(&mut session, WorkFenceAbort::BestEffort);
+        let (barrier_sent, fence_ran) = if fence {
+            publication_scope(Arc::new(ReadingFence(rows.clone())), start).await
+        } else {
+            start.await
+        }
+        .ok()
+        .unwrap();
+        assert_eq!((barrier_sent, fence_ran), (barrier, fence));
+        if stage {
+            rows.find_one(doc! {}).session(&mut session).await.unwrap();
+        }
+        let commands = take(&server);
+        assert_eq!(commands.len(), 1);
+        let opened = &commands[0];
+        assert!(opened.contains_key(command_name));
+        assert_eq!(opened.get_bool("startTransaction"), Ok(true));
+
+        if refuse_abort {
+            // The convenience abort can suppress this reply. Verify that both
+            // initial commands and caller staging require an explicit answer.
+            server.lock().unwrap().aborts.push_back(refused());
+        }
+        let result = abort_with_activity(&mut session, barrier_sent, fence_ran, stage).await;
+        if refuse_abort {
+            assert_eq!(driver_code(&result.unwrap_err()), Some(13));
+        } else {
+            result.unwrap();
+        }
+        let commands = take(&server);
+        let abort = commands
+            .first()
+            .expect("the used transaction sends its abort");
+        assert!(abort.contains_key("abortTransaction"));
+        assert_eq!(abort.get("lsid"), opened.get("lsid"));
+        assert_eq!(abort.get("txnNumber"), opened.get("txnNumber"));
+        assert_ne!(abort.get_bool("startTransaction"), Ok(true));
+    }
+}
+
+struct ReadingFence(mongodb::Collection<Document>);
+
+impl PublicationFence for ReadingFence {
+    fn fence<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move { self.0.find_one(doc! {}).session(session).await.map(|_| ()) })
+    }
 }
 
 struct ObservedFence {
