@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/workspace_removal_terminal_spec.rs
 +++ b/src/fenced_timeout/workspace_removal_terminal_spec.rs
-@@ -128,3 +128,3 @@
-     &&& (result is Corrupt <==> !sound)
--    &&& (result is Conflict <==> sound && !exact)
-+    &&& (result is Conflict <==> !exact)
-     &&& (result is Matched <==> sound && exact)
+@@ -129,3 +129,3 @@
+         MemoryRemovalRoster::Corrupt => !sound,
+-        MemoryRemovalRoster::Conflict => sound && !exact,
++        MemoryRemovalRoster::Conflict => !exact,
+         MemoryRemovalRoster::Matched => sound && exact,
