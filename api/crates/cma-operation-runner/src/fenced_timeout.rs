@@ -7,6 +7,7 @@ pub mod pause_rules;
 pub mod create_prepared;
 pub mod create_prepared_rules;
 pub mod prepared_create_store_rules;
+pub mod provision_capture_prefix;
 pub mod provision_sandbox;
 pub mod provision_sandbox_rules;
 pub mod retire_sandbox;

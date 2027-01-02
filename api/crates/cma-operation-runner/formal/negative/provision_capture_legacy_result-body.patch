@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_capture_prefix.rs
++++ b/src/fenced_timeout/provision_capture_prefix.rs
+@@ -142,3 +142,3 @@
+     match observed {
+-        Observation::Revision(expected, found) if expected == found => Action::ReadOrigin,
++        Observation::Revision(expected, found) if expected <= found => Action::ReadOrigin,
+         Observation::Origin(Some(origin)) => Action::CompareClaim(origin),

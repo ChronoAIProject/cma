@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_capture_prefix.rs
++++ b/src/fenced_timeout/provision_capture_prefix.rs
+@@ -76,3 +76,3 @@
+     match observed {
+-        Observation::Proof(false) => Action::MismatchedProof,
++        Observation::Proof(false) => Action::ReadParent,
+         Observation::Proof(true) => Action::ReadParent,
