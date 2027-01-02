@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/start_agent_registry_spec.rs
++++ b/src/fenced_timeout/start_agent_registry_spec.rs
+@@ -55,1 +55,1 @@
+-    &&& (action is ReadRecording <==> needs_recording && !sampled)
++    &&& (action is ReadRecording ==> needs_recording && !sampled)
+@@ -58,1 +58,1 @@
+-    &&& (action is Continue <==> (unowned && observed.reuse_allowed && sampled && !reusable)
++    &&& (((unowned && observed.reuse_allowed && sampled && !reusable)
+@@ -61,1 +61,1 @@
+-        || (foreign && (observed.existing_current matches Some(live) && !live) && !equal))
++        || (foreign && (observed.existing_current matches Some(live) && !live) && !equal)) ==> action is Continue)

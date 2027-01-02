@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_registry.rs
++++ b/src/fenced_timeout/start_agent_registry.rs
+@@ -82,1 +82,1 @@
+-        && existing.conversation != requested.conversation
++        && existing.conversation == requested.conversation
