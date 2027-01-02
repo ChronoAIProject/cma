@@ -190,3 +190,21 @@ fn deferred_retry_requires_owner_proof_and_both_write_fences() {
         assert_eq!(turn_binding_reconcile(facts), expected);
     }
 }
+
+#[test]
+fn binding_context_preserves_provider_override_and_undelegated_actor() {
+    assert_eq!(turn_binding_context(None, None), (None, None));
+    assert_eq!(
+        turn_binding_context(Some(("event", None)), Some(("actor", None))),
+        (Some("event"), Some("actor")),
+    );
+    assert_eq!(
+        turn_binding_context(Some(("event", Some("provider"))), Some(("actor", Some("delegate")))),
+        (Some("provider"), None),
+    );
+    assert_eq!(
+        turn_binding_context(Some(("event", Some(""))), Some(("actor", Some("")))),
+        (Some(""), None),
+    );
+    assert_eq!(turn_binding_context(None, Some(("actor", None))), (None, Some("actor")));
+}

@@ -220,4 +220,14 @@ pub fn check_turn_binding_reconcile() {
     assert(exact); // checks turn_binding_reconcile_result with turn_binding_authority_client::check_turn_binding_reconcile in fenced_timeout::turn_binding_authority::deferred_retry_requires_owner_proof_and_both_write_fences
 }
 
+pub fn check_turn_binding_context() {
+    let absent = turn_binding_context(None, None);
+    let original = turn_binding_context(Some(("event", None)), Some(("actor", None)));
+    let provider = turn_binding_context(Some(("event", Some("provider"))), Some(("actor", Some("delegation"))));
+    let delegated = turn_binding_context(None, Some(("actor", Some("delegation"))));
+    let ghost exact = absent == (None, None) && original == (Some("event"), Some("actor"))
+        && provider == (Some("provider"), None) && delegated == (None, None);
+    assert(exact); // checks turn_binding_context_result with turn_binding_authority_client::check_turn_binding_context in fenced_timeout::turn_binding_authority::binding_context_preserves_provider_override_and_undelegated_actor
+}
+
 } // verus!

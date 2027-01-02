@@ -154,4 +154,19 @@ pub open spec fn turn_binding_reconcile_result(observation: DeferredBinding, ste
     }
 }
 
+pub open spec fn turn_binding_context_result<'a>(
+    event: Option<(&'a str, Option<&'a str>)>,
+    api: Option<(&'a str, Option<&'a str>)>,
+    result: (Option<&'a str>, Option<&'a str>),
+) -> bool {
+    let (conversation, subject) = result;
+    &&& (conversation is None <==> event is None)
+    &&& (event matches Some((original, provider)) ==> {
+        &&& (provider is None ==> conversation == Some(original))
+        &&& (provider is Some ==> conversation == provider)
+    })
+    &&& (subject is Some <==> api matches Some((_, None)))
+    &&& (api matches Some((actor, None)) ==> subject == Some(actor))
+}
+
 } // verus!

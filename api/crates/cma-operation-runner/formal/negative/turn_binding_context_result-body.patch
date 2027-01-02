@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority.rs
++++ b/src/fenced_timeout/turn_binding_authority.rs
+@@ -316,3 +316,3 @@
+     let conversation = match event {
+-        Some((_, Some(provider))) => Some(provider),
++        Some((original, Some(_))) => Some(original),
+         Some((original, None)) => Some(original),
