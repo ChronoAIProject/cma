@@ -13,8 +13,9 @@ pub open spec fn cleanup_retry_custody_result<T>(
     current: Option<CleanupRetryRead<'_, T>>,
     result: CleanupRetryCustody<'_, T>,
 ) -> bool {
-    let stale = current matches Some(row) && row.fence > admitted.op_fence;
-    let qualifies = current matches Some(row) && row.fence <= admitted.op_fence
+    let admitted_fence = cma_sandbox_domain::lease::lease_facts(admitted).2;
+    let stale = current matches Some(row) && row.fence > admitted_fence;
+    let qualifies = current matches Some(row) && row.fence <= admitted_fence
         && (row.lease matches Some(lease)
             && cleanup_retry_renewal_matches(admitted, lease));
     &&& (result is StaleFence <==> stale)
@@ -32,19 +33,21 @@ pub open spec fn cleanup_retry_metadata_result(
     now_ns: Option<i128>,
     result: Option<&ActiveOpLease>,
 ) -> bool {
-    let available = claimed.lease matches Some(initial) && current.lease matches Some(live)
-        && now_ns matches Some(sample)
-        && initial.phase is Executing
-        && ((claimed.status is Stopping && initial.op_kind is StopAgent)
-            || (claimed.status is Deleting && initial.op_kind is DeleteAgent))
-        && current.revision >= claimed.revision
-        && current.sequence >= claimed.sequence
-        && live.owner_member@ == holder@
-        && live.op_fence == current.fence
-        && live.op_fence > 0
-        && live.lease_until_ms >= 0
-        && (sample as int) < live.lease_until_ms as int * 1_000_000
-        && cleanup_retry_renewal_matches(initial, live);
+    let available = (claimed.lease, current.lease, now_ns) matches (Some(initial), Some(live), Some(sample)) && {
+        let original = cma_sandbox_domain::lease::lease_facts(initial);
+        let held = cma_sandbox_domain::lease::lease_facts(live);
+        original.7 is Executing
+            && ((claimed.status is Stopping && original.1 is StopAgent)
+                || (claimed.status is Deleting && original.1 is DeleteAgent))
+            && current.revision >= claimed.revision
+            && current.sequence >= claimed.sequence
+            && held.4 == holder@
+            && held.2 == current.fence
+            && held.2 > 0
+            && held.5 >= 0
+            && (sample as int) < held.5 as int * 1_000_000
+            && cleanup_retry_renewal_matches(initial, live)
+    };
     &&& (result is Some <==> available)
     &&& (result matches Some(initial) ==> claimed.lease matches Some(lease) && *initial == *lease)
 }

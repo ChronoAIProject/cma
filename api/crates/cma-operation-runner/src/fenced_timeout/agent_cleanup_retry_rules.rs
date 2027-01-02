@@ -35,7 +35,7 @@ pub fn cleanup_retry_custody<'a, T>(
     let Some(current) = current else {
         return CleanupRetryCustody::Superseded;
     };
-    if current.fence > admitted.op_fence {
+    if current.fence > admitted.observe().fence {
         return CleanupRetryCustody::StaleFence;
     }
     match current.lease {
@@ -77,19 +77,21 @@ pub fn cleanup_retry_metadata<'a>(
     let Some(now_ns) = now_ns else {
         return None;
     };
-    if !matches!(initial.phase, OpExecPhase::Executing)
+    let original = initial.observe();
+    let held = live.observe();
+    if !matches!(original.phase, OpExecPhase::Executing)
         || !matches!(
-            (claimed.status, initial.op_kind),
+            (claimed.status, original.kind),
             (AgentStatus::Stopping, MajorOpKind::StopAgent)
                 | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
         )
         || current.revision < claimed.revision
         || current.sequence < claimed.sequence
-        || live.owner_member.as_str() != holder
-        || live.op_fence == 0
-        || live.op_fence != current.fence
-        || live.lease_until_ms < 0
-        || now_ns >= i128::from(live.lease_until_ms) * 1_000_000
+        || held.owner != holder
+        || held.fence == 0
+        || held.fence != current.fence
+        || held.until_ms < 0
+        || now_ns >= i128::from(held.until_ms) * 1_000_000
         || !live.renews(initial)
     {
         None

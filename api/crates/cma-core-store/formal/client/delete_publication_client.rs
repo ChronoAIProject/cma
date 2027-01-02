@@ -2,7 +2,7 @@ use cma_core_store::delete_publication::claim_terminal::{
     claimed_delete_terminal, DeleteTerminalAction, DeleteTerminalFence, DeleteTerminalRead,
 };
 use cma_core_store::delete_publication::receipt_route::{
-    check_claimed_delete_receipt, DeleteReceiptAction, DeleteReceiptRead,
+    check_claimed_delete_receipt, AgentRuntimeEffects, DeleteReceiptRead,
 };
 use cma_core_store::delete_publication::terminal::{
     delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalTarget,
@@ -168,6 +168,31 @@ verus! {
         let absent_lease = check_claimed_delete_receipt(DeleteReceiptRead::Stored {
             lease: None, marker: None, revision: 7, kind: Some(Some("offline")),
         });
+        proof { reveal_strlit("delete"); reveal_strlit("offline"); }
+        let lease = LeaseObservation {
+            id: "delete", kind: MajorOpKind::DeleteAgent, fence: 5, origin: 1,
+            owner: "holder", until_ms: 5000, deadline_ms: 45000, phase: OpExecPhase::Executing,
+        };
+        let stored = check_claimed_delete_receipt(DeleteReceiptRead::Stored {
+            lease: Some(&lease), revision: 7, kind: Some(Some("offline")),
+            marker: Some(DeleteReceiptMarker { row_revision: Some(7), operation: Some("delete"), write_fence: Some(5), settled_revision: Some(7) }),
+        });
+        let runtime = AgentRuntimeEffects {
+            work_receipts: false, cleanup_debt: false, resolved_skills: false,
+            warm_conversation_id: false, live_skills: false, conversation_id: false,
+            runtime_generation: false, active_turn: false, operation: false,
+            queued_messages: false, ready_at: false,
+        };
+        let clean = check_claimed_delete_receipt(DeleteReceiptRead::Journal {
+            lifecycle_origin: true, runtime, markers: &[false], arrays: &[Some(0), Some(0)],
+        });
+        let partial = check_claimed_delete_receipt(DeleteReceiptRead::Journal {
+            lifecycle_origin: true, runtime, markers: &[false], arrays: &[Some(0), None],
+        });
+        let retained = check_claimed_delete_receipt(DeleteReceiptRead::Journal {
+            lifecycle_origin: true, runtime, markers: &[true], arrays: &[Some(0), Some(0)],
+        });
+        assert(stored is ReadOffline && clean is Accept && partial is Refuse && retained is Refuse);
         let failed_decode = check_claimed_delete_receipt(DeleteReceiptRead::Finality {
             evidence: None, agent: subject.agent, fence: 5,
         });
