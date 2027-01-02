@@ -1,0 +1,5 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -34,1 +34,1 @@
+-        Some((scope, permits)) => (Some(scope), permits),
++        Some((scope, _)) => (Some(scope), Vec::new()),

@@ -250,12 +250,19 @@ async fn a_cancelled_terminal_guard_replaces_only_the_uncovered_session() {
         let mut other = epoch.client().start_session().await.unwrap();
         let other_id = other.id().clone();
         let session = GuardedSession::from(session);
-        let admission =
-            admitted.then(|| AdmittedTransaction::new(permit("member-a", 7).0, &session));
+        let admission = admitted.then(|| {
+            let permits = vec![permit("member-a", 7).0, permit("member-b", 9).0];
+            AdmittedTransaction::with_permits(permits, &session)
+        });
         let (mut owner, scope) =
             QuarantinedSession::with_admission(session.disarm(), epoch, slot, admission);
         let count = cleanups_after(scope.run(async {
             assert_eq!(session_is_admitted_for(&id, "member-a"), admitted);
+            assert_eq!(admitted_permit_id(&id), admitted.then_some(7));
+            assert_eq!(
+                admitted_permit_id_for_member(&id, "member-b"),
+                admitted.then_some(9),
+            );
             assert!(!session_is_admitted_for(&other_id, "member-a"));
             let covered = TerminalSession::borrow(owner.as_mut()).await.unwrap();
             assert!(covered.spare().is_none());
@@ -366,11 +373,91 @@ async fn only_an_acknowledged_kill_keeps_the_client_epoch() {
     ] {
         let capacity = quarantine(reply).await;
         assert_eq!(capacity.epoch_rotations(), rotations);
+        assert_eq!(capacity.retired_clients(), rotations);
         assert_eq!(capacity.available_slots(), 1);
         assert_eq!(capacity.retained_sessions(), 0);
         assert_eq!(capacity.active_cleanup_tasks(), 0);
         assert_eq!(capacity.peak_retained_sessions(), 1);
     }
+}
+
+#[tokio::test]
+async fn ambiguous_cleanup_retires_the_epoch_before_releasing_admission() {
+    struct Admission {
+        capacity: Arc<QuarantineCapacity>,
+        original_epoch: u64,
+        released: Arc<AtomicUsize>,
+    }
+
+    impl SessionPermit for Admission {
+        fn member(&self) -> &str {
+            "member-a"
+        }
+
+        fn diagnostic_id(&self) -> Option<u64> {
+            Some(19)
+        }
+    }
+
+    impl Drop for Admission {
+        fn drop(&mut self) {
+            assert_ne!(self.capacity.current_epoch(), Some(self.original_epoch));
+            assert_eq!(self.capacity.epoch_rotations(), 1);
+            assert_eq!(self.capacity.available_slots(), 0);
+            self.released.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let (options, server) = super::played_server::options().await;
+    server
+        .lock()
+        .unwrap()
+        .kills
+        .push_back(Some(super::played_server::refused()));
+    let capacity = Arc::new(QuarantineCapacity::with_limits(
+        1,
+        Duration::from_millis(250),
+        options,
+    ));
+    let epoch = capacity.checkout_client().unwrap();
+    let held_epoch = Arc::clone(&epoch);
+    let slot = capacity.try_reserve().unwrap();
+    let session = GuardedSession::from(epoch.client().start_session().await.unwrap());
+    let original_id = session.id().clone();
+    let released = Arc::new(AtomicUsize::new(0));
+    let admission = AdmittedTransaction::new(
+        Admission {
+            capacity: Arc::clone(&capacity),
+            original_epoch: epoch.epoch(),
+            released: Arc::clone(&released),
+        },
+        &session,
+    );
+    let (mut owned, scope) =
+        QuarantinedSession::with_admission(session.disarm(), epoch, slot, Some(admission));
+    join_cleanup(scope.run(async {
+        owned.arm();
+        drop(owned);
+        assert_eq!(released.load(Ordering::SeqCst), 0);
+    }))
+    .await;
+
+    assert_eq!(released.load(Ordering::SeqCst), 1);
+    assert_eq!(capacity.available_slots(), 1);
+    assert_eq!(capacity.retired_clients(), 0);
+    let probe_one = held_epoch.client().start_session().await.unwrap();
+    let probe_two = held_epoch.client().start_session().await.unwrap();
+    assert_ne!(probe_one.id(), &original_id);
+    assert_ne!(probe_two.id(), &original_id);
+    drop((probe_one, probe_two));
+    drop(held_epoch);
+    assert_eq!(capacity.retired_clients(), 1);
+    let commands = take(&server);
+    assert_eq!(commands.len(), 1);
+    assert_eq!(
+        commands[0].get_array("killSessions").unwrap(),
+        &[Bson::Document(original_id)],
+    );
 }
 
 #[tokio::test]
@@ -393,6 +480,7 @@ async fn dropping_an_armed_quarantine_ends_only_its_session() {
                 session.arm();
             }
             drop(session);
+            assert_eq!(released.load(Ordering::SeqCst), usize::from(!armed));
         }))
         .await;
         let commands = take(&server);

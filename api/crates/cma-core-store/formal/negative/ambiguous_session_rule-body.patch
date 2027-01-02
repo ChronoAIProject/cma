@@ -1,0 +1,5 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -49,1 +49,1 @@
+-        Some(session) => AmbiguousSession::StashBeforeRetiring(session),
++        Some(_) => AmbiguousSession::Retire,

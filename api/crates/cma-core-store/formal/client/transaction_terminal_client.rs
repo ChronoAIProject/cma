@@ -1,11 +1,48 @@
 use cma_core_store::transaction_terminal::terminal_rules::{
-    admission_cleanup, admitted_permit, cleanup_covered, command_outcome, guard_arming,
-    guard_release, kill_custody, member_admitted, member_mismatched, quarantine_capacity, quarantine_cleanup,
-    CommandOutcome, KillCustody, KillReply, MemberAdmission, SessionRelease,
+    admission_cleanup, admitted_permit, ambiguous_session, cleanup_covered, command_outcome,
+    guard_arming, guard_release, kill_custody, member_admitted, member_mismatched,
+    quarantine_admission, quarantine_capacity, quarantine_cleanup, quarantine_drop,
+    scoped_quarantine, terminal_drop, AmbiguousSession, CommandOutcome, KillCustody, KillReply,
+    MemberAdmission, SessionRelease, TerminalDrop,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn cancellation_uses_the_original_spare(spare: u64) {
+        let replaced = terminal_drop(Some(spare));
+        let covered = terminal_drop(None::<u64>);
+        assert(covered is Keep && (replaced matches TerminalDrop::Replace(value) && value == spare)); // checks terminal_drop_rule with transaction_terminal_client::cancellation_uses_the_original_spare in transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
+    }
+
+    pub fn only_the_scoped_session_is_covered() {
+        let current = scoped_quarantine::<u8>(Ok(true));
+        let another = scoped_quarantine::<u8>(Ok(false));
+        let absent = scoped_quarantine(Err(42u8));
+        assert(current && !another && !absent); // checks scoped_quarantine_rule with transaction_terminal_client::only_the_scoped_session_is_covered in transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
+    }
+
+    pub fn admissions_keep_their_scope_and_permit_order(scope: u64, first: u64, second: u64) {
+        let held = vec![first, second];
+        let transferred = quarantine_admission(Some((scope, held)));
+        let absent = quarantine_admission::<u64, u64>(None);
+        let ghost expected = transferred.0 == Some(scope)
+            && transferred.1@ == seq![first, second]
+            && absent.0 is None && absent.1@.len() == 0;
+        assert(expected); // checks quarantine_admission_rule with transaction_terminal_client::admissions_keep_their_scope_and_permit_order in transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
+    }
+
+    pub fn the_held_session_is_stashed_before_retirement(session: u64) {
+        let held = ambiguous_session(Some(session));
+        let released = ambiguous_session(None::<u64>);
+        assert((held matches AmbiguousSession::StashBeforeRetiring(value) && value == session) && released is Retire); // checks ambiguous_session_rule with transaction_terminal_client::the_held_session_is_stashed_before_retirement in transaction_terminal::ambiguous_cleanup_retires_the_epoch_before_releasing_admission
+    }
+
+    pub fn only_armed_drop_carries_the_permits() {
+        let armed = quarantine_drop(true);
+        let disarmed = quarantine_drop(false);
+        assert(armed is CarryPermits && disarmed is Keep); // checks quarantine_drop_rule with transaction_terminal_client::only_armed_drop_carries_the_permits in transaction_terminal::dropping_an_armed_quarantine_ends_only_its_session
+    }
+
     pub fn an_outer_owner_keeps_cancellation(admitted: bool, quarantined: bool) {
         let covered = cleanup_covered(admitted, quarantined);
         let nobody = cleanup_covered(false, false);

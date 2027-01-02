@@ -6,6 +6,67 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("terminal_rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TerminalDrop<S> {
+    Keep,
+    Replace(S),
+}
+
+/// Rule — A cancelled terminal command replaces its session only when the original spare still belongs to it.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures terminal_drop_rule(spare, next)))]
+pub fn terminal_drop<S>(spare: Option<S>) -> TerminalDrop<S> {
+    match spare {
+        Some(spare) => TerminalDrop::Replace(spare),
+        None => TerminalDrop::Keep,
+    }
+}
+
+/// Rule — Only the current quarantine scope's exact session is covered.
+#[cfg_attr(verus_keep_ghost, verus_spec(covered => ensures scoped_quarantine_rule(matched, covered)))]
+pub fn scoped_quarantine<E>(matched: Result<bool, E>) -> bool {
+    matches!(matched, Ok(true))
+}
+
+/// Rule — A supplied admission moves its exact scope and original ordered permits into quarantine.
+#[cfg_attr(verus_keep_ghost, verus_spec(parts => ensures quarantine_admission_rule(admission, parts)))]
+pub fn quarantine_admission<A, P>(admission: Option<(A, Vec<P>)>) -> (Option<A>, Vec<P>) {
+    match admission {
+        Some((scope, permits)) => (Some(scope), permits),
+        None => (None, Vec::new()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AmbiguousSession<S> {
+    StashBeforeRetiring(S),
+    Retire,
+}
+
+/// Rule — An ambiguously killed session that is still owned must be stashed before the epoch is retired.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures ambiguous_session_rule(session, next)))]
+pub fn ambiguous_session<S>(session: Option<S>) -> AmbiguousSession<S> {
+    match session {
+        Some(session) => AmbiguousSession::StashBeforeRetiring(session),
+        None => AmbiguousSession::Retire,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum QuarantineDrop {
+    Keep,
+    CarryPermits,
+}
+
+/// Rule — Dropping an armed quarantine starts cleanup with every admission held.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures quarantine_drop_rule(armed, next)))]
+pub fn quarantine_drop(armed: bool) -> QuarantineDrop {
+    if armed {
+        QuarantineDrop::CarryPermits
+    } else {
+        QuarantineDrop::Keep
+    }
+}
+
 /// Rule — A session is covered by its admission or by its quarantine owner.
 #[cfg_attr(verus_keep_ghost, verus_spec(covered => ensures cleanup_covered_rule(admitted, quarantined, covered)))]
 pub fn cleanup_covered(admitted: bool, quarantined: bool) -> bool {

@@ -1,0 +1,5 @@
+--- a/src/transaction_terminal/terminal_rules_spec.rs
++++ b/src/transaction_terminal/terminal_rules_spec.rs
+@@ -5,1 +5,1 @@
+-        TerminalDrop::Keep => spare is None,
++        TerminalDrop::Keep => spare is None || spare is Some,
