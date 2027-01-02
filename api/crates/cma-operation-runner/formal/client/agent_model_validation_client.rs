@@ -60,10 +60,10 @@ pub fn validation_queue_stops_before_the_unreached_tail(
         assert(observe.ensures((&ordered@[0],), first));
         assert(observe.ensures((&ordered@[1],), second));
         assert(queue_ordered_through(ordered, observe, 0, 1u64));
-        assert(queue_ordered_through(ordered, observe, 1, 2u64)) by {
-            assert(exists |earlier: u64| earlier < 2u64
-                && #[trigger] observe.ensures((&ordered@[0],), Some(earlier)));
-        }
+        assert(observe.ensures((&ordered@[1int],), Some(2u64)));
+        assert(1int > 0 ==> exists |earlier: u64| earlier < 2u64
+            && #[trigger] observe.ensures((&ordered@[1int - 1],), Some(earlier)));
+        assert(queue_ordered_through(ordered, observe, 1int, 2u64));
         assert(agent_queue_prefix(ordered, observe, 2)) by {
             assert(agent_queue_row(ordered, observe, 0));
             assert(agent_queue_row(ordered, observe, 1));
