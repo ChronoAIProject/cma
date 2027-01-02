@@ -72,8 +72,8 @@ pub open spec fn key_access_rule(observation: KeyObservation<'_>, result: KeyAct
         KeyObservation::Switch { off } =>
             result == if off { KeyAction::Off } else { KeyAction::ReadReceipt },
         KeyObservation::Receipt(answer) => {
-            &&& result is Offered <==> answer == Some(true)
-            &&& result is Probe <==> answer == Some(false)
+            &&& result is Offered <==> answer is Some && answer->0
+            &&& result is Probe <==> answer is Some && !answer->0
             &&& result is Unavailable <==> answer is None
         },
         KeyObservation::Probe(answer) => {
@@ -82,7 +82,7 @@ pub open spec fn key_access_rule(observation: KeyObservation<'_>, result: KeyAct
             &&& result is Unavailable <==> answer is Fault
         },
         KeyObservation::Remembered(answer) =>
-            result == if answer == Some(true) { KeyAction::Offered } else { KeyAction::Unavailable },
+            result == if answer is Some && answer->0 { KeyAction::Offered } else { KeyAction::Unavailable },
         KeyObservation::Failure { usage, problem, offered, renewed, selected } => {
             let lifecycle = usage is Create || usage is Revive;
             let review = lifecycle && offered;
@@ -122,8 +122,6 @@ pub open spec fn key_access_rule(observation: KeyObservation<'_>, result: KeyAct
             &&& result is InvalidRoute <==> !valid && !attached
             &&& result is InvalidRepository <==> !valid && attached
         },
-        KeyObservation::Active { expected, active } =>
-            result == if key_text(active, expected) { KeyAction::Current } else { KeyAction::Ignore },
         KeyObservation::Identity { operation, origin, recorded_operation, recorded_origin } => {
             let exact = key_text(recorded_operation, operation) && key_text(recorded_origin, origin);
             result == if exact { KeyAction::Current } else { KeyAction::Ignore }
@@ -135,16 +133,16 @@ pub open spec fn key_access_rule(observation: KeyObservation<'_>, result: KeyAct
         KeyObservation::Write { operation, offered, missing } => {
             let create = operation is Provision || operation is ClaimPrepared;
             let allowed = (operation is Revive || (create && !missing)) && !(offered && missing);
-            match result {
-                KeyAction::Ignore => !allowed,
-                KeyAction::Record { status, state, before, reserved, protected, require_lease } => {
-                    &&& allowed && require_lease
+            if allowed {
+                result matches KeyAction::Record { status, state, before, reserved, protected, require_lease } && {
+                    &&& require_lease
                     &&& status@ == if create { "provisioning"@ } else { "reviving"@ }
                     &&& state@ == if missing { "missing"@ } else if offered { "offered"@ } else { "waiting"@ }
                     &&& before@ == "$lt"@ && reserved@ == "reserved"@
                     &&& if offered { key_text(protected, "waiting") } else { protected is None }
-                },
-                _ => false,
+                }
+            } else {
+                result is Ignore
             }
         },
         KeyObservation::Matched { count } =>
@@ -152,8 +150,9 @@ pub open spec fn key_access_rule(observation: KeyObservation<'_>, result: KeyAct
         KeyObservation::Revive { failure, write } => {
             let receipt = failure is Missing || failure is Waiting;
             let note = receipt && write is None;
-            let lost = receipt && write == Some(Some(false));
-            let fatal = failure is Other || (failure is Missing && write == Some(Some(true)));
+            let answered = write is Some && write->0 is Some;
+            let lost = receipt && answered && !write->0->0;
+            let fatal = failure is Other || (failure is Missing && answered && write->0->0);
             &&& result is Note <==> note
             &&& result is LostClaim <==> lost
             &&& result is Fatal <==> fatal
@@ -164,10 +163,9 @@ pub open spec fn key_access_rule(observation: KeyObservation<'_>, result: KeyAct
             if check && guidance is None {
                 result is ReadGuidance
             } else {
-                match result {
-                    KeyAction::End(end) => access_end_rule(key_text(state, "waiting"), check && guidance == Some(true), deadline, end),
-                    _ => false,
-                }
+                let missing = check && guidance is Some && guidance->0;
+                result matches KeyAction::End(end)
+                    && access_end_rule(key_text(state, "waiting"), missing, deadline, end)
             }
         },
         KeyObservation::Parent { class } =>

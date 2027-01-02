@@ -1,6 +1,6 @@
 --- a/src/access_gap.rs
 +++ b/src/access_gap.rs
-@@ -367,5 +367,5 @@
+@@ -363,5 +363,5 @@
              if off && original {
                  KeepFailure
 -            } else if live {

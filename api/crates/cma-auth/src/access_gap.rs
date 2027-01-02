@@ -222,10 +222,6 @@ pub enum KeyObservation<'a> {
         valid: bool,
         attached: bool,
     },
-    Active {
-        expected: &'a str,
-        active: Option<&'a str>,
-    },
     Identity {
         operation: &'a str,
         origin: &'a str,
@@ -403,17 +399,13 @@ pub fn key_access(observation: KeyObservation<'_>) -> KeyAction {
         O::Route { valid: true, .. } => Ready,
         O::Route { attached: true, .. } => InvalidRepository,
         O::Route { .. } => InvalidRoute,
-        O::Active {
-            expected,
-            active: Some(active),
-        } if active == expected => Current,
         O::Identity {
             operation,
             origin,
             recorded_operation: Some(id),
             recorded_origin: Some(fence),
         } if operation == id && origin == fence => Current,
-        O::Active { .. } | O::Identity { .. } => Ignore,
+        O::Identity { .. } => Ignore,
         O::Confirmation { state: Some(s) } if s == "waiting" || s == "offered" => Offered,
         O::Confirmation { .. } => Off,
         O::Write {

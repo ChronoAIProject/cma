@@ -24,7 +24,7 @@ pub(in crate::store) fn reserve(lease: &ActiveOpLease) -> Document {
     doc! { FIELD: marker(lease,"reserved") }
 }
 
-// formal: core — Only the same operation and its original fence can supply a receipt. | access_gap::key_access
+// formal: blocked — Identify a receipt from this admission. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the operation and original fence along with both recorded values. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::waiting_survives_a_late_offer_but_never_another_active_operation
 fn current<'a>(lease: &ActiveOpLease, row: &'a Document) -> Option<&'a Document> {
     let value = row.get_document(FIELD).ok()?;
     let action = key_access(KeyObservation::Identity {
@@ -85,7 +85,7 @@ pub(in crate::store) fn guidance(
     Some((services, link))
 }
 
-// formal: core — Read the current receipt and any valid guidance from this same admission. | access_gap::key_access
+// formal: blocked — Interpret the current receipt at rollback. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the state, Revive and deadline flags and the requested guidance check. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::access_gap_revive_pauses_with_the_same_home_and_conversation_and_can_be_retried
 pub(in crate::store) fn outcome(
     lease: &ActiveOpLease,
     row: &Document,
@@ -147,30 +147,17 @@ pub(in crate::store) async fn confirmed(
     }
 }
 
-// formal: blocked — Read the non-secret receipt with its operation at majority before checking identity. | async, MongoDB | Decided by access_gap::key_access. | waiting_survives_a_late_offer_but_never_another_active_operation
+// formal: no decision — Read only the operation's non-secret receipt.
 async fn read(
     sandboxes: &mongodb::Collection<Document>,
     ctx: &OperationContext,
 ) -> Result<Option<Document>, SandboxStoreError> {
-    let row = sandboxes
+    sandboxes
         .find_one(doc! {"_id":ctx.sandbox_id.as_str(),"op_lease.op_id":&ctx.lease.op_id})
-        .projection(doc! {FIELD:1, "op_lease.op_id":1})
+        .projection(doc! {FIELD:1})
         .read_concern(mongodb::options::ReadConcern::majority())
         .await
-        .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?;
-    let active = row
-        .as_ref()
-        .and_then(|row| row.get_document("op_lease").ok())
-        .and_then(|lease| lease.get_str("op_id").ok());
-    let action = key_access(KeyObservation::Active {
-        expected: &ctx.lease.op_id,
-        active,
-    });
-    match (action, row) {
-        (KeyAction::Current, Some(row)) => Ok(Some(row)),
-        (KeyAction::Ignore, _) => Ok(None),
-        _ => Err(unavailable()),
-    }
+        .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))
 }
 
 // formal: blocked — Persist the probe under the live attempt before confirming it. | async, MongoDB | Decided by access_gap::key_access. | a_positive_probe_cannot_park_create_when_the_offer_write_fails

@@ -83,12 +83,11 @@ pub fn check_key_access(off: bool, original: bool, confirmed: bool, count: u64) 
     assert(wrong is Unsupported && exact == KeyAction::Verify(Some(RepositoryNeed::PrivateRead)) && bad is InvalidRepository);
 
     let other = key_access(KeyObservation::Identity { operation: "a", origin: "7", recorded_operation: Some("a"), recorded_origin: Some("8") });
-    let attempt = key_access(KeyObservation::Active { expected: "a", active: Some("b") });
     let waiting = key_access(KeyObservation::Confirmation { state: Some("waiting") });
     let plan = key_access(KeyObservation::Write { operation: KeyOperation::ClaimPrepared, offered: true, missing: false });
     let invalid = key_access(KeyObservation::Write { operation: KeyOperation::Provision, offered: false, missing: true });
     let written = key_access(KeyObservation::Matched { count });
-    assert(other is Ignore && attempt is Ignore && waiting is Offered);
+    assert(other is Ignore && waiting is Offered);
     assert(match plan {
         KeyAction::Record { before, protected, reserved, require_lease, .. } =>
             require_lease && before@ == "$lt"@ && reserved@ == "reserved"@ && protected is Some && protected->0@ == "waiting"@,

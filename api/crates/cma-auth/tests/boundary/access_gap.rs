@@ -333,13 +333,6 @@ fn a_receipt_belongs_to_the_active_operation_and_original_fence() {
         } else {
             Ignore
         };
-        assert_eq!(
-            key_access(Seen::Active {
-                expected: "current",
-                active: recorded
-            }),
-            expected
-        );
         for origin in [None, Some("2"), Some("1")] {
             assert_eq!(
                 key_access(Seen::Identity {
