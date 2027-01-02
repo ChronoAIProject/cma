@@ -324,12 +324,12 @@ impl ApprovalBudget {
         Ok(next)
     }
 
-    // formal: core — Forward every retained approval to the wait predicate with an open disposition. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
+    // formal: open — Forward every retained approval to the wait predicate with an open disposition. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
     pub fn is_waiting(&self) -> bool {
         self.waiting_on_turn(true)
     }
 
-    // formal: core — Observe each original approval start and resolution in stored order. An empty projection for a closed turn preserves the exact predicate. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
+    // formal: open — Observe each original approval start and resolution in stored order. An empty projection for a closed turn preserves the exact predicate. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
     fn waiting_on_turn(&self, open: bool) -> bool {
         if !open {
             return turn_approval_wait(open, &[]);

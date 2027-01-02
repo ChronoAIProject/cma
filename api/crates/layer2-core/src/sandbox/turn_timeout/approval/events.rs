@@ -55,7 +55,7 @@ impl TurnTimeout {
         Ok(events)
     }
 
-    // formal: core — Forward the retained open disposition and actual approval records. An absent budget is the empty sequence. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
+    // formal: open — Forward the retained open disposition and actual approval records. An absent budget is the empty sequence. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
     pub fn is_waiting_for_external_approval(&self) -> bool {
         let open = self.is_open();
         match &self.approval {

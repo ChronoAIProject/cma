@@ -252,7 +252,7 @@ impl CommandExecutionAuthorization {
         self
     }
 
-    // formal: core — Require a source guard for a continuation using the retained continuation and actual guard presence. | cma_operation_runner::fenced_timeout::turn_rules::turn_authority
+    // formal: open — Require a source guard for a continuation using the retained continuation and actual guard presence. | cma_operation_runner::fenced_timeout::turn_rules::turn_authority
     pub fn require_source_guard(&self) -> Result<(), ResourceAccessError> {
         let source = AuthorityCheck::Source {
             continuation: self.fence.envelope.continuation.is_some(),
@@ -563,7 +563,7 @@ pub(in crate::sandbox) fn operation_error(
     }
 }
 
-// formal: core — Match the Agent and both parents, allowing only forward revisions. | Typed resource and profile projections | turn_profile supplies the exact profile relation for both present Agents. Missing Agent or parents reach turn_lineage as absent coordinates. | cma_operation_runner::fenced_timeout::turn_rules::turn_lineage
+// formal: open — Match the Agent and both parents, allowing only forward revisions. | Typed resource and profile projections | turn_profile supplies the exact profile relation for both present Agents. Missing Agent or parents reach turn_lineage as absent coordinates. | cma_operation_runner::fenced_timeout::turn_rules::turn_lineage
 pub(in crate::sandbox) fn same_ancestry(
     original: &crate::resource_access::ResourceLineage,
     current: &crate::resource_access::ResourceLineage,

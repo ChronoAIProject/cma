@@ -36,7 +36,7 @@ pub(in crate::sandbox) fn deferred_detail(
     .expect("typed continuation proof")
 }
 impl AdmittedAgentCommand {
-    // formal: core — Compare the parsed retained retry timestamp to the supplied clock. Missing or unreadable timestamps project to None. | cma_operation_runner::fenced_timeout::turn_rules::turn_deferred
+    // formal: open — Compare the parsed retained retry timestamp to the supplied clock. Missing or unreadable timestamps project to None. | cma_operation_runner::fenced_timeout::turn_rules::turn_deferred
     pub fn continuation_retry_delay(&self, now: &str) -> std::time::Duration {
         let retry = self.work.deferred_attempts.last()
             .and_then(|attempt| crate::seconds_from_rfc3339(&attempt.retry_after));

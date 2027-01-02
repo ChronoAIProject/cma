@@ -9,7 +9,7 @@ use crate::AgentId;
 
 pub const MAX_COMMAND_RECONCILE_HEADS: usize = 50;
 
-// formal: core — Return zero for a terminal status or the original injected delay for a live status. | cma_operation_runner::fenced_timeout::turn_rules::turn_ownership
+// formal: open — Return zero for a terminal status or the original injected delay for a live status. | cma_operation_runner::fenced_timeout::turn_rules::turn_ownership
 pub(super) fn recheck_delay(
     status: AgentResponseStatus,
     configured: std::time::Duration,
@@ -36,12 +36,12 @@ pub struct CommandReconcileHead {
 impl AdmittedAgentCommand {
     // A running message can accumulate text and tool events without any
     // ledger transition. These hints never replace the authoritative fold.
-    // formal: core — Project the stored dispatch, cursor and runtime head and require the Streaming action. | cma_operation_runner::fenced_timeout::turn_rules::turn_reconcile_hint
+    // formal: open — Project the stored dispatch, cursor and runtime head and require the Streaming action. | cma_operation_runner::fenced_timeout::turn_rules::turn_reconcile_hint
     pub(in crate::sandbox) fn streaming_progress(&self, head: &CommandReconcileHead) -> bool {
         turn_reconcile_hint(self.reconcile_hint(head)) == ReconcileHintStep::Streaming
     }
 
-    // formal: core — Project the stored dispatch, cursor and runtime head and require the Current action. | cma_operation_runner::fenced_timeout::turn_rules::turn_reconcile_hint
+    // formal: open — Project the stored dispatch, cursor and runtime head and require the Current action. | cma_operation_runner::fenced_timeout::turn_rules::turn_reconcile_hint
     pub fn reconciliation_current(&self, head: &CommandReconcileHead) -> bool {
         turn_reconcile_hint(self.reconcile_hint(head)) == ReconcileHintStep::Current
     }

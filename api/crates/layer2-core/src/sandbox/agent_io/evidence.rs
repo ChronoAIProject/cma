@@ -372,7 +372,7 @@ impl CommandEvidence {
     }
 
     /// Verify a persisted terminal receipt against the dispatch's durable events.
-    // formal: core — Forward the verified status and compare the raw failure code, timestamp and delivery. A failed prerequisite is returned unchanged. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
+    // formal: open — Forward the verified status and compare the raw failure code, timestamp and delivery. A failed prerequisite is returned unchanged. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
     pub fn matches_terminal_observation(
         &self,
         command: &AdmittedAgentCommand,
