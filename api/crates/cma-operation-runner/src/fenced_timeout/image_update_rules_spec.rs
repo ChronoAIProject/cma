@@ -180,6 +180,71 @@ pub open spec fn reuse_permit_result<P>(kind: ImagePermitKind, prior: Option<P>,
     &&& (result is Err ==> result == Err(prior))
 }
 
+pub open spec fn confirmed_image_permit_result<P>(
+    observed: Confirmed<Option<P>>, result: Result<Option<P>, ()>,
+) -> bool {
+    match result {
+        Ok(pin) => observed == Confirmed::Applied(pin) || observed == Confirmed::Replayed(pin),
+        Err(()) => observed is Superseded || observed is StaleFence,
+    }
+}
+
+pub open spec fn prepared_image_permit_result<P, T, E>(
+    prior: Option<P>, prepared: Result<T, E>, drift: bool, plan: Result<PreparedImagePermit<P, T>, E>,
+) -> bool {
+    let reuse = drift && prior is Some && prepared is Err;
+    match plan {
+        Ok(PreparedImagePermit::Retain(pin)) => reuse && prior == Some(pin),
+        Ok(PreparedImagePermit::Prepare { transition, prior: previous }) =>
+            prepared == Ok(transition) && previous == prior,
+        Err(error) => !reuse && prepared == Err(error),
+    }
+}
+
+pub open spec fn original_suspend_result<R>(
+    recovery: Option<(R, bool)>, quiescent: bool, plan: OriginalSuspend<R>,
+) -> bool {
+    match plan {
+        OriginalSuspend::Ordinary => recovery is None || (quiescent && (recovery matches Some((_, true)))),
+        OriginalSuspend::Retry => recovery is Some && !quiescent,
+        OriginalSuspend::Inspect(state) => quiescent && recovery == Some((state, false)),
+    }
+}
+
+pub open spec fn unpublished_suspend_result<P>(
+    prior: Option<P>, stopped: bool, plan: UnpublishedSuspend<P>,
+) -> bool {
+    match plan {
+        UnpublishedSuspend::Stopped => prior is Some && stopped,
+        UnpublishedSuspend::Refresh(permit) => prior == Some(permit) && !stopped,
+        UnpublishedSuspend::Reserve => prior is None,
+    }
+}
+
+pub open spec fn stopped_provider_result<P>(
+    generation: u64, image: Option<&str>, home: Option<&str>,
+    observed: Option<StoppedProvider<'_, P>>, selected: Option<P>,
+) -> bool {
+    let eligible = observed matches Some(provider)
+        && provider.generation == generation
+        && (image matches Some(expected) && expected@ == provider.image@)
+        && (home matches Some(expected) && expected@ == provider.home@);
+    &&& (selected is Some <==> eligible)
+    &&& (observed matches Some(provider) && (selected is Some ==> selected == Some(provider.source))
+        || observed is None)
+}
+
+pub open spec fn prepared_predecessor_result(
+    uid: &str, version: &str, source_uid: &str, source_version: &str, result: bool,
+) -> bool {
+    result <==> uid@ == source_uid@ && version@ == source_version@
+}
+
+pub open spec fn unpublished_source_result(observed: Option<UnpublishedSource>, retained: bool) -> bool {
+    retained <==> (observed matches Some(source)
+        && source.recovery && source.home && source.suspended && !source.running)
+}
+
 pub open spec fn same_pin(left: PermitPin<'_>, right: PermitPin<'_>) -> bool {
     let a = left.transition;
     let b = right.transition;

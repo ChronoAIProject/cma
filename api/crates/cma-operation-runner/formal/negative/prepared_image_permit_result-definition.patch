@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -196,3 +196,3 @@
+     match plan {
+-        Ok(PreparedImagePermit::Retain(pin)) => reuse && prior == Some(pin),
++        Ok(PreparedImagePermit::Retain(pin)) => prior == Some(pin),
+         Ok(PreparedImagePermit::Prepare { transition, prior: previous }) =>

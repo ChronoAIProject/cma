@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -243,3 +243,3 @@
+ pub open spec fn unpublished_source_result(observed: Option<UnpublishedSource>, retained: bool) -> bool {
+-    retained <==> (observed matches Some(source)
++    retained ==> (observed matches Some(source)
+         && source.recovery && source.home && source.suspended && !source.running)

@@ -1,6 +1,6 @@
 //! Image update permit, rollback source and anchor decisions.
 
-use super::PhaseBError;
+use super::{Confirmed, PhaseBError};
 use cma_sandbox_contract::runtime::RuntimeTransitionAction;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::status::SandboxStatus;
@@ -352,6 +352,139 @@ pub fn reuse_permit<P>(kind: ImagePermitKind, prior: Option<P>) -> Result<P, Opt
     match prior {
         Some(permit) if !matches!(kind, ImagePermitKind::SuspendTarget) => Ok(permit),
         prior => Err(prior),
+    }
+}
+
+// Rule — Only the authoritative applied or replayed slot can be used. Keep
+// the absence of a permit distinct from loss of the operation fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_image_permit_result(observed, result)))]
+pub fn confirmed_image_permit<P>(observed: Confirmed<Option<P>>) -> Result<Option<P>, ()> {
+    match observed {
+        Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
+        Confirmed::StaleFence | Confirmed::Superseded => Err(()),
+    }
+}
+
+/// The previously observed permit or the newly prepared transition and prior.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PreparedImagePermit<P, T> {
+    Retain(P),
+    Prepare { transition: T, prior: Option<P> },
+}
+
+// Rule — Drift may reuse only a recorded permit. Successful preparation
+// keeps the observed predecessor available for the guarded replacement.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures prepared_image_permit_result(prior, prepared, drift, plan)))]
+pub fn prepared_image_permit<P, T, E>(
+    prior: Option<P>,
+    prepared: Result<T, E>,
+    drift: bool,
+) -> Result<PreparedImagePermit<P, T>, E> {
+    match (prepared, prior) {
+        (Ok(transition), prior) => Ok(PreparedImagePermit::Prepare { transition, prior }),
+        (Err(_), Some(permit)) if drift => Ok(PreparedImagePermit::Retain(permit)),
+        (Err(error), _) => Err(error),
+    }
+}
+
+/// The route for the admitted original, before touching the provider.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OriginalSuspend<R> {
+    Ordinary,
+    Inspect(R),
+    Retry,
+}
+
+// Rule — An unpublished source requires a quiescence receipt even if it
+// already has a boot. Only a quiescent, unlaunched source uses recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures original_suspend_result(recovery, quiescent, plan)))]
+pub fn original_suspend<R>(recovery: Option<(R, bool)>, quiescent: bool) -> OriginalSuspend<R> {
+    match recovery {
+        None => OriginalSuspend::Ordinary,
+        Some(_) if !quiescent => OriginalSuspend::Retry,
+        Some((_, true)) => OriginalSuspend::Ordinary,
+        Some((state, false)) => OriginalSuspend::Inspect(state),
+    }
+}
+
+/// Preserve the order of provider stop, verification and permit refresh.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UnpublishedSuspend<P> {
+    Stopped,
+    Refresh(P),
+    Reserve,
+}
+
+// Rule — An already-applied suspend is complete only after physical absence
+// is proved for the recorded permit. Otherwise keep the prior for refresh.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures unpublished_suspend_result(prior, stopped, plan)))]
+pub fn unpublished_suspend<P>(prior: Option<P>, stopped: bool) -> UnpublishedSuspend<P> {
+    match prior {
+        None => UnpublishedSuspend::Reserve,
+        Some(_) if stopped => UnpublishedSuspend::Stopped,
+        Some(permit) => UnpublishedSuspend::Refresh(permit),
+    }
+}
+
+/// The scoped provider observation and the value it carries to the adapter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StoppedProvider<'a, P> {
+    pub source: P,
+    pub generation: u64,
+    pub image: &'a str,
+    pub home: &'a str,
+}
+
+// Rule — A scoped observation avoids a new policy inspection only when all
+// three coordinates match the actual adoption request.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures stopped_provider_result(generation, image, home, observed, selected)))]
+pub fn stopped_provider<P>(
+    generation: u64,
+    image: Option<&str>,
+    home: Option<&str>,
+    observed: Option<StoppedProvider<'_, P>>,
+) -> Option<P> {
+    let Some(provider) = observed else {
+        return None;
+    };
+    if provider.generation != generation
+        || !matches!(image, Some(image) if image == provider.image)
+        || !matches!(home, Some(home) if home == provider.home)
+    {
+        return None;
+    }
+    Some(provider.source)
+}
+
+// Rule — A launch prepared against a different controller or provider
+// revision must observe a new policy before any permit can be written.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_predecessor_result(uid, version, source_uid, source_version, result)))]
+pub fn prepared_predecessor(
+    uid: &str,
+    version: &str,
+    source_uid: &str,
+    source_version: &str,
+) -> bool {
+    source_uid == uid && source_version == version
+}
+
+/// The observations made after the nonexecuting recovery plan was checked.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct UnpublishedSource {
+    pub recovery: bool,
+    pub home: bool,
+    pub suspended: bool,
+    pub running: bool,
+}
+
+// Rule — A replaced or launched source loses custody before the second
+// permit read. A missing source has the same outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(retained => ensures unpublished_source_result(observed, retained)))]
+pub fn unpublished_source(observed: Option<UnpublishedSource>) -> bool {
+    match observed {
+        None => false,
+        Some(source) => source.recovery && source.home && source.suspended && !source.running,
     }
 }
 

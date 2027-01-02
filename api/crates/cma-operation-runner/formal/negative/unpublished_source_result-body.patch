@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -486,3 +486,3 @@
+         None => false,
+-        Some(source) => source.recovery && source.home && source.suspended && !source.running,
++        Some(source) => source.recovery && source.home && source.suspended,
+     }
