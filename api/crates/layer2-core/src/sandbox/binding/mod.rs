@@ -40,6 +40,7 @@ mod validation;
 pub use credential::{BindingCredentialCustody, ProvidedCredential};
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{
+    valid_id,
     BindingConversation, BindingConversationState, BindingState, BindingWork, ExistingBindingAgent,
     PreviousBindingEnvironment, ProviderBinding, BINDING_CONFORMANCE_LEVEL,
     EXISTING_AGENT_CONVERSATION,

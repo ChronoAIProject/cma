@@ -195,3 +195,156 @@ fn retained_material_replay_keeps_the_original_refusal_order() {
         CredentialError::Uncertain
     );
 }
+
+#[test]
+fn supplied_material_requires_the_exact_digest_and_source_authority() {
+    use sha2::{Digest, Sha256};
+
+    let sandbox = crate::sandbox::credential::tests::sandbox();
+    let value = SecretValue::new("fixture-material".into());
+    let digest = format!("{:x}", Sha256::digest(value.expose().as_bytes()));
+    let material = CredentialMaterial {
+        source: SandboxCredentialSource::Provided {
+            key_sha256: digest.clone(),
+        },
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        authority: SandboxCredentialAuthority {
+            generation: 1,
+            provider_key_id: format!("provided-{digest}"),
+            provider_state_version: 1,
+            issued_at: "2026-09-05T00:00:00Z".into(),
+            expires_at: String::new(),
+            grant_fingerprint: "a".repeat(64),
+        },
+        value,
+        github_route: None,
+    };
+    assert!(material.matches_source());
+    let mut wrong_value = material.clone();
+    wrong_value.value = SecretValue::new("different-value".into());
+    assert!(!wrong_value.matches_source());
+    let mut wrong_version = material.clone();
+    wrong_version.authority.provider_state_version = 2;
+    assert!(!wrong_version.matches_source());
+    let mut wrong_id = material.clone();
+    wrong_id.authority.provider_key_id = format!("provided-{}", "b".repeat(64));
+    assert!(!wrong_id.matches_source());
+    let mut bound = material;
+    bound.source = SandboxCredentialSource::Binding {
+        binding_id: "binding_id".into(),
+        tool_endpoint: Some("https://example.invalid".into()),
+    };
+    assert!(bound.matches_source());
+    bound.source = SandboxCredentialSource::Binding {
+        binding_id: "binding_id".into(),
+        tool_endpoint: Some("https://example.invalid/path with whitespace".into()),
+    };
+    assert!(!bound.matches_source());
+}
+
+#[test]
+fn connection_qualification_uses_the_exact_retained_route() {
+    use layer2_core::sandbox::{
+        InitialServiceConnection, RepositoryCredentialRequirement, ServiceConnectionSelection,
+    };
+    use layer3_adapter::{GithubCredentialRoute, GithubRepositoryScope, GithubRepositoryScopeNeed};
+
+    let mut sandbox = crate::sandbox::credential::tests::sandbox();
+    let github = ServiceId::new(crate::trigger::GITHUB_SERVICE);
+    sandbox.credential.source = SandboxCredentialSource::ManagedConnection {
+        initial: InitialServiceConnection {
+            selection: ServiceConnectionSelection {
+                service: github.clone(),
+                connection_id: "selected".into(),
+            },
+            requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+            repository: "owner/repo".into(),
+        },
+    };
+    let mut material = CredentialMaterial {
+        source: sandbox.credential.source.clone(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        authority: SandboxCredentialAuthority {
+            generation: 1,
+            provider_key_id: "managed".into(),
+            provider_state_version: 1,
+            issued_at: "2026-09-05T00:00:00Z".into(),
+            expires_at: "2026-09-05T00:00:01Z".into(),
+            grant_fingerprint: "a".repeat(64),
+        },
+        value: SecretValue::new("fixture-material".into()),
+        github_route: None,
+    };
+    assert!(!material.matches_connection(&sandbox));
+    let route = GithubCredentialRoute {
+        service_id: "selected".into(),
+        catalog_id: "catalog".into(),
+        other_services: Vec::new(),
+        repository_scope: Some(GithubRepositoryScope {
+            repository: "owner/repo".into(),
+            required_scope: GithubRepositoryScopeNeed::Repo,
+            manage_url: "https://example.invalid/keys/selected".into(),
+        }),
+    };
+    material.github_route = Some(route.clone());
+    assert!(material.matches_connection(&sandbox));
+
+    let mut wrong_repository = route.clone();
+    wrong_repository
+        .repository_scope
+        .as_mut()
+        .unwrap()
+        .repository = "owner/other".into();
+    assert!(wrong_repository.is_valid());
+    material.github_route = Some(wrong_repository);
+    assert!(!material.matches_connection(&sandbox));
+
+    let mut wrong_scope = route.clone();
+    wrong_scope
+        .repository_scope
+        .as_mut()
+        .unwrap()
+        .required_scope = GithubRepositoryScopeNeed::PublicRepo;
+    assert!(wrong_scope.is_valid());
+    material.github_route = Some(wrong_scope);
+    assert!(!material.matches_connection(&sandbox));
+
+    material.github_route = Some(route);
+    sandbox.credential.service_scope = Some(SandboxServiceScopeRevision {
+        revision: 1,
+        services: vec![github.clone()],
+        connection: None,
+        authorized_by: sandbox.owner.clone(),
+        authorized_at: "2026-09-05T00:00:00Z".into(),
+        credential_generation_floor: 1,
+        runtime: RuntimeBinding {
+            boot_id: None,
+            runtime_id: "fixture-runtime".into(),
+            runtime_version: "fixture-image".into(),
+            provision_generation: Some(1),
+            bound_at: "2026-09-05T00:00:00Z".into(),
+        },
+        runtime_services: Vec::new(),
+    });
+    assert!(!material.matches_connection(&sandbox));
+    material.github_route = None;
+    assert!(material.matches_connection(&sandbox));
+    sandbox
+        .credential
+        .service_scope
+        .as_mut()
+        .unwrap()
+        .connection = Some(ServiceConnectionSelection {
+        service: github,
+        connection_id: "replacement".into(),
+    });
+    material.github_route = Some(GithubCredentialRoute {
+        service_id: "replacement".into(),
+        catalog_id: "catalog".into(),
+        other_services: Vec::new(),
+        repository_scope: None,
+    });
+    assert!(material.matches_connection(&sandbox));
+}

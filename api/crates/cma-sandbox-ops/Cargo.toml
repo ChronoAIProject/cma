@@ -41,6 +41,49 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify the retained key source and its exact selected connection and repository."
+items = [
+    "credential_checks",
+    "credential_checks::SourceAuthority",
+    "credential_checks::SourceAuthority::provider_id",
+    "credential_checks::SourceAuthority::version",
+    "credential_checks::SourceAuthority::expiry",
+    "credential_checks::BindingShape",
+    "credential_checks::BindingShape::valid_id",
+    "credential_checks::BindingShape::endpoint",
+    "credential_checks::SourceObservations",
+    "credential_checks::SourceObservations::binding",
+    "credential_checks::SourceObservations::valid_route",
+    "credential_checks::SourceObservations::digest",
+    "credential_checks::SourceAction",
+    "credential_checks::SourceAction::Refuse",
+    "credential_checks::SourceAction::ReadBinding",
+    "credential_checks::SourceAction::ReadBinding::id",
+    "credential_checks::SourceAction::ReadBinding::tool_endpoint",
+    "credential_checks::SourceAction::ValidateRoute",
+    "credential_checks::SourceAction::DigestValue",
+    "credential_checks::SourceAction::Accept",
+    "credential_checks::credential_source",
+    "credential_checks::InitialConnection",
+    "credential_checks::InitialConnection::service",
+    "credential_checks::InitialConnection::id",
+    "credential_checks::InitialConnection::repository",
+    "credential_checks::InitialConnection::public_write",
+    "credential_checks::ConnectionInputs",
+    "credential_checks::ConnectionInputs::github",
+    "credential_checks::ConnectionInputs::revised",
+    "credential_checks::ConnectionInputs::initial",
+    "credential_checks::ConnectionInputs::route_id",
+    "credential_checks::ConnectionAction",
+    "credential_checks::ConnectionAction::Refuse",
+    "credential_checks::ConnectionAction::ValidateRoute",
+    "credential_checks::ConnectionAction::ReadRepository",
+    "credential_checks::ConnectionAction::Accept",
+    "credential_checks::credential_connection",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify retained Sandbox credential material against the admitted issuance and current grant."
 items = [
     "credential_replay",

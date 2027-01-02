@@ -12,6 +12,12 @@ pub fn material_owner_checks_identifiers_before_source_material_and_connection()
         reveal_strlit("foreign owner");
         reveal_strlit("sandbox");
         reveal_strlit("foreign sandbox");
+        reveal_strlit("service");
+        reveal_strlit("connection");
+        reveal_strlit("repository");
+        reveal_strlit("different repository");
+        reveal_strlit("binding");
+        reveal_strlit("https://example.invalid");
     }
     let owner = MaterialOwner { owner: "owner", sandbox: "sandbox" };
     let foreign_owner = MaterialOwner { owner: "foreign owner", sandbox: "sandbox" };
@@ -32,7 +38,30 @@ pub fn material_owner_checks_identifiers_before_source_material_and_connection()
     let read_connection = material_owner(&owner, &owner, material);
     let wrong_connection = material_owner(&owner, &owner, connection_mismatch);
     let exact = material_owner(&owner, &owner, all);
-    assert(wrong_owner is Refuse && wrong_sandbox is Refuse && read_source is ReadSource && wrong_source is Refuse && read_material is ReadMaterial && wrong_material is Refuse && read_connection is ReadConnection && wrong_connection is Refuse && exact is Accept); // checks material_owner_result with credential_replay::material_owner_checks_identifiers_before_source_material_and_connection in credential_replay::material_owner_checks_identifiers_before_source_material_and_connection
+    let connection_source = MaterialSource::ManagedConnection {
+        service: "service", connection: "connection", repository: "repository", public_write: false,
+    };
+    let other_repository = MaterialSource::ManagedConnection {
+        service: "service", connection: "connection", repository: "different repository", public_write: false,
+    };
+    let other_access = MaterialSource::ManagedConnection {
+        service: "service", connection: "connection", repository: "repository", public_write: true,
+    };
+    let binding = MaterialSource::Binding { id: "binding", tool_endpoint: Some("https://example.invalid") };
+    let binding_without_endpoint = MaterialSource::Binding { id: "binding", tool_endpoint: None };
+    let exact_connection = material_owner(&owner, &owner, MaterialOwnerObservations {
+        source: Some((connection_source, connection_source)), ..all
+    });
+    let wrong_repository = material_owner(&owner, &owner, MaterialOwnerObservations {
+        source: Some((connection_source, other_repository)), ..all
+    });
+    let wrong_access = material_owner(&owner, &owner, MaterialOwnerObservations {
+        source: Some((connection_source, other_access)), ..all
+    });
+    let wrong_endpoint = material_owner(&owner, &owner, MaterialOwnerObservations {
+        source: Some((binding, binding_without_endpoint)), ..all
+    });
+    assert(wrong_owner is Refuse && wrong_sandbox is Refuse && read_source is ReadSource && wrong_source is Refuse && read_material is ReadMaterial && wrong_material is Refuse && read_connection is ReadConnection && wrong_connection is Refuse && exact is Accept && exact_connection is Accept && wrong_repository is Refuse && wrong_access is Refuse && wrong_endpoint is Refuse); // checks material_owner_result with credential_replay::material_owner_checks_identifiers_before_source_material_and_connection in credential_replay::material_owner_checks_identifiers_before_source_material_and_connection
 }
 
 pub fn replay_material_reads_only_after_exact_custody_and_issuance() {

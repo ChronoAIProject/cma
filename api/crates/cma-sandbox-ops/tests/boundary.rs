@@ -2256,3 +2256,6 @@ mod revive_acquisition;
 
 #[path = "boundary/credential_replay.rs"]
 mod credential_replay;
+
+#[path = "boundary/credential_checks_cases.rs"]
+mod credential_checks_cases;
