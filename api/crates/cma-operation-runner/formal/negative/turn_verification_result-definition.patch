@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -1086,3 +1086,3 @@
+@@ -1092,3 +1092,3 @@
              let exact = terminal && status == stored && same && observation == Some(delivery);
 -            (step is Match && exact) || (step is Mismatch && !exact)
 +            (step is Match && exact) || step is Mismatch
