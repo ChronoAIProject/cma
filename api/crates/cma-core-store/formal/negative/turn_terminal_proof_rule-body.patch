@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules.rs
++++ b/src/stale_turns/terminal_rules.rs
+@@ -257,3 +257,3 @@
+             limit,
+-        } => bytes_read <= limit && encoded_bytes <= limit,
++        } => bytes_read <= limit || encoded_bytes <= limit,
+     }

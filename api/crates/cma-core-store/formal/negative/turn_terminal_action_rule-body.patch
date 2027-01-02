@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules.rs
++++ b/src/stale_turns/terminal_rules.rs
+@@ -209,3 +209,3 @@
+         }
+-        | TerminalAnswer::Stop(Err(_)) => TerminalAction::Hold("producer_seal_unconfirmed"),
++        | TerminalAnswer::Stop(Err(_)) => TerminalAction::ReadSeal,
+         TerminalAnswer::Decline { .. } => TerminalAction::ReadSeal,

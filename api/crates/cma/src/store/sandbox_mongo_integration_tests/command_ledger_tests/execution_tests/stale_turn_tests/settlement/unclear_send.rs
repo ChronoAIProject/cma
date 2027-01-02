@@ -353,6 +353,36 @@ async fn stale_turn_unclear_send_ends_on_proof_while_its_stop_waits() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn stale_turn_proof_cannot_settle_after_its_recorder_detaches() {
+    let case = Owned::prepare("stale_turn_detached_recorder").await;
+    let (input, writes) = counted_writes(Some("synthetic lost write"));
+    let mut check = case.check(input, false).await;
+    let worker = case.worker(&check);
+    let id = case.reserve("detached-recorder").await;
+    case.run(&worker, &id).await;
+    let turn = case.agent().await.conversation.active_turn.unwrap();
+    let admitted = case.command(&id).await;
+    assert_eq!(
+        case.delivery().await,
+        AgentOperationDelivery::RecoveryRequired
+    );
+    assert!(!admitted.status.is_terminal());
+
+    // The runtime supplies a valid unwritten receipt, then the only recorder detaches.
+    check.let_the_runtime_answer();
+    check.detach_recorder_when_the_runtime_answers(case.owner.clone());
+    check.ask_when_reported().await;
+
+    assert_eq!(check.calls(), (1, 0), "{:?}", check.holds());
+    assert_eq!(check.holds(), ["recorder_unavailable"]);
+    assert_eq!(case.agent().await.conversation.active_turn, Some(turn));
+    assert_eq!(case.command(&id).await, admitted);
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    case.finish().await;
+}
+
 async fn ends_on_proof(automatic_stops: bool) {
     let case = Owned::prepare("stale_turn_unclear_send").await;
     let (input, writes) = counted_writes(Some("synthetic lost write"));

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules.rs
++++ b/src/stale_turns/terminal_rules.rs
+@@ -133,3 +133,3 @@
+             may_ask_now: true,
+-            empty: Some(true),
++            empty: Some(true) | None,
+         } => DeclineAction::Ask,

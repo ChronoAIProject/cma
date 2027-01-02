@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules_spec.rs
++++ b/src/stale_turns/terminal_rules_spec.rs
+@@ -144,3 +144,3 @@
+ pub open spec fn turn_settlement_hold_rule(conflict: bool, reason: &str) -> bool {
+-    reason@ == if conflict { "terminal_conflict"@ } else { "terminal_unconfirmed"@ }
++    reason@ == if conflict { "terminal_unconfirmed"@ } else { "terminal_unconfirmed"@ }
+ }

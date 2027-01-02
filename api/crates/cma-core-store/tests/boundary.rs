@@ -1381,6 +1381,8 @@ mod snapshot_sandbox_read;
 mod stale_turn_evidence;
 #[path = "boundary/stale_turn_settlement.rs"]
 mod stale_turn_settlement;
+#[path = "boundary/stale_turn_terminal.rs"]
+mod stale_turn_terminal;
 #[path = "boundary/work_claim_authority.rs"]
 mod work_claim_authority;
 #[path = "boundary/work_envelope.rs"]
