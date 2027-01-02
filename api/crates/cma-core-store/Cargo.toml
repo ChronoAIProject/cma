@@ -4629,7 +4629,8 @@ items = [
     "sandbox_storage::runtime_cutover::rules::RetainedRow",
     "sandbox_storage::runtime_cutover::rules::RetainedRow::Held",
     "sandbox_storage::runtime_cutover::rules::RetainedRow::Ready",
-    "sandbox_storage::runtime_cutover::rules::RetainedRow::Damaged",
+    "sandbox_storage::runtime_cutover::rules::RetainedRow::Refused",
+    "sandbox_storage::runtime_cutover::rules::RetainedRow::Refused::0",
     "sandbox_storage::runtime_cutover::rules::ReceiptWrite",
     "sandbox_storage::runtime_cutover::rules::ReceiptWrite::Answered",
     "sandbox_storage::runtime_cutover::rules::ReceiptWrite::Failed",
@@ -9869,4 +9870,12 @@ items = [
     "stored_value::rules::stored_value",
     "stored_value::stored_value",
     "stored_value::text",
+]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the exact decode error from a retained Agent recovery tail."
+items = [
+    "agent_log_storage::recovery::rules::recovery_tail_read",
 ]

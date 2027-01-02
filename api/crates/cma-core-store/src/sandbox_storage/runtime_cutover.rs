@@ -11,7 +11,7 @@ use mongodb::{
 };
 
 use super::runtime_selection::{RetainedRoutes, RouteHost, COLLECTION, VERIFY_LIMIT};
-use super::sandbox_records::read_sandbox;
+use super::sandbox_records::{read_sandbox, SandboxRowSchema};
 
 pub mod rules;
 use rules::{
@@ -40,33 +40,16 @@ pub async fn prepare_native_cutover<Host: RouteHost>(
     record_initialization(routes).await
 }
 
-// formal: core — Skip a held row, return a readable Sandbox and have any other row quarantined. | sandbox_storage::runtime_cutover::rules::retained_row
-pub async fn retained_candidate<Host: RouteHost>(
-    routes: &RetainedRoutes<'_, Host>,
-    row: Document,
+// formal: core — Skip a held row, return a readable Sandbox and refuse an unreadable row. | sandbox_storage::runtime_cutover::rules::retained_row
+pub fn retained_candidate(
+    row: &Document,
+    schema: SandboxRowSchema,
 ) -> Result<Option<Sandbox>, String> {
-    match retained_row(
-        (routes.schema.quarantined)(&row),
-        read_sandbox(&row, routes.schema).ok(),
-    ) {
-        RetainedRow::Held => return Ok(None),
-        RetainedRow::Ready(sandbox) => return Ok(Some(sandbox)),
-        RetainedRow::Damaged => {}
+    match retained_row((schema.quarantined)(row), read_sandbox(row, schema)) {
+        RetainedRow::Held => Ok(None),
+        RetainedRow::Ready(sandbox) => Ok(Some(sandbox)),
+        RetainedRow::Refused(error) => Err(error.to_string()),
     }
-    let id = row
-        .get("_id")
-        .ok_or("retained Sandbox is missing its Mongo identity")?;
-    let database = routes
-        .sandboxes
-        .client()
-        .database(&routes.sandboxes.namespace().db);
-    cma_service_migrations::effect(
-        &database,
-        doc! {"holdRetainedSandbox":{"collection":"sandboxes","id":id}},
-        async { routes.host.quarantine(row).await.map_err(Error::custom) },
-    )
-    .await
-    .map_err(|error| error.to_string())
 }
 
 // formal: core — Take an inserted receipt as final, confirm an unclear answer by reading, and return any other failure. | sandbox_storage::runtime_cutover::rules::receipt_reply

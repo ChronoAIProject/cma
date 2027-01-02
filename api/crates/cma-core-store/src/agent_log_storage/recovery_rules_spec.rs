@@ -21,4 +21,14 @@ pub open spec fn recovery_head_confirmation<R>(successor: Option<&R>, confirmed:
     confirmed <==> (successor is None)
 }
 
+pub open spec fn recovery_tail_read_result<T, E>(
+    observed: &Option<Result<T, E>>, read: &Result<Option<T>, E>,
+) -> bool {
+    match observed {
+        None => *read == Ok(None),
+        Some(Ok(entry)) => *read == Ok(Some(*entry)),
+        Some(Err(error)) => *read == Err(*error),
+    }
+}
+
 }

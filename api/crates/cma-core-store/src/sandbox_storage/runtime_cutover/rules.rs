@@ -16,10 +16,10 @@ pub enum CutoverStep {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RetainedRow<T> {
+pub enum RetainedRow<T, E> {
     Held,
     Ready(T),
-    Damaged,
+    Refused(E),
 }
 
 /// The driver's answer to the receipt upsert.
@@ -51,13 +51,13 @@ pub fn cutover_step(initialized: bool, retained: Option<bool>) -> CutoverStep {
     }
 }
 
-/// Rule — A row in quarantine stays held. Any other row is used when it can be read, and is damaged when it cannot.
-#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures retained_row_rule(quarantined, decoded, row)))]
-pub fn retained_row<T>(quarantined: bool, decoded: Option<T>) -> RetainedRow<T> {
+/// Rule — A row in quarantine stays held. A fresh decode refusal halts the cutover.
+#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures retained_row_rule(quarantined, &decoded, &row)))]
+pub fn retained_row<T, E>(quarantined: bool, decoded: Result<T, E>) -> RetainedRow<T, E> {
     match decoded {
         _ if quarantined => RetainedRow::Held,
-        Some(value) => RetainedRow::Ready(value),
-        None => RetainedRow::Damaged,
+        Ok(value) => RetainedRow::Ready(value),
+        Err(error) => RetainedRow::Refused(error),
     }
 }
 
