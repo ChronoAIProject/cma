@@ -171,6 +171,8 @@ impl MongoSandboxStore {
         .ok_or_else(conflict)?;
         let generation = terminal.generation;
         let actual_image = terminal.image.to_owned();
+        let rollback_deadline = terminal.rollback_deadline;
+        let anchor_deadline = terminal.anchor_deadline;
         if let Some((_, cause)) = &publication.rollback {
             if !cause.applies_to(ctx) {
                 return Err(conflict());
@@ -204,7 +206,7 @@ impl MongoSandboxStore {
             "origin_fence": super::signed(ctx.lease.originating_fence(), "image update origin fence").map_err(corrupt)?,
             "generation": super::signed(generation, "image update terminal generation").map_err(corrupt)?,
             "target_deadline_at_ms": ctx.lease.deadline_at_ms,
-            "rollback_deadline_at_ms": terminal.rollback_deadline,
+            "rollback_deadline_at_ms": rollback_deadline,
             "rollback": publication.rollback.is_some(),
             "receipt_sha256": publication.receipt_sha256,
         };
@@ -247,7 +249,7 @@ impl MongoSandboxStore {
             None => phases.prepare_phase_c(ctx, mutation, publication.companions),
         }
         .map_err(ApplyError::Domain)?;
-        Ok((write, terminal.anchor_deadline))
+        Ok((write, anchor_deadline))
     }
 
     pub(super) async fn append_image_update_status(
