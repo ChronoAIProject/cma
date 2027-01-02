@@ -1079,3 +1079,19 @@ fn bind_requires_the_first_log_and_exact_payload_before_revision() {
     assert_eq!(turn_bind_write(payload(true, true, true, u64::MAX)), Corrupt);
     assert_eq!(turn_bind_write(payload(true, true, true, 9)), Write(10));
 }
+
+#[test]
+fn drive_stops_at_cutoff_and_prioritizes_renewal_loss() {
+    use DriveObservation::*;
+    use DriveStep::*;
+    assert_eq!(turn_drive::<u64>(Start { remaining: 0 }), Abort);
+    assert_eq!(turn_drive::<u64>(Start { remaining: 1 }), Execute);
+    for (renewal_ended, completed, expected) in [
+        (true, Some(7), Retry),
+        (true, None, Retry),
+        (false, None, Retry),
+        (false, Some(7), Settle(7)),
+    ] {
+        assert_eq!(turn_drive(Poll { renewal_ended, completed }), expected);
+    }
+}

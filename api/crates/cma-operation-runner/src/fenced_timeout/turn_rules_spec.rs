@@ -363,4 +363,15 @@ pub open spec fn turn_bind_write_result(evidence: BindEvidence<'_>, step: BindWr
         }
     }
 }
+
+pub open spec fn turn_drive_result<A>(observed: DriveObservation<A>, step: DriveStep<A>) -> bool {
+    match step {
+        DriveStep::Abort => observed matches DriveObservation::Start { remaining } && remaining == 0,
+        DriveStep::Execute => observed matches DriveObservation::Start { remaining } && remaining > 0,
+        DriveStep::Retry => observed matches DriveObservation::Poll { renewal_ended, completed }
+            && (renewal_ended || completed is None),
+        DriveStep::Settle(attempt) => observed matches DriveObservation::Poll { renewal_ended, completed }
+            && !renewal_ended && completed == Some(attempt),
+    }
+}
 }

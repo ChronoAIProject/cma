@@ -1052,3 +1052,44 @@ pub fn turn_bind_write(evidence: BindEvidence<'_>) -> BindWrite {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DriveObservation<A> {
+    Start { remaining: u128 },
+    Poll { renewal_ended: bool, completed: Option<A> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriveStep<A> {
+    Abort,
+    Execute,
+    Retry,
+    Settle(A),
+}
+
+// Rule — An exhausted lease prevents execution. A finished renewal wins even against a ready attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_drive_result(observed, step),
+))]
+pub fn turn_drive<A: Copy>(observed: DriveObservation<A>) -> DriveStep<A> {
+    match observed {
+        DriveObservation::Start { remaining } => {
+            if remaining == 0 {
+                DriveStep::Abort
+            } else {
+                DriveStep::Execute
+            }
+        }
+        DriveObservation::Poll { renewal_ended, completed } => {
+            if renewal_ended {
+                return DriveStep::Retry;
+            }
+            match completed {
+                Some(attempt) => DriveStep::Settle(attempt),
+                None => DriveStep::Retry,
+            }
+        }
+    }
+}
