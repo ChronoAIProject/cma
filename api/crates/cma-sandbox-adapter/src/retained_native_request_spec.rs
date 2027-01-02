@@ -121,4 +121,45 @@ pub open spec fn native_home_projection_rule(
     &&& source
 }
 
+pub open spec fn network_fields_view<'a>(network: &Option<Vec<ClaimField<'a>>>) -> Option<Seq<ClaimField<'a>>> {
+    match network {
+        None => None,
+        Some(fields) => Some(fields@),
+    }
+}
+
+pub open spec fn native_request_segments<'a>(
+    parts: &NativeRequestParts<'a>,
+    labels: Seq<ClaimField<'a>>,
+    network: Option<Seq<ClaimField<'a>>>,
+    header: Seq<ClaimField<'a>>,
+    image: Seq<ClaimField<'a>>,
+    template: Seq<ClaimField<'a>>,
+    pod: Seq<ClaimField<'a>>,
+    with_network: Seq<ClaimField<'a>>,
+    with_group: Seq<ClaimField<'a>>,
+    result: Seq<ClaimField<'a>>,
+) -> bool {
+    &&& native_request_fields_rule(Seq::empty(), parts.header, header)
+    &&& image =~= header + labels
+    &&& native_policy_projection_rule(image, parts.template_home, template)
+    &&& native_pod_prefix_rule(template, parts.service_account, parts.runtime_class, parts.image_pull_secrets@, pod)
+    &&& with_network =~= match network {
+        None => pod.push(Absent),
+        Some(network) => pod.push(Present) + network,
+    }
+    &&& native_fs_group_rule(with_network, parts.fs_group, with_group)
+    &&& native_home_projection_rule(with_group, parts.home, result)
+}
+
+pub open spec fn native_request_encoding<'a>(
+    parts: &NativeRequestParts<'a>,
+    labels: Seq<ClaimField<'a>>,
+    network: Option<Seq<ClaimField<'a>>>,
+    result: Seq<ClaimField<'a>>,
+) -> bool {
+    exists |header, image, template, pod, with_network, with_group|
+        #[trigger] native_request_segments(parts, labels, network, header, image, template, pod, with_network, with_group, result)
+}
+
 }

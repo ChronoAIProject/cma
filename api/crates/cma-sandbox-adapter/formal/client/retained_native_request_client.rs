@@ -3,7 +3,7 @@ use cma_sandbox_adapter::retained_native_request::{
     append_native_field_count, append_native_field_presence, append_native_fs_group,
     append_native_home_projection, append_native_label_pair, append_native_pod_prefix,
     append_native_policy_projection, append_native_port, append_native_request_fields,
-    NativeRequestHeader, RetainedPort,
+    encode_native_request, native_request_segments, NativeRequestHeader, NativeRequestParts, RetainedPort,
 };
 use cma_sandbox_contract::native_authority::ClaimField::{self, Absent, Count, Flag, Number, Present, Signed, Text};
 use vstd::prelude::*;
@@ -162,6 +162,32 @@ pub fn check_native_fs_group(group: Option<()>) {
     let mut explicit = Vec::new();
     append_native_fs_group(&mut explicit, Some(()));
     assert(inherited@ =~= seq![Absent] && explicit@ =~= seq![Present, Number(0)]);
+}
+
+pub fn check_native_request_encoding(parts: NativeRequestParts<'_>) {
+    let ghost original = parts;
+    let mut labels = Vec::new();
+    labels.push(Count(1));
+    labels.push(Text("label"));
+    labels.push(Text("value"));
+    let ghost label_fields = labels@;
+    let fields = encode_native_request(parts, labels, None);
+    assert(exists |header, image, template, pod, network, group| #[trigger] native_request_segments(&original, label_fields, None, header, image, template, pod, network, group, fields@)); // checks native_request_encoding with retained_native_request_client::check_native_request_encoding in boundary::retained_native_identity::request_fields_preserve_all_tags_and_original_values
+    proof {
+        let (header, image, template, pod, network, group) = choose |header: Seq<ClaimField>, image: Seq<ClaimField>, template: Seq<ClaimField>, pod: Seq<ClaimField>, network: Seq<ClaimField>, group: Seq<ClaimField>|
+            #[trigger] native_request_segments(&original, label_fields, None, header, image, template, pod, network, group, fields@);
+        assert(native_request_segments(&original, label_fields, None, header, image, template, pod, network, group, fields@));
+        assert(header.len() == 11);
+        assert(label_fields =~= seq![Count(1usize), Text("label"), Text("value")]);
+        assert(image.len() == 14);
+        assert(image[11] == Count(1));
+        assert(template[11] == image[11]);
+        assert(pod[11] == template[11]);
+        assert(network[11] == pod[11]);
+        assert(group[11] == network[11]);
+        assert(fields@[11] == group[11]);
+    }
+    assert(fields@.len() > 11 && fields@[11] == Count(1));
 }
 
 }

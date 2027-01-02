@@ -160,7 +160,7 @@ fn request_fields_preserve_all_tags_and_original_values() {
             template_name: "data".into(),
             template_generation: "8".into(),
         };
-        fields.clear();
+        let mut fields = Vec::new();
         append_native_policy_projection(&mut fields, &policy);
         assert!(same_claim_fields(
             &fields,

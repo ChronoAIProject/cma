@@ -105,6 +105,15 @@ check = "exports"
 text = "Encode exact native Claim request fields before comparing retained authority."
 items = [
     "retained_native_request",
+    "retained_native_request::encode_native_request",
+    "retained_native_request::NativeRequestParts",
+    "retained_native_request::NativeRequestParts::header",
+    "retained_native_request::NativeRequestParts::template_home",
+    "retained_native_request::NativeRequestParts::service_account",
+    "retained_native_request::NativeRequestParts::runtime_class",
+    "retained_native_request::NativeRequestParts::image_pull_secrets",
+    "retained_native_request::NativeRequestParts::fs_group",
+    "retained_native_request::NativeRequestParts::home",
     "retained_native_request::RetainedPort",
     "retained_native_request::RetainedPort::Name",
     "retained_native_request::RetainedPort::Name::0",

@@ -65,6 +65,7 @@ pub fn append_native_port<'a>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct NativeRequestHeader<'a> {
     pub runtime_generation: u64,
     pub name: &'a str,
@@ -222,4 +223,68 @@ pub fn append_native_home_projection<'a>(
         assert(fields@[start + 1] == allocation[start + 1]);
         assert(native_policy_projection_rule(fields@.take(start + 2), &request.policy, fields@.take(stop)));
     }
+}
+
+/// The provider's original request values that do not require a library traversal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeRequestParts<'a> {
+    pub header: NativeRequestHeader<'a>,
+    pub template_home: &'a HomeVolumePolicy,
+    pub service_account: &'a str,
+    pub runtime_class: Option<&'a str>,
+    pub image_pull_secrets: &'a [String],
+    pub fs_group: Option<()>,
+    pub home: &'a HomeVolumeRequest,
+}
+
+/// Rule — Encode the entire request with the ordered library observations in their original positions.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures native_request_encoding(&parts, image_labels@, network_fields_view(&network), result@),
+))]
+pub fn encode_native_request<'a>(
+    parts: NativeRequestParts<'a>,
+    image_labels: Vec<ClaimField<'a>>,
+    network: Option<Vec<ClaimField<'a>>>,
+) -> Vec<ClaimField<'a>> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! {
+        let ghost old_image_labels = image_labels@;
+        let ghost old_network = network_fields_view(&network);
+    }
+    let mut image_labels = image_labels;
+    let mut network = network;
+    let mut fields = Vec::new();
+    append_native_request_fields(&mut fields, parts.header);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost header = fields@; }
+    fields.append(&mut image_labels);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost image = fields@; }
+    append_native_policy_projection(&mut fields, parts.template_home);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost template = fields@; }
+    append_native_pod_prefix(
+        &mut fields,
+        parts.service_account,
+        parts.runtime_class,
+        parts.image_pull_secrets,
+    );
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost pod = fields@; }
+    append_native_field_presence(&mut fields, network.is_some());
+    if let Some(rules) = &mut network {
+        fields.append(rules);
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost with_network = fields@; }
+    append_native_fs_group(&mut fields, parts.fs_group);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost with_group = fields@; }
+    append_native_home_projection(&mut fields, parts.home);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(native_request_segments(&parts, old_image_labels, old_network,
+            header, image, template, pod, with_network, with_group, fields@));
+    }
+    fields
 }

@@ -5,10 +5,8 @@ use cma_sandbox_adapter::retained_native_identity::{
     append_claim_metadata, same_retained_cleanup, RetainedCleanup,
 };
 use cma_sandbox_adapter::retained_native_request::{
-    append_native_field_count, append_native_field_presence, append_native_fs_group,
-    append_native_home_projection, append_native_label_pair, append_native_pod_prefix,
-    append_native_policy_projection, append_native_port, append_native_request_fields,
-    NativeRequestHeader, RetainedPort,
+    append_native_field_count, append_native_field_presence, append_native_label_pair,
+    append_native_port, encode_native_request, NativeRequestHeader, NativeRequestParts, RetainedPort,
 };
 use cma_sandbox_contract::native_authority::{
     same_claim_fields,
@@ -34,9 +32,69 @@ pub use request_fields as retained_native_request_fields;
 
 // formal: blocked — Borrow the complete ordered request, including typed network rules and image labels. | k8s-openapi and BTreeMap traversal | Walk both original typed collections in their existing order and use the checked field encoders. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
 pub fn request_fields(request: &NativePoolClaimRequest) -> Vec<ClaimField<'_>> {
-    let mut fields = ClaimFields(Vec::new());
-    fields.claim_request(request);
-    fields.0
+    let NativePoolClaimRequest {
+        pool,
+        home,
+        runtime_generation,
+    } = request;
+    let NativePoolBinding {
+        spec,
+        pod_policy,
+        name,
+        uid,
+        template_name,
+        template_uid,
+        config_sha256,
+    } = pool;
+    let NativePoolSpec {
+        cold_canary,
+        generation,
+        image,
+        cpu_millis,
+        memory_mib,
+        home: template_home,
+    } = spec;
+    let NativePoolPodPolicy {
+        runtime_class,
+        service_account,
+        image_pull_secrets,
+        template_network_policy,
+        fs_group_change_policy,
+    } = pod_policy;
+    let RuntimeImage { uri, labels } = image;
+    let header = NativeRequestHeader {
+        runtime_generation: *runtime_generation,
+        name,
+        uid,
+        template_name,
+        template_uid,
+        config_sha256,
+        cold_canary: *cold_canary,
+        generation: *generation,
+        uri,
+        cpu_millis: *cpu_millis,
+        memory_mib: *memory_mib,
+    };
+    let mut image_labels = ClaimFields(Vec::new());
+    image_labels.string_map(labels);
+    let network = template_network_policy.as_ref().map(|policy| {
+        let mut fields = ClaimFields(Vec::new());
+        fields.network_policy(policy);
+        fields.0
+    });
+    encode_native_request(
+        NativeRequestParts {
+            header,
+            template_home,
+            service_account,
+            runtime_class: runtime_class.as_deref(),
+            image_pull_secrets,
+            fs_group: fs_group_change_policy.map(|NativeFsGroupChangePolicy::OnRootMismatch| ()),
+            home,
+        },
+        image_labels.0,
+        network,
+    )
 }
 
 /// Borrow the exact recorded Claim, including its own complete request.
@@ -138,73 +196,6 @@ impl<'a> ClaimFields<'a> {
         for (key, value) in values {
             append_native_label_pair(&mut self.0, key, value);
         }
-    }
-
-    // formal: blocked — Borrow and encode every original request coordinate. | cross-crate forwarding | Supply the actual binding, original template and allocated Home, original labels and original Pod policy. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
-    fn claim_request(&mut self, request: &'a NativePoolClaimRequest) {
-        let NativePoolClaimRequest {
-            pool,
-            home,
-            runtime_generation,
-        } = request;
-        let NativePoolBinding {
-            spec,
-            pod_policy,
-            name,
-            uid,
-            template_name,
-            template_uid,
-            config_sha256,
-        } = pool;
-        let NativePoolSpec {
-            cold_canary,
-            generation,
-            image,
-            cpu_millis,
-            memory_mib,
-            home: template_home,
-        } = spec;
-        let RuntimeImage { uri, labels } = image;
-        append_native_request_fields(
-            &mut self.0,
-            NativeRequestHeader {
-                runtime_generation: *runtime_generation,
-                name,
-                uid,
-                template_name,
-                template_uid,
-                config_sha256,
-                cold_canary: *cold_canary,
-                generation: *generation,
-                uri,
-                cpu_millis: *cpu_millis,
-                memory_mib: *memory_mib,
-            },
-        );
-        self.string_map(labels);
-        append_native_policy_projection(&mut self.0, template_home);
-        self.pod_policy(pod_policy);
-        append_native_home_projection(&mut self.0, home);
-    }
-
-    // formal: blocked — Borrow the actual Pod policy. | cross-crate forwarding and k8s-openapi | Retain account, runtime class, pull secrets, typed policy and explicit group setting. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records
-    fn pod_policy(&mut self, policy: &'a NativePoolPodPolicy) {
-        let NativePoolPodPolicy {
-            runtime_class,
-            service_account,
-            image_pull_secrets,
-            template_network_policy,
-            fs_group_change_policy,
-        } = policy;
-        append_native_pod_prefix(
-            &mut self.0,
-            service_account,
-            runtime_class.as_deref(),
-            image_pull_secrets,
-        );
-        self.option(template_network_policy.as_ref(), Self::network_policy);
-        let group = fs_group_change_policy.map(|NativeFsGroupChangePolicy::OnRootMismatch| ());
-        append_native_fs_group(&mut self.0, group);
     }
 
     // formal: blocked — Borrow both typed network policy lists in order. | k8s-openapi | Borrow the original direction, peers and ports with their presence and exact count. | boundary::retained_native_identity::native_provider_identity_matches_exact_typed_records

@@ -67,6 +67,7 @@ pub use connection::{
     RemoteKubernetesConfig,
 };
 pub(crate) use model::{handle, parse_handle, ready};
+pub use cma_sandbox_contract::native_authority::ClaimField;
 pub use model::{native_member_identity, AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};

@@ -186,11 +186,43 @@ fn native_provider_identity_matches_exact_typed_records() {
         changed.pool.pod_policy.template_network_policy = Some(parse(&value));
         check(&changed, false);
     }
+    for (field, value) in [("from", json!([])), ("ports", json!([]))] {
+        let mut policy = network.clone();
+        policy["ingress"][1][field] = value;
+        let mut changed = original.clone();
+        changed.pool.pod_policy.template_network_policy = Some(parse(&policy));
+        check(&changed, false);
+    }
+    let mut policy = network.clone();
+    policy["ingress"].as_array_mut().unwrap().reverse();
+    let mut changed = original.clone();
+    changed.pool.pod_policy.template_network_policy = Some(parse(&policy));
+    check(&changed, false);
+    let mut policy = network.clone();
+    policy["ingress"][0]["from"][0]["namespaceSelector"]["matchLabels"] =
+        json!({"tier": "blue", "team": "a"});
+    let mut changed = original.clone();
+    changed.pool.pod_policy.template_network_policy = Some(parse(&policy));
+    check(&changed, true);
+
     let mut changed = original.clone();
     changed.pool.pod_policy.template_network_policy = None;
     check(&changed, false);
     let mut changed = original.clone();
     changed.pool.pod_policy.image_pull_secrets.reverse();
+    check(&changed, false);
+    let mut changed = original.clone();
+    changed.pool.spec.generation += 1;
+    check(&changed, false);
+    let mut changed = original.clone();
+    changed.pool.spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
+    check(&changed, false);
+    let mut changed = original.clone();
+    changed.home.policy.mode = HomeVolumeMode::NativeVctEmptyV1;
+    check(&changed, false);
+    let mut changed = original.clone();
+    changed.pool.pod_policy.fs_group_change_policy =
+        Some(layer3_adapter::agent_sandbox::NativeFsGroupChangePolicy::OnRootMismatch);
     check(&changed, false);
     let mut changed = original.clone();
     changed.runtime_generation += 1;
