@@ -12,6 +12,8 @@ mod renewal_verification;
 
 #[path = "boundary/access_renewal.rs"]
 mod access_renewal;
+#[path = "boundary/renewal_checks.rs"]
+mod renewal_checks;
 
 #[path = "boundary/access_consent.rs"]
 mod access_consent;

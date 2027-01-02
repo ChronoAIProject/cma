@@ -1,0 +1,7 @@
+--- a/src/renewal_checks_spec.rs
++++ b/src/renewal_checks_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    result <==> incarnation && generation && holder
++    incarnation && generation && holder ==> result
+ }

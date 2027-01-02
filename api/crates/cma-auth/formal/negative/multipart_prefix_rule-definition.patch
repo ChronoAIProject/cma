@@ -1,0 +1,7 @@
+--- a/src/renewal_checks_spec.rs
++++ b/src/renewal_checks_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn multipart_prefix_rule(bytes: &[u8], result: bool) -> bool {
+-    result <==> media_prefix(bytes@, 0)
++    result ==> media_prefix(bytes@, 0)
+ }

@@ -12,6 +12,7 @@ use super::persistence::{DurableSubjectTokens, SecretValue};
 use super::{persistence::SubjectAuthState, AuthState};
 #[path = "refresh_exchange.rs"]
 mod exchange;
+pub(super) use exchange::multipart;
 
 const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
 

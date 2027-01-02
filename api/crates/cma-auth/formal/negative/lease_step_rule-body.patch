@@ -1,0 +1,7 @@
+--- a/src/renewal_checks.rs
++++ b/src/renewal_checks.rs
+@@ -62,3 +62,3 @@
+                     Some(None) => CheckExpiry,
+-                    Some(Some(true)) => Wait,
++                    Some(Some(true)) => Write,
+                     _ => Write,

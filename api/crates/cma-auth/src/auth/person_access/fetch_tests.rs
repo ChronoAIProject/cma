@@ -6,7 +6,13 @@ async fn a_refused_header_or_chunk_stops_before_the_next_read() {
         atomic::{AtomicUsize, Ordering},
         Arc,
     };
-    for (linked, expected) in [(true, 0), (false, 2)] {
+    for (linked, content_type, expected) in [
+        (true, None, 0),
+        (false, None, 2),
+        (false, Some(&b"application/json"[..]), 2),
+        (false, Some(&b" \tMuLtIpArT/mixed"[..]), 0),
+        (false, Some(&b"\x80"[..]), 0),
+    ] {
         let reads = Arc::new(AtomicUsize::new(0));
         let count = reads.clone();
         let body = reqwest::Body::wrap_stream(futures_util::stream::iter(
@@ -18,6 +24,12 @@ async fn a_refused_header_or_chunk_stops_before_the_next_read() {
                 }),
         ));
         let mut reply = axum::http::Response::new(body);
+        if let Some(value) = content_type {
+            reply.headers_mut().insert(
+                header::CONTENT_TYPE,
+                header::HeaderValue::from_bytes(value).unwrap(),
+            );
+        }
         if linked {
             reply
                 .headers_mut()

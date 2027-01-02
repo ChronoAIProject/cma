@@ -21,6 +21,7 @@ mod bots;
 mod browser_login;
 mod browser_origins;
 mod browser_session;
+pub(crate) use browser_session::expiry_is_live;
 mod browser_session_retry;
 #[cfg(verus_keep_ghost)]
 include!("browser_session_retry_exports_spec.rs");

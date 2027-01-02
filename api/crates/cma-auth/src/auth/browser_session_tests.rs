@@ -499,3 +499,42 @@ async fn both_browser_readers_preserve_deletion_gating_and_fail_closed() {
         }
     }
 }
+
+#[test]
+fn stored_tokens_and_lease_fencing_require_a_strictly_later_expiry() {
+    let epoch = SystemTime::UNIX_EPOCH;
+    let tick = Duration::from_nanos(1);
+    let expiry = epoch + Duration::from_secs(10);
+    let mut row = SubjectAuthState::new(
+        SubjectId::new("fixture-owner"),
+        Authorization::none(),
+        Profile::default(),
+        Some(DurableSubjectTokens {
+            access_token: SecretValue::new("fixture-access".into()),
+            refresh_token: None,
+            expires_at: expiry,
+        }),
+    );
+    for (now, live) in [
+        (expiry + tick, false),
+        (expiry, false),
+        (expiry - tick, true),
+    ] {
+        assert_eq!(expiry_is_live(expiry, now), live);
+        assert_eq!(row.usable_tokens(now).is_some(), live);
+    }
+    for (expires_at, valid) in [(epoch - tick, false), (epoch, false), (epoch + tick, true)] {
+        row.refresh_lease = Some(crate::SubjectRefreshLease {
+            holder: "fixture-holder".into(),
+            expires_at,
+        });
+        if valid {
+            assert!(row.validate().is_ok());
+        } else {
+            assert!(matches!(
+                row.validate(),
+                Err(layer2_core::StoreError::Malformed(reason)) if reason == "subject auth fencing is invalid"
+            ));
+        }
+    }
+}

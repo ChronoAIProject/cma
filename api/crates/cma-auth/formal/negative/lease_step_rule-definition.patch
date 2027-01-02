@@ -1,0 +1,7 @@
+--- a/src/renewal_checks_spec.rs
++++ b/src/renewal_checks_spec.rs
+@@ -10,3 +10,3 @@
+             &&& result is CheckDue <==> current && !first && due.is_none()
+-            &&& result is Reject <==> inspect && !same
++            &&& result is Reject ==> inspect && !same
+             &&& result is CheckExpiry <==> inspect && same && lease.is_some() && lease.unwrap().is_none()

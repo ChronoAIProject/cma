@@ -1,0 +1,7 @@
+--- a/src/renewal_checks.rs
++++ b/src/renewal_checks.rs
+@@ -147,3 +147,3 @@
+     bytes.len() - i >= 10
+-        && matches!(bytes[i], b'm' | b'M')
++        && matches!(bytes[i], b'm')
+         && matches!(bytes[i + 1], b'u' | b'U')

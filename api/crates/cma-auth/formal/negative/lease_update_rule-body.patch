@@ -2,6 +2,6 @@
 +++ b/src/access_renewal.rs
 @@ -223,3 +223,3 @@
  ) -> LeaseUpdate {
--    if !incarnation || !generation || !holder || matches!(live, Some(false)) {
-+    if !incarnation || !generation || matches!(live, Some(false)) {
-         LeaseUpdate::Lost
+-    if !crate::renewal_checks::lease_matches(incarnation, generation, holder)
++    if !(incarnation && generation)
+         || matches!(live, Some(false))

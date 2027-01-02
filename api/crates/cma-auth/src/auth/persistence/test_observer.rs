@@ -231,6 +231,8 @@ impl AuthStore for ObservedAuthStore {
         revision: u64,
         state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
+        #[cfg(test)]
+        self.observe("replace_subject").await;
         self.inner
             .replace_subject(incarnation, revision, state)
             .await

@@ -1,0 +1,7 @@
+--- a/src/renewal_checks.rs
++++ b/src/renewal_checks.rs
+@@ -127,3 +127,3 @@
+                 None => CheckExpiry,
+-                Some(true) if !exact || expiry => Retain,
++                Some(true) if !exact || expiry || same => Retain,
+                 _ => Changed,

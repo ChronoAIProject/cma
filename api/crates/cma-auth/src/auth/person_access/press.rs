@@ -23,8 +23,8 @@ use crate::{
         RequestStep,
     },
     auth::{
-        http_projection::IdentityMarker, middleware::identity_failure, nyxid_proxy::jwt, refresh,
-        AuthState, RequestAuth,
+        expiry_is_live, http_projection::IdentityMarker, middleware::identity_failure,
+        nyxid_proxy::jwt, refresh, AuthState, RequestAuth,
     },
     person_access::AccountState,
     SubjectAuthState,
@@ -97,18 +97,18 @@ fn checked<T, E>(auth: &AuthState, answer: Result<Option<T>, E>) -> Result<T, Re
     }
 }
 
-// formal: no decision — Read lifetime and text separately without retaining the credential.
+// formal: core — Sample the clock once and report strict liveness separately from nonblank text. | rules::browser_expiry_is_live
 fn token_fields(row: &SubjectAuthState) -> Option<(bool, bool)> {
     let now = SystemTime::now();
     row.tokens.as_ref().map(|token| {
         (
-            token.expires_at > now,
+            expiry_is_live(token.expires_at, now),
             !token.access_token.expose().trim().is_empty(),
         )
     })
 }
 
-// formal: blocked — Check headers and mode before the offer, forward the row checked by SubjectAuthState::validate to renewal and recheck standing after the mark. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle wakes only for a live token. See auth::person_access::tests::request_order_tests::only_the_complete_published_handle_queues_renewal. | async, HTTP and MongoDB | Decided by access_request::press_action, credential_claims::signed_person, access_offer::offer_step, person_access::complete_row, fencing::SubjectFencing::validate, person_access::renewal and access_gap::press_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
+// formal: blocked — Check headers and mode before the offer, forward the row checked by SubjectAuthState::validate to renewal and recheck standing after the mark. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle wakes only for a live token. See auth::person_access::tests::request_order_tests::only_the_complete_published_handle_queues_renewal. | async, HTTP and MongoDB | Decided by access_request::press_action, credential_claims::signed_person, rules::browser_expiry_is_live, access_offer::offer_step, person_access::complete_row, fencing::SubjectFencing::validate, person_access::renewal and access_gap::press_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
 async fn reconcile(
     auth: &Arc<AuthState>,
     headers: &axum::http::HeaderMap,
@@ -229,7 +229,8 @@ async fn reconcile(
             _ => return Err(identity_failure()),
         }
     }
-    if press_action(Event::Proof(identity.expires_at > SystemTime::now())) != Action::Mark {
+    let live = expiry_is_live(identity.expires_at, SystemTime::now());
+    if press_action(Event::Proof(live)) != Action::Mark {
         return Err(denied());
     }
     let mark = checked(auth, auth.store.access_mark(&owner).await)?;
