@@ -16,18 +16,17 @@ pub(crate) struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
+    // formal: blocked — Compare retained route material with the selected connection and repository requirement. | cross-crate call | cma-auth proves consent_targets::key_scope. CMA compares its selected pair and retained repository with the stored route. | store::sandbox_mongo_integration_tests::released_runtime_revival_tests::revive_successor_tests::cleared_connection_uses_only_revised_services_for_consent_and_mint
     pub(crate) fn matches_connection(&self, sandbox: &Sandbox) -> bool {
-        let expected = sandbox.credential.selected_connection();
+        let scope = super::owner_tokens::credential_key_scope(sandbox);
+        let expected = scope.connection.as_ref();
         match (expected, &self.github_route) {
             (None, None) => true,
             (Some(selection), Some(route)) => {
                 selection.service.as_str() == crate::trigger::GITHUB_SERVICE
                     && selection.connection_id == route.service_id
                     && route.is_valid()
-                    && match (
-                        sandbox.credential.selected_repository_connection(),
-                        &route.repository_scope,
-                    ) {
+                    && match (scope.repository, &route.repository_scope) {
                         (None, None) => true,
                         (Some(initial), Some(scope)) => {
                             use layer2_core::sandbox::RepositoryCredentialRequirement as Need;

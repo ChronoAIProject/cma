@@ -174,3 +174,52 @@ async fn a_refused_selected_connection_stops_before_scope_preparation_and_dispat
     assert!(custody.intent.lock().unwrap().is_none());
     server.abort();
 }
+
+#[test]
+fn pending_key_hashes_service_names_before_connection_substitution() {
+    use crate::sandbox::worker::credential_rotation::retained_pending_requires_replacement;
+    use layer2_core::sandbox::{
+        InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialSource,
+        SandboxServiceGrant, ServiceConnectionSelection,
+    };
+
+    let mut parent = sandbox();
+    let git = ServiceId::new(crate::trigger::GITHUB_SERVICE);
+    let model = ServiceId::new("service-a");
+    parent.credential.reaches.push(git.clone());
+    parent.credential.source = SandboxCredentialSource::ManagedConnection {
+        initial: InitialServiceConnection {
+            selection: ServiceConnectionSelection {
+                service: git.clone(),
+                connection_id: "exact".into(),
+            },
+            requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+            repository: "fixture/private".into(),
+        },
+    };
+    let extra = ServiceId::new("calendar");
+    parent.credential.service_grants.push(SandboxServiceGrant {
+        services: vec![extra.clone()],
+        authorized_by: parent.owner.clone(),
+        authorized_at: parent.updated_at.clone(),
+        credential_generation_floor: 1,
+    });
+    let scope = crate::sandbox::credential_key_scope(&parent);
+    assert_eq!(scope.services, [git, extra.clone(), model.clone()]);
+    assert_eq!(
+        scope.consent,
+        std::collections::BTreeSet::from([extra, ServiceId::new("exact"), model])
+    );
+    assert_eq!(
+        scope.repository,
+        parent.credential.source.initial_connection()
+    );
+    let mut pending = material(parent.owner.clone(), "pending").authority;
+    pending.generation = 2;
+    pending.grant_fingerprint = layer2_core::profiles::content_digest(&scope.services).unwrap();
+    parent.credential.pending = Some(pending);
+    parent.credential.key_generation = 2;
+    assert!(!retained_pending_requires_replacement(&parent).unwrap());
+    parent.credential.service_grants.clear();
+    assert!(retained_pending_requires_replacement(&parent).unwrap());
+}

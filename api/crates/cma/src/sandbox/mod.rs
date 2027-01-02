@@ -17,7 +17,7 @@ mod lifecycle_failure;
 pub(crate) use lifecycle_failure::{discovery_batch_id, OWNED_AGENT_DISCOVERY_DEADLINE};
 pub(crate) mod ownership_retry_hint;
 pub(crate) use credential::owner_tokens::{
-    effective_credential_services, issuance_connection_ref, ServiceAccessOwnerTokens,
+    credential_key_scope, issuance_connection_ref, ServiceAccessOwnerTokens,
 };
 mod home;
 mod home_native;

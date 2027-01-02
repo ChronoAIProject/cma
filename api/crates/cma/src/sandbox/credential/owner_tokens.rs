@@ -3,7 +3,10 @@ use super::*;
 use crate::{auth::AuthState, store::MongoSandboxStore};
 use cma_auth::auth::owner_renewal_rules::ApprovalBearerRoute;
 use layer2_core::sandbox::agent_io::CommandAuthorizationError;
-use layer2_core::{sandbox::RetirementAuthorityVersion, ServiceId};
+use layer2_core::sandbox::{
+    InitialServiceConnection, RetirementAuthorityVersion, ServiceConnectionSelection,
+};
+use layer2_core::ServiceId;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -228,32 +231,87 @@ fn renewal_authority_error(error: CommandAuthorizationError) -> CredentialError 
     }
 }
 
+pub(crate) struct CredentialKeyScope<'a> {
+    pub(crate) services: Vec<ServiceId>,
+    pub(crate) connection: Option<ServiceConnectionSelection>,
+    pub(super) repository: Option<&'a InitialServiceConnection>,
+    pub(super) consent: BTreeSet<ServiceId>,
+}
+
+// formal: blocked — Collect consent IDs as a set and sort and deduplicate only the unrevised service union. | cross-crate call | cma-auth proves consent_targets::key_scope. CMA passes the revision including an absent connection, the initial pair, reaches and every grant. | store::sandbox_mongo_integration_tests::released_runtime_revival_tests::revive_successor_tests::cleared_connection_uses_only_revised_services_for_consent_and_mint
+pub(crate) fn credential_key_scope(sandbox: &Sandbox) -> CredentialKeyScope<'_> {
+    let state = &sandbox.credential;
+    let initial = state.source.initial_connection();
+    let revision = state.service_scope.as_ref().map(|scope| {
+        let services = scope
+            .services
+            .iter()
+            .map(ServiceId::as_str)
+            .collect::<Vec<_>>();
+        let connection = scope
+            .connection
+            .as_ref()
+            .map(|row| (row.service.as_str(), row.connection_id.as_str()));
+        (services, connection)
+    });
+    let own = state
+        .reaches
+        .iter()
+        .map(ServiceId::as_str)
+        .collect::<Vec<_>>();
+    let grants = state
+        .service_grants
+        .iter()
+        .flat_map(|grant| &grant.services)
+        .map(ServiceId::as_str)
+        .collect::<Vec<_>>();
+    let scope = cma_auth::consent_targets::key_scope(
+        revision
+            .as_ref()
+            .map(|(names, pair)| (names.as_slice(), *pair)),
+        initial.map(|row| {
+            (
+                row.selection.service.as_str(),
+                row.selection.connection_id.as_str(),
+            )
+        }),
+        &own,
+        &grants,
+    );
+    let services = scope.services.into_iter().map(ServiceId::new);
+    CredentialKeyScope {
+        services: if scope.revised {
+            services.collect()
+        } else {
+            services.collect::<BTreeSet<_>>().into_iter().collect()
+        },
+        connection: scope
+            .connection
+            .map(|(service, id)| ServiceConnectionSelection {
+                service: ServiceId::new(service),
+                connection_id: id.to_owned(),
+            }),
+        repository: initial.filter(|_| scope.retains_initial),
+        consent: scope.consent.into_iter().map(ServiceId::new).collect(),
+    }
+}
+
+// formal: blocked — Compare the issuance generation and stored digest to the current consent set. | cross-crate call | cma-auth proves consent_targets::key_scope. CMA projects its selected connection and hashes its consent targets. | store::native_retirement_action::capture::tests::seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fence
 pub(crate) fn issuance_connection_ref(
     sandbox: &Sandbox,
     issuance: &crate::sandbox::CredentialIssuance,
 ) -> Option<String> {
-    let selected = sandbox.credential.selected_connection()?;
+    let scope = credential_key_scope(sandbox);
+    let selected = scope.connection?;
     let original = issuance.owner_authority?;
     let generation_floor = sandbox.credential.service_access_generation_floor();
-    (issuance.generation > generation_floor
-        && original.scope == retirement_scope(&effective_credential_services(sandbox)))
-    .then(|| selected.connection_id.clone())
+    (issuance.generation > generation_floor && original.scope == retirement_scope(&scope.consent))
+        .then_some(selected.connection_id)
 }
 
-pub(crate) fn effective_credential_services(sandbox: &Sandbox) -> BTreeSet<ServiceId> {
-    let selected = sandbox.credential.selected_connection();
-    sandbox
-        .credential
-        .effective_reaches()
-        .into_iter()
-        .map(|service| {
-            selected
-                .filter(|connection| connection.service == service)
-                .map_or(service, |connection| {
-                    ServiceId::new(connection.connection_id.clone())
-                })
-        })
-        .collect()
+// formal: no decision — Forward the consent set for the two retirement observations.
+fn effective_credential_services(sandbox: &Sandbox) -> BTreeSet<ServiceId> {
+    credential_key_scope(sandbox).consent
 }
 
 fn retirement_scope(required: &BTreeSet<ServiceId>) -> [u8; 32] {

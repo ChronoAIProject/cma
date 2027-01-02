@@ -86,4 +86,31 @@ pub open spec fn inline_scope_rule(step: InlineStep, result: ScopeChange) -> boo
     }
 }
 
+pub open spec fn consent_target(service: &str, connection: Option<(&str, &str)>) -> Seq<char> {
+    match connection {
+        Some((name, id)) if name@ == service@ => id@,
+        _ => service@,
+    }
+}
+
+pub open spec fn key_scope_rule(
+    revision: Option<(&[&str], Option<(&str, &str)>)>,
+    initial: Option<(&str, &str)>,
+    own: &[&str],
+    grants: &[&str],
+    result: KeyScope,
+) -> bool {
+    let chosen = result.connection;
+    &&& result.revised <==> revision is Some
+    &&& match revision {
+        Some((names, selected)) => chosen == selected && result.services@ == names@,
+        None => chosen == initial && result.services@ == own@ + grants@,
+    }
+    &&& result.retains_initial <==> initial is Some && chosen is Some
+        && (initial->0).0@ == (chosen->0).0@ && (initial->0).1@ == (chosen->0).1@
+    &&& result.consent.len() == result.services.len()
+    &&& forall |i: int| 0 <= i < result.services.len() ==>
+        (#[trigger] result.consent@[i])@ == consent_target(result.services@[i], chosen)
+}
+
 }
