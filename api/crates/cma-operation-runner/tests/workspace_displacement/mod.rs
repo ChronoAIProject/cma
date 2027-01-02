@@ -363,3 +363,34 @@ fn replacement_stop_matches_the_live_successor() {
     };
     assert!(!workspace_replacement_stop(pin, moved, "member", observed));
 }
+
+#[test]
+fn stop_record_names_the_exact_workspace_claim() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_stop_claim_matches, WorkspaceStopClaim,
+    };
+    let claim = WorkspaceStopClaim {
+        workspace: "workspace",
+        owner: "owner",
+        originating_fence: 4,
+    };
+    assert!(workspace_stop_claim_matches(Some(claim), claim, true));
+    for changed in [
+        WorkspaceStopClaim {
+            workspace: "other",
+            ..claim
+        },
+        WorkspaceStopClaim {
+            owner: "other",
+            ..claim
+        },
+        WorkspaceStopClaim {
+            originating_fence: 5,
+            ..claim
+        },
+    ] {
+        assert!(!workspace_stop_claim_matches(Some(claim), changed, true));
+    }
+    assert!(!workspace_stop_claim_matches(Some(claim), claim, false));
+    assert!(!workspace_stop_claim_matches(None, claim, true));
+}

@@ -75,6 +75,25 @@ pub fn check_interruption_readback() {
     assert(!receipt_only && !aggregate_only && !neither && exact); // checks interruption_readback_rule with workspace_displacement_client::check_interruption_readback in workspace_displacement::interruption_requires_the_exact_receipt_and_aggregate
 }
 
+pub fn check_workspace_stop_claim() {
+    proof {
+        reveal_strlit("workspace");
+        reveal_strlit("owner");
+        reveal_strlit("other");
+    }
+    let claim = WorkspaceStopClaim { workspace: "workspace", owner: "owner", originating_fence: 4 };
+    let other = WorkspaceStopClaim { owner: "other", ..claim };
+    let different_owner = workspace_stop_claim_matches(Some(claim), other, true);
+    assert(!different_owner); // checks workspace_stop_claim_rule with workspace_displacement_client::check_workspace_stop_claim in workspace_displacement::stop_record_names_the_exact_workspace_claim
+    let exact = workspace_stop_claim_matches(Some(claim), claim, true);
+    let other_fence = workspace_stop_claim_matches(
+        Some(claim), WorkspaceStopClaim { originating_fence: 5, ..claim }, true,
+    );
+    let changed_target = workspace_stop_claim_matches(Some(claim), claim, false);
+    let no_claim = workspace_stop_claim_matches(None, claim, true);
+    assert(exact && !other_fence && !changed_target && !no_claim);
+}
+
 pub fn check_workspace_pause_stop(
     pin: WorkspaceRuntimePin<'_>, other_boot: &str,
 )

@@ -137,6 +137,31 @@ pub fn interruption_readback(receipt: bool, aggregate: bool) -> bool {
     receipt && aggregate
 }
 
+/// Identity carried by a Workspace claim and its recorded stop.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceStopClaim<'a> {
+    pub workspace: &'a str,
+    pub owner: &'a str,
+    pub originating_fence: u64,
+}
+
+// Rule — A recorded stop must belong to the exact Workspace, owner, originating fence and Runtime target.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_stop_claim_rule(expected, observed, exact_target, accepted)))]
+pub fn workspace_stop_claim_matches(
+    expected: Option<WorkspaceStopClaim<'_>>,
+    observed: WorkspaceStopClaim<'_>,
+    exact_target: bool,
+) -> bool {
+    let Some(expected) = expected else {
+        return false;
+    };
+    exact_target
+        && expected.workspace == observed.workspace
+        && expected.owner == observed.owner
+        && expected.originating_fence == observed.originating_fence
+}
+
 // Rule — A recorded Pause must name the complete pinned Runtime.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_pause_stop_rule(pinned, paused, accepted)))]
 pub fn workspace_pause_stop(

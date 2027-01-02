@@ -7,10 +7,11 @@ use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_capture_matches, workspace_displacement, workspace_pause_stop,
-    workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_stop_source,
+    workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_stop_claim_matches,
+    workspace_stop_source,
     WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceObservedParent,
     WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
-    WorkspaceStopSource,
+    WorkspaceStopClaim, WorkspaceStopSource,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
@@ -501,10 +502,25 @@ fn pinned_pause_is_recorded(row: &Document, pinned: WorkspaceRuntimePin<'_>) -> 
             bson::Bson::Int64(fence) => u64::try_from(*fence).ok(),
             _ => None,
         });
-    row.get_str("_id").ok() == Some(proof.workspace.as_str())
-        && row.get_str("owner").ok() == Some(proof.owner.as_str())
-        && row.get_document(EFFECT_TARGET).ok() == Some(&proof.target)
-        && origin == Some(proof.originating_fence)
+    let expected = row
+        .get_str("_id")
+        .ok()
+        .zip(row.get_str("owner").ok())
+        .zip(origin)
+        .map(|((workspace, owner), originating_fence)| WorkspaceStopClaim {
+            workspace,
+            owner,
+            originating_fence,
+        });
+    workspace_stop_claim_matches(
+        expected,
+        WorkspaceStopClaim {
+            workspace: &proof.workspace,
+            owner: &proof.owner,
+            originating_fence: proof.originating_fence,
+        },
+        row.get_document(EFFECT_TARGET).ok() == Some(&proof.target),
+    )
         && workspace_pause_stop(pinned, proof.stop.runtime.borrow(&proof.stop.sandbox))
         && matches!(&proof.stop.physical, PhysicalStop::Pause(pause) if recorded_pause_matches(pinned, pause))
 }
@@ -643,11 +659,19 @@ fn observe(
             let proof: StoredStop =
                 bson::deserialize_from_document(stored.clone()).map_err(corrupt)?;
             let pinned = target.runtime.borrow(workspace.sandbox_id.as_str());
-            if proof.workspace != workspace.id.as_str()
-                || proof.owner != workspace.owner.as_str()
-                || proof.originating_fence != lease.originating_fence()
-                || raw != &proof.target
-            {
+            if !workspace_stop_claim_matches(
+                Some(WorkspaceStopClaim {
+                    workspace: workspace.id.as_str(),
+                    owner: workspace.owner.as_str(),
+                    originating_fence: lease.originating_fence(),
+                }),
+                WorkspaceStopClaim {
+                    workspace: &proof.workspace,
+                    owner: &proof.owner,
+                    originating_fence: proof.originating_fence,
+                },
+                raw == &proof.target,
+            ) {
                 return Err(SandboxStoreError::Conflict);
             }
             match &proof.stop.physical {

@@ -69,6 +69,18 @@ pub open spec fn interruption_readback_rule(receipt: bool, aggregate: bool, conf
     if receipt && aggregate { confirmed } else { !confirmed }
 }
 
+pub open spec fn workspace_stop_claim_rule(
+    expected: Option<WorkspaceStopClaim<'_>>, observed: WorkspaceStopClaim<'_>,
+    exact_target: bool, accepted: bool,
+) -> bool {
+    accepted <==> match expected {
+        Some(expected) => exact_target
+            && (expected.workspace@, expected.owner@, expected.originating_fence)
+                == (observed.workspace@, observed.owner@, observed.originating_fence),
+        None => false,
+    }
+}
+
 pub open spec fn workspace_pause_stop_rule(
     pinned: WorkspaceRuntimePin<'_>, paused: WorkspaceRuntimePin<'_>, accepted: bool,
 ) -> bool {

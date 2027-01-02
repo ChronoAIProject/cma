@@ -28,6 +28,12 @@ async fn recorded_replacement_for_another_boot_cannot_settle_the_workspace() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn recorded_pause_for_another_owner_cannot_settle_the_workspace() {
+    exercise_replacement(StopFixture::ForeignOwner).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn recorded_pause_for_another_boot_cannot_settle_the_workspace() {
     exercise_replacement(StopFixture::ForeignPause).await;
 }
@@ -114,6 +120,7 @@ enum StopFixture {
     RuntimeLoss,
     ForeignReplacement,
     ForeignPause,
+    ForeignOwner,
     ForeignResume,
     FreshReplacement,
     ChangedParent,
@@ -177,7 +184,10 @@ async fn exercise_replacement(fixture: StopFixture) {
         request_sha256: "a".repeat(64),
     };
     let captured_doc = mongodb::bson::serialize_to_document(&captured).unwrap();
-    if !matches!(fixture, StopFixture::Pause | StopFixture::ForeignPause) {
+    if !matches!(
+        fixture,
+        StopFixture::Pause | StopFixture::ForeignPause | StopFixture::ForeignOwner
+    ) {
         let write = store
             .workspaces
             .update_one(
@@ -301,6 +311,17 @@ async fn exercise_replacement(fixture: StopFixture) {
             .unwrap();
         assert_eq!(changed.modified_count, 1);
     }
+    if matches!(fixture, StopFixture::ForeignOwner) {
+        let changed = store
+            .workspaces
+            .update_one(
+                doc! {"_id": candidate.id.as_str()},
+                doc! {"$set": {"workspace_initialization_stop_v1.owner": "another-owner"}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
+    }
     if matches!(fixture, StopFixture::ForeignPause) {
         let boot = "d".repeat(32);
         let mut other_binding = binding.clone();
@@ -335,6 +356,7 @@ async fn exercise_replacement(fixture: StopFixture) {
         fixture,
         StopFixture::ForeignReplacement
             | StopFixture::ForeignPause
+            | StopFixture::ForeignOwner
             | StopFixture::ForeignResume
             | StopFixture::ChangedParent
     ) {
