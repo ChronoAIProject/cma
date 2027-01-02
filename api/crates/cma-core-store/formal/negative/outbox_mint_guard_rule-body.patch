@@ -1,6 +1,6 @@
 --- a/src/outbox_settlement_rules.rs
 +++ b/src/outbox_settlement_rules.rs
-@@ -137,3 +137,3 @@
+@@ -135,3 +135,3 @@
  ) -> Option<&'a str> {
 -    if !matches!(resource, SettlementResource::Sandbox(_)) || fields != 1 {
 +    if !matches!(resource, SettlementResource::Sandbox(_)) || fields == 0 {

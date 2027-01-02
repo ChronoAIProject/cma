@@ -2,6 +2,7 @@ use cma_core_store::outbox_debt_state::{GuardResolution, RetireLink};
 use cma_core_store::outbox_settlement_rules::*;
 use cma_types::operation_keys::{CompensationDebtKind, OutboxStatus};
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -15,6 +16,9 @@ pub fn reference_evidence(
     transfer_resolution: &GuardResolution,
     guard_error: u8,
     read_error: u8,
+    valid_operation: &str,
+    blank_operation: &str,
+    control_operation: &str,
 ) {
     use ReferenceSettlementAction as Action;
     use ReferenceSettlementStage as Stage;
@@ -62,7 +66,27 @@ pub fn reference_evidence(
     let wrong_fence = reference_settlement_action::<u64, u8>(Stage::NeverReservedLink {
         original_fence: recorded.fence, recorded: (recorded.fence, recorded.op_id.as_str()), requested: Some((other.fence, other.op_id.as_str())),
     });
+    let valid_link = reference_settlement_action::<u64, u8>(Stage::NeverReservedLink {
+        original_fence: 8, recorded: (9, valid_operation), requested: Some((9, valid_operation)),
+    });
+    let blank_link = reference_settlement_action::<u64, u8>(Stage::NeverReservedLink {
+        original_fence: 8, recorded: (9, blank_operation), requested: None,
+    });
+    let control_link = reference_settlement_action::<u64, u8>(Stage::NeverReservedLink {
+        original_fence: 8, recorded: (9, control_operation), requested: None,
+    });
+    let ghost has_name = exists|i: int| 0 <= i < valid_operation@.len()
+        && !(#[trigger] valid_operation@[i]).is_whitespace();
+    let ghost clean_name = forall|i: int| 0 <= i < valid_operation.spec_bytes().len()
+        ==> !#[trigger] cma_core_store::agent_access_requests::owner_authority::encoded_control_at(valid_operation.spec_bytes(), i);
+    let ghost only_whitespace = forall|i: int| 0 <= i < blank_operation@.len()
+        ==> (#[trigger] blank_operation@[i]).is_whitespace();
+    let ghost contains_control = exists|i: int| 0 <= i < control_operation.spec_bytes().len()
+        && #[trigger] cma_core_store::agent_access_requests::owner_authority::encoded_control_at(control_operation.spec_bytes(), i);
     let ghost exact = {
+        &&& (valid_link is Settled <==> has_name && clean_name)
+        &&& (only_whitespace ==> blank_link is Pending)
+        &&& (contains_control ==> control_link is Pending)
         &&& pending is Pending && settled is ValidateState
         &&& invalid_state is Pending && valid_state is ReadSourceKey
         &&& (source matches Action::ReadSource(actual) && actual == source_key)
@@ -106,7 +130,7 @@ pub fn successor_authority(
         (SettlementResource::Sandbox(to), SettlementResource::Sandbox(asked))
         | (SettlementResource::Workspace(to), SettlementResource::Workspace(asked))
         | (SettlementResource::Agent(to), SettlementResource::Agent(asked)) => to@ == asked@,
-        _ => !(to is Sandbox || to is Workspace || to is Agent),
+        _ => !(to.resource is Sandbox || to.resource is Workspace || to.resource is Agent),
     };
     let ghost link = to.fence == recorded.fence && to.op_id@ == recorded.op_id@;
     let ghost requested = asked.fence == to.fence && asked.op_id@ == to.op_id@

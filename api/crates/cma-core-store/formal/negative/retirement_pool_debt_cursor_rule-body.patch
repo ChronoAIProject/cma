@@ -1,6 +1,6 @@
 --- a/src/outbox_settlement_rules.rs
 +++ b/src/outbox_settlement_rules.rs
-@@ -223,3 +223,3 @@
+@@ -221,3 +221,3 @@
          Observed::Next(Ok(None)) => Action::Clear,
 -        Observed::Checked(Ok(true)) => Action::ReadNext,
 +        Observed::Checked(Ok(true)) => Action::Clear,
