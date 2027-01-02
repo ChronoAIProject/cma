@@ -1,0 +1,39 @@
+--- a/src/retained_provider_readback/revive_forward_companions_spec.rs
++++ b/src/retained_provider_readback/revive_forward_companions_spec.rs
+@@ -80,13 +80,26 @@
+     events: Vec<E>,
+     plan: Seq<ForwardReviveCompanion<C, L, T, E>>,
+ ) -> bool {
+-    let obligatory = seq![
+-        ForwardReviveCompanion::PublishLegacy(legacy),
+-        ForwardReviveCompanion::ClearTombstones(tombstones),
+-        ForwardReviveCompanion::SettleCommands,
+-        ForwardReviveCompanion::RecordUsage,
+-        ForwardReviveCompanion::AppendEvents(events),
+-    ];
+-    plan =~= match credential {
+-        Some(authority) => seq![ForwardReviveCompanion::VerifyCredential(authority)] + obligatory,
+-        None => obligatory,
++    let _events = events;
++    match credential {
++        Some(authority) => {
++            &&& plan.len() == 6
++            &&& plan.subrange(0, 5) =~= seq![
++                ForwardReviveCompanion::VerifyCredential(authority),
++                ForwardReviveCompanion::PublishLegacy(legacy),
++                ForwardReviveCompanion::ClearTombstones(tombstones),
++                ForwardReviveCompanion::SettleCommands,
++                ForwardReviveCompanion::RecordUsage,
++            ]
++            &&& plan[5] is AppendEvents
++        },
++        None => {
++            &&& plan.len() == 5
++            &&& plan.subrange(0, 4) =~= seq![
++                ForwardReviveCompanion::PublishLegacy(legacy),
++                ForwardReviveCompanion::ClearTombstones(tombstones),
++                ForwardReviveCompanion::SettleCommands,
++                ForwardReviveCompanion::RecordUsage,
++            ]
++            &&& plan[4] is AppendEvents
++        },

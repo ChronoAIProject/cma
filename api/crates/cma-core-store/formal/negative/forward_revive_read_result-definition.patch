@@ -1,0 +1,12 @@
+--- a/src/retained_provider_readback/revive_forward_companions_spec.rs
++++ b/src/retained_provider_readback/revive_forward_companions_spec.rs
+@@ -108,4 +108,8 @@
+         ForwardReviveRead::MissFence(ForwardReviveFence::Superseded) =>
+             next == ForwardReviveReadNext::Return(Confirmed::Superseded),
+         ForwardReviveRead::Replay(matches) =>
+-            next == ForwardReviveReadNext::Return(if matches { Confirmed::Replayed(()) } else { Confirmed::Superseded }),
++            if matches {
++                next is Return
++            } else {
++                next == ForwardReviveReadNext::Return(Confirmed::Superseded)
++            },

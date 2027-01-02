@@ -24,6 +24,7 @@ pub mod revive_readback_rules;
 pub mod revive_rollback_terminal;
 pub mod rules;
 pub mod settlement_rules;
+pub mod source_rules;
 pub mod transition_permit_rules;
 
 use settlement_rules::{revive_terminal_commit_matches, ReviveTerminalBinding, ReviveTerminalWitness};
@@ -458,14 +459,12 @@ pub fn read_forward_provider_permit(
     Ok(permit)
 }
 
-// formal: blocked — Decode the exact field and preserve its typed errors. | BSON and Serde codecs | Missing or wrong BSON shape has the existing Conflict conversion. Invalid document fields have the existing Corrupt conversion. | retained_provider_readback::fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch
-fn decode_forward_provider_permit(
-    row: &Document,
-) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
-    bson::deserialize_from_document(
-        row.get_document("op_runtime_transition_permit")
-            .map_err(|_| SandboxStoreError::Conflict)?
-            .clone(),
+// formal: no decision — Pass the exact document read and decoder to cma_core_store::retained_provider_readback::source_rules::decode_forward_permit_observation. | BSON and Serde codecs | Native case retained_provider_readback::fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch
+fn decode_forward_provider_permit(row: &Document) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
+    source_rules::decode_forward_permit_observation(
+        row.get_document("op_runtime_transition_permit"),
+        SandboxStoreError::Conflict,
+        |document| bson::deserialize_from_document(document.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string())),
     )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }

@@ -1,0 +1,11 @@
+--- a/src/tombstone_rules_spec.rs
++++ b/src/tombstone_rules_spec.rs
+@@ -58,7 +58,7 @@
+ pub open spec fn normalize_tombstones_rule(
+     home: &str, input: Seq<Tombstone>, result: Option<Vec<Tombstone>>,
+ ) -> bool {
+-    &&& (result is Some <==> forall |i: int| 0 <= i < input.len() ==>
++    &&& (result is Some ==> forall |i: int| 0 <= i < input.len() ==>
+         admitted_tombstone(home, #[trigger] input[i]))
+     &&& (result matches Some(rows) ==> normalized_tombstones(input, rows@))
+ }

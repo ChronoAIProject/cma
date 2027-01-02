@@ -1,0 +1,5 @@
+--- a/src/tombstone_rules.rs
++++ b/src/tombstone_rules.rs
+@@ -51,1 +51,1 @@
+-        Ordering::Equal
++        Ordering::Less

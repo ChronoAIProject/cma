@@ -1,3 +1,5 @@
+mod tombstone_client;
+
 use cma_sandbox_ops::rules::*;
 use vstd::prelude::*;
 

@@ -76,6 +76,13 @@ fn retained_forward_permit_binds_provider_authority() {
         read_forward_provider_permit(&doc! {}, &expected),
         Err(SandboxStoreError::Conflict),
     );
+    assert_eq!(
+        read_forward_provider_permit(
+            &doc! {"op_runtime_transition_permit": "wrong shape"},
+            &expected
+        ),
+        Err(SandboxStoreError::Conflict),
+    );
     assert!(matches!(
         read_forward_provider_permit(
             &doc! {"op_runtime_transition_permit": {"generation": "malformed"}},

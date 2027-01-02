@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_forward_companions.rs
++++ b/src/retained_provider_readback/revive_forward_companions.rs
+@@ -170,5 +170,5 @@
+         Seen::MissFence(ForwardReviveFence::Current) => Next::ReadReplay,
+         Seen::MissFence(ForwardReviveFence::Stale) => Next::Return(Confirmed::StaleFence),
+         Seen::MissFence(ForwardReviveFence::Superseded) => Next::Return(Confirmed::Superseded),
+-        Seen::Replay(true) => Next::Return(Confirmed::Replayed(())),
++        Seen::Replay(true) => Next::Return(Confirmed::Superseded),
+         Seen::Replay(false) => Next::Return(Confirmed::Superseded),

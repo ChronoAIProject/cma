@@ -777,6 +777,7 @@ mod pause_store_intake_client;
 mod permit_readback_client;
 mod retained_pause_custody_client;
 mod retained_provider_readback_client;
+mod retained_provider_source_client;
 mod retained_revive_dispatch_client;
 mod retained_revive_readback_client;
 mod revive_rollback_terminal_client;
@@ -1194,3 +1195,9 @@ mod receiver_incarnation_client;
 
 #[path = "revive_forward_companions_client.rs"]
 mod revive_forward_companions_client;
+
+#[path = "revive_forward_post_write_client.rs"]
+mod revive_forward_post_write_client;
+
+#[path = "revive_forward_read_client.rs"]
+mod revive_forward_read_client;

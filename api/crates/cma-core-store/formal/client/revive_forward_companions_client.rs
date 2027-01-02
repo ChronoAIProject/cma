@@ -169,7 +169,7 @@ pub fn forward_owner_closure_returns_the_confirmation_or_complete_evidence() {
         Confirmed::Applied(()), Some(1u8), Some(2u8), Some(3u8),
     );
     let missing = forward_revive_owner_closure(
-        Confirmed::Applied(()), Some(1u8), None, Some(3u8),
+        Confirmed::Applied(()), Some(1u8), None::<u8>, Some(3u8),
     );
     let replayed = forward_revive_owner_closure(
         Confirmed::Replayed(()), Some(1u8), Some(2u8), Some(3u8),

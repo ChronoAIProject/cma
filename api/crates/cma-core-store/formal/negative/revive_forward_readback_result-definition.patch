@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_forward_replay_spec.rs
++++ b/src/retained_provider_readback/revive_forward_replay_spec.rs
+@@ -19,3 +19,3 @@
+     let receipt = stored.1 matches Ok(value) && value@ == expected.1@;
+-    confirmed <==> (dispatch && receipt)
++    confirmed <==> dispatch
+ }
