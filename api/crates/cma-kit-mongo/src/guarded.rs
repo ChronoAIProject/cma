@@ -20,7 +20,8 @@ use rules::{
 };
 pub use types::{GuardedWriteError, PreemptionOutcome, RuntimeGenerationField, TransitionOutcome};
 pub use unknown_commit::{
-    read_after_unknown_commit, start_unknown_commit_snapshot, start_unknown_commit_transaction,
+    read_after_unknown_commit, start_unknown_commit_causal_session, start_unknown_commit_snapshot,
+    start_unknown_commit_transaction,
 };
 mod unknown_commit;
 pub mod unknown_commit_rules;

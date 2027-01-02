@@ -73,6 +73,20 @@ pub async fn start_unknown_commit_transaction(
     Ok(Some(session))
 }
 
+/// Open the causal session for an unknown commit whose witnesses are read by
+/// a caller-owned majority cursor.
+// formal: blocked — Open a causal session only at a lost commit's operation time. | MongoDB session | unknown_commit_read selects the operation time before the caller reads its majority cursor. | unknown_commit_readback::unknown_commit_requires_an_anchored_read
+pub async fn start_unknown_commit_causal_session(
+    client: &Client,
+    operation_time: Option<Timestamp>,
+) -> Result<Option<ClientSession>> {
+    let UnknownCommitRead::ReadAt(at) = unknown_commit_read(operation_time, None::<Option<()>>)
+    else {
+        return Ok(None);
+    };
+    causal_session_at(client, at).await.map(Some)
+}
+
 // formal: blocked — Start a causal session and advance it to the supplied operation time. | MongoDB driver | The caller supplies the lower bound selected by unknown_commit_read. | unknown_commit_readback::unknown_commit_requires_an_anchored_read
 async fn causal_session_at(client: &Client, at: Timestamp) -> Result<ClientSession> {
     let mut session = client.start_session().causal_consistency(true).await?;
