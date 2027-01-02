@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind, turn_bind_gate, turn_bind_input, turn_bind_write, turn_lease_matches, BindDecision,
-    BindEvidence, BindGate, BindGateStep, BindInput, BindInputStep, BindWrite, ObservedOperation,
-    ProposedBind, TurnOwner,
+    turn_bind, turn_bind_gate, turn_bind_input, turn_bind_write, turn_lease_matches, turn_log_matches,
+    BindDecision, BindEvidence, BindGate, BindGateStep, BindInput, BindInputStep, BindLog, BindWrite,
+    ObservedOperation, ProposedBind, TurnOwner,
 };
 
 use crate::sandbox::store::AgentConversationMutation;
@@ -142,12 +142,22 @@ pub fn bind_command_dispatch(
         fenced_at: &operation.dispatch_fenced_at,
         appended_at: &mutation.appended_at,
         active: mutation.agent.conversation.active_turn,
-        first_log: mutation.agent_logs.first()
-            == Some(&AgentLogKind::OperationDeliveryChanged {
-                operation_sequence: operation.sequence,
-                operation: operation.intent.kind(),
-                state: AgentOperationDelivery::DispatchFenced,
+        first_log: mutation.agent_logs.first().is_some_and(|entry| {
+            let AgentLogKind::OperationDeliveryChanged {
+                operation_sequence,
+                operation: kind,
+                state,
+            } = entry else {
+                return false;
+            };
+            turn_log_matches(BindLog::Fence {
+                sequence: *operation_sequence,
+                expected: operation.sequence,
+                kind: kind.wire_tag(),
+                expected_kind: operation.intent.kind().wire_tag(),
+                fenced: *state == AgentOperationDelivery::DispatchFenced,
             })
+        }),
     };
     match turn_bind_write(evidence) {
         BindWrite::CheckTask => {}
@@ -229,12 +239,19 @@ pub fn bind_command_dispatch(
                 step = turn_bind_input(evidence);
             }
             if step == BindInputStep::CheckSecond {
-                let exact = mutation.agent_logs.get(1)
-                    == Some(&AgentLogKind::TurnStarted {
-                        model: Some(current.settings().model),
-                        turn_sequence: operation.turn_sequence,
-                        origin_key: Some(format!("command:{}", claim.command_id.as_str())),
-                    });
+                let exact = mutation.agent_logs.get(1).is_some_and(|entry| {
+                    let AgentLogKind::TurnStarted { model, turn_sequence, origin_key } = entry else {
+                        return false;
+                    };
+                    turn_log_matches(BindLog::Start {
+                        turn: *turn_sequence,
+                        expected: operation.turn_sequence,
+                        model: model.as_deref(),
+                        expected_model: &current.settings().model,
+                        origin: origin_key.as_deref(),
+                        expected_origin: &format!("command:{}", claim.command_id.as_str()),
+                    })
+                });
                 if let BindInput::Message { second_log, .. } = &mut evidence {
                     *second_log = Some(exact);
                 }
@@ -293,9 +310,19 @@ pub fn bind_command_dispatch(
                     decision,
                 } => {
                     let evidence = BindInput::Answer {
-                        resolved: mutation.agent_logs.contains(&AgentLogKind::ApprovalResolved {
-                            approval_id: approval_id.clone(),
-                            decision: decision.as_str().into(),
+                        resolved: mutation.agent_logs.iter().any(|entry| {
+                            let AgentLogKind::ApprovalResolved {
+                                approval_id: id,
+                                decision: recorded,
+                            } = entry else {
+                                return false;
+                            };
+                            turn_log_matches(BindLog::Answer {
+                                approval: id,
+                                expected: approval_id,
+                                decision: recorded,
+                                expected_decision: decision.as_str(),
+                            })
                         }),
                     };
                     if turn_bind_input(evidence) != BindInputStep::Answer {
