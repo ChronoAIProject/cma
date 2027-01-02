@@ -1341,4 +1341,34 @@ pub open spec fn turn_continuation_validation_result(input: ContinuationValidati
         ContinuationValidation::Encoded(bytes) => valid <==> bytes is Some && bytes.unwrap() <= 16_384,
     }
 }
+
+pub open spec fn canonical_metadata_at(entries: &[(usize, usize)], i: int) -> bool {
+    entries@[i].0 <= 64 && entries@[i].1 <= 512
+}
+
+pub open spec fn turn_canonical_command_result(
+    input: CanonicalInput<'_>, result: Result<(), CanonicalRefusal>,
+) -> bool {
+    match input {
+        CanonicalInput::Metadata(entries) => {
+            let fits = entries@.len() <= 16
+                && (forall |i: int| 0 <= i < entries@.len() ==> #[trigger] canonical_metadata_at(entries, i));
+            (result == Ok(()) && fits) || (result == Err(CanonicalRefusal::Metadata) && !fits)
+        }
+        CanonicalInput::Order(order) => {
+            let previous_invalid = order == CanonicalOrder::At(Some(0))
+                || (order matches CanonicalOrder::Latest(sequence)
+                    && (sequence == 0 || sequence > i64::MAX as u64));
+            let interrupted_invalid = order matches CanonicalOrder::Interrupted(sequence)
+                && (sequence == 0 || sequence > i64::MAX as u64);
+            (result == Ok(()) && !previous_invalid && !interrupted_invalid)
+                || (result == Err(CanonicalRefusal::PreviousTurn) && previous_invalid)
+                || (result == Err(CanonicalRefusal::InterruptedTurn) && interrupted_invalid)
+        }
+        CanonicalInput::Steer { task, external } =>
+            (result == Err(CanonicalRefusal::SteerTask) && task)
+                || (result == Err(CanonicalRefusal::SteerEvent) && !task && external)
+                || (result == Ok(()) && !task && !external),
+    }
+}
 }

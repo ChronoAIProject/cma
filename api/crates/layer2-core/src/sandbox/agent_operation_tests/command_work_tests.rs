@@ -586,6 +586,46 @@ async fn memory_personal_dispatch_checks_the_policy_incarnation_before_writing()
 }
 
 #[tokio::test]
+async fn claimed_message_integrity_keeps_canonical_metadata_precedence_and_original_predecessor() {
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    admit(&store, &agent, &parent, "canonical", AgentCommand::message("input")).await;
+    let command = store
+        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap();
+    command.validate().unwrap();
+
+    let metadata = std::collections::BTreeMap::from([("λ".repeat(64), "β".repeat(512))]);
+    let stored = |order| AgentCommand::Message {
+        input: AgentInput::text("input"),
+        order,
+        metadata: metadata.clone(),
+    };
+    let mut edited = command.clone();
+    let original = stored(AgentInputOrder::AfterTurn { turn_sequence: Some(u64::MAX) });
+    edited.receipt.envelope.request_fingerprint = original.fingerprint().unwrap();
+    edited.receipt.envelope.command = original.clone();
+    assert_eq!(original.canonical().unwrap(), original);
+    edited.validate().unwrap();
+
+    for (order, diagnostic) in [
+        (AgentInputOrder::AfterLatestTurn { turn_sequence: u64::MAX }, "previous turn sequence is invalid"),
+        (AgentInputOrder::InterruptAfterTurn { turn_sequence: 0 }, "interrupted turn sequence is invalid"),
+    ] {
+        edited.receipt.envelope.command = stored(order);
+        assert_eq!(edited.receipt.envelope.command.canonical(),
+            Err(AgentOperationError::InvalidRequest(diagnostic.into())));
+        if let AgentCommand::Message { metadata, .. } = &mut edited.receipt.envelope.command {
+            metadata.insert("second".into(), "β".repeat(513));
+        }
+        assert_eq!(edited.receipt.envelope.command.canonical(),
+            Err(AgentOperationError::InvalidRequest("turn metadata is invalid".into())));
+        assert_eq!(edited.validate(), Err(CommandLedgerError::Corrupt));
+    }
+}
+
+#[tokio::test]
 async fn retained_command_checks_header_and_receipt_before_the_claimed_dispatch() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     admit(&store, &agent, &parent, "retained", AgentCommand::message("one")).await;

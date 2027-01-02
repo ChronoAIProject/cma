@@ -3935,3 +3935,94 @@ pub fn turn_continuation_validation(input: ContinuationValidation<'_>) -> bool {
         ContinuationValidation::Encoded(bytes) => matches!(bytes, Some(bytes) if bytes <= 16_384),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CanonicalOrder {
+    Append,
+    At(Option<u64>),
+    Latest(u64),
+    Interrupted(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CanonicalInput<'a> {
+    Metadata(&'a [(usize, usize)]),
+    Order(CanonicalOrder),
+    Steer { task: bool, external: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanonicalRefusal {
+    Metadata,
+    PreviousTurn,
+    InterruptedTurn,
+    SteerTask,
+    SteerEvent,
+}
+
+// Rule — Refuse oversized metadata, invalid queue coordinates and unsupported Steer content.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures turn_canonical_command_result(input, result),
+))]
+pub fn turn_canonical_command(input: CanonicalInput<'_>) -> Result<(), CanonicalRefusal> {
+    match input {
+        CanonicalInput::Metadata(entries) => {
+            if entries.len() > 16 {
+                return Err(CanonicalRefusal::Metadata);
+            }
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    input == CanonicalInput::Metadata(entries),
+                    index <= entries.len(),
+                    entries.len() <= 16,
+                    forall |i: int| 0 <= i < index ==> #[trigger] canonical_metadata_at(entries, i),
+                decreases entries.len() - index,
+            ))]
+            while index < entries.len() {
+                let (key, value) = entries[index];
+                if key > 64 || value > 512 {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        assert(!canonical_metadata_at(entries, index as int));
+                        assert(!(forall |i: int| 0 <= i < entries@.len() ==> #[trigger] canonical_metadata_at(entries, i)));
+                    }
+                    return Err(CanonicalRefusal::Metadata);
+                }
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(canonical_metadata_at(entries, index as int)); }
+                index += 1;
+            }
+            Ok(())
+        }
+        CanonicalInput::Order(CanonicalOrder::At(Some(0))) =>
+            Err(CanonicalRefusal::PreviousTurn),
+        CanonicalInput::Order(CanonicalOrder::Latest(sequence)) => {
+            if sequence == 0 || sequence > i64::MAX as u64 {
+                Err(CanonicalRefusal::PreviousTurn)
+            } else {
+                Ok(())
+            }
+        }
+        CanonicalInput::Order(CanonicalOrder::Interrupted(sequence)) => {
+            if sequence == 0 || sequence > i64::MAX as u64 {
+                Err(CanonicalRefusal::InterruptedTurn)
+            } else {
+                Ok(())
+            }
+        }
+        CanonicalInput::Order(_) => Ok(()),
+        CanonicalInput::Steer { task, external } => {
+            if task {
+                Err(CanonicalRefusal::SteerTask)
+            } else if external {
+                Err(CanonicalRefusal::SteerEvent)
+            } else {
+                Ok(())
+            }
+        }
+    }
+}

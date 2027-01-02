@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3972,3 +3972,3 @@
+         CanonicalInput::Metadata(entries) => {
+-            if entries.len() > 16 {
++            if entries.len() >= 16 {
+                 return Err(CanonicalRefusal::Metadata);

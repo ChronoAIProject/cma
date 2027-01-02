@@ -1,3 +1,6 @@
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_canonical_command, CanonicalInput, CanonicalOrder, CanonicalRefusal,
+};
 use sha2::{Digest, Sha256};
 
 use super::super::{AgentOperationError, AgentOperationIntent};
@@ -11,6 +14,7 @@ pub trait AgentCommandPolicy {
 }
 
 impl AgentCommandPolicy for AgentCommand {
+    // formal: open — Check the original answer context, metadata and order before validating its exact input. | cma_operation_runner::fenced_timeout::turn_rules::turn_canonical_command
     fn canonical(&self) -> Result<Self, AgentOperationError> {
         super::AnswerContext::from_command(self)
             .map_err(|_| invalid("answer context is invalid"))?;
@@ -20,30 +24,25 @@ impl AgentCommandPolicy for AgentCommand {
                 order,
                 metadata,
             } => {
-                if metadata.len() > 16
-                    || metadata
-                        .iter()
-                        .any(|(key, value)| key.chars().count() > 64 || value.chars().count() > 512)
-                {
-                    return Err(invalid("turn metadata is invalid"));
-                }
-                if matches!(
-                    order,
-                    AgentInputOrder::AfterTurn {
-                        turn_sequence: Some(0)
+                let lengths: Vec<_> = metadata
+                    .iter()
+                    .take(17)
+                    .map(|(key, value)| (key.chars().count(), value.chars().count()))
+                    .collect();
+                require_canonical_input(CanonicalInput::Metadata(&lengths))?;
+                let position = match *order {
+                    AgentInputOrder::Append => CanonicalOrder::Append,
+                    AgentInputOrder::AfterTurn { turn_sequence } => {
+                        CanonicalOrder::At(turn_sequence)
                     }
-                ) {
-                    return Err(invalid("previous turn sequence is invalid"));
-                }
-                if matches!(order, AgentInputOrder::AfterLatestTurn { turn_sequence } if !(1..=i64::MAX as u64).contains(turn_sequence))
-                {
-                    return Err(invalid("previous turn sequence is invalid"));
-                }
-                if matches!(order, AgentInputOrder::InterruptAfterTurn { turn_sequence }
-                    if !(1..=i64::MAX as u64).contains(turn_sequence))
-                {
-                    return Err(invalid("interrupted turn sequence is invalid"));
-                }
+                    AgentInputOrder::AfterLatestTurn { turn_sequence } => {
+                        CanonicalOrder::Latest(turn_sequence)
+                    }
+                    AgentInputOrder::InterruptAfterTurn { turn_sequence } => {
+                        CanonicalOrder::Interrupted(turn_sequence)
+                    }
+                };
+                require_canonical_input(CanonicalInput::Order(position))?;
                 Self::Message {
                     input: input.canonical()?,
                     order: *order,
@@ -51,12 +50,10 @@ impl AgentCommandPolicy for AgentCommand {
                 }
             }
             Self::Steer { input } => {
-                if input.task_acceptance.is_some() {
-                    return Err(invalid("task acceptance requires a new turn"));
-                }
-                if input.external_event().is_some() {
-                    return Err(invalid("external events require a message"));
-                }
+                require_canonical_input(CanonicalInput::Steer {
+                    task: input.task_acceptance.is_some(),
+                    external: input.external_event().is_some(),
+                })?;
                 Self::Steer {
                     input: input.canonical()?,
                 }
@@ -82,6 +79,19 @@ impl AgentCommandPolicy for AgentCommand {
         write_canonical(&value, &mut bytes).map_err(|_| invalid("command cannot be encoded"))?;
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
+}
+
+// formal: open — Preserve each exact invalid request result from the canonical rule.
+fn require_canonical_input(input: CanonicalInput<'_>) -> Result<(), AgentOperationError> {
+    turn_canonical_command(input).map_err(|error| {
+        invalid(match error {
+            CanonicalRefusal::Metadata => "turn metadata is invalid",
+            CanonicalRefusal::PreviousTurn => "previous turn sequence is invalid",
+            CanonicalRefusal::InterruptedTurn => "interrupted turn sequence is invalid",
+            CanonicalRefusal::SteerTask => "task acceptance requires a new turn",
+            CanonicalRefusal::SteerEvent => "external events require a message",
+        })
+    })
 }
 
 // Explicit recursive key ordering makes the persisted fingerprint independent
