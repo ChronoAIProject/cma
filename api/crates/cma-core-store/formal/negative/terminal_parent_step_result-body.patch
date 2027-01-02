@@ -1,6 +1,6 @@
 --- a/src/create_rollback/terminal_parent.rs
 +++ b/src/create_rollback/terminal_parent.rs
-@@ -43,3 +43,3 @@
+@@ -41,3 +41,3 @@
          }
 -        CreateRollbackSnapshot::OwnerLock { row, matched: 1 } => {
 +        CreateRollbackSnapshot::OwnerLock { row, matched: _ } => {

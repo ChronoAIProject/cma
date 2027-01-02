@@ -96,28 +96,6 @@
         "lib"
       ],
       "features": []
-    },
-    {
-      "caller": "cma_core_store",
-      "caller_kind": "lib",
-      "alias": "layer2_core",
-      "package": "layer2-core",
-      "version": "0.1.0",
-      "library": "layer2_core",
-      "crate_types": [
-        "lib"
-      ],
-      "features": []
-    },
-    {
-      "caller": "cma_core_store",
-      "caller_kind": "lib",
-      "alias": "layer3_adapter",
-      "package": "layer3-adapter",
-      "version": "0.1.0",
-      "library": "layer3_adapter",
-      "crate_types": ["lib"],
-      "features": []
     }
   ]
 }

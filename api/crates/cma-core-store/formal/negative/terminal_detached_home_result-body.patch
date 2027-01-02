@@ -1,6 +1,6 @@
 --- a/src/create_rollback/terminal_home.rs
 +++ b/src/create_rollback/terminal_home.rs
-@@ -53,3 +53,3 @@
+@@ -52,3 +52,3 @@
              matches_expected: true,
 -            has_dispatch: false,
 +            has_dispatch: _,

@@ -22,21 +22,36 @@ pub open spec fn terminal_detached_home_result<D, H>(
     }
 }
 
-pub open spec fn terminal_home_ack_result(
-    acknowledgement: TerminalHomeAck<'_>, valid: bool,
+#[verifier::prophetic]
+pub open spec fn terminal_home_ack_one_answer<'a, R, F: FnOnce(&'a R, &'a R) -> bool>(
+    acknowledgement: TerminalHomeAck<'a, R>, same_receipt: F,
+) -> bool {
+    acknowledgement matches TerminalHomeAck::Accepted { retained: Some(receipt), observed } ==> {
+        &&& same_receipt.requires((receipt, observed))
+        &&& exists |answer: bool| #[trigger] same_receipt.ensures((receipt, observed), answer)
+        &&& forall |one: bool, other: bool|
+            #[trigger] same_receipt.ensures((receipt, observed), one)
+                && #[trigger] same_receipt.ensures((receipt, observed), other) ==> one == other
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn terminal_home_ack_result<'a, R, F: FnOnce(&'a R, &'a R) -> bool>(
+    acknowledgement: TerminalHomeAck<'a, R>, same_receipt: F, valid: bool,
 ) -> bool {
     match acknowledgement {
         TerminalHomeAck::Accepted { retained, observed } => {
-            &&& (valid ==> retained is Some)
-            &&& (retained is Some ==> valid == layer3_adapter::prepared_volume_receipt_equal(retained->0, observed))
+            let exact = retained matches Some(receipt)
+                && exists |answer: bool| #[trigger] same_receipt.ensures((receipt, observed), answer) && answer;
+            valid == exact
         },
         TerminalHomeAck::Observe => valid,
         TerminalHomeAck::Other { has_retained_receipt } => valid == has_retained_receipt,
     }
 }
 
-pub open spec fn terminal_home_read_result(
-    kind: MajorOpKind, parent: Option<TerminalHomeParent<'_>>, pending: bool, step: TerminalHomeRead<'_>,
+pub open spec fn terminal_home_read_result<R>(
+    kind: MajorOpKind, parent: Option<TerminalHomeParent<'_, R>>, pending: bool, step: TerminalHomeRead<'_, R>,
 ) -> bool {
     match parent {
         None => step is ConfirmAbsentDispatch,

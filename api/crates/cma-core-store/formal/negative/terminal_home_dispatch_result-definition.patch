@@ -1,6 +1,6 @@
 --- a/src/create_rollback/terminal_home_spec.rs
 +++ b/src/create_rollback/terminal_home_spec.rs
-@@ -57,3 +57,3 @@
+@@ -72,3 +72,3 @@
  ) -> bool {
 -    if pending { valid == (stored is Exact) } else { valid == (stored is Absent) }
 +    if pending { valid ==> stored is Exact } else { valid == (stored is Absent) }

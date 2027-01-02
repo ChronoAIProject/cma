@@ -1,7 +1,6 @@
 //! Order the terminal readback of the exact retained Home and its original dispatch.
 
 use cma_sandbox_domain::lease::MajorOpKind;
-use layer3_adapter::{same_prepared_volume_receipt, HomeVolumeRequest, PreparedVolumeReceipt};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -62,10 +61,10 @@ pub fn terminal_detached_home<D, H>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum TerminalHomeAck<'a> {
+pub enum TerminalHomeAck<'a, R> {
     Accepted {
-        retained: Option<&'a PreparedVolumeReceipt<'a>>,
-        observed: &'a PreparedVolumeReceipt<'a>,
+        retained: Option<&'a R>,
+        observed: &'a R,
     },
     Observe,
     Other {
@@ -76,12 +75,16 @@ pub enum TerminalHomeAck<'a> {
 /// An Accepted acknowledgement must match the failed parent's retained receipt.
 /// An outstanding original can still settle with dispatch debt.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures terminal_home_ack_result(acknowledgement, valid),
+    requires terminal_home_ack_one_answer(acknowledgement, same_receipt),
+    ensures terminal_home_ack_result(acknowledgement, same_receipt, valid),
 ))]
-pub fn terminal_home_ack_matches(acknowledgement: TerminalHomeAck<'_>) -> bool {
+pub fn terminal_home_ack_matches<'a, R, F: FnOnce(&'a R, &'a R) -> bool>(
+    acknowledgement: TerminalHomeAck<'a, R>,
+    same_receipt: F,
+) -> bool {
     match acknowledgement {
         TerminalHomeAck::Accepted { retained, observed } => match retained {
-            Some(receipt) => same_prepared_volume_receipt(receipt, observed),
+            Some(receipt) => same_receipt(receipt, observed),
             None => false,
         },
         TerminalHomeAck::Observe => true,
@@ -93,9 +96,9 @@ pub fn terminal_home_ack_matches(acknowledgement: TerminalHomeAck<'_>) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
-pub enum TerminalHomeRead<'a> {
-    ReadAcknowledgement(&'a HomeVolumeRequest),
-    CheckDispatch(&'a HomeVolumeRequest),
+pub enum TerminalHomeRead<'a, R> {
+    ReadAcknowledgement(&'a R),
+    CheckDispatch(&'a R),
     ConfirmAbsentDispatch,
     Confirmed,
 }
@@ -104,11 +107,11 @@ pub enum TerminalHomeRead<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
     ensures terminal_home_read_result(kind, parent, pending, step),
 ))]
-pub fn terminal_home_read<'a>(
+pub fn terminal_home_read<'a, R>(
     kind: MajorOpKind,
-    parent: Option<TerminalHomeParent<'a>>,
+    parent: Option<TerminalHomeParent<'a, R>>,
     pending: bool,
-) -> TerminalHomeRead<'a> {
+) -> TerminalHomeRead<'a, R> {
     let Some(parent) = parent else {
         return TerminalHomeRead::ConfirmAbsentDispatch;
     };
@@ -123,8 +126,8 @@ pub fn terminal_home_read<'a>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct TerminalHomeParent<'a> {
-    pub request: &'a HomeVolumeRequest,
+pub struct TerminalHomeParent<'a, R> {
+    pub request: &'a R,
     pub released: bool,
     pub has_receipt: bool,
     pub has_native_pool: bool,
