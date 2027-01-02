@@ -36,7 +36,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 impl AgentWorker {
-    // formal: core — Select ownership tracking and carry the returned watch or refusal. | fenced_timeout::control_helper_rules::control_tracking
+    // formal: no decision — Select ownership tracking and carry the returned watch or refusal. Uses cma_operation_runner::fenced_timeout::control_helper_rules::control_tracking.
     pub(super) fn track_control_lease(
         &self,
         agent: &Agent,
@@ -233,7 +233,7 @@ fn current_time_ms() -> Result<i64, SandboxStoreError> {
 
 // Use the latest confirmed expiry for each transaction's local time budget.
 // The store still checks the exact fence, phase and absolute deadline.
-// formal: core — Select the original or compatible observed lease from the custody watch. | fenced_timeout::control_helper_rules::confirmed_control_lease
+// formal: no decision — Select the original or compatible observed lease from the custody watch. Uses cma_operation_runner::fenced_timeout::control_helper_rules::confirmed_control_lease.
 pub(super) fn confirmed_control_lease(
     tracked: Option<&TrackedLifecycleLease>,
     original: &ActiveOpLease,

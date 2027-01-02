@@ -427,7 +427,7 @@ fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
         .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))
 }
 
-// formal: core — Match the same Agent after compatible renewal by normalizing only its lease. | fenced_timeout::control_helper_rules::renewed_control_agent
+// formal: no decision — Match the same Agent after compatible renewal by normalizing only its lease. Uses cma_operation_runner::fenced_timeout::control_helper_rules::renewed_control_agent.
 pub(in crate::store) fn same_agent_with_renewed_lease(
     current: &Agent,
     expected: &Agent,
