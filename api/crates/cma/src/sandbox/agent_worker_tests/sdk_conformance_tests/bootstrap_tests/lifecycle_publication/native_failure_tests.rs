@@ -9,6 +9,7 @@ use layer3_adapter::hosted::{
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{v4::PurgeAgentSlotRequest, RequestFrame, ResponseFrame};
 use layer3_adapter::{AdapterError, RuntimeObservation};
+use std::collections::HashSet;
 use std::sync::{atomic::AtomicBool, OnceLock};
 
 #[derive(Default)]
@@ -175,6 +176,10 @@ impl HostedBackend for FaultBackend {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
 async fn native_failure_refuses_replacement_before_first_publication() {
+    use layer2_core::sandbox::store::{AgentWorkDiscovery, AgentWorkerStore, StartupWorkFilter};
+    use std::time::Duration;
+
+    let mut results = Vec::new();
     for response_lost in [false, true] {
         let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
             .expect("a disposable replica set is required");
@@ -207,6 +212,7 @@ async fn native_failure_refuses_replacement_before_first_publication() {
         });
 
         let outcome = fixture.try_run(&candidate).await;
+        let finished = tokio::time::Instant::now();
         let current = h.stored(&admitted.id).await;
         let row = fixture.row(&admitted.id).await;
         let original_claim = trace.original_claim.lock().unwrap().take().unwrap();
@@ -221,12 +227,19 @@ async fn native_failure_refuses_replacement_before_first_publication() {
             .unwrap();
         let logs = h.store.agent_log(&admitted.id, 0, 100).await.unwrap();
         let sends = trace.sends(&admitted.id);
-        fixture.database.drop().await.unwrap();
-
-        assert!(
-            matches!(outcome, Ok(ScheduleOutcome::Idle)),
-            "expected Idle after replacement (lost reply: {response_lost}), got {outcome:?}"
+        eprintln!(
+            "replacement evidence: database={} lost_reply={response_lost} outcome={outcome:?} status={:?} runtime_changed={} opens={} original_fence={} retained_fence={} phase={:?} failure_receipt={} preparation_failures={}",
+            fixture.database.name(),
+            current.status,
+            replacement != original_runtime,
+            sends.len(),
+            original_claim.op_fence,
+            retained_claim.op_fence,
+            retained_claim.phase,
+            row.contains_key("startup_failure_receipt"),
+            logs.iter().filter(|entry| entry.kind.initial_preparation_failure().is_some()).count(),
         );
+
         assert_ne!(replacement, original_runtime);
         assert_eq!(sends.len(), 1);
         assert_eq!(sends[0].as_str(), original_runtime.runtime_id);
@@ -246,10 +259,66 @@ async fn native_failure_refuses_replacement_before_first_publication() {
         assert!(!logs
             .iter()
             .any(|item| item.kind.initial_preparation_failure().is_some()));
+
+        let scope = WorkScope {
+            member_instance_id: &retained_claim.owner_member,
+            protocol: PROTOCOL_VERSION,
+            buckets: std::slice::from_ref(&candidate.shard_id),
+            placement_revision: candidate.placement_revision,
+        };
+        let rediscovered = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let due = h
+                    .store
+                    .due_in(
+                        &scope,
+                        SystemTime::now(),
+                        None,
+                        8,
+                        AgentWorkDiscovery::new(&Default::default(), StartupWorkFilter::All),
+                    )
+                    .await
+                    .unwrap();
+                if let Some(next) = due
+                    .candidates
+                    .into_iter()
+                    .find(|next| next.id == admitted.id)
+                {
+                    break next;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await;
+        let elapsed = finished.elapsed();
+        let follow_up = match rediscovered {
+            Ok(next) => Some(fixture.try_run(&next).await),
+            Err(_) => None,
+        };
+        let after = fixture.row(&admitted.id).await;
+        eprintln!(
+            "replacement rediscovery: database={} lost_reply={response_lost} ready_at={:?} lease_until_ms={} claim_count_before={:?} delay_ms={} follow_up={follow_up:?} claim_count_after={:?} failure_receipt={} opens={}",
+            fixture.database.name(),
+            row.get_str("work_ready_at").ok(),
+            retained_claim.lease_until_ms,
+            row.get_i64("agent_startup_claim_revision").ok(),
+            elapsed.as_millis(),
+            after.get_i64("agent_startup_claim_revision").ok(),
+            after.contains_key("startup_failure_receipt"),
+            trace.sends(&admitted.id).len(),
+        );
+        results.push((response_lost, outcome, fixture.database));
+    }
+    for (response_lost, outcome, database) in results {
+        assert!(
+            matches!(outcome, Ok(ScheduleOutcome::Idle)),
+            "expected Idle after replacement (lost reply: {response_lost}), got {outcome:?}"
+        );
+        database.drop().await.unwrap();
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Fault {
     KnownAbort,
     TitleAfterAbort,
@@ -266,8 +335,9 @@ struct PublicationFault {
     before: OnceLock<Document>,
     title_target: Mutex<Option<AgentId>>,
     armed: AtomicBool,
-    bodies: AtomicUsize,
     commits: AtomicUsize,
+    transactions: Mutex<HashSet<(Document, i64)>>,
+    sessions: Mutex<Vec<Document>>,
 }
 
 impl PublicationFault {
@@ -334,12 +404,81 @@ impl PublicationFault {
         if !self.armed.load(Ordering::SeqCst) {
             return;
         }
+        match &event {
+            CommandEvent::Started(event) if event.command.contains_key("autocommit") => {
+                let session = event.command.get_document("lsid").ok().map(|session| {
+                    let mut sessions = self.sessions.lock().unwrap();
+                    match sessions.iter().position(|seen| seen == session) {
+                        Some(index) => index,
+                        None => {
+                            sessions.push(session.clone());
+                            sessions.len() - 1
+                        }
+                    }
+                });
+                eprintln!(
+                    "failure command: fault={:?} request={} session={session:?} transaction={:?} first={:?} command={} collection={:?} lineage={}",
+                    self.fault,
+                    event.request_id,
+                    event.command.get_i64("txnNumber").ok(),
+                    event.command.get_bool("startTransaction").ok(),
+                    event.command_name,
+                    event.command.get_str(&event.command_name).ok(),
+                    event.command.get_str("comment").ok() == Some("agent.startup_lineage"),
+                );
+            }
+            CommandEvent::Succeeded(event) if event.command_name == "commitTransaction" => {
+                let write_concern_error = event
+                    .reply
+                    .get_document("writeConcernError")
+                    .ok()
+                    .and_then(|error| error.get_i32("code").ok());
+                eprintln!(
+                    "failure commit reply: request={} write_concern_error={write_concern_error:?}",
+                    event.request_id
+                );
+            }
+            CommandEvent::Failed(event) => {
+                eprintln!(
+                    "failure command error: request={} command={} transient={} unknown_commit={}",
+                    event.request_id,
+                    event.command_name,
+                    event
+                        .failure
+                        .contains_label(mongodb::error::TRANSIENT_TRANSACTION_ERROR),
+                    event
+                        .failure
+                        .contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT),
+                );
+            }
+            _ => {}
+        }
         match event {
             CommandEvent::Started(event) => {
-                if event.command.get_bool("startTransaction").ok() == Some(true) {
-                    self.bodies.fetch_add(1, Ordering::SeqCst);
-                }
-                if event.command_name == "commitTransaction" {
+                let command = &event.command;
+                let (Ok(session), Ok(number), Ok(false)) = (
+                    command.get_document("lsid"),
+                    command.get_i64("txnNumber"),
+                    command.get_bool("autocommit"),
+                ) else {
+                    return;
+                };
+                let transaction = (session.clone(), number);
+                let mut transactions = self.transactions.lock().unwrap();
+                // The publication reads the exact stored cause before its first
+                // write. Purge reservation and its readback ask only for existence.
+                if event.db == self.database.get().unwrap().name()
+                    && command.get_str("find").ok() == Some("agents")
+                    && command.get_document("filter").is_ok_and(|filter| {
+                        filter.get_str("op_lease.op_kind").ok() == Some("start_agent")
+                            && filter.get_str("op_lease.phase").ok() == Some("fencing_rollback")
+                            && filter.get_str("op_rollback_cause").ok() == Some("effect_refused")
+                    })
+                {
+                    transactions.insert(transaction);
+                } else if event.command_name == "commitTransaction"
+                    && transactions.contains(&transaction)
+                {
                     self.commits.fetch_add(1, Ordering::SeqCst);
                 }
             }
@@ -388,8 +527,9 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
             before: OnceLock::new(),
             title_target: Mutex::new(None),
             armed: AtomicBool::new(false),
-            bodies: AtomicUsize::new(0),
             commits: AtomicUsize::new(0),
+            transactions: Mutex::new(HashSet::new()),
+            sessions: Mutex::new(Vec::new()),
         });
         let callback = publication.clone();
         let mut options = ClientOptions::parse(&uri).await.unwrap();
@@ -428,7 +568,6 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
         let agent = h.stored(&admitted.id).await;
         let row = fixture.row(&admitted.id).await;
         let logs = h.store.agent_log(&admitted.id, 0, 100).await.unwrap();
-        fixture.database.drop().await.unwrap();
         let before = publication
             .before
             .get()
@@ -449,8 +588,15 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
             trace.sends(&admitted.id).as_slice(),
             std::slice::from_ref(&h.runtime)
         );
-        let bodies = publication.bodies.load(Ordering::SeqCst);
+        let bodies = publication.transactions.lock().unwrap().len();
         let commits = publication.commits.load(Ordering::SeqCst);
+        eprintln!(
+            "failure result evidence: database={} fault={fault:?} outcome={outcome:?} status={:?} observed_bodies={bodies} observed_commits={commits} failed_logs={failures} failure_receipt={} lease_operation={}",
+            fixture.database.name(),
+            agent.status,
+            row.contains_key("startup_failure_receipt"),
+            row.get_document("op_lease").is_ok_and(|lease| lease.contains_key("op_id")),
+        );
         match fault {
             Fault::KnownAbort | Fault::CommitAcknowledgement => {
                 assert!(matches!(outcome, Ok(ScheduleOutcome::Completed)));
@@ -466,7 +612,7 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
                     before.get("startup_purge_reservation")
                 );
                 if matches!(fault, Fault::KnownAbort) {
-                    assert_eq!(bodies, 2, "KnownAbort transaction bodies");
+                    assert_eq!(bodies, 2, "KnownAbort failure publication bodies");
                 } else {
                     assert!(commits >= 5);
                 }
@@ -499,5 +645,6 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
                 }
             }
         }
+        fixture.database.drop().await.unwrap();
     }
 }
