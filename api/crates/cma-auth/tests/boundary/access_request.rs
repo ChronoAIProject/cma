@@ -360,3 +360,61 @@ fn bearer_length_header_and_claims_determine_the_next_step() {
         }
     }
 }
+
+#[test]
+fn only_a_direct_signed_person_can_enter_proxy_and_press() {
+    use cma_auth::credential_claims::{signed_person, SignedPrincipal};
+    for kind in [
+        None,
+        Some("person"),
+        Some("agent"),
+        Some("unknown"),
+        Some("Person"),
+    ] {
+        for owner in [None, Some("owner"), Some("other")] {
+            for fields in 0..16 {
+                let person = signed_person(SignedPrincipal {
+                    kind,
+                    subject: "owner",
+                    owner,
+                    has_key: fields & 1 != 0,
+                    has_agent: fields & 2 != 0,
+                    has_owner_turn: fields & 4 != 0,
+                    has_organization: fields & 8 != 0,
+                });
+                let allowed = kind == Some("person") && owner != Some("other") && fields == 0;
+                assert_eq!(person, allowed, "{kind:?} {owner:?} {fields}");
+                let poll = request_step(RequestEvent::Proxy {
+                    stored: StoredAccess::Absent,
+                    person,
+                    session: true,
+                    turn: fields & 4 != 0,
+                    waiting: true,
+                    forwarded: false,
+                });
+                assert_eq!(
+                    poll,
+                    if allowed {
+                        RequestStep::As(Caller::Person)
+                    } else {
+                        RequestStep::Skip
+                    }
+                );
+                let press = press_action(PressEvent::Identity {
+                    rejected: false,
+                    verified: true,
+                    person,
+                    session: true,
+                });
+                assert_eq!(
+                    press,
+                    if allowed {
+                        PressAction::Check
+                    } else {
+                        PressAction::Deny
+                    }
+                );
+            }
+        }
+    }
+}

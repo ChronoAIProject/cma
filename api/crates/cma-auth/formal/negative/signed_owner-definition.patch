@@ -1,0 +1,8 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -102,5 +102,4 @@
+     let direct = !principal.has_key && !principal.has_agent && !principal.has_organization;
+     &&& result ==> person
+-    &&& result ==> own
+     &&& result ==> !principal.has_owner_turn
+     &&& result ==> direct

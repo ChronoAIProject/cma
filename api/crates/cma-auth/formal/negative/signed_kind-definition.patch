@@ -1,0 +1,9 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -101,5 +101,5 @@
+     let own = principal.owner is None || principal.owner->Some_0@ == principal.subject@;
+     let direct = !principal.has_key && !principal.has_agent && !principal.has_organization;
+-    &&& result ==> person
++    &&& result ==> principal.kind is Some
+     &&& result ==> own
+     &&& result ==> !principal.has_owner_turn

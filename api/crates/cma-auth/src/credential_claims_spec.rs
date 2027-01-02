@@ -95,4 +95,16 @@ pub open spec fn bearer_step_rule(length: usize, usage: BearerUse, input: Bearer
         }
     }
 }
+
+pub open spec fn signed_person_rule(principal: SignedPrincipal, result: bool) -> bool {
+    let person = principal.kind is Some && principal.kind->Some_0@ == "person"@;
+    let own = principal.owner is None || principal.owner->Some_0@ == principal.subject@;
+    let direct = !principal.has_key && !principal.has_agent && !principal.has_organization;
+    &&& result ==> person
+    &&& result ==> own
+    &&& result ==> !principal.has_owner_turn
+    &&& result ==> direct
+    &&& person && own && !principal.has_owner_turn && direct ==> result
+}
+
 }

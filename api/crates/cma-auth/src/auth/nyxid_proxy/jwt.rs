@@ -271,9 +271,6 @@ fn identifier(value: &str) -> bool {
         && !value.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
-/// The one caller kind that names the subject's own sign-in.
-const PERSON: &str = "person";
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Claims {
@@ -307,6 +304,20 @@ struct Claims {
 }
 
 impl Claims {
+    // formal: core — Pass the signed caller kind, subject, optional owner and each actor field separately. | credential_claims::signed_person
+    fn is_person(&self) -> bool {
+        use crate::credential_claims::{signed_person, SignedPrincipal};
+        signed_person(SignedPrincipal {
+            kind: self.principal_kind.as_deref(),
+            subject: &self.sub,
+            owner: self.owner_sub.as_deref(),
+            has_key: self.api_key_id.is_some(),
+            has_agent: self.agent_id.is_some(),
+            has_owner_turn: self.owner_turn.is_some(),
+            has_organization: self.org_id.is_some(),
+        })
+    }
+
     fn validate(self, config: &Config, now: i64) -> Result<VerifiedIdentity, VerifyError> {
         if self.iss != config.issuer
             || self.aud != config.audience
@@ -340,17 +351,7 @@ impl Claims {
         {
             return Err(VerifyError::Rejected("token_time"));
         }
-        // A kind this reader does not know, or none, names no person. Neither
-        // does a kind that the other identifiers contradict.
-        let person = self.principal_kind.as_deref() == Some(PERSON)
-            && self.api_key_id.is_none()
-            && self.agent_id.is_none()
-            && self.owner_turn.is_none()
-            && self.org_id.is_none()
-            && self
-                .owner_sub
-                .as_ref()
-                .is_none_or(|owner| *owner == self.sub);
+        let person = self.is_person();
         let agent_key = self.api_key_id.filter(|key| {
             self.principal_kind.as_deref() == Some("agent")
                 && self.owner_sub.as_ref() == Some(&self.sub)

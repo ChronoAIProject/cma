@@ -228,3 +228,32 @@ pub fn bearer_step(length: usize, usage: BearerUse, input: BearerInput<'_>) -> B
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SignedPrincipal<'a> {
+    pub kind: Option<&'a str>,
+    pub subject: &'a str,
+    pub owner: Option<&'a str>,
+    pub has_key: bool,
+    pub has_agent: bool,
+    pub has_owner_turn: bool,
+    pub has_organization: bool,
+}
+
+// Rule — A person claim needs no key, agent, owner turn or organization and any stated owner must match the subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures signed_person_rule(principal, result)))]
+pub fn signed_person(principal: SignedPrincipal<'_>) -> bool {
+    let Some(kind) = principal.kind else {
+        return false;
+    };
+    kind == "person"
+        && !principal.has_key
+        && !principal.has_agent
+        && !principal.has_owner_turn
+        && !principal.has_organization
+        && match principal.owner {
+            None => true,
+            Some(owner) => owner == principal.subject,
+        }
+}

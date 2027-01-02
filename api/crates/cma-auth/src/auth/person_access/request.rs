@@ -216,7 +216,7 @@ impl AccessCall {
         Ok(())
     }
 
-    // formal: blocked — Read forwarded key history before taking the access mark or requesting a binding. | async, MongoDB and HTTP | Decided by access_request::request_step, access_offer::offer_step and person_access::stored_access. | auth::person_access::tests::request_order_tests::a_known_forwarded_key_stops_before_the_access_mark_and_binding_request
+    // formal: blocked — Read forwarded key history before taking the access mark or requesting a binding. | async, MongoDB and HTTP | Decided by access_request::request_step, credential_claims::signed_person, access_offer::offer_step and person_access::stored_access. | auth::person_access::tests::request_order_tests::a_known_forwarded_key_stops_before_the_access_mark_and_binding_request
     pub(in crate::auth) async fn proxy(
         &mut self,
         auth: &AuthState,
