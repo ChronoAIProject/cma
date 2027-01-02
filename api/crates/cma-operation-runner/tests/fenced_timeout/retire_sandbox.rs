@@ -188,3 +188,137 @@ async fn retirement_seals_before_publication_with_the_discovered_writer() {
         [call("seal"), call("publish")]
     );
 }
+
+#[test]
+fn retirement_source_requires_the_current_writer() {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+        retirement_publication_source, RetirementFence, RetirementPublicationSource,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+
+    let original = ActiveOpLease::successor(
+        None,
+        "retirement".into(),
+        MajorOpKind::RetireSandbox,
+        "original-holder".into(),
+        1_000,
+    )
+    .unwrap();
+    let successor = original.take_over("successor".into(), 31_000).unwrap();
+    assert_eq!((successor.originating_fence(), successor.op_fence), (1, 2));
+    assert_eq!(successor.deadline_at_ms, 31_000);
+    assert!(matches!(
+        retirement_publication_source(
+            RetirementFence::Stale,
+            None,
+            SandboxStatus::Active,
+            "wrong-operation",
+        ),
+        RetirementPublicationSource::StaleFence
+    ));
+    assert!(matches!(
+        retirement_publication_source(
+            RetirementFence::Current,
+            Some(&successor),
+            SandboxStatus::Retiring,
+            "retirement",
+        ),
+        RetirementPublicationSource::Retiring(lease) if lease == &successor
+    ));
+    assert!(matches!(
+        retirement_publication_source(
+            RetirementFence::Current,
+            Some(&successor),
+            SandboxStatus::Retired,
+            "retirement",
+        ),
+        RetirementPublicationSource::Retired(lease) if lease == &successor
+    ));
+    assert!(matches!(
+        retirement_publication_source(
+            RetirementFence::Current,
+            Some(&successor),
+            SandboxStatus::Retiring,
+            "different",
+        ),
+        RetirementPublicationSource::Superseded
+    ));
+}
+
+#[test]
+fn retirement_waits_for_all_three_finality_reads() {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+        retirement_finality_action, RetirementFinality, RetirementFinalityAction,
+    };
+    use RetirementFinality::*;
+    use RetirementFinalityAction::*;
+
+    for (observed, action) in [
+        (DebtsClosed(false), Pending),
+        (DebtsClosed(true), ReadPoolCleanup),
+        (PoolCleanupPending(true), Pending),
+        (PoolCleanupPending(false), ReadArchive),
+        (ArchivePending(true), Pending),
+        (ArchivePending(false), WriteRetired),
+    ] {
+        assert_eq!(retirement_finality_action(observed), action);
+    }
+}
+
+#[test]
+fn retirement_readback_requires_the_exact_postimage() {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+        retirement_readback_matches, RetirementIdentity,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+
+    let identity = RetirementIdentity {
+        sandbox: "sandbox",
+        owner: "owner",
+        operation: "retirement",
+        write_fence: 9,
+    };
+    let deadline = "2027-01-01T03:04:05Z";
+    assert!(retirement_readback_matches(
+        identity,
+        deadline,
+        identity,
+        SandboxStatus::Retired,
+        Some(deadline),
+    ));
+    for foreign in [
+        RetirementIdentity {
+            sandbox: "different-sandbox",
+            ..identity
+        },
+        RetirementIdentity {
+            owner: "different-owner",
+            ..identity
+        },
+        RetirementIdentity {
+            operation: "different-retirement",
+            ..identity
+        },
+        RetirementIdentity {
+            write_fence: 8,
+            ..identity
+        },
+    ] {
+        assert!(!retirement_readback_matches(
+            identity,
+            deadline,
+            foreign,
+            SandboxStatus::Retired,
+            Some(deadline),
+        ));
+    }
+    for (status, stored) in [
+        (SandboxStatus::Retiring, Some(deadline)),
+        (SandboxStatus::Retired, None),
+        (SandboxStatus::Retired, Some("2027-01-01T03:04:06Z")),
+    ] {
+        assert!(!retirement_readback_matches(
+            identity, deadline, identity, status, stored,
+        ));
+    }
+}

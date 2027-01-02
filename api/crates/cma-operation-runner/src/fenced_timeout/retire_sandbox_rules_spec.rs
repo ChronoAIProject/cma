@@ -43,4 +43,54 @@ pub open spec fn retirement_progress_result<E>(
     })
 }
 
+pub open spec fn retirement_publication_source_result(
+    fence: RetirementFence,
+    lease: Option<&ActiveOpLease>,
+    status: SandboxStatus,
+    operation: &str,
+    source: &RetirementPublicationSource<'_>,
+) -> bool {
+    let bound = fence is Current && lease is Some
+        && lease_facts(lease->0).1 is RetireSandbox
+        && lease_facts(lease->0).0 == operation@;
+    match source {
+        RetirementPublicationSource::StaleFence => fence is Stale,
+        RetirementPublicationSource::Superseded =>
+            !(fence is Stale || (bound && (status is Retiring || status is Retired))),
+        RetirementPublicationSource::Retiring(actual) =>
+            bound && status is Retiring && lease == Some(*actual),
+        RetirementPublicationSource::Retired(actual) =>
+            bound && status is Retired && lease == Some(*actual),
+    }
+}
+
+pub open spec fn retirement_finality_result(
+    observed: RetirementFinality,
+    step: RetirementFinalityAction,
+) -> bool {
+    let closed = observed matches RetirementFinality::DebtsClosed(closed) && closed;
+    let pool_clear = observed matches RetirementFinality::PoolCleanupPending(pending) && !pending;
+    let archive_clear = observed matches RetirementFinality::ArchivePending(pending) && !pending;
+    match step {
+        RetirementFinalityAction::ReadPoolCleanup => closed,
+        RetirementFinalityAction::ReadArchive => pool_clear,
+        RetirementFinalityAction::WriteRetired => archive_clear,
+        RetirementFinalityAction::Pending => !(closed || pool_clear || archive_clear),
+    }
+}
+
+pub open spec fn retirement_readback_result(
+    expected: RetirementIdentity<'_>,
+    purge_after: &str,
+    observed: RetirementIdentity<'_>,
+    status: SandboxStatus,
+    stored_purge_after: Option<&str>,
+    matched: bool,
+) -> bool {
+    matched == (status is Retired
+        && (observed.sandbox@, observed.owner@, observed.operation@, observed.write_fence)
+            == (expected.sandbox@, expected.owner@, expected.operation@, expected.write_fence)
+        && stored_purge_after is Some && stored_purge_after->0@ == purge_after@)
+}
+
 }
