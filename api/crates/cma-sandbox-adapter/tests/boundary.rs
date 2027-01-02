@@ -1,3 +1,6 @@
+#[path = "boundary/retained_native_identity.rs"]
+mod retained_native_identity;
+
 #[path = "boundary/released_runtime.rs"]
 mod released_runtime;
 

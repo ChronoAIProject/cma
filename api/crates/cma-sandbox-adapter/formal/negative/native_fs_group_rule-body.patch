@@ -1,0 +1,7 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -114,3 +114,3 @@
+     match group {
+-        None => fields.push(Absent),
++        None => fields.push(Present),
+         Some(()) => {

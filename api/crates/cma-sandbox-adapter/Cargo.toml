@@ -86,3 +86,49 @@ items = [
     "released_runtime::ReleasedSnapshot::machine",
     "released_runtime::ReleasedSnapshot::lane_revisions",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare complete retained native Claim and ordered cleanup authority for the serving provider."
+items = [
+    "retained_native_identity",
+    "retained_native_identity::append_claim_metadata",
+    "retained_native_identity::same_retained_cleanup",
+    "retained_native_identity::RetainedCleanup",
+    "retained_native_identity::RetainedCleanup::request",
+    "retained_native_identity::RetainedCleanup::recorded",
+    "retained_native_identity::RetainedCleanup::members",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode exact native Claim request fields before comparing retained authority."
+items = [
+    "retained_native_request",
+    "retained_native_request::RetainedPort",
+    "retained_native_request::RetainedPort::Name",
+    "retained_native_request::RetainedPort::Name::0",
+    "retained_native_request::RetainedPort::Number",
+    "retained_native_request::RetainedPort::Number::0",
+    "retained_native_request::NativeRequestHeader",
+    "retained_native_request::NativeRequestHeader::runtime_generation",
+    "retained_native_request::NativeRequestHeader::name",
+    "retained_native_request::NativeRequestHeader::uid",
+    "retained_native_request::NativeRequestHeader::template_name",
+    "retained_native_request::NativeRequestHeader::template_uid",
+    "retained_native_request::NativeRequestHeader::config_sha256",
+    "retained_native_request::NativeRequestHeader::cold_canary",
+    "retained_native_request::NativeRequestHeader::generation",
+    "retained_native_request::NativeRequestHeader::uri",
+    "retained_native_request::NativeRequestHeader::cpu_millis",
+    "retained_native_request::NativeRequestHeader::memory_mib",
+    "retained_native_request::append_native_field_count",
+    "retained_native_request::append_native_field_presence",
+    "retained_native_request::append_native_fs_group",
+    "retained_native_request::append_native_home_projection",
+    "retained_native_request::append_native_label_pair",
+    "retained_native_request::append_native_pod_prefix",
+    "retained_native_request::append_native_policy_projection",
+    "retained_native_request::append_native_port",
+    "retained_native_request::append_native_request_fields",
+]

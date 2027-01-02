@@ -5,6 +5,8 @@
 mod create;
 pub mod receiver_renewal;
 pub mod released_runtime;
+pub mod retained_native_identity;
+pub mod retained_native_request;
 mod retry;
 mod scheduling;
 

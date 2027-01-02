@@ -8,7 +8,21 @@
       "package": "cma-sandbox-contract",
       "version": "0.1.0",
       "library": "cma_sandbox_contract",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_sandbox_adapter",
+      "caller_kind": "lib",
+      "alias": "cma_runtime_wire",
+      "package": "cma-runtime-wire",
+      "version": "0.1.0",
+      "library": "cma_runtime_wire",
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     }
   ]
