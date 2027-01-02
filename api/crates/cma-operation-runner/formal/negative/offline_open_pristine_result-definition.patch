@@ -2,7 +2,7 @@
 +++ b/src/original_open_spec.rs
 @@ -56,4 +56,4 @@
          && !stored.pin && !stored.publication && offline_empty_journal(stored.journal)
-         && !(stored.lease_unclaimed matches Some(false)));
+         && (stored.lease_unclaimed is None || stored.lease_unclaimed.unwrap()));
 -    absent <==> status is Removed && no_effects && never_dispatched && unmaterialized && unstarted
 +    absent ==> status is Removed && no_effects && never_dispatched && unmaterialized && unstarted
  }

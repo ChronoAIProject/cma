@@ -54,7 +54,7 @@ pub open spec fn offline_open_pristine_result(
 ) -> bool {
     let unstarted = startup is None || (startup matches Some(stored)
         && !stored.pin && !stored.publication && offline_empty_journal(stored.journal)
-        && !(stored.lease_unclaimed matches Some(false)));
+        && (stored.lease_unclaimed is None || stored.lease_unclaimed.unwrap()));
     absent <==> status is Removed && no_effects && never_dispatched && unmaterialized && unstarted
 }
 
@@ -149,7 +149,7 @@ pub open spec fn offline_same_checkout_result(
 pub open spec fn offline_published_checkout_result(
     row: PublishedCheckout<'_, '_>, key: Result<Option<&str>, ()>,
 ) -> bool {
-    let exact = row.receipt == Some(true)
+    let exact = row.receipt is Some && row.receipt.unwrap()
         && row.source.status is Creating && row.source.branch@ == row.expected.unmaterialized@
         && offline_same_checkout_result(row.source, row.current, true)
         && row.ready.status is Ready && offline_same_checkout_result(row.ready, row.current, true)
