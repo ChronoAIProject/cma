@@ -132,8 +132,7 @@ impl AuthState {
             .map(|tokens| tokens.access_token.clone()))
     }
 
-    // HTTP order is recorded by missing_services_are_named_only_for_the_selected_personal_access.
-    // formal: core — Check the exact credential and return any issuer error without a second renewal. | access_consent::review_services
+    // formal: blocked — Check the selected token before listing connections and return the first failure without renewal. | async, HTTP | Decided by access_consent::review_services and access_consent::missing_names. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
     pub async fn missing_key_services(
         &self,
         owner: &SubjectId,
@@ -148,8 +147,7 @@ impl AuthState {
     }
 
     /// A service check only supplies refusal guidance. Resource admission still checks all authority.
-    // HTTP order is recorded by review_reuses_one_listing_across_one_renewal.
-    // formal: core — Defer ungranted connections to admission and report missing consent after one recheck. | access_consent::review_services
+    // formal: blocked — Read the owner before listing services and return any refusal after at most one renewal. | async, HTTP | Decided by access_consent::review_services and access_consent::missing_names. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
     pub async fn review_handle_services(
         &self,
         owner: &SubjectId,
@@ -163,8 +161,7 @@ impl AuthState {
         }
     }
 
-    // HTTP order is recorded by review_reuses_one_listing_across_one_renewal.
-    // formal: core — Read the owner and selected connections in order. Compare the same listing again only after an accepted renewal. | access_consent::review_services
+    // formal: blocked — Validate the owner before sampling the credential clock and reuse the same listing after renewal. | async, HTTP | Decided by access_consent::review_services and access_consent::missing_names. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
     async fn service_review(
         &self,
         owner: &SubjectId,
@@ -189,14 +186,18 @@ impl AuthState {
         };
 
         let row = self.store.subject(owner).await.ok().flatten();
-        let live = row
-            .as_ref()
-            .and_then(|row| row.usable_tokens(SystemTime::now()));
         let step = review_services(ReviewPoint::Owner {
             present: row.is_some(),
             same: row.as_ref().is_some_and(|r| r.subject == *owner),
             valid: row.as_ref().is_some_and(|r| r.validate().is_ok()),
-            handle: row.as_ref().is_some_and(|r| r.renewal() == Renewal::Handle),
+        });
+        let mut row = match (step, row) {
+            (CheckCredential, Some(row)) => row,
+            _ => return Err(unavailable()),
+        };
+        let live = row.usable_tokens(SystemTime::now());
+        let step = review_services(ReviewPoint::Credential {
+            handle: row.renewal() == Renewal::Handle,
             empty: required.is_empty(),
             live: live.is_some(),
             selected: selected.map(|token| live.is_some_and(|t| t.access_token == *token)),
@@ -218,10 +219,10 @@ impl AuthState {
                 Err(_) => ServiceRead::Failure,
             },
         });
-        let (connections, mut row) = match (step, read, row) {
-            (Skip, Err(_), _) => return Ok(None),
-            (Propagate, Err(error), _) => return Err(error),
-            (Compare, Ok(connections), Some(row)) => (connections, row),
+        let connections = match (step, read) {
+            (Skip, Err(_)) => return Ok(None),
+            (Propagate, Err(error)) => return Err(error),
+            (Compare, Ok(connections)) => connections,
             _ => return Err(unavailable()),
         };
 

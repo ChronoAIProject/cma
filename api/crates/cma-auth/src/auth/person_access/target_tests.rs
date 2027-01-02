@@ -9,10 +9,13 @@ use layer2_core::{
     },
     sandbox::{
         command_test_support::{insert_hierarchy, sandbox, NOW},
-        store::{InMemorySandboxStore, SandboxStore},
-        AgentStatus,
+        store::{
+            AgentStore, InMemorySandboxStore, Page, PageRequest, SandboxStore, SandboxStoreError,
+            WorkspaceStore,
+        },
+        Agent, AgentStatus, Sandbox, Workspace,
     },
-    SandboxProfileId,
+    AgentId, SandboxId, SandboxProfileId, WorkspaceId,
 };
 
 struct Profiles(Arc<Mutex<Calls>>);
@@ -112,12 +115,74 @@ impl SandboxProfileStore for Profiles {
     }
 }
 
-fn reader(f: &Fixture) -> Reader<InMemorySandboxStore> {
+#[derive(Default)]
+struct Hierarchy {
+    data: InMemorySandboxStore,
+    reads: Mutex<Vec<&'static str>>,
+}
+
+macro_rules! record_reads {
+    ($port:ident, $item:ty, $id:ty, $parent:ty, $get:ident, $create:ident, $save:ident, $list:ident) => {
+        #[async_trait::async_trait]
+        impl $port for Hierarchy {
+            async fn $get(&self, id: &$id) -> Result<Option<$item>, SandboxStoreError> {
+                self.reads.lock().unwrap().push(stringify!($get));
+                self.data.$get(id).await
+            }
+            async fn $create(&self, _: $item) -> Result<(), SandboxStoreError> {
+                panic!("unexpected creation")
+            }
+            async fn $save(&self, _: u64, _: $item) -> Result<(), SandboxStoreError> {
+                panic!("unexpected update")
+            }
+            async fn $list(
+                &self,
+                _: &$parent,
+                _: &PageRequest,
+            ) -> Result<Page<$item>, SandboxStoreError> {
+                panic!("unexpected listing")
+            }
+        }
+    };
+}
+
+record_reads!(
+    SandboxStore,
+    Sandbox,
+    SandboxId,
+    SubjectId,
+    get_sandbox,
+    create_sandbox,
+    save_sandbox,
+    list_sandboxes
+);
+record_reads!(
+    WorkspaceStore,
+    Workspace,
+    WorkspaceId,
+    SandboxId,
+    get_workspace,
+    create_workspace,
+    save_workspace,
+    list_workspaces
+);
+record_reads!(
+    AgentStore,
+    Agent,
+    AgentId,
+    SubjectId,
+    get_agent,
+    create_agent,
+    save_agent,
+    list_agents
+);
+
+fn reader(f: &Fixture) -> Reader<Hierarchy> {
     Reader {
         auth: f.auth.clone(),
         issuer: Some(f.issuer.clone()),
         profiles: Arc::new(Profiles(f.calls.clone())),
-        model: Arc::new(InMemorySandboxStore::default()),
+        model: Arc::new(Hierarchy::default()),
         defaults: content("tools"),
         baseline: vec![],
         public_choice: false,
@@ -214,9 +279,10 @@ async fn owned_parents_resolve_the_sandbox_before_adding_creation_defaults() {
     let reader = reader(&f);
     let mut instance = sandbox("s", "owner");
     instance.credential.reaches = vec![ServiceId::new("repo")];
-    reader.model.create_sandbox(instance).await.unwrap();
+    let reads = || std::mem::take(&mut *reader.model.reads.lock().unwrap());
+    reader.model.data.create_sandbox(instance).await.unwrap();
     let agent = insert_hierarchy(
-        &reader.model,
+        &reader.model.data,
         "a",
         "tree",
         "w",
@@ -231,27 +297,35 @@ async fn owned_parents_resolve_the_sandbox_before_adding_creation_defaults() {
         reader.slugs(&owner, Target::Create(&create)).await.unwrap(),
         ["model", "tools"].map(ServiceId::new)
     );
-    for (sandbox, workspace) in [(Some("s"), None), (None, Some("w"))] {
+    assert!(reads().is_empty());
+    for (sandbox, workspace, expected) in [
+        (Some("s"), None, vec!["get_sandbox"]),
+        (None, Some("w"), vec!["get_workspace", "get_sandbox"]),
+    ] {
         create.sandbox_id = sandbox.map(str::to_string);
         create.workspace_id = workspace.map(str::to_string);
         assert_eq!(
             reader.slugs(&owner, Target::Create(&create)).await.unwrap(),
             ["repo", "tools"].map(ServiceId::new)
         );
+        assert_eq!(reads(), expected);
         assert!(reader
             .slugs(&foreign, Target::Create(&create))
             .await
             .is_none());
+        assert_eq!(reads(), [expected[0]]);
     }
     create.sandbox_id = Some("s".into());
     assert!(reader
         .slugs(&owner, Target::Create(&create))
         .await
         .is_none());
+    assert!(reads().is_empty());
     assert!(reader
         .slugs(&foreign, Target::Message(&agent.id))
         .await
         .is_none());
+    assert_eq!(reads(), ["get_agent"]);
     assert_eq!(
         reader
             .slugs(&owner, Target::Message(&agent.id))
@@ -259,9 +333,11 @@ async fn owned_parents_resolve_the_sandbox_before_adding_creation_defaults() {
             .unwrap(),
         [ServiceId::new("repo")]
     );
+    assert_eq!(reads(), ["get_agent", "get_sandbox"]);
     assert!(reader
         .refusal(&owner, Target::Message(&agent.id))
         .await
         .is_none());
+    assert!(reads().is_empty());
     assert!(f.calls.lock().unwrap().review_order.is_empty());
 }

@@ -47,8 +47,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Review {
 }
 
 impl Review {
-    // Review order is recorded by only_new_keys_reach_the_installed_reader.
-    // formal: core — Require both owner and reader and consult only for a new key. | rest::consent_routes::review_route
+    // formal: blocked — Consult the installed reader once for a new key and return its refusal before admission. | async, HTTP | Decided by rest::consent_routes::review_route. | consent_routes::only_new_keys_reach_the_installed_reader
     pub async fn check(self, target: Target<'_>) -> Option<Response> {
         let kind = match &target {
             Target::Message(_) => ServiceRequest::Message,
@@ -74,8 +73,7 @@ impl Review {
 }
 
 /// Consume the bounded body only after the decision to refuse the submission.
-// Lookup order is recorded by refused_requests_read_one_target_before_defaulting.
-// formal: core — Use the default services when the selected target supplied no names. | rest::consent_routes::review_route
+// formal: blocked — Read the selected target before falling back to creation defaults. | async, HTTP | Decided by rest::consent_routes::review_route and rest::consent_routes::submission_route. | consent_routes::refused_requests_read_one_target_before_defaulting
 pub async fn requested(
     owner: &SubjectId,
     request: &mut axum::extract::Request,
@@ -91,8 +89,7 @@ pub async fn requested(
     }
 }
 
-// Lookup order is recorded by refused_requests_read_one_target_before_defaulting.
-// formal: core — Decode the path or bounded body selected by the matched submission. | rest::consent_routes::submission_route
+// formal: blocked — Read the matched path or bounded body before consulting the target reader. | async, HTTP | Decided by rest::consent_routes::submission_route. | consent_routes::refused_requests_read_one_target_before_defaulting
 async fn selected(
     owner: &SubjectId,
     request: &mut axum::extract::Request,

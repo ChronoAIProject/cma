@@ -1,5 +1,8 @@
 use cma_auth::access_consent::*;
 
+#[path = "consent_io.rs"]
+mod io;
+
 #[test]
 fn direct_refusal_precedes_unique_authorized_alias_recovery() {
     let personal = ListedService {
@@ -210,11 +213,26 @@ fn key_and_new_grant_reviews_keep_their_refusal_order() {
             );
         }
     }
+    for present in [false, true] {
+        for same in [false, true] {
+            for valid in [false, true] {
+                assert_eq!(
+                    review_services(Owner {
+                        present,
+                        same,
+                        valid
+                    }),
+                    if present && same && valid {
+                        CheckCredential
+                    } else {
+                        Unavailable
+                    }
+                );
+            }
+        }
+    }
     let owner = |handle, empty, live, selected| {
-        review_services(Owner {
-            present: true,
-            same: true,
-            valid: true,
+        review_services(Credential {
             handle,
             empty,
             live,

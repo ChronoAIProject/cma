@@ -49,8 +49,12 @@ pub fn check_missing_names() {
 }
 
 pub fn check_review_services() {
-    let changed = review_services(ReviewPoint::Owner {
-        present: true, same: true, valid: true, handle: false, empty: true, live: true, selected: Some(false),
+    let crossed = review_services(ReviewPoint::Owner { present: true, same: false, valid: true });
+    let invalid = review_services(ReviewPoint::Owner { present: true, same: true, valid: false });
+    let exact = review_services(ReviewPoint::Owner { present: true, same: true, valid: true });
+    assert(crossed is Unavailable && invalid is Unavailable && exact is CheckCredential);
+    let changed = review_services(ReviewPoint::Credential {
+        handle: false, empty: true, live: true, selected: Some(false),
     });
     let initial = review_services(ReviewPoint::Scope { key: false, renewed: false, missing: None });
     let final_scope = review_services(ReviewPoint::Scope { key: false, renewed: true, missing: Some(true) });

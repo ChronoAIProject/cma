@@ -324,6 +324,8 @@ pub enum ReviewPoint {
         present: bool,
         same: bool,
         valid: bool,
+    },
+    Credential {
         handle: bool,
         empty: bool,
         live: bool,
@@ -351,6 +353,7 @@ pub enum ReviewPoint {
 pub enum ReviewAction {
     Skip,
     ReadOwner,
+    CheckCredential,
     ReadConnections,
     Compare,
     Propagate,
@@ -377,6 +380,14 @@ pub fn review_services(point: ReviewPoint) -> ReviewAction {
             present,
             same,
             valid,
+        } => {
+            if present && same && valid {
+                CheckCredential
+            } else {
+                Unavailable
+            }
+        }
+        ReviewPoint::Credential {
             handle,
             empty,
             live,
@@ -386,7 +397,7 @@ pub fn review_services(point: ReviewPoint) -> ReviewAction {
                 Some(matches) => !matches || !live,
                 None => false,
             };
-            if !present || !same || !valid || wrong_key {
+            if wrong_key {
                 Unavailable
             } else if !handle || empty {
                 Skip
