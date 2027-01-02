@@ -1666,3 +1666,153 @@ fn startup_owner_write_requires_current_authority() {
         assert_eq!(startup_owner_write_confirmation(observed), expected);
     }
 }
+
+#[test]
+fn memory_startup_due_accepts_clock_equality_and_requires_original_placement() {
+    let candidate = MemoryStartupCandidate {
+        sandbox: "sandbox",
+        retry_revision: Some(7),
+    };
+    let row = || MemoryStartupDue {
+        sandbox: "sandbox",
+        revision: 7,
+        status: AgentStatus::Starting,
+        stop: None::<&()>,
+        ready_at: "t0",
+        lease_until_ms: Some(5),
+    };
+    let due = |row| memory_startup_due(Some(&candidate), row, "t0", 5);
+    assert!(due(row()));
+    assert!(!due(MemoryStartupDue {
+        sandbox: "other",
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        revision: 6,
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        status: AgentStatus::Ready,
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        stop: Some(&()),
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        ready_at: "t1",
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        lease_until_ms: Some(6),
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        lease_until_ms: None,
+        ..row()
+    }));
+}
+
+#[test]
+fn memory_startup_lease_keeps_epoch_and_first_budget_rules() {
+    let stored = |holder: &str| {
+        ActiveOpLease::successor(
+            None,
+            "start".into(),
+            MajorOpKind::StartAgent,
+            holder.into(),
+            100,
+        )
+        .unwrap()
+    };
+    let unclaimed = stored("unclaimed");
+    let member = stored("member");
+    let foreign = stored("foreign");
+    let choose = |lease, recorded, requested, base| {
+        memory_startup_lease(lease, recorded, requested, "member", "unclaimed", base)
+    };
+    assert_eq!(
+        choose(Some(&unclaimed), Some(2), Some(2), "base"),
+        MemoryStartupLease::Assign {
+            previous: &unclaimed,
+            retained_deadline: Some(60_100)
+        }
+    );
+    assert_eq!(
+        choose(Some(&unclaimed), None, None, ""),
+        MemoryStartupLease::Assign {
+            previous: &unclaimed,
+            retained_deadline: None
+        }
+    );
+    assert_eq!(
+        choose(Some(&unclaimed), Some(2), Some(1), "base"),
+        MemoryStartupLease::Refuse
+    );
+    assert_eq!(
+        choose(Some(&unclaimed), Some(2), None, "base"),
+        MemoryStartupLease::Refuse
+    );
+    assert_eq!(
+        choose(Some(&member), None, Some(1), ""),
+        MemoryStartupLease::Reacquire(&member)
+    );
+    assert_eq!(
+        choose(Some(&foreign), Some(2), Some(3), ""),
+        MemoryStartupLease::TakeOver(&foreign)
+    );
+    assert_eq!(choose(None, None, None, ""), MemoryStartupLease::Refuse);
+}
+
+#[test]
+fn memory_startup_checkout_writes_only_the_first_exact_base() {
+    assert_eq!(
+        memory_startup_checkout("pinned", u64::MAX, "resolved"),
+        MemoryStartupCheckout::Retained
+    );
+    assert_eq!(
+        memory_startup_checkout("", u64::MAX - 1, "resolved"),
+        MemoryStartupCheckout::Materialize {
+            base: "resolved",
+            revision: u64::MAX
+        }
+    );
+    assert_eq!(
+        memory_startup_checkout("", u64::MAX, "resolved"),
+        MemoryStartupCheckout::Exhausted
+    );
+}
+
+#[test]
+fn startup_open_material_refuses_invalid_origin_only_while_executing() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "start".into(),
+        MajorOpKind::StartAgent,
+        "first".into(),
+        100,
+    )
+    .unwrap();
+    assert_eq!(
+        startup_open_lease(&lease.observe()),
+        StartupOpenLease::Executing(1)
+    );
+    let successor = lease.take_over("replacement".into(), 200).unwrap();
+    let mut observed = successor.observe();
+    assert_eq!(
+        startup_open_lease(&observed),
+        StartupOpenLease::Executing(1)
+    );
+    observed.origin = 0;
+    assert_eq!(
+        startup_open_lease(&observed),
+        StartupOpenLease::InvalidOrigin
+    );
+    observed.origin = 3;
+    assert_eq!(
+        startup_open_lease(&observed),
+        StartupOpenLease::InvalidOrigin
+    );
+    observed.phase = OpExecPhase::FencingRollback;
+    assert_eq!(startup_open_lease(&observed), StartupOpenLease::Dormant);
+}

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1180,1 +1180,1 @@
+-            Some(observed.deadline_ms)
++            Some(0)

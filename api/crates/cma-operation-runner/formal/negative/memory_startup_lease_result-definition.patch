@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -572,1 +572,1 @@
+-        && (retained_deadline is Some ==> retained_deadline == Some(lease.6)))
++        && (retained_deadline is Some ==> lease.4 == unclaimed@))
