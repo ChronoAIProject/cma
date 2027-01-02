@@ -112,10 +112,11 @@ async fn private_no_store(mut response: Response) -> Response {
 #[derive(Clone, Copy)]
 pub struct AccessReady;
 
-/// Renew or obtain the signed person's access and wake waiting work. Send no body.
-/// Repeats require a fresh signed NyxID identity with an owner session.
+/// When NyxID offers personal access, renew or obtain it for the signed person and wake waiting work.
+///
+/// When NyxID offers personal access, send an empty body and a fresh signed NyxID identity with an owner session on every call.
 #[utoipa::path(post, path = "/api/v1/nyxid-access", tag = "account",
-    responses((status = 204, description = "Personal access is available."),
+    responses((status = 204, description = "When NyxID offers personal access, this confirms the person has access."),
         (status = 400, body = super::ProblemDocument),
         (status = 401, body = super::ProblemDocument),
         (status = 403, body = super::ProblemDocument),

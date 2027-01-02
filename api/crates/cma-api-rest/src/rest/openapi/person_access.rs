@@ -11,15 +11,15 @@ struct PersonAccessProblem {
     title: String,
     status: u16,
     detail: String,
-    /// consent_required, person_required or, for a new Sandbox only, service_not_allowed
+    /// When NyxID offers personal access, the code is consent_required, person_required or, for a new Sandbox only, service_not_allowed.
     code: String,
     retryable: bool,
-    /// Sorted service slugs. A link is omitted above 40 distinct services.
+    /// When NyxID offers personal access, services are sorted slugs and links are omitted above 40 distinct services.
     services: Option<Vec<String>>,
-    /// HTTPS link to review the requested services in NyxID, when supplied.
+    /// When NyxID offers personal access, this optional HTTPS link opens the requested services for review.
     #[schema(max_length = 2048)]
     consent_url: Option<String>,
-    /// Ordered steps for the person. Only repeat_this_call authorizes a repeat.
+    /// When NyxID offers personal access, follow these steps in order and repeat only on repeat_this_call.
     next_steps: Vec<String>,
 }
 
@@ -49,16 +49,18 @@ pub(super) fn describe(document: &mut OpenApi) {
             continue;
         };
         for (status, detail) in [
-            ("403", "person_required. Follow agree_in_nyxid when consent_url is present, then person_makes_this_call. The person performs the requested work once. Do not repeat that work with the key."),
-            ("409", "consent_required. Follow agree_in_nyxid, then repeat_this_call."),
+            ("403", "When NyxID offers personal access and returns person_required, follow agree_in_nyxid if consent_url is present, then person_makes_this_call so the person performs the work once without repeating it with the key."),
+            ("409", "When NyxID offers personal access and returns consent_required, follow agree_in_nyxid, then repeat_this_call."),
         ] {
             let response = operation.responses.responses.entry(status.into())
-                .or_insert_with(|| Response::new("Personal access required.").into());
+                .or_insert_with(|| Response::new("").into());
             if let RefOr::T(response) = response {
-                response.description.push(' ');
+                if !response.description.is_empty() {
+                    response.description.push(' ');
+                }
                 response.description.push_str(detail);
                 if status == "409" && matches!(path, "/api/v1/agents" | "/api/v1/sandboxes") {
-                    response.description.push_str(" Only when creating a new Sandbox, service_not_allowed names missing services. Follow allow_these_services before repeat_this_call.");
+                    response.description.push_str(" When NyxID offers personal access for a new Sandbox, service_not_allowed names the missing services for allow_these_services before repeat_this_call.");
                 }
                 response.content.entry("application/problem+json".into()).or_insert_with(|| {
                     Content::new(Some(Ref::from_schema_name("PersonAccessProblem")))
@@ -103,7 +105,9 @@ mod tests {
             ] {
                 let description = responses[status]["description"].as_str().unwrap();
                 assert!(
-                    description.contains(code) && description.contains(step),
+                    description.contains("When NyxID offers personal access")
+                        && description.contains(code)
+                        && description.contains(step),
                     "{path}"
                 );
                 assert_eq!(
