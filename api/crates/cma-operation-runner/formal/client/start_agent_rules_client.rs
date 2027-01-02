@@ -840,4 +840,58 @@ pub fn check_startup_owner_write_confirmation<E>(observed: StartupOwnerWrite<E>)
     assert(exact && examples); // checks startup_owner_write_confirmation_result with check_startup_owner_write_confirmation in start_agent_rules::startup_owner_write_requires_current_authority
 }
 
+pub fn check_memory_startup_due<Stop>(
+    candidate: Option<&MemoryStartupCandidate<'_>>, row: MemoryStartupDue<'_, Stop>,
+    now: &str, now_ms: i64,
+) {
+    let ghost expiry = row.lease_until_ms;
+    let ghost status = row.status;
+    let ghost revision = row.revision;
+    let ghost sandbox = row.sandbox;
+    let ghost stop = row.stop;
+    let ghost time_due = !cma_operation_runner::writer::lexically_before(now.spec_bytes(), row.ready_at.spec_bytes());
+    let ghost addressed = match candidate {
+        None => candidate is None,
+        Some(candidate) => candidate.sandbox@ == sandbox@
+            && (candidate.retry_revision is None || candidate.retry_revision == Some(revision)),
+    };
+    let due = memory_startup_due(candidate, row, now, now_ms);
+    assert(due ==> (expiry matches Some(until) && until <= now_ms)); // checks memory_startup_due_result with check_memory_startup_due in start_agent_rules::memory_startup_due_accepts_clock_equality_and_requires_original_placement
+    assert(due ==> status is Starting && stop is None && time_due);
+    assert((expiry matches Some(until) && until <= now_ms && addressed
+        && status is Starting && stop is None && time_due) ==> due);
+    assert(due ==> addressed);
+}
+
+pub fn check_memory_startup_lease(
+    stored: Option<&ActiveOpLease>, member: &str, sentinel: &str, base: &str,
+) {
+    let assigned = memory_startup_lease(stored, Some(3), Some(3), member, sentinel, base);
+    let older = memory_startup_lease(stored, Some(3), Some(2), member, sentinel, base);
+    let unsupplied = memory_startup_lease(stored, Some(3), None, member, sentinel, base);
+    let ghost fields = cma_sandbox_domain::lease::lease_facts(stored->Some_0);
+    let ghost exact = assigned matches MemoryStartupLease::Assign { previous, retained_deadline: Some(deadline) }
+        ==> stored == Some(previous) && deadline == fields.6;
+    assert(exact); // checks memory_startup_lease_result with check_memory_startup_lease in start_agent_rules::memory_startup_lease_keeps_epoch_and_first_budget_rules
+    assert(older is Refuse && unsupplied is Refuse);
+    assert(stored is None ==> assigned is Refuse);
+    assert((stored is Some && fields.4 == sentinel@) ==> assigned is Assign);
+    assert((stored is Some && fields.4 != sentinel@ && fields.4 == member@)
+        ==> assigned is Reacquire);
+    assert((stored is Some && fields.4 != sentinel@ && fields.4 != member@)
+        ==> (assigned matches MemoryStartupLease::TakeOver(previous) && stored == Some(previous)));
+    assert(assigned matches MemoryStartupLease::Assign { retained_deadline, .. } ==>
+        (retained_deadline is None <==> base@.len() == 0));
+}
+
+pub fn check_memory_startup_checkout(base: &str, revision: u64, resolved: &str) {
+    let checkout = memory_startup_checkout(base, revision, resolved);
+    let overflow = memory_startup_checkout(base, u64::MAX, resolved);
+    let ghost exact = checkout matches MemoryStartupCheckout::Materialize { base: actual, revision: next }
+        ==> next as int == revision as int + 1 && actual@ == resolved@;
+    assert(exact); // checks memory_startup_checkout_result with check_memory_startup_checkout in start_agent_rules::memory_startup_checkout_writes_only_the_first_exact_base
+    assert(overflow is Exhausted <==> base@.len() == 0);
+    assert(checkout is Retained <==> base@.len() != 0);
+}
+
 }

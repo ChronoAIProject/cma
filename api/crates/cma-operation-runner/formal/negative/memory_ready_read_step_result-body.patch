@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_memory.rs
++++ b/src/fenced_timeout/start_agent_memory.rs
+@@ -138,3 +138,3 @@
+     match logs {
+-        None => return Logs,
++        None => return Event,
+         Some(false) => return Answer(false),
