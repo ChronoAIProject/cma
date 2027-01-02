@@ -1,7 +1,7 @@
 --- a/src/access_renewal.rs
 +++ b/src/access_renewal.rs
-@@ -191,3 +191,3 @@
-         } => {
--            if replaced || advanced || (failed && handle && off) {
-+            if replaced || advanced || (failed && handle) {
-                 Adopt
+@@ -188,3 +188,3 @@
+             off,
+-        } => match (replaced || advanced, failed && handle, off) {
++        } => match (replaced || advanced, handle, off) {
+             (true, _, _) | (false, true, Some(true)) => Adopt,

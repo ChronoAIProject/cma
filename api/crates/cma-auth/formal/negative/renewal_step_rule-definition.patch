@@ -1,7 +1,7 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -81,3 +81,3 @@
-             let suppressed = handle && off && failed;
+@@ -85,3 +85,3 @@
+             &&& result is CheckOffer <==> unchanged && failed && handle && off.is_none()
 -            &&& result is Adopt <==> !unchanged || suppressed
 +            &&& result is Adopt ==> !unchanged || suppressed
-             &&& result is Propagate <==> unchanged && !suppressed
+             &&& result is Propagate <==> unchanged && (!failed || !handle || (off.is_some() && !off.unwrap()))

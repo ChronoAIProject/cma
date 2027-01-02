@@ -253,14 +253,17 @@ async fn verify_cookie(
     receipt: &mut Option<BrowserVerification>,
     status: &mut Option<u16>,
 ) -> Result<Option<RequestAuth>, CustodyError> {
-    let tokens = state.usable_tokens(SystemTime::now());
-    let step = verification_step(VerificationPoint::Open {
-        owner: &state.subject == owner,
-        usable: tokens.is_some(),
-    });
-    if step == VerificationStep::Refuse {
+    let open = |usable| {
+        verification_step(VerificationPoint::Open {
+            owner: &state.subject == owner,
+            usable,
+        })
+    };
+    if open(None) != VerificationStep::CheckToken {
         return Err(unavailable().into());
     }
+    let tokens = state.usable_tokens(SystemTime::now());
+    let step = open(Some(tokens.is_some()));
     let Some(tokens) = tokens.filter(|_| step == VerificationStep::Verify) else {
         return Ok(Some(RequestAuth {
             binding: None,

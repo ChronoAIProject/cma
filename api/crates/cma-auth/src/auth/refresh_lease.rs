@@ -128,19 +128,26 @@ impl Claim {
             let revision = next_auth_counter(current.revision);
             let generation = next_auth_counter(current.token_generation);
             let ended = ended_source(current.renewal(), current.access_handle.is_some());
-            let update = lease_update(
-                current.incarnation == self.incarnation,
-                current.token_generation == self.generation,
-                lease.is_some_and(|lease| lease.holder == self.holder),
-                lease.is_some_and(|lease| lease.expires_at > SystemTime::now()),
-                (revision.is_ok(), generation.is_ok()),
-                tokens.is_some(),
-                (ended == EndedSource::UseHandle).then_some(current.tokens.is_some()),
-            );
+            let check = |live| {
+                lease_update(
+                    current.incarnation == self.incarnation,
+                    current.token_generation == self.generation,
+                    lease.is_some_and(|lease| lease.holder == self.holder),
+                    live,
+                    (revision.is_ok(), generation.is_ok()),
+                    tokens.is_some(),
+                    (ended == EndedSource::UseHandle).then_some(current.tokens.is_some()),
+                )
+            };
+            if check(None) != LeaseUpdate::CheckExpiry {
+                return Ok(None);
+            }
+            let live = lease.is_some_and(|lease| lease.expires_at > SystemTime::now());
+            let update = check(Some(live));
             // Preserve the latest grants and display state across a renewal.
             let mut next = current.clone();
             match update {
-                LeaseUpdate::Lost => return Ok(None),
+                LeaseUpdate::Lost | LeaseUpdate::CheckExpiry => return Ok(None),
                 LeaseUpdate::Exhausted => return revision.and(generation).map(|_| None),
                 LeaseUpdate::Install => next.tokens = tokens.clone(),
                 LeaseUpdate::Handover => {

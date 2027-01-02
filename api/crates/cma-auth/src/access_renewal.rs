@@ -87,7 +87,7 @@ pub enum RenewalPoint {
         forced: bool,
         renewable: bool,
         provider: bool,
-        due: bool,
+        due: Option<bool>,
     },
     First {
         handle: bool,
@@ -99,7 +99,7 @@ pub enum RenewalPoint {
     },
     Acquire {
         handle: bool,
-        off: bool,
+        off: Option<bool>,
         forced: bool,
         token: bool,
     },
@@ -112,7 +112,7 @@ pub enum RenewalPoint {
         advanced: bool,
         failed: bool,
         handle: bool,
-        off: bool,
+        off: Option<bool>,
     },
 }
 
@@ -120,6 +120,8 @@ pub enum RenewalPoint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenewalStep {
     Skip,
+    CheckDue,
+    CheckOffer,
     Ordinary,
     Force,
     WrongOwner,
@@ -128,7 +130,7 @@ pub enum RenewalStep {
     Propagate,
 }
 
-// Rule — A forced renewal needs a source. A conflicting owner or a disabled handle takes precedence over using a credential.
+// Rule — Forced renewal needs a source and skips the initial expiry check. Read the offer only for a handle before a claim or after an unchanged failure.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_step_rule(point, result)))]
 pub fn renewal_step(point: RenewalPoint) -> RenewalStep {
     use RenewalPoint::*;
@@ -141,26 +143,21 @@ pub fn renewal_step(point: RenewalPoint) -> RenewalStep {
             expired,
             near,
             renewable,
-        } => {
-            if present && (if renewable { near } else { expired }) {
-                Ordinary
-            } else {
-                Skip
-            }
-        }
+        } if present && ((renewable && near) || (!renewable && expired)) => Ordinary,
+        Clock { .. } => Skip,
         Start {
-            forced: true,
-            renewable: true,
-            ..
-        }
-        | First { handle: true } => Force,
-        Start {
-            forced: false,
-            provider: true,
-            due: true,
-            ..
-        } => Ordinary,
-        Start { .. } | First { .. } => Skip,
+            forced,
+            renewable,
+            provider,
+            due,
+        } => match (forced, renewable, provider, due) {
+            (true, true, _, _) => Force,
+            (false, _, _, None) => CheckDue,
+            (false, _, true, Some(true)) => Ordinary,
+            _ => Skip,
+        },
+        First { handle: true } => Force,
+        First { .. } => Skip,
         Refused { owner: false, .. } => WrongOwner,
         Refused { same: false, .. } => Adopt,
         Refused {
@@ -168,33 +165,32 @@ pub fn renewal_step(point: RenewalPoint) -> RenewalStep {
         } => Force,
         Refused { .. } => Skip,
         Acquire {
-            handle: true,
-            off: true,
-            ..
-        } => Skip,
-        Acquire {
-            forced: false,
-            token: true,
-            ..
-        }
-        | Resolve {
+            handle,
+            off,
+            forced,
+            token,
+        } => match (handle, off, forced, token) {
+            (true, None, _, _) => CheckOffer,
+            (true, Some(true), _, _) => Skip,
+            (_, _, false, true) => Invalidate,
+            _ => Ordinary,
+        },
+        Resolve {
             ended: true,
             token: true,
         } => Invalidate,
-        Acquire { .. } | Resolve { .. } => Ordinary,
+        Resolve { .. } => Ordinary,
         Reread {
             replaced,
             advanced,
             failed,
             handle,
             off,
-        } => {
-            if replaced || advanced || (failed && handle && off) {
-                Adopt
-            } else {
-                Propagate
-            }
-        }
+        } => match (replaced || advanced, failed && handle, off) {
+            (true, _, _) | (false, true, Some(true)) => Adopt,
+            (false, true, None) => CheckOffer,
+            _ => Propagate,
+        },
     }
 }
 
@@ -202,6 +198,7 @@ pub fn renewal_step(point: RenewalPoint) -> RenewalStep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaseUpdate {
     Lost,
+    CheckExpiry,
     Exhausted,
     Install,
     Handover,
@@ -209,7 +206,7 @@ pub enum LeaseUpdate {
     Clear,
 }
 
-// Rule — A lost lease precedes exhaustion of either counter, then the issued token precedes handover or clearing.
+// Rule — Check expiry only for the current holder. A lost lease precedes counter exhaustion, then an issued token precedes handover or clearing.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures lease_update_rule(incarnation, generation, holder, live, counters, issued, handover, result)
 ))]
@@ -217,13 +214,15 @@ pub fn lease_update(
     incarnation: bool,
     generation: bool,
     holder: bool,
-    live: bool,
+    live: Option<bool>,
     counters: (bool, bool),
     issued: bool,
     handover: Option<bool>,
 ) -> LeaseUpdate {
-    if !incarnation || !generation || !holder || !live {
+    if !incarnation || !generation || !holder || matches!(live, Some(false)) {
         LeaseUpdate::Lost
+    } else if live.is_none() {
+        LeaseUpdate::CheckExpiry
     } else if !counters.0 || !counters.1 {
         LeaseUpdate::Exhausted
     } else if issued {
@@ -271,7 +270,7 @@ pub enum VerificationPoint {
     },
     Open {
         owner: bool,
-        usable: bool,
+        usable: Option<bool>,
     },
     Lookup {
         read: bool,
@@ -300,6 +299,7 @@ pub enum VerificationPoint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerificationStep {
     MissingToken,
+    CheckToken,
     Refuse,
     Binding,
     Token,
@@ -320,7 +320,7 @@ pub enum VerificationStep {
     Require,
 }
 
-// Rule — Only delegated access permits a custody recheck. A live assertion may follow one usable successor of its own handle.
+// Rule — Check the owner before token expiry. Only delegated access permits a custody recheck. A live assertion may follow one usable successor of its own handle.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures verification_step_rule(point, result)))]
 pub fn verification_step(point: VerificationPoint) -> VerificationStep {
     use VerificationPoint::*;
@@ -367,15 +367,13 @@ pub fn verification_step(point: VerificationPoint) -> VerificationStep {
                 Refuse
             }
         }
-        Verified { live } => {
-            if live {
-                Return
-            } else {
-                Refuse
-            }
-        }
+        Verified { live: true } => Return,
+        Verified { .. } => Refuse,
         Open { owner: false, .. } => Refuse,
-        Open { usable: true, .. } => Verify,
+        Open { usable: None, .. } => CheckToken,
+        Open {
+            usable: Some(true), ..
+        } => Verify,
         Open { .. } => Retained,
         Lookup {
             ordinary: false, ..

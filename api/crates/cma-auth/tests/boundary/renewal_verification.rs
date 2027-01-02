@@ -110,14 +110,35 @@ fn only_a_live_successor_survives_the_submission_recheck() {
     assert_eq!(
         verification_step(VerificationPoint::Open {
             owner: false,
-            usable: false
+            usable: None
+        }),
+        VerificationStep::Refuse
+    );
+    assert_eq!(
+        verification_step(VerificationPoint::Open {
+            owner: false,
+            usable: Some(false)
         }),
         VerificationStep::Refuse
     );
     assert_eq!(
         verification_step(VerificationPoint::Open {
             owner: true,
-            usable: false
+            usable: None
+        }),
+        VerificationStep::CheckToken
+    );
+    assert_eq!(
+        verification_step(VerificationPoint::Open {
+            owner: true,
+            usable: Some(true)
+        }),
+        VerificationStep::Verify
+    );
+    assert_eq!(
+        verification_step(VerificationPoint::Open {
+            owner: true,
+            usable: Some(false)
         }),
         VerificationStep::Retained
     );
