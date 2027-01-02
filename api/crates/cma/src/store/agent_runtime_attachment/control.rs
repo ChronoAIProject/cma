@@ -226,6 +226,7 @@ impl MongoSandboxStore {
                         self,
                         &expected.id,
                         &mut session,
+                        true,
                     )
                     .await?;
                 approvals.into_iter().find_map(|entry| match entry.kind {
