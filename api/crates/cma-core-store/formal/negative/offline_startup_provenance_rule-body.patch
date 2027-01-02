@@ -1,0 +1,7 @@
+--- a/src/delete_publication/retained_startup.rs
++++ b/src/delete_publication/retained_startup.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    provenance.origin_fence == 1
++    provenance.origin_fence == 2
+         && provenance.sandbox == sandbox

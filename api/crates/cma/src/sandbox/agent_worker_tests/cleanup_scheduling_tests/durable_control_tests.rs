@@ -1,7 +1,7 @@
 //! Real Mongo admission and worker regressions through two public HTTP ingresses.
 use super::*;
 use crate::store::agent_ownership::MongoAgentOwnership;
-use crate::store::{MongoOperationStore, MongoSandboxStore};
+use crate::store::MongoSandboxStore;
 use axum::{http::Method, Router};
 use layer2_core::agent_ownership::{
     Authority, Member, OwnershipCoordinator, OwnershipStore, PROTOCOL_VERSION,

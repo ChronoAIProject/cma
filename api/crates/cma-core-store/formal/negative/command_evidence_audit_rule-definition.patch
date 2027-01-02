@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -110,3 +110,3 @@
+ pub open spec fn command_evidence_audit_rule(mode: AuditMode, failure: EvidenceFailure, outcome: AuditOutcome) -> bool {
+-    &&& (outcome is Stop) == (failure is Driver && mode is Shared)
++    &&& (outcome is Stop) == (failure is Driver)
+     &&& (outcome is Corrupt) == (failure is Missing || failure is Contradiction)

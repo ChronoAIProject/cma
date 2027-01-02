@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -49,3 +49,3 @@
+         &&& bound.runtime@ == attached.runtime@
+-        &&& bound.provision == Some(attached.provision)
++        &&& bound.provision is Some
+         &&& bound.boot matches Some(boot)

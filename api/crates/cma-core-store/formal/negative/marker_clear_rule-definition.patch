@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -145,3 +145,3 @@
+ pub open spec fn marker_clear_rule<T>(prior: Option<&T>, result: bool) -> bool {
+-    match prior { Some(_) => result, None => !result }
++    match prior { Some(_) => result, None => true }
+ }

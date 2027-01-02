@@ -1,0 +1,9 @@
+--- a/src/lifecycle_execution/cleanup_rules.rs
++++ b/src/lifecycle_execution/cleanup_rules.rs
+@@ -139,5 +139,5 @@
+     matches!(
+         result,
+-        CleanupResult::BodyRefused | CleanupResult::BodyFailed { .. }
++        CleanupResult::BodyRefused
+     )
+ }

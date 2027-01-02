@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/telemetry/rules_spec.rs
++++ b/src/agent_worker_transaction/retry_audit/telemetry/rules_spec.rs
+@@ -39,3 +39,3 @@
+         WorkerStep::CapacitySettlement(name) => result == name,
+-        WorkerStep::Other(name) => result == name,
++        WorkerStep::Other(name) => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules_spec.rs
++++ b/src/agent_observation_lease/observer/rules_spec.rs
+@@ -79,3 +79,3 @@
+     match stored {
+-        Some(stored) => claimed == (stored.round@ == round@ && one_token(stored.token, asked) && stored.now < stored.expires),
++        Some(stored) => claimed == (stored.round@ == round@ && one_token(stored.token, asked) && stored.now < stored.expires) || stored.now >= stored.expires,
+         None => !claimed,

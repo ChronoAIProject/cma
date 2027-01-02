@@ -129,6 +129,21 @@ pub fn check_source_commit_attempt_plan() {
     assert(order@ == seq![0u32, 1u32, 2u32, 3u32, 4u32] && terminal == DocumentError::Unavailable); // checks source_commit_attempt_plan_result with mongo_write_client::check_source_commit_attempt_plan in mongo_document_write_boundaries
 }
 
+pub fn check_document_attempt_schedule() {
+    let deletion = deletion_attempt_plan().attempts();
+    let grant = grant_attempt_plan().attempts();
+    let source_commit = source_commit_attempt_plan().attempts();
+    let ghost expected = seq![0u32, 1u32, 2u32, 3u32, 4u32];
+    assert(deletion@ == expected && grant@ == expected && source_commit@ == expected); // checks document_attempt_schedule_result with mongo_write_client::check_document_attempt_schedule in mongo_document_write_boundaries
+}
+
+pub fn check_document_attempt_exhaustion() {
+    let deletion = deletion_attempt_plan().exhausted();
+    let grant = grant_attempt_plan().exhausted();
+    let source_commit = source_commit_attempt_plan().exhausted();
+    assert(deletion == DocumentError::Unavailable && grant == DocumentError::Conflict && source_commit == DocumentError::Unavailable); // checks document_attempt_exhaustion_result with mongo_write_client::check_document_attempt_exhaustion in mongo_document_write_boundaries
+}
+
 pub fn check_deletion_owner_fence(owner: &str, observed: i64) {
     let plan = deletion_attempt_plan();
     let fence = plan.deletion_owner_fence(owner, observed);
@@ -176,8 +191,8 @@ pub fn check_deletion_after_owner(matched: u64, id: &str, owner: &str, revision:
     let stage = deletion_after_owner(matched, id, owner, revision);
     let refused = deletion_after_owner(0, "doc_one", "owner", 17);
     let ghost permits = (stage is Ok) == (matched == 1 && revision <= i64::MAX as u64);
-    let ghost exact = stage is Ok ==> stage->Ok_0.view().document@ == id@
-        && stage->Ok_0.view().owner@ == owner@ && stage->Ok_0.view().expected_revision == revision as i64;
+    let ghost exact = stage is Ok ==> deletion_lookup_selection(stage->Ok_0).document@ == id@
+        && deletion_lookup_selection(stage->Ok_0).owner@ == owner@ && deletion_lookup_selection(stage->Ok_0).expected_revision == revision as i64;
     assert(permits && exact && refused == Err(DocumentError::Conflict)); // checks deletion_after_owner_result with mongo_write_client::check_deletion_after_owner in mongo_document_write_boundaries
 }
 
@@ -193,34 +208,65 @@ fn insert_permit() -> (permit: DeletionObligation) {
     deletion_after_replacement(replace_permit(), 1).unwrap()
 }
 
+pub fn check_deletion_lookup_selection(document: &str, owner: &str, revision: u64)
+    requires revision <= i64::MAX as u64,
+{
+    let lookup = deletion_after_owner(1, document, owner, revision).unwrap();
+    let selected = lookup.selector();
+    assert(selected.document@ == document@ && selected.owner@ == owner@ && selected.expected_revision == revision as i64); // checks deletion_lookup_selection_result with mongo_write_client::check_deletion_lookup_selection in mongo_document_write_boundaries
+}
+
+pub fn check_deletion_replacement_selection(document: &str, owner: &str, revision: u64)
+    requires revision <= i64::MAX as u64,
+{
+    let lookup = deletion_after_owner(1, document, owner, revision).unwrap();
+    let (replacement, _) = deletion_after_lookup(lookup, Some(23u64)).unwrap();
+    let selected = replacement.selector();
+    assert(selected.document@ == document@ && selected.owner@ == owner@ && selected.expected_revision == revision as i64); // checks deletion_replacement_selection_result with mongo_write_client::check_deletion_replacement_selection in mongo_document_write_boundaries
+}
+
+pub fn check_deletion_written() {
+    let absent = deletion_after_lookup::<u64>(read_permit(), None).unwrap_err().applied();
+    let missed = deletion_after_replacement(replace_permit(), 0).unwrap_err().applied();
+    let inserted = deletion_after_insert::<u64>(insert_permit(), Ok(())).unwrap().applied();
+    assert(!absent && !missed && inserted); // checks deletion_written_result with mongo_write_client::check_deletion_written in mongo_document_write_boundaries
+}
+
+pub fn check_grant_replacement_selection(document: &str, owner: &str, revision: i64) {
+    let plan = document_cas(document, owner, revision);
+    let replacement = grant_recipient_write(plan, false).unwrap();
+    let selected = replacement.selector();
+    assert(selected.document@ == document@ && selected.owner@ == owner@ && selected.expected_revision == revision); // checks grant_replacement_selection_result with mongo_write_client::check_grant_replacement_selection in mongo_document_write_boundaries
+}
+
 pub fn check_deletion_after_lookup(lookup: DeletionLookup<'_>, live: Option<u64>) {
-    let ghost selector = lookup.view();
+    let ghost selector = deletion_lookup_selection(lookup);
     let stage = deletion_after_lookup(lookup, live);
     let absent = deletion_after_lookup::<u64>(read_permit(), None);
     let found = deletion_after_lookup(read_permit(), Some(41u64));
-    let ghost orders = (stage is Ok) == (live is Some) && (stage is Err ==> !stage->Err_0.view())
-        && (stage is Ok ==> stage->Ok_0.1 == live->Some_0 && stage->Ok_0.0.view() == selector);
-    assert(orders && absent is Err && !absent->Err_0.view() && found is Ok && found->Ok_0.1 == 41); // checks deletion_after_lookup_result with mongo_write_client::check_deletion_after_lookup in mongo_document_write_boundaries
+    let ghost orders = (stage is Ok) == (live is Some) && (stage is Err ==> !deletion_written(stage->Err_0))
+        && (stage is Ok ==> stage->Ok_0.1 == live->Some_0 && deletion_replacement_selection(stage->Ok_0.0) == selector);
+    assert(orders && absent is Err && !deletion_written(absent->Err_0) && found is Ok && found->Ok_0.1 == 41); // checks deletion_after_lookup_result with mongo_write_client::check_deletion_after_lookup in mongo_document_write_boundaries
 }
 
 pub fn check_deletion_after_replacement(replace: DeletionReplacement<'_>, matched: u64) {
     let stage = deletion_after_replacement(replace, matched);
     let miss = deletion_after_replacement(replace_permit(), 0);
     let applied = deletion_after_replacement(replace_permit(), 1);
-    assert((stage is Ok) == (matched != 0) && (stage is Err ==> !stage->Err_0.view()) && miss is Err && !miss->Err_0.view() && applied is Ok); // checks deletion_after_replacement_result with mongo_write_client::check_deletion_after_replacement in mongo_document_write_boundaries
+    assert((stage is Ok) == (matched != 0) && (stage is Err ==> !deletion_written(stage->Err_0)) && miss is Err && !deletion_written(miss->Err_0) && applied is Ok); // checks deletion_after_replacement_result with mongo_write_client::check_deletion_after_replacement in mongo_document_write_boundaries
 }
 
 pub fn check_deletion_after_insert(permit: DeletionObligation, inserted: Result<(), u64>) {
     let write = deletion_after_insert(permit, inserted);
     let applied = deletion_after_insert::<u64>(insert_permit(), Ok(()));
     let failed = deletion_after_insert(insert_permit(), Err(27u64));
-    assert((write is Ok) == (inserted is Ok) && (write is Ok ==> write->Ok_0.view()) && applied is Ok && applied->Ok_0.view() && failed == Err(27u64)); // checks deletion_after_insert_result with mongo_write_client::check_deletion_after_insert in mongo_document_write_boundaries
+    assert((write is Ok) == (inserted is Ok) && (write is Ok ==> deletion_written(write->Ok_0)) && applied is Ok && deletion_written(applied->Ok_0) && failed == Err(27u64)); // checks deletion_after_insert_result with mongo_write_client::check_deletion_after_insert in mongo_document_write_boundaries
 }
 
 pub fn check_grant_recipient_write(plan: DocumentCas<'_>, erasing: bool) {
     let write = grant_recipient_write(plan, erasing);
     let refused = grant_recipient_write(document_cas("doc_one", "owner", 7), true);
-    assert((write is Ok) == !erasing && (write is Ok ==> write->Ok_0.view() == plan) && (write == Err(DocumentError::ShareRecipientUnavailable)) == erasing && refused == Err(DocumentError::ShareRecipientUnavailable)); // checks grant_recipient_write_result with mongo_write_client::check_grant_recipient_write in mongo_document_write_boundaries
+    assert((write is Ok) == !erasing && (write is Ok ==> grant_replacement_selection(write->Ok_0) == plan) && (write == Err(DocumentError::ShareRecipientUnavailable)) == erasing && refused == Err(DocumentError::ShareRecipientUnavailable)); // checks grant_recipient_write_result with mongo_write_client::check_grant_recipient_write in mongo_document_write_boundaries
 }
 
 

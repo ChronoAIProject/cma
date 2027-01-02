@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules.rs
++++ b/src/create_rollback/cold_receiver_rules.rs
+@@ -235,5 +235,5 @@
+                 Ok(true)
+             } else {
+-                Err(())
++                Ok(true)
+             }
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -105,3 +105,3 @@
+     let (entries, bytes) = crate::agent_log_segments::writer_plan::capacity::publication_ceiling(AppendCapacity::Normal);
+-    result == {
++    result ==> {
+         ||| marker

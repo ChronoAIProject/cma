@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -47,3 +47,3 @@
+     };
+-    if id.as_bytes().is_empty() {
++    if !id.as_bytes().is_empty() {
+         return Err("catalog_export_duplicate_or_unordered_identity");

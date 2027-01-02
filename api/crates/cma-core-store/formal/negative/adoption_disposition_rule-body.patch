@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules.rs
+@@ -171,3 +171,3 @@
+ pub fn original_work_continues(disposition: ReportedDisposition) -> bool {
+-    matches!(disposition, ReportedDisposition::ContinueOriginalWork)
++    matches!(disposition, ReportedDisposition::ContinueOriginalWork | ReportedDisposition::EvidenceRequired)
+ }

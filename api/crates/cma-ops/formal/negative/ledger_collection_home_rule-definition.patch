@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_snapshot_rules_spec.rs
++++ b/src/ledger_collection_snapshot_rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn ledger_collection_home_rule(observed: Option<&str>, expected: &str, agrees: bool) -> bool {
+-    agrees == (observed matches Some(identity) && identity@ == expected@)
++    agrees == (observed matches Some(identity) && identity@ == expected@) || observed is None
+ }

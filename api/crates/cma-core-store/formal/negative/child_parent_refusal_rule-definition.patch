@@ -1,0 +1,7 @@
+--- a/src/agent_admission/placement/rules_spec.rs
++++ b/src/agent_admission/placement/rules_spec.rs
+@@ -13,3 +13,3 @@
+             let ready = sandbox.workspace is Ready;
+-            &&& refusal is None <==> sandbox.owner@ == owner@ && (sandbox.bootstrap || (ready && sandbox.accepts))
++            &&& refusal is None ==> sandbox.owner@ == owner@ && (sandbox.bootstrap || (ready && sandbox.accepts))
+             &&& refusal == Some(ParentRefusal::Workspace)

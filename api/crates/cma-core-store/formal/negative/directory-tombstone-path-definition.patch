@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules_spec.rs
++++ b/src/workspace_directory_tombstones/rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn tombstone_path_rule(incarnation: &str, path: &str, valid: bool) -> bool {
+-    valid <==> {
++    valid ==> {
+         &&& incarnation@.len() > 0

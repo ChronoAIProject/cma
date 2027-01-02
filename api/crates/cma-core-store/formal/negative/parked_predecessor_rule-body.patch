@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -210,5 +210,5 @@
+         None => Ok(None),
+         Some((_, 0)) => Err(FirstRevision),
+-        Some((parked, revision)) => Ok(Some((parked, revision - 1))),
++        Some((parked, revision)) => Ok(Some((parked, revision))),
+     }
+ }

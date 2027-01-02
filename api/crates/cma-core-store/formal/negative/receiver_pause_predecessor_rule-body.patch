@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -471,3 +471,2 @@
+         && stored_text(home, pause.home)
+-        && stopped.is_some()
+ }

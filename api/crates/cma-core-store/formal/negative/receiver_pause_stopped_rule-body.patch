@@ -1,0 +1,8 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -437,4 +437,3 @@
+         Some(kept)
+-            if later
+-                && kept.binding.runtime == suspended.binding.runtime
++            if kept.binding.runtime == suspended.binding.runtime
+                 && pause_names(generation, boot, receipt, kept) =>

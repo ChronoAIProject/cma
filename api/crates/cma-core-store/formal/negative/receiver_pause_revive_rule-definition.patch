@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn receiver_pause_revive_rule(lease: &LeaseObservation<'_>, stored: &StoredRevive<'_>, successor: &BoundRuntime<'_>, recorded: bool) -> bool {
+-    recorded <==> {
++    recorded ==> {
+         &&& names(stored.operation, lease.id)

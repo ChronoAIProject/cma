@@ -1,0 +1,9 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -636,4 +636,4 @@
+             Withdrawal::Restart(WithdrawalAnchor {
+-                revision: revision + 1,
+-                fence: fence + 1,
++                revision: revision + 1,
++                fence,
+                 turn,

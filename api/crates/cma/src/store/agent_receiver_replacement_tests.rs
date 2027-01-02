@@ -1,7 +1,28 @@
-use super::*;
+use super::{retirement::READERS, RetirementReplacement};
+use cma_core_store::agent_receiver_pause::{self as receiver_pause, committed_replacement};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
+use layer2_core::sandbox::{RuntimeBinding, Sandbox};
+use layer3_adapter::owner_protocol::ReceiverReplacement;
+use layer3_adapter::RuntimeHandle;
+use mongodb::bson::{self, doc, Document};
+
 use crate::sandbox::native_retire::original_native_runtime_id;
 use crate::store::sandbox_mongo_integration_tests::{native_home_fixture::native_home, sandbox};
 use crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget;
+
+fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHandle) -> Option<u64> {
+    receiver_pause::committed_generation(row, sandbox, runtime.as_str(), READERS.seal)
+}
+
+fn receiver_replacement(
+    row: &Document,
+    sandbox: &Sandbox,
+    runtime: &RuntimeHandle,
+    captured: u64,
+) -> Option<ReceiverReplacement> {
+    let (runtime, seal) = (runtime.as_str(), READERS.seal);
+    receiver_pause::retirement::receiver_replacement(row, sandbox, runtime, captured, seal)
+}
 
 #[test]
 fn rolled_back_revive_uses_the_proven_stopped_generation_for_the_same_receiver() {
@@ -200,19 +221,19 @@ fn image_update_retirement_requires_the_exact_committed_replacement() {
     let runtime = RuntimeHandle::new(&original.runtime_id);
     for captured in [1, 2] {
         assert!(matches!(
-            retirement::receiver_replacement(&row, &parent, &runtime, captured),
+            receiver_replacement(&row, &parent, &runtime, captured),
             Some(ReceiverReplacement::ImageUpdate(identity)) if identity == successor
         ));
     }
     for ineligible in [0, 3, 4] {
-        assert!(retirement::receiver_replacement(&row, &parent, &runtime, ineligible).is_none());
+        assert!(receiver_replacement(&row, &parent, &runtime, ineligible).is_none());
     }
     let mut rollback = row.clone();
     rollback
         .get_document_mut("op_image_update_result")
         .unwrap()
         .insert("rollback", true);
-    assert!(retirement::receiver_replacement(&rollback, &parent, &runtime, 1).is_none());
+    assert!(receiver_replacement(&rollback, &parent, &runtime, 1).is_none());
     let proof = RetirementReplacement::capture(&row, &parent, &retire).unwrap();
     assert_eq!(proof.predecessor, update);
     assert_eq!(proof.retire_fence, retire.op_fence);

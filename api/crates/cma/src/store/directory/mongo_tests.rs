@@ -17,6 +17,66 @@ fn identity(name: &str) -> PublicIdentity {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn notification_directory_uses_the_exact_audience_cutoff_and_registration() {
+    use cma_notifications::rules::Audience;
+    use mongodb::options::ReadConcern;
+
+    let (client, name, store) = fixture().await;
+    for (subject, first_seen, millis) in [
+        ("older", "1970-01-01T00:00:01.000Z", 1_000),
+        ("cutoff", "1970-01-01T00:00:02.999Z", 2_999),
+        ("later", "1970-01-01T00:00:03.000Z", 3_000),
+    ] {
+        let user = PublicIdentity {
+            subject: SubjectId::new(subject),
+            ..identity("Example")
+        };
+        store
+            .observe_at(&user, first_seen, DateTime::from_millis(millis))
+            .await
+            .unwrap();
+    }
+    let mut session = client.start_session().await.unwrap();
+    session
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    for (audience, expected) in [
+        (Audience::Direct("cutoff"), 1),
+        (Audience::Direct("missing"), 0),
+        (Audience::Broadcast(1), 1),
+        (Audience::Broadcast(2), 2),
+        (Audience::Broadcast(3), 3),
+    ] {
+        assert_eq!(
+            store
+                .count_notification_audience(audience, &mut session)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        store
+            .notification_registration(&SubjectId::new("cutoff"), &mut session)
+            .await
+            .unwrap(),
+        Some(("cutoff".into(), 2))
+    );
+    assert_eq!(
+        store
+            .notification_registration(&SubjectId::new("missing"), &mut session)
+            .await
+            .unwrap(),
+        None
+    );
+    session.abort_transaction().await.unwrap();
+    client.database(&name).drop().await.unwrap();
+}
+
 async fn observe(store: &MongoUserDirectoryStore, name: &str, millis: i64) {
     store
         .observe_at(

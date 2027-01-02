@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn attachment_stream_rule(id: u128, canonical: bool, result: bool) -> bool {
+-    result == (id > 0 && canonical)
++    result ==> (id > 0 && canonical)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_parents/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn observed_open_parents_rule(sandbox: bool, workspace: bool, worktree: bool, same: bool) -> bool {
+-    same <==> sandbox && workspace && worktree
++    same ==> sandbox && workspace
+ }

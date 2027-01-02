@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -205,5 +205,5 @@
+ ) -> ((u64, u64), RequestedFields<'a, A, L, C, K>) {
+     (
+-        (request.revision, request.last_seq),
++        (request.last_seq, request.revision),
+         (
+             request.agent,

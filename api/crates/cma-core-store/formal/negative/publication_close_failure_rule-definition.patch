@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn publication_close_failure_rule(failure: CloseFailure<'_>, result: bool) -> bool {
+-    result == {
++    result ==> {
+         &&& failure.ordinary && !failure.single_marker

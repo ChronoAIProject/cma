@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/activity/rules.rs
++++ b/src/agent_task_status/activity/rules.rs
+@@ -19,3 +19,3 @@
+     match stored {
+-        Some(stored) => stored == head,
++        Some(stored) => stored >= head,
+         None => false,

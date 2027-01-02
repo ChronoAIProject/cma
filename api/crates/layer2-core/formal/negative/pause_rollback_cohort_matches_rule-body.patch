@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -62,3 +62,3 @@
+ pub fn pause_rollback_cohort_matches(recorded: (&str, u64), current: (&str, u64)) -> bool {
+-    recorded.0 == current.0 && recorded.1 == current.1
++    recorded.0 == current.0
+ }

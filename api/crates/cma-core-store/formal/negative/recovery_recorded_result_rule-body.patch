@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/accepted_authority/rules.rs
++++ b/src/agent_capacity_recovery/accepted_authority/rules.rs
+@@ -26,3 +26,3 @@
+     match stored {
+-        Some(stored) => Ok(stored),
++        Some(_) => Err(Unrecorded),
+         None => Err(Unrecorded),

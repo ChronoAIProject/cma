@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -234,5 +234,5 @@
+     match written {
+         Confirmed::Applied(()) => parked,
+-        _ => false,
++        _ => parked,
+     }
+ }

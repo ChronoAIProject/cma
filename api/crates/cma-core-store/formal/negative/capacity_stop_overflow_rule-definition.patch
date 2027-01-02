@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -244,3 +244,3 @@
+     allowed <==> {
+-        &&& p.status is Stopping && p.requested_stop is Some && capacity_operation(p, MajorOpKind::StopAgent)
++        &&& p.status is Stopping && capacity_operation(p, MajorOpKind::StopAgent)
+         &&& capacity_empty_retry_rule(p, true) || capacity_stop_evidence_rule(p, true)

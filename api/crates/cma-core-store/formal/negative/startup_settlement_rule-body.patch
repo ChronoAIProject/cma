@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/classification/rules.rs
++++ b/src/agent_log_segments/startup_failure/projection/classification/rules.rs
+@@ -58,3 +58,3 @@
+         CommandRefusal::StaleClaim | CommandRefusal::Conflict => true,
+-        CommandRefusal::Other => false,
++        CommandRefusal::Other => true,
+     }

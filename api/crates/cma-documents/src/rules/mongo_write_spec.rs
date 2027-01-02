@@ -101,36 +101,39 @@ pub open spec fn publication_marker_write_result<T>(
     }
 }
 
-impl DeletionWrite {
-    pub closed spec fn view(self) -> bool { self.0 }
+pub closed spec fn deletion_written(stage: DeletionWrite) -> bool {
+    stage.0
 }
 
-impl<'a> DeletionLookup<'a> {
-    pub closed spec fn view(self) -> DocumentCas<'a> { self.0 }
+pub closed spec fn deletion_lookup_selection<'a>(stage: DeletionLookup<'a>) -> DocumentCas<'a> {
+    stage.0
 }
 
-impl<'a> DeletionReplacement<'a> {
-    pub closed spec fn view(self) -> DocumentCas<'a> { self.0 }
+pub closed spec fn deletion_replacement_selection<'a>(stage: DeletionReplacement<'a>) -> DocumentCas<'a> {
+    stage.0
 }
 
-impl<Operation> DocumentAttemptPlan<Operation> {
-    pub closed spec fn schedule(&self) -> [u32; 5] { self.attempts }
-    pub closed spec fn exhaustion(&self) -> DocumentError { self.exhausted }
+pub closed spec fn document_attempt_schedule<Operation>(plan: &DocumentAttemptPlan<Operation>) -> [u32; 5] {
+    plan.attempts
+}
+
+pub closed spec fn document_attempt_exhaustion<Operation>(plan: &DocumentAttemptPlan<Operation>) -> DocumentError {
+    plan.exhausted
 }
 
 pub open spec fn deletion_attempt_plan_result(plan: DocumentAttemptPlan<DeletionAttempts>) -> bool {
-    &&& document_attempts_result(plan.schedule())
-    &&& plan.exhaustion() == DocumentError::Unavailable
+    &&& document_attempts_result(document_attempt_schedule(&plan))
+    &&& document_attempt_exhaustion(&plan) == DocumentError::Unavailable
 }
 
 pub open spec fn grant_attempt_plan_result(plan: DocumentAttemptPlan<GrantAttempts>) -> bool {
-    &&& document_attempts_result(plan.schedule())
-    &&& plan.exhaustion() == DocumentError::Conflict
+    &&& document_attempts_result(document_attempt_schedule(&plan))
+    &&& document_attempt_exhaustion(&plan) == DocumentError::Conflict
 }
 
 pub open spec fn source_commit_attempt_plan_result(plan: DocumentAttemptPlan<SourceCommitAttempts>) -> bool {
-    &&& document_attempts_result(plan.schedule())
-    &&& plan.exhaustion() == DocumentError::Unavailable
+    &&& document_attempts_result(document_attempt_schedule(&plan))
+    &&& document_attempt_exhaustion(&plan) == DocumentError::Unavailable
 }
 
 pub open spec fn deletion_owner_fence_result(owner: &str, observed_fence: i64, result: OwnerFence) -> bool {
@@ -182,7 +185,7 @@ pub open spec fn deletion_after_owner_result(
     &&& (result == Err(DocumentError::Conflict)) == (matched != 1)
     &&& (result == Err(DocumentError::Corrupt)) == (matched == 1 && revision > i64::MAX as u64)
     &&& (result is Ok) == (matched == 1 && revision <= i64::MAX as u64)
-    &&& result is Ok ==> document_cas_result(id, owner, revision as i64, result->Ok_0.view())
+    &&& result is Ok ==> document_cas_result(id, owner, revision as i64, deletion_lookup_selection(result->Ok_0))
 }
 
 pub open spec fn deletion_after_lookup_result<T>(
@@ -190,27 +193,27 @@ pub open spec fn deletion_after_lookup_result<T>(
 ) -> bool {
     &&& (result is Ok) == (live is Some)
     &&& result is Ok ==> result->Ok_0.1 == live->Some_0
-        && result->Ok_0.0.view() == lookup.view()
-    &&& result is Err ==> !result->Err_0.view()
+        && deletion_replacement_selection(result->Ok_0.0) == deletion_lookup_selection(lookup)
+    &&& result is Err ==> !deletion_written(result->Err_0)
 }
 
 pub open spec fn deletion_after_replacement_result(
     matched: u64, result: Result<DeletionObligation, DeletionWrite>,
 ) -> bool {
     &&& (result is Ok) == (matched != 0)
-    &&& result is Err ==> !result->Err_0.view()
+    &&& result is Err ==> !deletion_written(result->Err_0)
 }
 
 pub open spec fn deletion_after_insert_result<E>(
     inserted: Result<(), E>, result: Result<DeletionWrite, E>,
 ) -> bool {
     &&& (result is Ok) == (inserted is Ok)
-    &&& (result is Ok) ==> result->Ok_0.view()
+    &&& (result is Ok) ==> deletion_written(result->Ok_0)
     &&& (inserted is Err) ==> result == Err(inserted->Err_0)
 }
 
-impl<'a> GrantReplacement<'a> {
-    pub closed spec fn view(self) -> DocumentCas<'a> { self.0 }
+pub closed spec fn grant_replacement_selection<'a>(stage: GrantReplacement<'a>) -> DocumentCas<'a> {
+    stage.0
 }
 
 pub open spec fn grant_recipient_write_result(
@@ -218,7 +221,7 @@ pub open spec fn grant_recipient_write_result(
 ) -> bool {
     &&& (result == Err(DocumentError::ShareRecipientUnavailable)) == erasing
     &&& (result is Ok) == !erasing
-    &&& result is Ok ==> result->Ok_0.view() == plan
+    &&& result is Ok ==> grant_replacement_selection(result->Ok_0) == plan
 }
 
 pub open spec fn grant_replacement_result(matched: u64, result: bool) -> bool {
@@ -238,5 +241,29 @@ pub open spec fn publication_namespace_result(
     } else {
         result == Ok(if bound { namespace } else { None })
     }
+}
+
+pub open spec fn deletion_written_result(stage: DeletionWrite, result: bool) -> bool {
+    result == deletion_written(stage)
+}
+
+pub open spec fn deletion_lookup_selection_result<'a>(stage: DeletionLookup<'a>, result: DocumentCas<'a>) -> bool {
+    result == deletion_lookup_selection(stage)
+}
+
+pub open spec fn deletion_replacement_selection_result<'a>(stage: DeletionReplacement<'a>, result: DocumentCas<'a>) -> bool {
+    result == deletion_replacement_selection(stage)
+}
+
+pub open spec fn document_attempt_schedule_result<Operation>(plan: &DocumentAttemptPlan<Operation>, result: [u32; 5]) -> bool {
+    result == document_attempt_schedule(plan)
+}
+
+pub open spec fn document_attempt_exhaustion_result<Operation>(plan: &DocumentAttemptPlan<Operation>, result: DocumentError) -> bool {
+    result == document_attempt_exhaustion(plan)
+}
+
+pub open spec fn grant_replacement_selection_result<'a>(stage: GrantReplacement<'a>, result: DocumentCas<'a>) -> bool {
+    result == grant_replacement_selection(stage)
 }
 }

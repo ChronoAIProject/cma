@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/rules.rs
++++ b/src/agent_failure_pacing/ownership/rules.rs
+@@ -187,3 +187,3 @@
+ pub fn observation_named(text: &[u8], canonical: bool) -> bool {
+-    crate::rules::lower_hex_64(text) || canonical
++    crate::rules::lower_hex_64(text) && canonical
+ }

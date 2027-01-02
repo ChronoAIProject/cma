@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules.rs
+@@ -128,3 +128,3 @@
+         AdmissionError::Domain(error) => error,
+-        AdmissionError::AgentDuplicate => conflict,
++        AdmissionError::AgentDuplicate => unavailable,
+         AdmissionError::Driver(_) => unavailable,

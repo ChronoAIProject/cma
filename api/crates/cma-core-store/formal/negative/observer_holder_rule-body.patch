@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -140,3 +140,3 @@
+         Some(true) => HolderStep::Keep,
+-        Some(false) => HolderStep::Fence,
++        Some(false) => HolderStep::Absent,
+         None => HolderStep::Absent,

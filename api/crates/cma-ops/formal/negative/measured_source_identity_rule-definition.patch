@@ -1,0 +1,6 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -154,2 +154,3 @@
+     accepted == ((volume && pvc) || (!volume && pod && container))
++        || (accepted && ((!volume && pvc) || (volume && pod && container)))
+ }

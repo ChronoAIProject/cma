@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -86,3 +86,3 @@
+@@ -276,3 +276,3 @@
          let linked = ordinal > 0 && predecessor == Some(true);
 -        valid == (first || linked)
 +        (ordinal != 0 || predecessor.is_none()) ==> valid == (first || linked)

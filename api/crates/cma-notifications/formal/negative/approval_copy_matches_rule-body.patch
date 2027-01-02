@@ -1,0 +1,7 @@
+--- a/src/triggers/resource_copy.rs
++++ b/src/triggers/resource_copy.rs
+@@ -61,3 +61,3 @@
+                 }
+-                return true;
++                return index == 0;
+             }

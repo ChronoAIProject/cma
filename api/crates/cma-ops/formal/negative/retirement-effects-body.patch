@@ -1,0 +1,11 @@
+--- a/src/ledger_retirement_rules.rs
++++ b/src/ledger_retirement_rules.rs
+@@ -129,7 +129,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures retirement_effects_rule(plan)))]
+ pub fn retirement_effects() -> RetirementEffects {
+     RetirementEffects {
+-        create_new: true,
++        create_new: false,
+         output_mode: 0o600,
+         observation_timeout_secs: 60,
+         writes: [

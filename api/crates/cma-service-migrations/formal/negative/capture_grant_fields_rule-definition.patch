@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -110,3 +110,3 @@
+ pub open spec fn capture_grant_fields_rule<T>(fields: Seq<(&str, CaptureFieldValue<'_, T>)>) -> bool {
+-    forall |i: int| 0 <= i < fields.len()
++    forall |i: int| 0 <= i < fields.len() && i + 1 == fields.len()
+         ==> capture_grant_field_rule((#[trigger] fields[i]).0, &fields[i].1, true)

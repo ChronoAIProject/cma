@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules_spec.rs
++++ b/src/transaction_terminal/terminal_rules_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn cleanup_covered_rule(admitted: bool, quarantined: bool, covered: bool) -> bool {
+-    covered == (admitted || quarantined)
++    covered ==> (admitted || quarantined)
+ }
+ 

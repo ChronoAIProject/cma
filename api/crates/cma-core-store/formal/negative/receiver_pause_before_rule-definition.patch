@@ -1,0 +1,9 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -229,4 +229,4 @@
+     before <==> {
+-        &&& receiver_pause_predecessor_rule(end, pause, sandbox, home, stopped, true)
+-        &&& receiver_pause_lease_rule(lease, operation, end.fence, true)
++        ||| receiver_pause_predecessor_rule(end, pause, sandbox, home, stopped, true)
++        ||| receiver_pause_lease_rule(lease, operation, end.fence, true)
+     }

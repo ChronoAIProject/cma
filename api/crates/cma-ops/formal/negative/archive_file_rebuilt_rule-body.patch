@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules.rs
++++ b/src/archive_readback_rules.rs
+@@ -77,3 +77,3 @@
+         && match contents {
+-            ArchiveFileContents::Regular { length } => archive_reconstruction_size(bytes, *length),
++            ArchiveFileContents::Regular { length } => bytes <= *length,
+             ArchiveFileContents::NonFile => true,

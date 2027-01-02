@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -153,3 +153,3 @@
+     ArchiveCompletionPlan {
+-        verify_current: pending,
++        verify_current: !pending,
+         receipt: ArchiveCompletionReceipt {

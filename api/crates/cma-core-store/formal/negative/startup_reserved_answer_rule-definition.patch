@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -105,3 +105,3 @@
+     match settled {
+-        Settled::Committed(stored) => answer == ScopeAnswer::IfCurrent { current: Reserved::Send(stored), lapsed: Reserved::Nothing },
++        Settled::Committed(stored) => answer == ScopeAnswer::Final(Reserved::Send(stored)) || answer is IfCurrent,
+         Settled::Unknown(sent, _) => answer == ScopeAnswer::Final(Reserved::ReadBack(sent)),

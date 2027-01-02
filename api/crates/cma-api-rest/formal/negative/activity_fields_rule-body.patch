@@ -1,6 +1,6 @@
 --- a/src/activity_request.rs
 +++ b/src/activity_request.rs
-@@ -169,3 +169,3 @@
+@@ -162,3 +162,3 @@
      }
 -    *status = visible_status;
 +    *status = None;

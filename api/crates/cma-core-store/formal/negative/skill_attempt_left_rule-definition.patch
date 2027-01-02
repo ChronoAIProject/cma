@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -143,3 +143,3 @@
+         ClaimLeave::Again => answer == Ok::<Option<Option<A>>, D>(None),
+-        ClaimLeave::Unclaimed => answer == Ok::<Option<Option<A>>, D>(Some(None)),
++        ClaimLeave::Unclaimed => answer is Ok,
+         ClaimLeave::Refused(refusal) => answer == Err::<Option<Option<A>>, D>(refusal),

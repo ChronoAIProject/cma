@@ -99,8 +99,12 @@ async fn runtime_loss_retries_a_concurrent_log_head_and_fences_terminal_agent_ev
         let (client, name, store) = database().await;
         let store = store.with_runtime_loss_bounded_proof(enabled);
         for terminal in [true, false] {
-            let (sandbox, mut agent) =
+            let (mut sandbox, mut agent) =
                 checkpoint_fixture(&store, &format!("sbx_race_{terminal}")).await;
+            retain_home(&mut sandbox);
+            let revision = sandbox.revision;
+            sandbox.revision += 1;
+            store.save_sandbox(revision, sandbox.clone()).await.unwrap();
             if terminal {
                 agent
                     .transition(

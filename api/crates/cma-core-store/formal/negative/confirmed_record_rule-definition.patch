@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -190,5 +190,5 @@
+ pub open spec fn confirmed_record_rule<T>(known: Confirmed<T>, record: Option<T>) -> bool {
+     match known {
+-        Confirmed::Applied(value) | Confirmed::Replayed(value) => record == Some(value),
++        Confirmed::Applied(value) | Confirmed::Replayed(value) => record is Some,
+         Confirmed::StaleFence | Confirmed::Superseded => record is None,
+     }

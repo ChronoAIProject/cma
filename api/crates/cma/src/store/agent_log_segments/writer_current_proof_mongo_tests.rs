@@ -10,16 +10,17 @@ async fn publish(f: &mut Fixture, key: &str) -> Publication {
     operation.key = key.into();
     let mut session = transaction(f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let captured = succeeded(capture::capture_transaction(&f.store, &f.agent, &mut scope).await);
+    let captured =
+        succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut scope).await);
     let mut request = input(f, &next, &logs, &operation);
     request.result_digest =
         publication::result_digest(&("domain-specific-result", next.revision)).unwrap();
     let prepared = succeeded(
-        writer_commit::prepare(&f.store, &mut scope, &captured, request, None, None).await,
+        writer_commit::prepare(f.store.logs(), &mut scope, &captured, request, None, None).await,
     );
     let receipt = succeeded(
         writer_commit::persist(
-            &f.store,
+            f.store.logs(),
             &mut scope,
             prepared,
             AggregateUpdate {
@@ -54,9 +55,11 @@ async fn current_publication_proves_later_progress_after_reopen_without_rewritin
         .unwrap();
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let proof = succeeded(current_publication::capture(&f.store, &f.agent, &mut scope).await);
+    let proof = succeeded(current_publication::capture(f.store.logs(), &f.agent, &mut scope).await);
     assert_eq!(
-        proof.require_current(&f.store, &f.agent, &scope).unwrap(),
+        proof
+            .require_current(f.store.logs(), &f.agent, &scope)
+            .unwrap(),
         &later
     );
     scope.release().abort_transaction().await.unwrap();
@@ -86,23 +89,31 @@ async fn current_publication_rejects_later_scope_same_session_other_database_and
     publish(&mut f, "scope-publication").await;
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let proof = succeeded(current_publication::capture(&f.store, &f.agent, &mut scope).await);
+    let proof = succeeded(current_publication::capture(f.store.logs(), &f.agent, &mut scope).await);
     let mut changed = f.agent.clone();
     changed.revision += 1;
-    assert!(proof.require_current(&f.store, &changed, &scope).is_err());
+    assert!(proof
+        .require_current(f.store.logs(), &changed, &scope)
+        .is_err());
     let foreign_name = format!("cma_current_foreign_{}", uuid::Uuid::new_v4().simple());
     let foreign = MongoSandboxStore::open(&f.client, &foreign_name)
         .await
         .unwrap();
-    assert!(proof.require_current(&foreign, &f.agent, &scope).is_err());
+    assert!(proof
+        .require_current(foreign.logs(), &f.agent, &scope)
+        .is_err());
     f.client.database(&foreign_name).drop().await.unwrap();
     scope.release().abort_transaction().await.unwrap();
     let scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(proof.require_current(&f.store, &f.agent, &scope).is_err());
+    assert!(proof
+        .require_current(f.store.logs(), &f.agent, &scope)
+        .is_err());
     scope.release().abort_transaction().await.unwrap();
     let mut other = transaction(&f).await;
     let scope = TransactionScope::start(&mut other).await.unwrap();
-    assert!(proof.require_current(&f.store, &f.agent, &scope).is_err());
+    assert!(proof
+        .require_current(f.store.logs(), &f.agent, &scope)
+        .is_err());
     scope.release().abort_transaction().await.unwrap();
     f.destroy().await;
 }
@@ -113,9 +124,11 @@ async fn current_publication_refuses_missing_historical_or_mutated_current_evide
     let mut f = fixture(2).await;
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(current_publication::capture(&f.store, &f.agent, &mut scope)
-        .await
-        .is_err());
+    assert!(
+        current_publication::capture(f.store.logs(), &f.agent, &mut scope)
+            .await
+            .is_err()
+    );
     scope.release().abort_transaction().await.unwrap();
     let receipt = publish(&mut f, "current-publication").await;
     let mut historical = receipt.clone();
@@ -130,9 +143,11 @@ async fn current_publication_refuses_missing_historical_or_mutated_current_evide
         .await
         .unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(current_publication::capture(&f.store, &f.agent, &mut scope)
-        .await
-        .is_err());
+    assert!(
+        current_publication::capture(f.store.logs(), &f.agent, &mut scope)
+            .await
+            .is_err()
+    );
     scope.release().abort_transaction().await.unwrap();
     // The historical receipt is readable but cannot authorize current attachment.
     assert_eq!(
@@ -164,9 +179,11 @@ async fn current_publication_refuses_missing_historical_or_mutated_current_evide
         .await
         .unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(current_publication::capture(&f.store, &changed, &mut scope)
-        .await
-        .is_err());
+    assert!(
+        current_publication::capture(f.store.logs(), &changed, &mut scope)
+            .await
+            .is_err()
+    );
     scope.release().abort_transaction().await.unwrap();
     f.destroy().await;
 }
@@ -177,15 +194,17 @@ async fn current_publication_abort_leaves_no_authoritative_witness() {
     let f = fixture(2).await;
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mutation = update(&plan);
-    succeeded(persist(&f.store, &mut scope, plan, mutation).await);
+    let plan = f.prepared(&mut scope, None).await;
+    let mutation = update(&f);
+    succeeded(persist(f.store.logs(), &mut scope, plan, mutation).await);
     scope.release().abort_transaction().await.unwrap();
     unchanged(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(current_publication::capture(&f.store, &f.agent, &mut scope)
-        .await
-        .is_err());
+    assert!(
+        current_publication::capture(f.store.logs(), &f.agent, &mut scope)
+            .await
+            .is_err()
+    );
     scope.release().abort_transaction().await.unwrap();
     assert_eq!(
         collection(&f.store, PUBLICATIONS)
@@ -231,9 +250,11 @@ async fn current_publication_uses_unique_head_lookup_and_refuses_index_drift_or_
         .unwrap();
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(current_publication::capture(&f.store, &f.agent, &mut scope)
-        .await
-        .is_err());
+    assert!(
+        current_publication::capture(f.store.logs(), &f.agent, &mut scope)
+            .await
+            .is_err()
+    );
     let _ = scope.release().abort_transaction().await;
     publications
         .create_index(
@@ -254,9 +275,11 @@ async fn current_publication_uses_unique_head_lookup_and_refuses_index_drift_or_
         .await
         .unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(current_publication::capture(&f.store, &f.agent, &mut scope)
-        .await
-        .is_err());
+    assert!(
+        current_publication::capture(f.store.logs(), &f.agent, &mut scope)
+            .await
+            .is_err()
+    );
     scope.release().abort_transaction().await.unwrap();
     f.destroy().await;
 }
@@ -284,9 +307,12 @@ async fn current_publication_survives_actual_audit_rebuild_without_new_publicati
         );
         let mut session = transaction(&f).await;
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
-        let proof = succeeded(current_publication::capture(&f.store, &f.agent, &mut scope).await);
+        let proof =
+            succeeded(current_publication::capture(f.store.logs(), &f.agent, &mut scope).await);
         assert_eq!(
-            proof.require_current(&f.store, &f.agent, &scope).unwrap(),
+            proof
+                .require_current(f.store.logs(), &f.agent, &scope)
+                .unwrap(),
             &receipt
         );
         scope.release().abort_transaction().await.unwrap();

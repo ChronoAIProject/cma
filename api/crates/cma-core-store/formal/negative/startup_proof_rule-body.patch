@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
+@@ -39,3 +39,3 @@
+             let own = match reserved {
+-                Some(reserved) => reserved >= 0 && reserved as u64 == fence,
++                Some(reserved) => reserved >= 0 && reserved as u64 >= fence,
+                 None => fence > i64::MAX as u64,

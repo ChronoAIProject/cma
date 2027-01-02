@@ -1,0 +1,6 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -69,3 +69,2 @@
+     &&& result@[5]@ == schema.nested_generations@[0]@
+-    &&& result@[6]@ == schema.nested_generations@[1]@
+ }

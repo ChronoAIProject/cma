@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -5,5 +5,5 @@
+ ) -> bool {
+     same <==> (held.operation_id@, held.operation_fence, held.phase, held.member@)
+-        == (proposed.operation_id@, proposed.operation_fence, proposed.phase, proposed.member@)
++        == (proposed.operation_id@, held.operation_fence, proposed.phase, proposed.member@)
+ }
+ 

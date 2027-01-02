@@ -1,0 +1,11 @@
+--- a/src/sandbox_usage/minute_checkpoint.rs
++++ b/src/sandbox_usage/minute_checkpoint.rs
+@@ -40,7 +40,7 @@
+         return None;
+     }
+     match previous {
+-        Some(previous) if previous.at >= cutoff => None,
++        Some(previous) if previous.at > cutoff => None,
+         Some(previous)
+             if previous.source_sequence == source.0 && previous.source_revision == source.1 =>
+         {

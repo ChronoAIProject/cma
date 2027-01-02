@@ -226,7 +226,7 @@ fn unsent_parent_requires_absent_post_and_nonexecuting_phase() {
 
 #[tokio::test]
 async fn the_finality_read_asks_for_its_own_sandbox_and_five_facts() {
-    use super::mongo_peer::{batch, Peer};
+    use super::scripted_peer::{batch, Peer};
 
     let peer = Peer::start([]).await;
     let store = CoreStore::new(peer.client.database("peer"));

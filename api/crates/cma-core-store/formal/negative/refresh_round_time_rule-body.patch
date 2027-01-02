@@ -1,0 +1,7 @@
+--- a/src/agent_observation_refresh_round/rules.rs
++++ b/src/agent_observation_refresh_round/rules.rs
+@@ -26,3 +26,3 @@
+ pub fn refresh_round_time_available(remaining_ms: u128) -> bool {
+-    remaining_ms > 0
++    remaining_ms == 0
+ }

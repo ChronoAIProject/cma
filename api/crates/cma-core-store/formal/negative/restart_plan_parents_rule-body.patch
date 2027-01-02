@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -115,3 +115,2 @@
+         && !parents.operation
+-        && !parents.capture
+ }

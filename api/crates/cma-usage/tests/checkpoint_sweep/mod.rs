@@ -1,8 +1,25 @@
 use cma_usage::checkpoint_sweep::{
     checkpoint_attempt_plan, checkpoint_commit_plan, checkpoint_exhausted, checkpoint_step,
-    CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan, CheckpointCommit,
-    CheckpointCommitPlan, CheckpointConflict, CheckpointConflicts, CheckpointFailure,
+    skip_periodic_checkpoint, CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan,
+    CheckpointCommit, CheckpointCommitPlan, CheckpointConflict, CheckpointConflicts,
+    CheckpointFailure,
 };
+
+#[test]
+fn only_a_covered_active_owner_skips_the_periodic_checkpoint() {
+    for (status, expiry, now, expected) in [
+        (Some("active"), Some(11), 10, true),
+        (Some("active"), Some(10), 10, false),
+        (Some("active"), Some(9), 10, false),
+        (Some("active"), None, 10, false),
+        (Some("paused"), Some(11), 10, false),
+        (Some("Active"), Some(11), 10, false),
+        (None, Some(11), 10, false),
+        (Some("active"), Some(u64::MAX), u64::MAX, false),
+    ] {
+        assert_eq!(skip_periodic_checkpoint(status, expiry, now), expected);
+    }
+}
 
 #[test]
 fn only_conflicts_advance_the_scan() {

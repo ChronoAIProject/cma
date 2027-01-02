@@ -1,7 +1,6 @@
 --- a/src/activity_request_spec.rs
 +++ b/src/activity_request_spec.rs
-@@ -5,3 +5,3 @@
-         || byte == b'{' || byte == b'}' || byte == b'*' || byte == b'.'
--        || byte == b'-' || byte == b'_' || byte == b'/'
-+        || byte == b'-' || byte == b'_' || byte == b'/' || byte == b'?'
- }
+@@ -10,2 +10,2 @@
+     route.len() > 0 && route[0] == b'/'
+-        && forall|i: int| 0 <= i < route.len() ==> route_template_byte(#[trigger] route[i])
++        && forall|i: int| 0 <= i < route.len() ==> (route_template_byte(#[trigger] route[i]) || route[i] == b'?')

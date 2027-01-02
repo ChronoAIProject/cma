@@ -1,0 +1,7 @@
+--- a/src/sandbox/retirement_debt_rules_spec.rs
++++ b/src/sandbox/retirement_debt_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn retirement_effect_rule(effect: AgentEffect, local: bool) -> bool {
+-    local == ends_with_the_retirement(effect)
++    local == (ends_with_the_retirement(effect) || effect is RemoveHome)
+ }

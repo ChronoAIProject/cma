@@ -1,7 +1,12 @@
 verus! {
     pub open spec fn duplicate_key_rule(source: DuplicateKeySource, result: bool) -> bool {
-        result == (source == DuplicateKeySource::Write(11_000)
-            || source == DuplicateKeySource::Command(11_000))
+        result == match source {
+            DuplicateKeySource::Write(code) | DuplicateKeySource::Command(code) => code == 11_000,
+            DuplicateKeySource::Batch { codes, write_concern_failed, has_source_error } =>
+                !write_concern_failed && !has_source_error && codes@.len() != 0
+                    && (forall |i: int| 0 <= i < codes@.len() ==> codes@[i] == 11_000),
+            DuplicateKeySource::WriteConcern | DuplicateKeySource::Other => false,
+        }
     }
 
     pub open spec fn failure_label_rule(unknown: bool, transient: bool, result: FailureLabel) -> bool {

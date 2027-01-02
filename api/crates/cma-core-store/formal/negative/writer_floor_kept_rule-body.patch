@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules.rs
++++ b/src/work_schema/writer_floor/rules.rs
+@@ -158,3 +158,3 @@
+ pub fn floor_is_kept(floor: WriterFloor, found: bool) -> bool {
+-    retention_reads_before_upsert(floor) && found
++    retention_reads_before_upsert(floor) || found
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules.rs
+@@ -123,3 +123,3 @@
+     ))]
+-    while index < fields.len() {
++    while index < fields.len() && index == 0 {
+         if fields[index] {

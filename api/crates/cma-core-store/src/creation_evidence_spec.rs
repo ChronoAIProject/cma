@@ -160,6 +160,17 @@ pub open spec fn creation_legacy_bootstrap_lookup(
     &&& plan.key.0@ == "key"@ && plan.key.1@ == key@
 }
 
+pub open spec fn creation_legacy_origin_lookup(
+    owner: &str, operation: &str, plan: LegacyOriginLookup,
+) -> bool {
+    &&& plan.owner.0@ == "owner"@ && plan.owner.1@ == owner@
+    &&& plan.kind.0@ == "origin_type"@ && plan.kind.1@ == "lifecycle"@
+    &&& plan.operation.0@ == "origin_operation_id"@ && plan.operation.1@ == operation@
+    &&& plan.projection@[0]@ == "_id"@ && plan.projection@[1]@ == "document_schema_version"@
+    &&& plan.projection@[2]@ == "record.owner"@ && plan.projection@[3]@ == "record.origin"@
+    &&& plan.include == 1
+}
+
 #[verifier::prophetic]
 pub open spec fn retained_owner_day_coverage_one_answer<F: FnOnce() -> Option<u64>>(
     status: Option<&str>, request_seconds: F,

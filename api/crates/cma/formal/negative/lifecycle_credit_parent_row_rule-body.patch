@@ -1,0 +1,9 @@
+--- a/src/store/credit_admission_rules.rs
++++ b/src/store/credit_admission_rules.rs
+@@ -74,5 +74,5 @@
+         Ok(Some(row)) => Ok(Ok(row)),
+         Ok(None) => Ok(Err(())),
+-        Err(error) => Err(error),
++        Err(_) => Ok(Err(())),
+     }
+ }

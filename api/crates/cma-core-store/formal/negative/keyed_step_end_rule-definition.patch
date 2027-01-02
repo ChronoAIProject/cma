@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/append/rules_spec.rs
++++ b/src/agent_log_segments/keyed/append/rules_spec.rs
+@@ -13,3 +13,3 @@
+         StepFault::Driver(fault) => {
+-            &&& end is Keep <==> fault.unknown
++            &&& end is Keep ==> fault.unknown
+             &&& end is Again <==> !fault.unknown && fault.transient

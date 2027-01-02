@@ -1,0 +1,9 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -64,4 +64,4 @@
+     match result {
+-        Ok(_) => size <= limit,
+-        Err(error) => size > limit && error@ == "catalog_export_limit_exhausted"@,
++        Ok(_) => size < limit,
++        Err(error) => size >= limit && error@ == "catalog_export_limit_exhausted"@,
+     }

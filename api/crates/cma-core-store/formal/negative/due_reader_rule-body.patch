@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/due_work/rules.rs
++++ b/src/agent_worker_store/due_work/rules.rs
+@@ -45,3 +45,3 @@
+         Some(read) => {
+-            if hints_active {
++            if !hints_active {
+                 DiscoveryReader::OwnedInTime(read)

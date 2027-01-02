@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn receiver_pause_update_rule(lease: &LeaseObservation<'_>, target: &UpdateTarget<'_>, result: &UpdateResult<'_>, successor: &BoundRuntime<'_>, recorded: bool) -> bool {
+-    recorded <==> {
++    recorded ==> {
+         &&& target.operation@ == lease.id@

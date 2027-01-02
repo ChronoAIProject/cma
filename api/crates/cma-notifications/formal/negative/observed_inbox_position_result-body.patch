@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -307,3 +307,3 @@
+         None => Some(0),
+-        Some(value) if value >= 0 => Some(value as u64),
++        Some(value) if value >= 0 => Some(0),
+         Some(_) => None,

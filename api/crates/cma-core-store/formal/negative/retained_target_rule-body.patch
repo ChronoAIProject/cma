@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -119,5 +119,5 @@
+         ) => Some(RetainedTarget::Pause(PauseReplayTarget {
+             runtime_id: runtime_id.as_str(),
+-            boot_id: boot_id.as_str(),
++            boot_id: runtime_id.as_str(),
+             home_identity: home_identity.as_str(),
+             generation,

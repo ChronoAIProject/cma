@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -127,3 +127,3 @@
+             AgentStatus::Deleted => ChildStep::Settled,
+-            AgentStatus::Stopping => ChildStep::Supersede,
++            AgentStatus::Stopping => ChildStep::Pending,
+             _ => ChildStep::Admit,

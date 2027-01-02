@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep_spec.rs
++++ b/src/credit_active_sweep_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn credit_sweep_fresh_rule<T>(restriction: Option<&T>, result: bool) -> bool {
+-    result <==> restriction.is_some()
++    result <==> (restriction.is_some() || result)
+ }

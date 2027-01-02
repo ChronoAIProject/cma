@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "quota_baseline::document_quota_failed_reservation_transaction_rolls_back_all_counters_and_rows"
+}

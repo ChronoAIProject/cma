@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -185,3 +185,3 @@
+ pub open spec fn measured_unique_output_rule(exists: bool, allowed: bool) -> bool {
+-    allowed == !exists
++    if exists { true } else { allowed }
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -237,3 +237,3 @@
+ pub open spec fn receiver_pause_reach_rule(binding: Option<BoundRuntime<'_>>, runtime: &str, captured: u64, covers: bool) -> bool {
+-    covers <==> reaches(binding, runtime, captured)
++    covers ==> reaches(binding, runtime, captured)
+ }

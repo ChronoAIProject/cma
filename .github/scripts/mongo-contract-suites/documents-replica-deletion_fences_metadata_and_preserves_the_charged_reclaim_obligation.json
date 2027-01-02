@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "deletion::document_deletion_fences_metadata_and_preserves_the_charged_reclaim_obligation"
+}

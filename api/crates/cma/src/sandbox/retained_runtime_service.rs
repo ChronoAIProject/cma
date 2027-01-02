@@ -354,6 +354,7 @@ fn plan_digest(
 
 fn refusal(error: SandboxStoreError) -> CanaryRefusal {
     match error {
+        SandboxStoreError::CreditRestricted => CanaryRefusal::CreditRestricted,
         SandboxStoreError::Conflict
         | SandboxStoreError::InvalidTransaction(_)
         | SandboxStoreError::NotFound => CanaryRefusal::Conflict,

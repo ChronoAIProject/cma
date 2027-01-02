@@ -1,13 +1,42 @@
 use super::*;
-use cma_am_mongo_primitives::guarded::{
-    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
+use cma_core_store::{
+    agent_lifecycle_operations::claims::owned_claim,
+    guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome},
 };
 use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::{store::SandboxAdmission, SandboxOrigin};
 use sha2::{Digest, Sha256};
 
-mod settlement;
-use settlement::settle_lifecycle;
+mod claim_rules;
+#[cfg(test)]
+mod claim_tests;
+
+pub(in crate::store) use claim_rules::claim_fence;
+use claim_rules::claim_token;
+
+async fn settle_lifecycle(
+    operations: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    filter: &Document,
+    update: &Document,
+) -> Result<bool, GuardedWriteError> {
+    cma_core_store::creation_settlement::settle_lifecycle(
+        operations,
+        session,
+        id,
+        filter,
+        update,
+        async |operations, session, id, token, predicate, update| {
+            transition_claimed_outcome(operations, session, id, token, predicate, update)
+                .await
+                .map(|outcome| outcome == TransitionOutcome::Applied)
+        },
+        claim_identity,
+        |message| GuardedWriteError::Invalid(message.into()),
+    )
+    .await
+}
 
 const LIFECYCLES: &str = super::super::agent_lifecycle_operations::COLLECTION;
 
@@ -16,15 +45,10 @@ enum ClaimGuard {
     Denied(TransitionOutcome),
 }
 
-pub(in crate::store) fn claim_fence(token: &str) -> Option<u64> {
-    let (_, fence) = claim_identity(token)?;
-    u64::try_from(fence).ok()
-}
-
+// formal: core — Slice the holder and return the signed fence. | Rust UTF-8 slice | The checked ASCII prefix and last colon establish both character boundaries. | store::creation_outcomes::publication::claim_rules::claim_token
 pub(in crate::store) fn claim_identity(token: &str) -> Option<(&str, i64)> {
-    let (holder, fence) = token.strip_prefix("claim:")?.rsplit_once(':')?;
-    let fence = fence.parse::<i64>().ok()?;
-    (!holder.is_empty() && fence > 0).then_some((holder, fence))
+    let claim = claim_token(token.as_bytes())?;
+    Some((&token[6..claim.separator], claim.fence as i64))
 }
 
 pub(in crate::store) fn live_claim(id: &str, token: &str) -> Document {
@@ -35,8 +59,14 @@ pub(in crate::store) fn live_claim(id: &str, token: &str) -> Document {
     "op_lease.holder": holder, "op_lease.op_fence": fence,
     "document_schema_version": schema::DOCUMENT_SCHEMA_VERSION,
     "$expr": { "$and": [
-        // Numeric equality alone would also match a double or an array element.
+        // The fields above keep the index and the route of the settlement. Alone they would also
+        // match a list that holds the value, and a number of another type.
+        { "$eq": ["$status", "running"] },
+        { "$eq": ["$lease_token", { "$literal": token }] },
+        { "$eq": [{ "$type": "$op_lease" }, "object"] },
+        { "$eq": ["$op_lease.holder", { "$literal": holder }] },
         { "$in": [{ "$type": "$op_lease.op_fence" }, ["int", "long"]] },
+        { "$in": [{ "$type": "$document_schema_version" }, ["int", "long"]] },
         { "$eq": [{ "$type": "$lease_expires_at" }, "date"] },
         { "$gt": ["$lease_expires_at", "$$NOW"] },
     ] } }
@@ -114,8 +144,7 @@ pub(in crate::store) async fn transition_claimed_outcome(
         ClaimGuard::Current(fence) => fence,
         ClaimGuard::Denied(outcome) => return Ok(outcome),
     };
-    cma_am_mongo_primitives::guarded_update!(operations, session, id, fence, "running", update,)
-        .await
+    cma_core_store::guarded_update!(operations, session, id, fence, "running", update,).await
 }
 
 fn lifecycle_write_error(error: GuardedWriteError) -> StoreError {
@@ -184,9 +213,7 @@ pub(in crate::store) async fn link_operation(
 }
 
 fn live_operation(owner: &str, id: &str, token: &str) -> Document {
-    let mut filter = live_claim(id, token);
-    filter.insert("owner", owner);
-    filter
+    owned_claim(live_claim(id, token), owner)
 }
 
 pub(in crate::store) async fn publish_sandbox(

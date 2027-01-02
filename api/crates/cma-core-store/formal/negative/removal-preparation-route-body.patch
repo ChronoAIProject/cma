@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -139,3 +139,3 @@
+         SandboxStatus::Paused => match (pause_fence, request) {
+-            (Some(fence), _) if children_settle => RemovalRoute::Offline(fence),
++            (Some(fence), _) => RemovalRoute::Offline(fence),
+             (_, RemovalRequest::Continues) => RemovalRoute::Waits,

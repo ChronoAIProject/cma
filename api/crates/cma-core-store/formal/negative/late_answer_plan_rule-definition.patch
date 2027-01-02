@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -145,5 +145,5 @@
+     &&& forall|admitted: Option<i64>, current: i64|
+         #[trigger] retiring_answer_accepted(plan, admitted, current)
+-            == (held_fence(admitted, current) > origin)
++            ==> (held_fence(admitted, current) >= origin)
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules_spec.rs
++++ b/src/transaction_terminal/terminal_rules_spec.rs
+@@ -81,5 +81,5 @@
+     match end {
+         QuarantineEnd::Requested => split.released@ == permits@ && split.carried@.len() == 0,
+-        QuarantineEnd::Dropped => split.carried@ == permits@ && split.released@.len() == 0,
++        QuarantineEnd::Dropped => split.carried@.len() == permits@.len(),
+     }
+ }

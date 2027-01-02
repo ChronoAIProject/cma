@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -367,3 +367,3 @@
+ pub fn observation_key_accepted(operation: &[u8], fence: u64, generation: i64) -> bool {
+-    operation.len() != 0 && fence != 0 && generation > 0
++    operation.len() != 0 && generation > 0
+ }

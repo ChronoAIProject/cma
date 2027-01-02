@@ -234,7 +234,7 @@ fn counters_keep_their_value_or_the_original_refusal() {
 
 #[tokio::test]
 async fn only_a_transient_reply_is_a_conflict() {
-    use super::mongo_peer::Peer;
+    use super::scripted_peer::Peer;
     use cma_core_store::home_backups::retirement::retire_schedule;
     use mongodb::bson::doc;
 

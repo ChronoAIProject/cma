@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -123,3 +123,3 @@
+ pub open spec fn open_after_rule(before: Seq<String>, id: Seq<char>, opens: bool, after: Seq<String>) -> bool {
+-    forall|other: Seq<char>| #[trigger] is_open(after, other) <==> if other == id { opens } else { is_open(before, other) }
++    forall|other: Seq<char>| other == id ==> (#[trigger] is_open(after, other) <==> opens)
+ }

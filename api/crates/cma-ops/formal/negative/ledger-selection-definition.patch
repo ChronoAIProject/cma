@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules_spec.rs
++++ b/src/ledger_read_rules_spec.rs
+@@ -73,3 +73,3 @@
+         Some(value) => first == Some(value) && conflict is None,
+-        None => first is None || conflict is Some,
++        None => true,
+     }

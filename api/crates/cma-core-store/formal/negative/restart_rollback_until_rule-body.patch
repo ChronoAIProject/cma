@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -119,3 +119,3 @@
+     };
+-    if until > held_ms {
++    if until < held_ms {
+         until

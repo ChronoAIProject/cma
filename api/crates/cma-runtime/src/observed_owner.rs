@@ -74,6 +74,50 @@ pub fn observed_owner_supersedes(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SessionScan {
+    Read(usize),
+    Clear,
+    Superseded,
+}
+
+// Rule — Stop at the first true watch sample or after all sessions have been read.
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    requires sample is Some ==> sample->Some_0.0 < total,
+    ensures observed_session_list_supersession(total, sample, next),
+))]
+pub fn observed_session_step(total: usize, sample: Option<(usize, bool)>) -> SessionScan {
+    let position = match sample {
+        None => 0,
+        Some((_, true)) => return SessionScan::Superseded,
+        Some((position, false)) => position + 1,
+    };
+    if position < total {
+        SessionScan::Read(position)
+    } else {
+        SessionScan::Clear
+    }
+}
+
+// formal: blocked — Read each requested watch once and apply the checked scan step. | watch observer | The callback performs the watch read and observed_session_step selects the next position or terminal answer. | observed_owner::every_observed_session_can_refuse_the_effect
+pub fn any_observed_session_superseded<S>(
+    sessions: &[S],
+    mut observe: impl FnMut(usize, &S) -> bool,
+) -> bool {
+    let total = sessions.len();
+    let mut scan = observed_session_step(total, None);
+    loop {
+        match scan {
+            SessionScan::Read(position) => {
+                let observed = observe(position, &sessions[position]);
+                scan = observed_session_step(total, Some((position, observed)));
+            }
+            SessionScan::Clear => return false,
+            SessionScan::Superseded => return true,
+        }
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_owner_announcement_rule(
     current, incoming, previous_revoked, revoked, result
 )))]

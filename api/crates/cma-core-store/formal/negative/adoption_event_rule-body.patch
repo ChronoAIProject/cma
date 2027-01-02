@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -100,3 +100,3 @@
+         (Some(sequence), Some(event)) => EventProof::Stored(sequence, event),
+-        _ => EventProof::Refused,
++        _ => EventProof::Absent,
+     }

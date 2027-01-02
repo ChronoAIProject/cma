@@ -1,0 +1,9 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -237,5 +237,5 @@
+                     PackageAction::Refuse
+                 }
+-            } else if depth == 1 && package_namespace {
++            } else if depth <= 2 && package_namespace {
+                 PackageAction::Child
+             } else {

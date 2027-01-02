@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -123,3 +123,3 @@
+         Some((before, after)) => before == after || is_fenced,
+-        None => !is_fenced,
++        None => true,
+     }

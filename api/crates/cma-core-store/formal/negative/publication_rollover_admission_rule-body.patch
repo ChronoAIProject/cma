@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules.rs
++++ b/src/agent_log_segments/writer_commit/rules.rs
+@@ -140,3 +140,3 @@
+ pub fn admits_rollover<T>(adoption: Option<&T>, capacity: AppendCapacity, needed: bool) -> bool {
+-    asks_rollover(adoption, capacity) && needed
++    asks_rollover(adoption, capacity) || needed
+ }

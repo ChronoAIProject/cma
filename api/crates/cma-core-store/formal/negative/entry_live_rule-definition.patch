@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules_spec.rs
++++ b/src/agent_connection_observations/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn entry_live_rule(remaining_ns: u128, result: bool) -> bool {
+-    result <==> remaining_ns != 0
++    result <==> remaining_ns > 1
+ }

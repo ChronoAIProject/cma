@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules_spec.rs
+@@ -37,3 +37,2 @@
+         &&& held.runtime matches Some(own) && claimed.runtime matches Some(other) && same.0.ensures((own, other), true)
+-        &&& same.1.ensures((held.home, claimed.home), true)
+     } else {

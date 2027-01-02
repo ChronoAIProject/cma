@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/sign_in/rules.rs
++++ b/src/agent_worker_transaction/sign_in/rules.rs
+@@ -39,3 +39,3 @@
+ pub fn sign_in_requested(event: Option<SignInEvent>) -> bool {
+-    matches!(event, Some(SignInEvent::Required))
++    event.is_some()
+ }

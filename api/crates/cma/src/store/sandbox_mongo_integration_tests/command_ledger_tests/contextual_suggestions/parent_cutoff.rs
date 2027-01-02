@@ -49,7 +49,11 @@ async fn staging_hold_witnesses_pause_before_the_first_publication() {
     assert!(!completion.is_finished());
     let claim_started_at_ms = i64::try_from(f.claim.started_at_ms.unwrap()).unwrap();
     assert_eq!(held.claim_started_at_ms, Some(claim_started_at_ms));
-    assert_eq!(f.gate.attempts() - attempts_before, 1);
+    assert_eq!(
+        f.gate.attempts() - attempts_before,
+        0,
+        "the hold must leave the completion write transaction unopened"
+    );
     assert_eq!(f.row().await.get_str("status").unwrap(), "running");
     assert!(!operator.release(claim_started_at_ms).await.unwrap());
 
@@ -89,7 +93,11 @@ async fn staging_hold_witnesses_pause_before_the_first_publication() {
     assert_eq!(f.row().await.get_str("status").unwrap(), "running");
     assert!(operator.release(claim_started_at_ms).await.unwrap());
     completion.await.unwrap().unwrap();
-    assert_eq!(f.gate.attempts() - attempts_before, 2);
+    assert_eq!(
+        f.gate.attempts() - attempts_before,
+        1,
+        "release makes one completion attempt against the paused parent"
+    );
 
     let witnessed = serde_json::to_value(operator.read().await.unwrap().unwrap()).unwrap();
     assert_eq!(witnessed["durable_status"], "expired");
@@ -257,10 +265,13 @@ async fn completion_after_pause_or_missing_parent_expires_without_a_parent_upser
 #[tokio::test]
 #[ignore = "requires an isolated Mongo replica set"]
 async fn mismatched_parent_envelope_cannot_publish_suggestions() {
-    for fields in [
-        doc! {"revision":99_i64},
-        doc! {"owner":"other-owner"},
-        doc! {"channel_reuse_cleanup_execution":"another-writer"},
+    for (field, fields) in [
+        ("revision", doc! {"revision":99_i64}),
+        ("owner", doc! {"owner":"other-owner"}),
+        (
+            "channel_reuse_cleanup_execution",
+            doc! {"channel_reuse_cleanup_execution":"another-writer"},
+        ),
     ] {
         let f = Fixture::new().await;
         let before = f.row().await;
@@ -269,20 +280,46 @@ async fn mismatched_parent_envelope_cannot_publish_suggestions() {
             .update_one(doc! {"_id":f.parent.id.as_str()}, doc! {"$set":fields})
             .await
             .unwrap();
-        assert!(f
-            .store
+        f.store
             .complete_suggestions(&f.claim, f.completion())
             .await
-            .is_err());
-        assert_eq!(f.row().await, before);
-        let row = f
+            .unwrap();
+        assert_eq!(
+            f.row().await,
+            before,
+            "mismatched parent {field} changed the claim"
+        );
+        let reading = f
+            .other
+            .read_suggestions(&f.claim.owner, &f.agent.id, f.claim.scope)
+            .await
+            .unwrap();
+        assert!(
+            reading.set.is_none(),
+            "mismatched parent {field} exposed a set"
+        );
+        let parent = f
             .other
             .sandboxes
             .find_one(doc! {"_id":f.parent.id.as_str()})
             .await
             .unwrap()
             .unwrap();
-        assert!(!row.contains_key("suggestion_completion_fence"));
+        let agent = f
+            .other
+            .agents
+            .find_one(doc! {"_id":f.agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !parent.contains_key("suggestion_completion_fence"),
+            "mismatched parent {field} wrote a Sandbox fence"
+        );
+        assert!(
+            !agent.contains_key("suggestion_completion_fence"),
+            "mismatched parent {field} wrote an Agent fence"
+        );
         f.cleanup().await;
     }
 }

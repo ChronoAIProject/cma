@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -188,3 +188,3 @@
+ pub open spec fn receiver_pause_binding_rule(generation: u64, boot: &str, receipt: &[u8], bound: &ReceiptBinding<'_>, named: bool) -> bool {
+-    named <==> paused_binding(generation, boot, receipt, bound)
++    named ==> paused_binding(generation, boot, receipt, bound)
+ }

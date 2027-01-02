@@ -4,17 +4,18 @@ use layer2_core::sandbox::reviewed_retirement::{
     ReviewedRetirementMember, ReviewedRetirementOutcome, ReviewedRetirementReceipt,
 };
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError};
-use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind, SandboxStatus};
+use layer2_core::sandbox::{
+    agentless_idle_with_children, Agent, Sandbox, SandboxEventKind, SandboxStatus, Workspace,
+};
 use layer2_core::{seconds_from_rfc3339, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
-use super::evidence::{self, scoped::CapturedActivities, LogValidation};
+use super::evidence::{self, CapturedActivities, LogValidation};
 use super::transaction::ApplyError;
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::store::agent_log_integrity::IntegrityFailurePolicy;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::lifecycle_execution::load_sandbox_agents;
 use crate::store::native_retirement_action::{
     retryable_body_error, REVIEWED_RECEIPT_FIELD as RECEIPT_FIELD,
 };
@@ -25,7 +26,13 @@ use crate::store::sandbox_transactions::atomic_retire::Seal;
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
+mod eligibility_rules;
 pub(in crate::store) mod scoped;
+
+use eligibility_rules::{
+    any_agent_holds, any_workspace_holds, retirement_step, AgentRow, IdleFinding, RetirementFacts,
+    RetirementStep, RowFinding, WorkspaceRow,
+};
 
 enum Candidate {
     Eligible,
@@ -71,6 +78,56 @@ fn classify(
     })
 }
 
+/// Describe one Agent row for the decision on the retirement of its Sandbox.
+// formal: no decision — Carry both owners, both Sandbox IDs, the time and the open work of one Agent row.
+fn agent_row<'a>(sandbox: &'a Sandbox, agent: &'a Agent) -> AgentRow<'a> {
+    let conversation = &agent.conversation;
+    AgentRow {
+        owner: agent.owner.as_str(),
+        sandbox: agent.sandbox_id.as_str(),
+        parent_owner: sandbox.owner.as_str(),
+        parent: sandbox.id.as_str(),
+        updated_at: seconds_from_rfc3339(&agent.updated_at),
+        live: agent.status.is_live(),
+        work_settled: agent.work.is_settled(),
+        work_leased: agent.work.lease.is_some(),
+        turn_active: conversation.active_turn.is_some(),
+        messages_queued: !conversation.queued_messages.is_empty(),
+        stop_requested: agent.requested_stop_reason.is_some(),
+    }
+}
+
+/// Describe the recorded times of one Workspace row.
+// formal: no decision — Carry every recorded time, and keep a text that is no time apart from an absent one.
+fn workspace_row(workspace: &Workspace) -> WorkspaceRow {
+    let recorded = |at: &Option<String>| at.as_deref().map(seconds_from_rfc3339);
+    WorkspaceRow {
+        created_at: seconds_from_rfc3339(&workspace.created_at),
+        ready_at: recorded(&workspace.ready_at),
+        removed_at: recorded(&workspace.removed_at),
+    }
+}
+
+/// Judge every Agent and Workspace row below the Sandbox.
+// formal: core — Hold the retirement when any Agent or Workspace below the Sandbox is not at rest. | Rust iterators | One held row is enough, at whatever place. Also decided by store::sandbox_maintenance::reviewed_retirement::eligibility_rules::any_workspace_holds. | store::sandbox_maintenance::reviewed_retirement::eligibility_rules::any_agent_holds
+fn judge_rows(
+    sandbox: &Sandbox,
+    agents: &[Agent],
+    workspaces: &[Workspace],
+    cutoff: u64,
+) -> RowFinding {
+    let agents: Vec<_> = (agents.iter())
+        .map(|agent| agent_row(sandbox, agent))
+        .collect();
+    let workspaces: Vec<_> = workspaces.iter().map(workspace_row).collect();
+    RowFinding {
+        agent_holds: any_agent_holds(&agents, cutoff),
+        workspace_holds: any_workspace_holds(&workspaces, cutoff),
+    }
+}
+
+/// Read the evidence of one reviewed retirement, and fence its Agents only when all of it allows the end.
+// formal: core — Read one piece of evidence after the other until the rule refuses or fences. | MongoDB driver, Layer 2 idle evidence and the clock text | A refusal reads nothing more, and a failed read ends the transaction. | store::sandbox_maintenance::reviewed_retirement::eligibility_rules::retirement_step
 async fn fence_eligibility(
     store: &MongoSandboxStore,
     member: &ReviewedRetirementMember,
@@ -80,71 +137,84 @@ async fn fence_eligibility(
     now: &str,
     session: &mut ClientSession,
 ) -> Result<bool, ApplyError> {
-    if !member.validate(now)
-        || evidence::queued_control(store, &sandbox.id, session).await?
-        || !evidence::agent_commands_clear(store, agents, session).await?
-        || !evidence::sessions::clear(store, &sandbox.id, now, session).await?
-        || !evidence::legacy_log_budget::within(store, agents, Some(sources), session).await?
-    {
-        return Ok(false);
-    }
-    let Some(workspaces) = evidence::idle_workspaces(store, sandbox, session).await? else {
-        return Ok(false);
+    let mut workspaces = Vec::new();
+    let mut facts = RetirementFacts {
+        member_valid: member.validate(now),
+        cutoff: seconds_from_rfc3339(&member.idle_before),
+        control_queued: None,
+        commands_clear: None,
+        sessions_clear: None,
+        log_refusal: None,
+        workspaces_settled: None,
+        rows: None,
+        idle: None,
     };
-    let Some(cutoff) = seconds_from_rfc3339(&member.idle_before) else {
-        return Ok(false);
-    };
-    let older = |at: &str| seconds_from_rfc3339(at).is_some_and(|at| at < cutoff);
-    if agents.iter().any(|agent| {
-        agent.owner != sandbox.owner
-            || agent.sandbox_id != sandbox.id
-            || !older(&agent.updated_at)
-            || (!agent.status.is_live()
-                && (!agent.work.is_settled()
-                    || agent.work.lease.is_some()
-                    || agent.conversation.active_turn.is_some()
-                    || !agent.conversation.queued_messages.is_empty()
-                    || agent.requested_stop_reason.is_some()))
-    }) || workspaces.iter().any(|workspace| {
-        !older(&workspace.created_at)
-            || workspace.ready_at.as_deref().is_some_and(|at| !older(at))
-            || workspace.removed_at.as_deref().is_some_and(|at| !older(at))
-    }) {
-        return Ok(false);
+    loop {
+        match retirement_step(&facts) {
+            RetirementStep::ReadControl => {
+                let queued = evidence::queued_control(store, &sandbox.id, session).await?;
+                facts.control_queued = Some(queued);
+            }
+            RetirementStep::ReadCommands => {
+                let clear = evidence::agent_commands_clear(store, agents, session).await?;
+                facts.commands_clear = Some(clear);
+            }
+            RetirementStep::ReadSessions => {
+                let clear = evidence::sessions::clear(store, &sandbox.id, now, session).await?;
+                facts.sessions_clear = Some(clear);
+            }
+            RetirementStep::ReadLogBudget => {
+                let sources = Some(sources);
+                let refusal =
+                    evidence::legacy_log_budget::refusal(store, agents, sources, session).await?;
+                facts.log_refusal = Some(refusal);
+            }
+            RetirementStep::ReadWorkspaces => {
+                let settled = evidence::idle_workspaces(store, sandbox, session).await?;
+                facts.workspaces_settled = Some(settled.is_some());
+                workspaces = settled.unwrap_or_default();
+            }
+            RetirementStep::JudgeRows { cutoff } => {
+                facts.rows = Some(judge_rows(sandbox, agents, &workspaces, cutoff));
+            }
+            RetirementStep::ReadActivities { cutoff } => {
+                let activities = evidence::live_activities_with_sources(
+                    store,
+                    agents,
+                    session,
+                    now,
+                    Some(sources),
+                    LogValidation {
+                        failure_policy: IntegrityFailurePolicy::ReportOnly,
+                        legacy_formats_checked: true,
+                        use_recovery_activity: false,
+                        certified_legacy: None,
+                    },
+                    true,
+                )
+                .await?;
+                let quiet_for = seconds_from_rfc3339(now)
+                    .unwrap_or(cutoff)
+                    .saturating_sub(cutoff);
+                facts.idle = Some(IdleFinding {
+                    live_agents_idle: member.live_agents_are_idle(sandbox, &activities, now),
+                    agentless: activities.is_empty(),
+                    agentless_idle: agentless_idle_with_children(
+                        sandbox,
+                        agents,
+                        &workspaces,
+                        now,
+                        quiet_for,
+                    ),
+                });
+            }
+            RetirementStep::Fence => {
+                evidence::fence_agents(store, agents, session).await?;
+                return Ok(true);
+            }
+            RetirementStep::Refuse => return Ok(false),
+        }
     }
-    let activities = evidence::live_activities_with_sources(
-        store,
-        agents,
-        session,
-        now,
-        Some(sources),
-        LogValidation {
-            failure_policy: IntegrityFailurePolicy::ReportOnly,
-            legacy_formats_checked: true,
-            use_recovery_activity: false,
-            certified_legacy: None,
-        },
-        true,
-    )
-    .await?;
-    if !member.live_agents_are_idle(sandbox, &activities, now) {
-        return Ok(false);
-    }
-    if activities.is_empty()
-        && !layer2_core::sandbox::agentless_idle_with_children(
-            sandbox,
-            agents,
-            &workspaces,
-            now,
-            seconds_from_rfc3339(now)
-                .unwrap_or(cutoff)
-                .saturating_sub(cutoff),
-        )
-    {
-        return Ok(false);
-    }
-    evidence::fence_agents(store, agents, session).await?;
-    Ok(true)
 }
 
 fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
@@ -160,7 +230,7 @@ async fn apply(
     let mut scope = TransactionScope::start(session)
         .await
         .map_err(ApplyError::Driver)?;
-    let sources = CapturedActivities::capture(store, &member.sandbox_id, &mut scope).await?;
+    let sources = evidence::capture_activities(store, &member.sandbox_id, &mut scope).await?;
     scoped::apply_after_snapshot(store, member, now, &sources, &mut scope).await
 }
 

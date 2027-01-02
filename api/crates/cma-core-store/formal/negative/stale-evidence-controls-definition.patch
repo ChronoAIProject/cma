@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -210,3 +210,3 @@
+ pub open spec fn other_controls_rule(stop_requested: bool, unconfirmed_turn: Option<u64>, plan: OtherControls) -> bool {
+-    forall |control: StoredControl| #[trigger] control_is_selected(plan, control) <==> {
++    forall |control: StoredControl| #[trigger] control_is_selected(plan, control) ==> {
+         &&& (query_finds(control.status, "waiting_action"@) || query_finds(control.status, "in_progress"@)

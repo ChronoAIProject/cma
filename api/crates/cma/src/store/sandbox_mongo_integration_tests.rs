@@ -49,15 +49,11 @@ use super::agent_control_receipt::{
     read_control_receipts, ControlOperation, ControlRequest, DELETE_RECEIPT_FIELD,
     STOP_RECEIPT_FIELD,
 };
-use super::agent_control_transaction::{
-    control_snapshot_matches, reconciliation_error, same_agent_incarnation,
-};
 use super::agent_conversation_store::{
     reconcile_conversation, reconcile_conversation_snapshot, validate_mutation, ConversationReceipt,
 };
 use super::agent_log::log_document;
 use super::agent_log_integrity::AppendCapacity;
-use super::agent_worker_capacity::publication_capacity;
 use super::agent_worker_reconcile::reconcile_publication;
 use super::agent_worker_transaction::PublicationReceipt;
 use super::agents::agent_replacement_fields;
@@ -74,6 +70,10 @@ use super::sandbox_mongo::{
 };
 use super::worktrees::worktree_replacement_fields;
 use super::DefaultProfileSpec;
+use cma_core_store::agent_control_transaction::{
+    control_snapshot_matches, reconciliation_error, same_agent_incarnation,
+};
+use cma_core_store::agent_worker_capacity::publication_capacity;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 mod background_checkpoint_tests;
@@ -103,7 +103,7 @@ mod common_fixtures;
 use common_fixtures::*;
 pub(super) use common_fixtures::{
     encryption_key, publish_fixture_workspace_ready, ready_conversation_fixture, ready_workspace,
-    sandbox,
+    sandbox, seed_pending_ordinary_sandbox_work, seed_title_parent,
 };
 
 mod agent_capacity_recovery_tests;

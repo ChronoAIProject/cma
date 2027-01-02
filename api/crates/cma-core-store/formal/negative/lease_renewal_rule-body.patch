@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/custody_rules.rs
++++ b/src/agent_observation_lease/custody_rules.rs
+@@ -67,3 +67,3 @@
+     let left = lease.expires as i128 - membership.now_ms as i128;
+-    left < RENEW_MARGIN_MS as i128 && serving_index(lease.instance_id, membership).is_some()
++    left <= RENEW_MARGIN_MS as i128 && serving_index(lease.instance_id, membership).is_some()
+ }

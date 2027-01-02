@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/authority/rules_spec.rs
++++ b/src/sandbox_control_storage/authority/rules_spec.rs
+@@ -5,3 +5,3 @@
+         ControlAuthority::Unread => same_request && permitted is None,
+-        ControlAuthority::Proved => same_request && permitted == Some(true),
++        ControlAuthority::Proved => same_request && permitted is Some,
+         ControlAuthority::Refused => !same_request || permitted == Some(false),

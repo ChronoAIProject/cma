@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -39,3 +39,3 @@
+             name: REVISION_INDEX,
+-            keys: [("sandbox_id", 1), (REVISION, -1)],
++            keys: [("sandbox_id", 1), (REVISION, 1)],
+             unique: true,

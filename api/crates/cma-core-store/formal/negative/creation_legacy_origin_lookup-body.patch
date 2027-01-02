@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -337,3 +337,3 @@
+         kind: ("origin_type", "lifecycle"),
+-        operation: ("origin_operation_id", operation),
++        operation: ("origin_operation_id", owner),
+         projection: [

@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -198,3 +198,3 @@
+             }
+-            live_reference(path_valid, path_bytes.len(), name, &filename, media_allowed, size, limit)
++            live_reference(path_valid, path_bytes.len(), &filename, &filename, media_allowed, size, limit)
+         }

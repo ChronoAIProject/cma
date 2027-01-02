@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules.rs
++++ b/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules.rs
+@@ -164,3 +164,3 @@
+     };
+-    created_late || ready_late || removed_late
++    created_late || ready_late
+ }

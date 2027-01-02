@@ -1,0 +1,8 @@
+--- a/src/lifecycle_transaction/publication_rules_spec.rs
++++ b/src/lifecycle_transaction/publication_rules_spec.rs
+@@ -6,4 +6,3 @@
+     &&& (failure is Driver) == !duplicate_key
+-    &&& (failure is Duplicate) == (duplicate_key && row is Aggregate)
+-    &&& (failure is SequenceConflict) == (duplicate_key && row is Log)
++    &&& (failure is Duplicate || failure is SequenceConflict) == duplicate_key
+ }

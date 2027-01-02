@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -172,3 +172,3 @@
+         ClaimTerm::Absent("channel_reuse_cleanup_execution"),
+-        ClaimTerm::Absent("owned_workspace_cleanup_admission_v1"),
++        ClaimTerm::Absent("channel_reuse_cleanup_execution"),
+         ClaimTerm::LastSequence,

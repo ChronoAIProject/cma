@@ -1,0 +1,9 @@
+--- a/src/agent_admission/records/rules.rs
++++ b/src/agent_admission/records/rules.rs
+@@ -160,4 +160,4 @@
+     match operation {
+-        Some(kind) if kind == "start_agent" => StartupProof::Refused,
+-        _ => StartupProof::Unneeded,
++        Some(_) => StartupProof::Refused,
++        None => StartupProof::Unneeded,
+     }

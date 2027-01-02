@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -125,3 +125,3 @@
+         CommitReply::Unknown(error) => attempt == Attempt::<T, W, D, E, P>::Finished(Ok(Completion::Unknown { write, error, operation_time })),
+-        CommitReply::Late(error) => attempt == Attempt::<T, W, D, E, P>::UnconfirmedCommit(Completion::Unknown { write, error, operation_time }),
++        CommitReply::Late(error) => attempt is UnconfirmedCommit,
+         CommitReply::Failed(error) => attempt == Attempt::<T, W, D, E, P>::Finished(Err(BodyError::Driver(error))),

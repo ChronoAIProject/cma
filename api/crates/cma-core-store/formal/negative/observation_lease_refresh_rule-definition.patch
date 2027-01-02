@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/rules_spec.rs
++++ b/src/agent_observation_lease/rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn observation_lease_refresh_rule(next: i64, expires: i64, valid: bool) -> bool {
+-    valid == (next <= expires)
++    valid == (next <= expires) || next == expires + 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn startup_message_waits_rule(message: NewMessage, waits: bool) -> bool {
+-    waits == {
++    waits ==> {
+         &&& !message.claimed_command && !message.claimed_hold

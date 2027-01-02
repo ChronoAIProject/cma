@@ -1,0 +1,7 @@
+--- a/src/delete_publication/finality_shape_spec.rs
++++ b/src/delete_publication/finality_shape_spec.rs
+@@ -11,3 +11,3 @@
+     let offline = tag == Some("offline"@);
+-    let admitted_offline = fields == 2 && (sandbox_fence matches Some(fence) && fence >= 1);
++    let admitted_offline = fields == 2 && (sandbox_fence matches Some(fence) && fence >= 0);
+     match shape {

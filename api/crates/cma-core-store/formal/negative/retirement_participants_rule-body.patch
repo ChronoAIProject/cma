@@ -1,0 +1,10 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules.rs
+@@ -125,3 +125,6 @@
+     }
+-    admitted
++    let count = agents.len();
++    count == 0
++        || (retirement_participant_matches(parent, owner, agents[count - 1].sandbox, agents[count - 1].owner)
++            && agents[count - 1].debt_is_local)
+ }

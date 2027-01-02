@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -84,3 +84,3 @@
+ pub open spec fn receiver_pause_paused_rule(status: SandboxStatus, kind: MajorOpKind, holder: Option<PauseHolder>) -> bool {
+-    holder == match status {
++    kind is ReviveSandbox || holder == match status {
+         SandboxStatus::Paused => if kind is ReviveSandbox { Some(PauseHolder::FailedRevive) } else { Some(PauseHolder::Current) },

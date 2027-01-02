@@ -471,3 +471,90 @@ pub fn scan_checkpoint<T, E>(
         None => Ok(ScanCheckpoint::Reset { count }),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures ledger_destination_rule(private_directory, canonical_parent, absolute, has_name, mode, allowed)))]
+pub fn ledger_destination_allowed(
+    private_directory: bool,
+    canonical_parent: bool,
+    absolute: bool,
+    has_name: bool,
+    mode: u32,
+) -> bool {
+    private_directory && canonical_parent && absolute && has_name && mode % 512 == 448
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures ledger_request_file_rule(is_file, mode, size, limit, allowed)))]
+pub fn ledger_request_file_allowed(is_file: bool, mode: u32, size: u64, limit: u64) -> bool {
+    is_file && mode % 512 == 384 && size <= limit
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures ledger_open_file_rule(before, opened, same)))]
+pub fn ledger_same_open_file(before: (u64, u64), opened: (u64, u64)) -> bool {
+    before.0 == opened.0 && before.1 == opened.1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures ledger_input_path_rule(absolute, canonical, allowed)))]
+pub fn ledger_input_path_allowed(absolute: bool, canonical: bool) -> bool {
+    absolute && canonical
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum LedgerWrite {
+    Bytes,
+    FileSync,
+    DirectorySync,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LedgerEffects {
+    pub output_mode: u32,
+    pub observation_timeout_secs: u64,
+    pub writes: [LedgerWrite; 3],
+}
+
+/// Create private output, then make the bytes and their directory entry durable in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ledger_effects_rule(result)))]
+pub fn ledger_effects() -> LedgerEffects {
+    LedgerEffects {
+        output_mode: 0o600,
+        observation_timeout_secs: 10,
+        writes: [LedgerWrite::Bytes, LedgerWrite::FileSync, LedgerWrite::DirectorySync],
+    }
+}
+
+/// A failed write or synchronization requires removal of the incomplete bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ledger_truncate_rule(write_failed, result)))]
+pub fn ledger_truncate(write_failed: bool) -> bool {
+    write_failed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LedgerSummary<T> {
+    pub format: &'static str,
+    pub digest: T,
+    pub groups: usize,
+    pub dependencies_read: u64,
+    pub source_bytes: u64,
+    pub apply_authority: bool,
+}
+
+/// The summary identifies the bytes just written and grants no apply authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures ledger_summary_rule(digest, groups, dependencies_read, source_bytes, result)
+))]
+pub fn ledger_summary<T>(
+    digest: T,
+    groups: usize,
+    dependencies_read: u64,
+    source_bytes: u64,
+) -> LedgerSummary<T> {
+    LedgerSummary {
+        format: "runtime-ledger-authority-summary-v1",
+        digest,
+        groups,
+        dependencies_read,
+        source_bytes,
+        apply_authority: false,
+    }
+}

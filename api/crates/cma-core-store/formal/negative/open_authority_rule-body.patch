@@ -1,0 +1,7 @@
+--- a/src/agent_restart_work/rules.rs
++++ b/src/agent_restart_work/rules.rs
+@@ -92,3 +92,3 @@
+     if retained.sandbox == sandbox
+-        && runtime.generation == retained.generation
++        && runtime.generation <= retained.generation
+         && runtime.home == retained.home

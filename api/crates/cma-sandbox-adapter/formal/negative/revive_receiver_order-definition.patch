@@ -1,7 +1,6 @@
---- a/src/receiver_renewal.rs
-+++ b/src/receiver_renewal.rs
-@@ -104,3 +104,3 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
--    result == revive_receiver_order(current, next)
-+    (result == revive_receiver_order(current, next)) || (current is Acknowledged && next is Sending)
- ))]
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -57,2 +57,3 @@
+         revive_receiver_stage_index(next) == revive_receiver_stage_index(current) + 1
++            || (current is Acknowledged && next is Sending)
+     }

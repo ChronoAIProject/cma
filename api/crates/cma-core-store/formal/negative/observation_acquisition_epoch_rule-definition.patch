@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules_spec.rs
++++ b/src/agent_observation_lease/acquisition/rules_spec.rs
+@@ -98,3 +98,3 @@
+     match next {
+-        Some(epoch) => epoch as int == previous + 1 && epoch <= i64::MAX,
++        Some(epoch) => epoch as int <= previous + 1 && epoch <= i64::MAX,
+         None => previous >= i64::MAX,

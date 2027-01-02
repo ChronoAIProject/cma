@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -149,3 +149,3 @@
+         StepStage::Disarm(error) => answer == Some(Err::<T, E>(error)),
+-        StepStage::Quarantine => answer is None,
++        StepStage::Quarantine => true,
+     }

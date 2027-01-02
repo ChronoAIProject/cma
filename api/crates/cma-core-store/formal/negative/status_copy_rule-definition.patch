@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -45,5 +45,5 @@
+ pub open spec fn status_copy_rule<R>(record: Option<R>, copy: StatusCopy<R>) -> bool {
+     match record {
+-        Some(record) => copy == StatusCopy::Inside(record),
++        Some(record) => true,
+         None => copy is Path,
+     }

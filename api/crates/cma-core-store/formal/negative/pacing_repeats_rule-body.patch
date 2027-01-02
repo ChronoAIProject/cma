@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -134,3 +134,2 @@
+                 && previous.parents.workspace == observed.workspace
+-                && previous.parents.worktree == observed.worktree
+                 && previous.agent_revision.checked_add(2) == Some(next_revision)

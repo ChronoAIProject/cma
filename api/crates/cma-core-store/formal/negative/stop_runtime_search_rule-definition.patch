@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -197,3 +197,3 @@
+     &&& search.order == -1 && search.limit == count
+-    &&& forall |kind: Seq<char>| #[trigger] start_selected(search, kind) <==> changes_the_runtime(kind)
++    &&& forall |kind: Seq<char>| #[trigger] start_selected(search, kind) ==> changes_the_runtime(kind)
+ }

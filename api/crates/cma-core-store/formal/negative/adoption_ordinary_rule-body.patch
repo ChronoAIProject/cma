@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -85,3 +85,3 @@
+ pub fn ordinary_continues<W>(replaced: Option<W>) -> bool {
+-    replaced.is_none()
++    true
+ }

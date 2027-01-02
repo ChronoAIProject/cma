@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules_spec.rs
++++ b/src/ledger_read_rules_spec.rs
+@@ -84,3 +84,3 @@
+     &&& frame[0].0 == context@.len()
+-    &&& frame[0].1@ == context@
++    &&& true
+     &&& frame[1].0 == bson@.len()

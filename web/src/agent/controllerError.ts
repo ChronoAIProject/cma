@@ -1,6 +1,6 @@
 import type { AgentController, AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
-import { ApiError, SandboxFundingError } from '@cma/client';
+import { ApiError, isCreditStopRefusal, SandboxFundingError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 import { unsupportedTurnCondition } from './transport/inputRefusal';
 import { isInterruptionRefusal } from './transport/interruption';
@@ -121,12 +121,13 @@ export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
       ['invalid_run_request', 'invalid_answer_context'].includes(error.code ?? '')) ||
       (error.status === 409 && error.code === 'agent_not_ready') ||
       isModelBudgetRefusal(error) ||
+      isCreditStopRefusal(error) ||
       error instanceof SandboxFundingError)
   );
 }
 
 export function isV2InputRefusal(error: unknown, mode: 'send' | 'steer' | 'interrupt'): boolean {
-  if (error instanceof SandboxFundingError) return mode === 'send';
+  if (error instanceof SandboxFundingError || isCreditStopRefusal(error)) return mode === 'send';
   if (mode === 'send' && unsupportedTurnCondition(error)) return true;
   if (mode === 'interrupt' && isInterruptionRefusal(error)) return true;
   return (

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules_spec.rs
++++ b/src/agent_admission/records/rules_spec.rs
+@@ -28,3 +28,3 @@
+         StartupProof::Witness => has_command,
+-        StartupProof::Refused => !has_command && starts,
++        StartupProof::Refused => !has_command,
+         StartupProof::Unneeded => !has_command && !starts,

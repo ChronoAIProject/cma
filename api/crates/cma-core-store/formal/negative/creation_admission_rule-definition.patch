@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/creation_admission/rules_spec.rs
++++ b/src/agent_worker_store/creation_admission/rules_spec.rs
+@@ -22,3 +22,3 @@
+                     creation_admission_flag(request.desktop, selected.desktop)
+-                        && creation_admission_flag(request.machine_included, selected.machine_included),
++                        && selected.machine_included is Some,
+                 _ => selected.desktop is None && selected.machine_included is None,

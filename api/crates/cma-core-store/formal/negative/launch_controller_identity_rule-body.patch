@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
+@@ -44,7 +44,4 @@
+     controller: Option<(&str, &str)>,
+ ) -> bool {
+-    if expected != stored {
+-        return false;
+-    }
+     if let Some((uid, version)) = previous {
+         if !matches!(claim, Some((current_uid, current_version)) if uid == current_uid && version == current_version)

@@ -1,0 +1,5 @@
+--- a/src/credit_standing/storage_rules.rs
++++ b/src/credit_standing/storage_rules.rs
+@@ -68,1 +68,1 @@
+-            StateWire::NotBilled => CreditState::NotBilled,
++            StateWire::NotBilled => CreditState::Normal,

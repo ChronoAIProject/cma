@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -80,3 +80,3 @@
+             Self::Sandbox(id) => NotificationLinkWire::Sandbox(id.as_str()),
+-            Self::Agent(id) => NotificationLinkWire::Agent(id.as_str()),
++            Self::Agent(id) => NotificationLinkWire::Sandbox(id.as_str()),
+             Self::PlatformSettings => NotificationLinkWire::PlatformSettings,

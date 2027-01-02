@@ -1,0 +1,7 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -5,3 +5,3 @@
+         CreditAuthority::Execute(authority) => read == Ok(Some(authority)),
+-        CreditAuthority::Ordinary => read == Ok(None),
++        CreditAuthority::Ordinary => read == Ok(None) || read is Err,
+         CreditAuthority::Refuse(error) => read == Err(error),

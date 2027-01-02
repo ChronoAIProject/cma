@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -67,3 +67,3 @@
+     if first == "--measured-index-backfill" && arguments.len() == 2 {
+-        MeasuredRoute::Backfill(Some(arguments[1].as_str()))
++        MeasuredRoute::Backfill(None)
+     } else if first == "--measured-index-backfill" && arguments.len() == 1 {

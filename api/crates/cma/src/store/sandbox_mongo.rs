@@ -1,5 +1,8 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
-use layer2_core::StoreError;
+use cma_core_store::credit_standing::{
+    CreditAdmission, CreditPreflight, CreditStart, OwnerCreditStanding,
+};
+use layer2_core::{StoreError, SubjectId};
 use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
 use mongodb::{Client, Collection};
@@ -10,8 +13,12 @@ use tokio::sync::Semaphore;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 
+pub(super) mod credit_standing;
+pub(in crate::store) use credit_standing::credit_result;
 mod handles;
 mod isolated;
+#[cfg(test)]
+pub(in crate::store) mod runtime_credit_fixture;
 pub(super) use cma_core_store::sandbox_storage::{
     i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
     require_version, signed, string_field_matches, unsigned, SANDBOX_SESSIONS,
@@ -20,18 +27,34 @@ pub(super) use cma_core_store::sandbox_storage::{
 use super::durability::majority_collection;
 use super::MongoCheckpointObjectStore;
 
-#[path = "sandbox_mongo_transactions.rs"]
-mod transactions;
-pub(super) use transactions::{
-    abort_with_acknowledgment, commit_checkpoint, commit_transaction_with_refusal,
-    confirm_precommit_abort, is_transaction_write_conflict, start_read_first_transaction,
-    start_transaction_with_phase, transient_retry_delay, PrecommitRefusal, TransactionStartError,
-    WorkFenceAbort,
+pub(super) use cma_core_store::transaction_terminal::publication::{
+    abort_with_acknowledgment, confirm_precommit_abort, start_read_first_transaction,
+    start_transaction_with_phase, WorkFenceAbort,
 };
-pub(crate) use transactions::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome,
+pub(crate) use cma_core_store::transaction_terminal::publication::{
+    commit_transaction, start_transaction, CommitOutcome,
 };
+pub(super) use cma_kit_mongo::retry::transient_retry_delay;
+#[cfg(test)]
+use cma_kit_mongo::transactions::acknowledged_abort_reply;
+pub(super) use cma_kit_mongo::transactions::is_transaction_write_conflict;
+pub(crate) use cma_kit_mongo::transactions::{
+    is_confirmed_body_retry, is_duplicate_key, is_transient,
+};
+
+/// Commit a checkpoint and count each unknown result in the open commit record.
+pub(super) async fn commit_checkpoint(session: &mut mongodb::ClientSession) -> CommitOutcome {
+    cma_core_store::transaction_terminal::publication::commit_observed(session, || {
+        crate::telemetry::agent_output::terminal::commit_retry(
+            layer3_adapter::terminal_observation::Outcome::UnknownCommit,
+        );
+    })
+    .await
+}
+
+#[cfg(test)]
+#[path = "sandbox_mongo_transactions_tests.rs"]
+mod transactions_tests;
 
 pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
@@ -102,7 +125,10 @@ const SANDBOX_COLLECTIONS: &[&str] = &sandbox_startup_collections(&StartupCollec
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     core: cma_core_store::CoreStore,
+    pub(super) notice_publication:
+        Option<Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>>,
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
+    credit_standing: Arc<OnceLock<Arc<dyn OwnerCreditStanding>>>,
     pub(super) sandbox_post_commit_wake:
         Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
     pub(crate) missing_runtime_stop_enabled: bool,
@@ -116,7 +142,7 @@ pub struct MongoSandboxStore {
     pub(super) ownership_retry_hint_now: Option<mongodb::bson::DateTime>,
     pub(super) empty_discovery: super::empty_discovery::Policy,
     pub(super) agent_connection_observations:
-        Option<std::sync::Arc<super::agent_connection_observations::Observations>>,
+        Option<std::sync::Arc<cma_core_store::agent_connection_observations::Observations>>,
     pub(super) segment_logs: super::agent_log_segments::SegmentCollections,
     pub(super) source_keys_index_verified: Arc<std::sync::atomic::AtomicBool>,
     pub(super) global_sandbox_limit: u16,
@@ -138,7 +164,7 @@ pub struct MongoSandboxStore {
     pub(super) bounded_close_retries: bool,
     pub(super) retry_single_marker_enabled: bool,
     pub(super) retry_audits:
-        std::sync::Arc<super::agent_worker_transaction::retry_audit::RetryAudits>,
+        std::sync::Arc<cma_core_store::agent_worker_transaction::retry_audit::RetryAudits>,
     pub(super) scan_cooperation: super::cooperative_budget::Policy,
     pub(super) fleet_log_activation: std::sync::Arc<super::agent_log_integrity::fleet::Activation>,
     pub(super) bounded_admission_agents: std::collections::BTreeSet<layer2_core::AgentId>,
@@ -241,6 +267,60 @@ impl MongoSandboxStore {
         &self.core
     }
 
+    // formal: no decision — Store the optional transaction sink supplied by composition.
+    pub(crate) fn with_notice_publication(
+        mut self,
+        sink: Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>,
+    ) -> Self {
+        self.notice_publication = Some(sink);
+        self
+    }
+
+    pub(crate) fn install_credit_standing(
+        &self,
+        standing: Arc<dyn OwnerCreditStanding>,
+    ) -> Result<(), &'static str> {
+        self.credit_standing
+            .set(standing)
+            .map_err(|_| "credit standing was already installed")
+    }
+
+    pub(in crate::store) fn credit_standing(&self) -> Option<&dyn OwnerCreditStanding> {
+        self.credit_standing.get().map(Arc::as_ref)
+    }
+
+    pub(in crate::store) async fn credit_preflight(
+        &self,
+        payer: &SubjectId,
+        start: CreditStart,
+    ) -> mongodb::error::Result<Option<CreditPreflight>> {
+        match self.credit_standing() {
+            Some(standing) => standing.preflight(payer, start).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(in crate::store) async fn read_credit_admission(
+        &self,
+        session: &mut mongodb::ClientSession,
+        payer: &SubjectId,
+        preflight: Option<&CreditPreflight>,
+    ) -> mongodb::error::Result<CreditAdmission> {
+        let Some(standing) = self.credit_standing() else {
+            return Ok(CreditAdmission::Allowed);
+        };
+        let Some(preflight) = preflight else {
+            return Ok(CreditAdmission::Unavailable);
+        };
+        let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+        let now_ms = u64::try_from(now_ms).map_err(mongodb::error::Error::custom)?;
+        standing
+            .read_admission_in_session(session, payer, preflight, now_ms)
+            .await
+    }
+}
+
+impl MongoSandboxStore {
     pub(crate) fn install_sandbox_admission_routing(
         &self,
         routing: DispatchRouting,
@@ -328,6 +408,11 @@ impl MongoSandboxStore {
             Some(released) => Some(released.snapshot().agent),
             None => self.managed_runtime_version.clone(),
         }
+    }
+
+    pub(crate) fn with_agent_connection_observations(mut self, enabled: bool) -> Self {
+        self.agent_connection_observations = enabled.then(Default::default);
+        self
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {
@@ -440,7 +525,12 @@ impl MongoSandboxStore {
         .map_err(|error| unavailable("Agent access tool index", error))?;
         super::trigger_first_messages::ensure_indexes(store).await?;
         super::agent_log::ensure_indexes(&store.agent_log).await?;
-        super::agent_task_status::ensure_indexes(&store.agent_log).await?;
+        super::schema::startup_indexes(
+            &store.agent_log,
+            [cma_core_store::agent_task_status::index()],
+        )
+        .await
+        .map_err(|error| unavailable("agent task status index", error))?;
         super::suggestions::ensure_indexes(&store.suggestions).await?;
         super::agent_channel_usage::ensure_indexes(&store.channel_usage_events).await?;
         super::agent_commands::ensure_indexes(&store.agent_commands).await?;

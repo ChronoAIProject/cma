@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_store_page_spec.rs
++++ b/src/agent_artifact_store_page_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    result == (same_binding && (
++    result ==> (same_binding && (
+         cursor is None || crate::rules::after_cursor_result(

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -115,3 +115,3 @@
+         Seen::Known(_) => answer == ScopeAnswer::Final(Some(None::<T>)),
+-        _ => answer == ScopeAnswer::Final(None::<Option<T>>),
++        _ => answer is Final,
+     }

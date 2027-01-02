@@ -1,0 +1,10 @@
+--- a/src/triggers/resource_copy_spec.rs
++++ b/src/triggers/resource_copy_spec.rs
+@@ -1,6 +1,4 @@
+ verus! {
+ pub open spec fn automatic_copy_source_rule(kind: &str, source: AutomaticCopySource) -> bool {
+-    source == if kind@ == "agent_approval_needed"@ { AutomaticCopySource::Agent }
+-        else if kind@ == "credit_used_up"@ { AutomaticCopySource::Usage }
+-        else { AutomaticCopySource::Sandbox }
++    (kind@ == "agent_approval_needed"@) <==> (source is Agent)
+ }

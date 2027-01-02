@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "source_commit::document_quota_uncertain_duplicate_does_not_read_a_creation_winner"
+}

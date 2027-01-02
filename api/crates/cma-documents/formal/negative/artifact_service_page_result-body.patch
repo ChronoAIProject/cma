@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -247,3 +247,3 @@
+     let next = match continuation {
+-        Some(index) => Some(rows[index].0),
++        Some(index) => Some(rows[index + 1].0),
+         None => None,

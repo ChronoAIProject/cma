@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -140,3 +140,3 @@
+     &&& result is Settled <==> stored is Missing
+-    &&& result is Corrupt <==> stored is Other
++    &&& result is Corrupt ==> stored is Other
+     &&& stored matches StoredPark::Document(park) ==> result == ParkReadback::Compare(park)

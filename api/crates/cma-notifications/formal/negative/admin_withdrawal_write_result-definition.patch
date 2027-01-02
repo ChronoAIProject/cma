@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -169,3 +169,3 @@
+                 Ok(Some(write)) => exact && live && write.request == request
+-                    && write.item@ == item.id@ && write.mark_withdrawn == !item.withdrawn
++                    && write.item@ == item.id@
+                     && write.replay_expires_at_millis as int == deadline,

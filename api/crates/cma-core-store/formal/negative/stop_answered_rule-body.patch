@@ -1,7 +1,0 @@
---- a/src/sandbox_transactions/stop_receipt_rules.rs
-+++ b/src/sandbox_transactions/stop_receipt_rules.rs
-@@ -69,3 +69,3 @@
- ) -> bool {
--    reply() && completed_at().is_some()
-+    reply() || completed_at().is_some()
- }

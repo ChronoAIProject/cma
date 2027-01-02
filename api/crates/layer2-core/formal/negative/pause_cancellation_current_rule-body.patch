@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    pause_rollback_cause_matches(recorded, requested) && receiver_operation_renews(observed, claim)
++    pause_rollback_cause_matches(recorded, requested) || receiver_operation_renews(observed, claim)
+ }

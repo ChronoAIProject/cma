@@ -1,0 +1,6 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -145,2 +145,2 @@
+-    accepted == (forall |i: int| 0 <= i < fields.len()
++    accepted == (forall |i: int| 0 <= i < fields.len() && i + 1 == fields.len()
+         ==> capture_recovery_field_accepted(#[trigger] fields[i], authority))

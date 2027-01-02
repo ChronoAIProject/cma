@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -19,3 +19,3 @@
+         id,
+-        projection: [("_id", 0), ("op_lease", 1), ("status", 1)],
++        projection: [("_id", 0), ("op_lease", 0), ("status", 1)],
+         comment: "lifecycle.read_fence",

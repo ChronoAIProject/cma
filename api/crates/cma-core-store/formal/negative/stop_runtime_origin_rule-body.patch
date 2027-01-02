@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -99,3 +99,3 @@
+         home: stop.home,
+-        boot: stop.boot,
++        boot: stop.home,
+     }

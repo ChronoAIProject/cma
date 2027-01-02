@@ -1,0 +1,8 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -90,4 +90,4 @@
+             BodyStep::<T, W, D, E>::Commit(write)
+         } else {
+-            BodyStep::<T, W, D, E>::Abort(BodyError::Domain(late))
++            step
+         },

@@ -1,0 +1,8 @@
+--- a/src/lifecycle_transaction/reopen_refusal_rules.rs
++++ b/src/lifecycle_transaction/reopen_refusal_rules.rs
+@@ -103,4 +103,4 @@
+     revision: u64,
+ ) -> bool {
+-    stored_sandbox == sandbox && stored_revision == revision
++    stored_sandbox == sandbox && stored_revision <= revision
+ }

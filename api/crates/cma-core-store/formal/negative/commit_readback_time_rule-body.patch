@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/readback_rules.rs
++++ b/src/lifecycle_transaction/readback_rules.rs
+@@ -40,5 +40,5 @@
+ pub fn commit_readback_time<T>(reported: Option<T>) -> Result<T, UntimedCommit> {
+     match reported {
+-        Some(time) => Ok(time),
++        Some(_) => Err(UntimedCommit),
+         None => Err(UntimedCommit),
+     }

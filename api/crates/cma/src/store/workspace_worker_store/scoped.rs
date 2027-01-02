@@ -12,7 +12,7 @@ use crate::store::workspace_admission::{
 use crate::store::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
 };
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 use cma_core_store::workspace_worker_store::{
     compare_and_set_lease, due_lease_filter, find_due_leases, lease_fences,
     numbered_lease_documents, read_numbered_lease, read_orphan_lease, scoped_evidence,

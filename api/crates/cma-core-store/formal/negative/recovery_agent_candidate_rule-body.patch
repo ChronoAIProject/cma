@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -163,4 +163,3 @@
+ ) -> bool {
+-    request.agent == agent
+-        && candidate_identity(request, row)
++    candidate_identity(request, row)
+         && (row.phase == Some("admitted")

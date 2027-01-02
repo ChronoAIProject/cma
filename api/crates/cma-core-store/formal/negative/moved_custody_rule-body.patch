@@ -1,0 +1,6 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -264,2 +264,2 @@
+     };
+-    !member.is_empty() && member != own && expires > now && listed_at(asked, agent).is_some()
++    !member.is_empty() && member != own && expires >= now && listed_at(asked, agent).is_some()

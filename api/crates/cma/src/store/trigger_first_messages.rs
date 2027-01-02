@@ -1,180 +1,205 @@
-//! Permanent Trigger/Agent/command association. All execution proofs re-read it.
-use layer2_core::sandbox::agent_io::AdmissionIntegrity as _;
-use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, TriggerFirstMessageBinding};
-use layer2_core::sandbox::store::SandboxStoreError;
+//! Give the bound first message of an Agent the rows, the readers and the operations of this store.
+use cma_core_store::trigger_first_messages::{
+    self as messages,
+    attachment::{self, AttachmentWork},
+    execution::{self, ExecutionRows},
+    projection::{self, ClosingWork},
+    replay, BindingRows,
+};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, TriggerExecutionProof, TriggerFirstMessageBinding,
+};
+use layer2_core::sandbox::store::{AgentAdmission, AgentConversationMutation, SandboxStoreError};
 use layer2_core::sandbox::Agent;
-use mongodb::bson::{doc, Document};
-use mongodb::{ClientSession, Collection};
+use layer2_core::trigger_domain::Launch;
+use mongodb::bson::Document;
+use mongodb::{ClientSession, Collection, Database};
 
-use super::sandbox_mongo::{
-    record_bson, require_version, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+use super::agent_admission::ApplyError;
+use super::agent_log_integrity::TransactionLogError;
+use super::agent_log_segments::admission::first_message::reservation;
+use super::agent_ownership::FenceError;
+use super::agents::read_agent;
+use super::resource_access::read_inventory_policy;
+use super::sandbox_mongo::MongoSandboxStore;
+use super::sandboxes::read_sandbox;
+use super::trigger_definitions::{decode_launch_aggregate, require_input_protocol_document};
+
+#[cfg(test)]
+pub(in crate::store) use cma_core_store::sandbox_storage::agent_records::TRIGGER_BINDING_FIELD as FIELD;
+pub(in crate::store) use messages::{
+    bind_first_message as hydrate, require_launch_binding, COLLECTION,
 };
 
-mod admission;
-mod execution;
-mod projection;
-mod replay;
-pub(in crate::store) use admission::attach;
-pub(in crate::store) use execution::{proof, proof_in_session, ready_for_claim, require_mutation};
-pub(in crate::store) use projection::project_terminal;
-pub(in crate::store) const COLLECTION: &str = "trigger_first_message_bindings";
-pub(in crate::store) const FIELD: &str = "trigger_first_message_binding";
-
-pub(in crate::store) fn collection(store: &MongoSandboxStore) -> Collection<Document> {
-    super::durability::majority_collection(
-        &store.client.database(&store.agents.namespace().db),
-        COLLECTION,
-    )
+// formal: no decision — Open the database that holds the Agents.
+fn database(store: &MongoSandboxStore) -> Database {
+    store.client.database(&store.agents.namespace().db)
 }
 
+// formal: no decision — Open the collection of the bindings beside the Agents.
+pub(in crate::store) fn collection(store: &MongoSandboxStore) -> Collection<Document> {
+    messages::collection(&database(store))
+}
+
+// formal: no decision — Lend the rows of a binding with the readers of this store.
+fn binding_rows<'a>(store: &'a MongoSandboxStore, database: &'a Database) -> BindingRows<'a> {
+    BindingRows {
+        database,
+        commands: &store.agent_commands,
+        provenance: &store.agent_creation_provenance,
+        read_provenance: super::agent_provenance::read,
+        read_launch: decode_launch_aggregate,
+        require_input: require_input_protocol_document,
+    }
+}
+
+// formal: no decision — Lend the rows of an execution with the readers of this store.
+fn execution_rows<'a>(store: &'a MongoSandboxStore, database: &'a Database) -> ExecutionRows<'a> {
+    ExecutionRows {
+        core: store.core(),
+        binding: binding_rows(store, database),
+        agents: &store.agents,
+        command_orders: &store.agent_command_orders,
+        sandboxes: &store.sandboxes,
+        policies: &store.resource_policies,
+        read_agent,
+        read_sandbox,
+        read_policy: read_inventory_policy,
+    }
+}
+
+/// Create both unique indexes one after the other.
 pub(in crate::store) async fn ensure_indexes(
     store: &MongoSandboxStore,
 ) -> Result<(), layer2_core::StoreError> {
-    for (field, name) in [
-        ("agent_id", "trigger_first_unique_agent"),
-        ("command_id", "trigger_first_unique_command"),
-    ] {
-        super::schema::startup_indexes(
-            &collection(store),
-            [mongodb::IndexModel::builder()
-                .keys(doc! {field:1_i32})
-                .options(
-                    mongodb::options::IndexOptions::builder()
-                        .name(name.to_owned())
-                        .unique(true)
-                        .build(),
-                )
-                .build()],
-        )
-        .await
-        .map_err(|error| layer2_core::StoreError::Unavailable(error.to_string()))?;
+    for index in messages::indexes() {
+        super::schema::startup_indexes(&collection(store), [index])
+            .await
+            .map_err(|error| layer2_core::StoreError::Unavailable(error.to_string()))?;
     }
     Ok(())
 }
 
-fn document(binding: &TriggerFirstMessageBinding) -> Result<Document, SandboxStoreError> {
-    Ok(doc! {
-        "_id": binding.document_key(), "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        "agent_id":binding.agent_id().as_str(), "command_id":binding.receipt().envelope.command_id.as_str(),
-        "record":record_bson(binding).map_err(SandboxStoreError::Corrupt)?,
-    })
-}
-
-fn read(document: &Document) -> Result<TriggerFirstMessageBinding, SandboxStoreError> {
-    require_version(document).map_err(SandboxStoreError::Corrupt)?;
-    let binding: TriggerFirstMessageBinding =
-        super::sandbox_mongo::read_record(document).map_err(SandboxStoreError::Corrupt)?;
-    if document != &self::document(&binding)? {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(binding)
-}
-
-pub(in crate::store) fn hydrate(
-    document: &Document,
-    agent: &mut Agent,
-) -> Result<(), SandboxStoreError> {
-    if let Some(value) = document.get(FIELD) {
-        let binding: TriggerFirstMessageBinding =
-            mongodb::bson::deserialize_from_bson(value.clone())
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        binding
-            .require_agent(agent)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        agent
-            .conversation
-            .first_message
-            .as_mut()
-            .ok_or(SandboxStoreError::Conflict)?
-            .common_binding = Some(binding);
-    }
-    Ok(())
-}
-
+// formal: no decision — Lend the rows of the binding to its proof.
 pub(in crate::store) async fn require_receipt(
     store: &MongoSandboxStore,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<TriggerFirstMessageBinding>, SandboxStoreError> {
-    replay::receipt(store, agent, session, false).await
+    let database = database(store);
+    replay::receipt(binding_rows(store, &database), agent, session, false).await
 }
 
+// formal: no decision — Lend the database of the bindings.
 pub(in crate::store) async fn legacy(
     store: &MongoSandboxStore,
     agent: &Agent,
 ) -> Result<(), SandboxStoreError> {
-    let actual = collection(store)
-        .find_one(doc! {"agent_id":agent.id.as_str()})
-        .await
-        .map_err(unavailable)?;
-    if actual.is_some()
-        || agent
-            .conversation
-            .first_message
-            .as_ref()
-            .is_some_and(|first| first.common_binding.is_some())
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
+    messages::require_unbound(&database(store), agent).await
 }
 
+// formal: no decision — Lend the rows of the binding to its proof.
 pub(in crate::store) async fn require_command_receipt(
     store: &MongoSandboxStore,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<(), SandboxStoreError> {
-    replay::command(store, agent, session, false).await
+    let database = database(store);
+    replay::require_command(binding_rows(store, &database), agent, session, false).await
 }
 
+// formal: no decision — Lend the rows of the binding to its proof on a snapshot.
 pub(in crate::store) async fn require_command_receipt_snapshot(
     store: &MongoSandboxStore,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<(), SandboxStoreError> {
-    replay::command(store, agent, session, true).await
+    let database = database(store);
+    replay::require_command(binding_rows(store, &database), agent, session, true).await
 }
 
-fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
+// formal: no decision — Lend the rows, the readers and both reservations.
+pub(in crate::store) async fn attach(
+    store: &MongoSandboxStore,
+    launch: Option<&Launch>,
+    admission: &AgentAdmission,
+    agent: &mut Agent,
+    startup_fence: Option<u64>,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let database = database(store);
+    let work = AttachmentWork {
+        reservation: reservation(store),
+        binding: binding_rows(store, &database),
+        sandboxes: &store.sandboxes,
+        read_sandbox,
+    };
+    attachment::attach(work, launch, admission, agent, startup_fence, session).await
 }
 
-pub(in crate::store) fn require_launch_binding(
-    launch: &layer2_core::trigger_domain::Launch,
-    actual: Option<&Document>,
-) -> Result<Option<layer2_core::trigger_domain::LaunchFirstMessageCommand>, SandboxStoreError> {
-    let binding = actual.map(read).transpose()?;
-    match binding {
-        Some(binding) => {
-            binding
-                .require_launch(launch)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            let receipt = binding.receipt();
-            receipt
-                .validate_integrity()
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            if receipt.envelope.owner
-                != (layer2_core::resource_access::ResourceOwner::Person {
-                    subject: launch.owner.clone(),
-                })
-            {
-                return Err(SandboxStoreError::Corrupt(
-                    "Trigger command owner differs".into(),
-                ));
-            }
-            Ok(Some(
-                layer2_core::trigger_domain::LaunchFirstMessageCommand {
-                    agent_id: receipt.envelope.agent_id.clone(),
-                    command_id: receipt.envelope.command_id.clone(),
-                    response_id: receipt.response_id.clone().ok_or_else(|| {
-                        SandboxStoreError::Corrupt("Trigger command has no response".into())
-                    })?,
-                },
-            ))
-        }
-        None if launch.input_binding_sha256.is_none() => Ok(None),
-        None => Err(SandboxStoreError::Corrupt(
-            "Launch command binding is missing".into(),
-        )),
+// formal: no decision — Lend the client and the rows of the execution.
+pub(in crate::store) async fn proof(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+) -> Result<TriggerExecutionProof, SandboxStoreError> {
+    let database = database(store);
+    execution::proof(&store.client, execution_rows(store, &database), command).await
+}
+
+// formal: no decision — Lend the rows of the execution.
+pub(in crate::store) async fn proof_in_session(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> Result<TriggerExecutionProof, SandboxStoreError> {
+    let database = database(store);
+    execution::proof_in_session(execution_rows(store, &database), command, session).await
+}
+
+// formal: no decision — Lend the client and the rows of the execution.
+pub(in crate::store) async fn ready_for_claim(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+) -> Result<(), SandboxStoreError> {
+    let database = database(store);
+    execution::ready_for_claim(&store.client, execution_rows(store, &database), command).await
+}
+
+// formal: no decision — Lend the rows of the binding.
+pub(in crate::store) async fn require_mutation(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    mutation: &AgentConversationMutation,
+    session: &mut ClientSession,
+) -> Result<(), SandboxStoreError> {
+    let database = database(store);
+    execution::require_mutation(binding_rows(store, &database), current, mutation, session).await
+}
+
+/// Lend the rows and the fence of the Agent's writer.
+pub(in crate::store) async fn project_terminal(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> Result<(), TransactionLogError> {
+    let database = database(store);
+    let work = ClosingWork {
+        store: store.logs(),
+        binding: binding_rows(store, &database),
+        fence_agent: |store, id, session| {
+            Box::pin(async move {
+                let held = store.fence_agent_effect_transaction(id, session).await;
+                held.map_err(fence_error)
+            })
+        },
+    };
+    projection::close_undispatched(work, command, session).await
+}
+
+/// Keep the error of the store or of the driver.
+fn fence_error(error: FenceError) -> TransactionLogError {
+    match error {
+        FenceError::Domain(error) => TransactionLogError::Domain(error),
+        FenceError::Driver(error) => TransactionLogError::Driver(error),
     }
 }

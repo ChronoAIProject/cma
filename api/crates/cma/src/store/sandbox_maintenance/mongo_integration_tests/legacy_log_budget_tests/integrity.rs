@@ -123,7 +123,9 @@ async fn legacy_budget_excludes_scoped_segments_and_proves_format_after_dispatch
         .replace_one(filter.clone(), agent_document(&segment_agent).unwrap())
         .await
         .unwrap();
-    assert!(!sandbox_uses_segments(&f.store, &sandbox.id).await.unwrap());
+    assert!(!sandbox_uses_segments(f.store.logs(), &sandbox.id)
+        .await
+        .unwrap());
     f.store.agents.replace_one(filter, adopted).await.unwrap();
 
     let request = f.request(&sandbox);

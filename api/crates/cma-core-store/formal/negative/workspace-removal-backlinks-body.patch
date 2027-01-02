@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules.rs
++++ b/src/workspace_removal_children/rules.rs
+@@ -100,3 +100,3 @@
+         if !present {
+-            return false;
++            return true;
+         }

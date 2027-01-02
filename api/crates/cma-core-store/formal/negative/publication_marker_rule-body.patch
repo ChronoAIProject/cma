@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -112,3 +112,3 @@
+         last,
+-        repeat: last && entries == 0,
++        repeat: last,
+     }

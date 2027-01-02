@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/title_history/rules.rs
++++ b/src/agent_worker_transaction/title_history/rules.rs
+@@ -47,3 +47,3 @@
+ pub fn takes_new_pin(unresolved: bool, pinned: bool) -> bool {
+-    unresolved && pinned
++    unresolved || pinned
+ }

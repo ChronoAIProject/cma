@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -87,3 +87,3 @@
+     let [first, second, third] = guarded_terminal_statuses(schema);
+-    status == first || status == second || status == third
++    status == first || status == second
+ }

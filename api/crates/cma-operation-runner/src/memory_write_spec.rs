@@ -35,6 +35,34 @@ pub open spec fn renewal_result(
         && !lexically_before(encode_utf8(actual.expiry@), encode_utf8(previous.expiry@)))
 }
 
+/// Reading this recorded expiry has one answer.
+#[verifier::prophetic]
+pub open spec fn expiry_read_once<F: Fn(&str) -> bool>(readable: F, stamp: &str) -> bool {
+    !(readable.ensures((stamp,), true) && readable.ensures((stamp,), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn compared_expiry_result<F: Fn(&str) -> bool>(
+    stored: Option<OrdinaryCustody<'_>>, expected: Option<OrdinaryCustody<'_>>, readable: F,
+    compared: ComparedExpiry,
+) -> bool {
+    let read = (stored is Some ==> readable.ensures((stored->0.expiry,), true))
+        && (expected is Some ==> readable.ensures((expected->0.expiry,), true));
+    let renewed = stored is Some && expected is Some && renewal_result(expected->0, stored->0, true);
+    match compared {
+        ComparedExpiry::Unreadable => (stored is Some && readable.ensures((stored->0.expiry,), false))
+            || (expected is Some && readable.ensures((expected->0.expiry,), false)),
+        ComparedExpiry::Stored => read && renewed,
+        ComparedExpiry::Expected => read && !renewed,
+    }
+}
+
+pub open spec fn compared_custody_result<S, T>(
+    stored: Option<S>, expected: Option<T>, compared: Option<T>,
+) -> bool {
+    compared == (if stored is None { None } else { expected })
+}
+
 pub open spec fn publication_records_result<T, U>(
     effect: Option<T>, workspace: Option<U>, result: Result<(T, U), PublicationLookupError>,
 ) -> bool {

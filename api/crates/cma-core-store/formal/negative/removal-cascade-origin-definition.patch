@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules_spec.rs
++++ b/src/workspace_removal_cascade/rules_spec.rs
+@@ -112,3 +112,3 @@
+ pub open spec fn cascade_origin_rule(stored: u64, claimed: u64, same: bool) -> bool {
+-    same <==> stored == claimed
++    same ==> stored == claimed
+ }

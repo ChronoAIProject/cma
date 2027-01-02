@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -38,5 +38,5 @@
+ ) -> bool {
+     &&& (outcome is Applied) == written
+-    &&& (outcome is Superseded) == !(written || custody_exists)
++    &&& (outcome is Superseded) <== !(written || custody_exists)
+ }
+ 

@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -390,3 +390,4 @@
+     match (visited, kept) {
+-        (Err(error), _) => Err(error),
++        (Err(_), Some(rows)) => Ok(SharedTail::Verified(rows)),
++        (Err(error), None) => Err(error),
+         (Ok(()), Some(rows)) => Ok(SharedTail::Verified(rows)),

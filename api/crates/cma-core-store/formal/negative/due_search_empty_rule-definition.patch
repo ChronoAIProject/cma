@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/due_work/rules_spec.rs
++++ b/src/agent_worker_store/due_work/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn due_search_empty_rule(startups: StartupReach, cooldowns: bool, known_empty: bool, ends: bool) -> bool {
+-    ends <==> known_empty && startups is Every && !cooldowns
++    ends ==> known_empty && startups is Every && !cooldowns
+ }

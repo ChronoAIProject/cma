@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -214,3 +214,2 @@
+         && started
+-        && full_digest(stored.receipt)
+         && full_digest(stored.payload)

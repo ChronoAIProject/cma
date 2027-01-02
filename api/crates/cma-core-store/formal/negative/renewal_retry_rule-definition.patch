@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -97,5 +97,5 @@
+     outcome: &Confirmed<()>, phase: OpExecPhase, retry: Option<OpExecPhase>,
+ ) -> bool {
+-    &&& retry is Some <==> *outcome is Superseded && phase is Executing
++    &&& retry is Some ==> *outcome is Superseded && phase is Executing
+     &&& retry matches Some(next) ==> next is FencingRollback
+ }

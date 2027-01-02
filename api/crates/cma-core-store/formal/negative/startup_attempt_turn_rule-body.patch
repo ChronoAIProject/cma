@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
+@@ -291,3 +291,3 @@
+     match left_ns {
+-        Some(left) => left > 0,
++        Some(_) => true,
+         None => false,

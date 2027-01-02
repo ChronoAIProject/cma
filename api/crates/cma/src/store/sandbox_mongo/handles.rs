@@ -15,7 +15,9 @@ impl MongoSandboxStore {
         let database = client.database(name);
         Self {
             core: cma_core_store::CoreStore::new(database.clone()),
+            notice_publication: None,
             sandbox_admission_routing: Default::default(),
+            credit_standing: Default::default(),
             sandbox_post_commit_wake: Default::default(),
             missing_runtime_stop_enabled: false,
             creation_writer_epoch: None,
@@ -167,6 +169,19 @@ impl MongoSandboxStore {
             store::bindings::BindingCollections::handles(&database, Default::default()),
             Default::default(),
         )
+    }
+
+    pub(crate) fn with_retry_single_marker(mut self, enabled: bool) -> Self {
+        self.retry_single_marker_enabled = enabled;
+        self
+    }
+
+    pub(crate) fn with_bounded_close_retries(mut self, enabled: bool) -> Self {
+        self.bounded_close_retries = enabled;
+        cma_core_store::agent_worker_transaction::retry_audit::telemetry::CloseRetry::initialize(
+            enabled,
+        );
+        self
     }
 
     #[cfg(test)]

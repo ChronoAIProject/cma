@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/fence/rules.rs
++++ b/src/agent_control_lineage/fence/rules.rs
+@@ -49,3 +49,3 @@
+         )
+-        && rows.profile_slot.is_some()
++        && (rows.profile_slot.is_some() || rows.never_opened)
+         && rows.profile_matches

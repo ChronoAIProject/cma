@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/scan_telemetry/rules_spec.rs
++++ b/src/agent_log_storage/scan_telemetry/rules_spec.rs
+@@ -124,5 +124,5 @@
+ 
+ pub open spec fn scan_micros_rule(elapsed: u128, counted: u64) -> bool {
+-    counted as int == if elapsed <= 0xffff_ffff_ffff_ffff { elapsed as int } else { 0xffff_ffff_ffff_ffff }
++    counted as int == if elapsed <= 0xffff_ffff_ffff_ffff { elapsed as int } else { 0 }
+ }
+ 

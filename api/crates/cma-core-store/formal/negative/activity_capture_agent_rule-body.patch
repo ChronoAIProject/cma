@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_activity/rules.rs
++++ b/src/sandbox_storage/inactivity_activity/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn activity_capture_agent<T>(live: bool, agent: T) -> Option<T> {
+-    if live {
++    if !live {
+         Some(agent)

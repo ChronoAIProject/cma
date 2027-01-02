@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -229,3 +229,3 @@
+ pub open spec fn receiver_pause_cover_rule(stopped: Option<u64>, captured: u64, covered: Option<u64>) -> bool {
+-    covered == if covering(stopped, captured) { stopped } else { None }
++    covered is Some ==> covering(stopped, captured) && covered == stopped
+ }

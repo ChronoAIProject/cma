@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -162,3 +162,3 @@
+         ClaimTerm::LastSequence => "last_seq",
+-        ClaimTerm::Title => "record.title",
++        ClaimTerm::Title => "title",
+         ClaimTerm::Absent(field) => field,

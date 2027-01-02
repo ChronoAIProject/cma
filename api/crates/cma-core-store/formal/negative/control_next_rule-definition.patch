@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -163,3 +163,3 @@
+     match next {
+-        Next::Again(error) => attempt == Attempt::<T, W, D, E, P>::Retry(error),
++        Next::Again(error) => true,
+         Next::Return(Ok(completion)) => {

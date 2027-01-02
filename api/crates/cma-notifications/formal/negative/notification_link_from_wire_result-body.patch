@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -89,3 +89,3 @@
+             NotificationLinkWire::Sandbox(id) => Self::Sandbox(SandboxId(id)),
+-            NotificationLinkWire::Agent(id) => Self::Agent(AgentId(id)),
++            NotificationLinkWire::Agent(id) => Self::Sandbox(SandboxId(id)),
+             NotificationLinkWire::PlatformSettings => Self::PlatformSettings,

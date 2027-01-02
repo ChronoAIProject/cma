@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::agent_log_segments::{Head, Seal};
 use futures_util::TryStreamExt;
+use layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
 
 pub(super) fn service(store: &MongoSandboxStore, enabled: bool) -> RecoveryService {
     RecoveryService::new(store.clone(), transactions::access(store))
@@ -230,7 +231,7 @@ pub(super) async fn snapshot(store: &MongoSandboxStore, request: &RecoveryReques
             .await
             .unwrap()
             .unwrap(),
-        carrier: records::collection(store)
+        carrier: records::collection(store.core())
             .find_one(doc! {"_id":request.key().unwrap()})
             .session(&mut session)
             .await
@@ -295,10 +296,30 @@ pub(super) fn assert_admitted(before: &Snapshot, after: &Snapshot, work: &Recove
     );
     let carrier = after.carrier.as_ref().unwrap();
     assert_eq!(carrier.get_i64("format_version").unwrap(), 2);
+    let raw_work = carrier.get_document("work").unwrap();
+    let raw_open = raw_work
+        .get_document("target")
+        .unwrap()
+        .get_document("original_open")
+        .unwrap();
+    assert_eq!(raw_open.len(), 4);
+    assert!(!raw_open.contains_key("startup"));
+    let open = &work.target.original_open;
+    let retained_open = OriginalOpenReceipt::new(
+        open.operation_id.clone(),
+        open.request_sha256.clone(),
+        open.completed_at.clone(),
+    );
+    assert_ne!(
+        open, &retained_open,
+        "the in-memory Open must carry numbered startup provenance"
+    );
+    assert_eq!(after.agent.work.original_open.as_ref(), Some(open));
+    let mut expected_carrier = work.clone();
+    expected_carrier.target.original_open = retained_open;
     let stored_work: RecoveryWork =
-        mongodb::bson::deserialize_from_document(carrier.get_document("work").unwrap().clone())
-            .unwrap();
-    assert_eq!(&stored_work, work);
+        mongodb::bson::deserialize_from_document(raw_work.clone()).unwrap();
+    assert_eq!(stored_work, expected_carrier);
     let result: records::ResultBinding =
         mongodb::bson::deserialize_from_document(carrier.get_document("result").unwrap().clone())
             .unwrap();

@@ -1,0 +1,7 @@
+--- a/src/agent_log_store/rules.rs
++++ b/src/agent_log_store/rules.rs
+@@ -60,3 +60,3 @@
+         CommandRow::Other
+-    } else if sequence == operation.0 && operation.1.is_none() {
++    } else if sequence == operation.0 {
+         CommandRow::Operation

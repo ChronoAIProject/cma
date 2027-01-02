@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules_spec.rs
++++ b/src/agent_control_transaction/restart_rollback/rules_spec.rs
+@@ -127,3 +127,3 @@
+ pub open spec fn rollback_guard_rule(guard: ReservationGuard, headroom_ms: i64, terms: GuardTerms) -> bool {
+-    forall |until_ms: int, deadline_ms: int, now_ms: int| #[trigger] rollback_permitted(terms, until_ms, deadline_ms, now_ms) <==> match guard {
++    forall |until_ms: int, deadline_ms: int, now_ms: int| #[trigger] rollback_permitted(terms, until_ms, deadline_ms, now_ms) ==> match guard {
+         ReservationGuard::LiveLease => until_ms > now_ms,

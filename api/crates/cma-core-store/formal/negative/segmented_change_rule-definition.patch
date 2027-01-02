@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/readback_rules_spec.rs
++++ b/src/lifecycle_transaction/readback_rules_spec.rs
+@@ -76,5 +76,5 @@
+ ) -> bool {
+     match route {
+-        SegmentedChangeRoute::Missing => known is None || stored is None,
++        SegmentedChangeRoute::Missing => true,
+         SegmentedChangeRoute::Complete => known is Some && stored is Some && !(stored->0).1,
+         SegmentedChangeRoute::Publish(agent, row) => known == Some(agent) && stored == Some((row, true)),

@@ -1,0 +1,6 @@
+--- a/src/operation_keys_spec.rs
++++ b/src/operation_keys_spec.rs
+@@ -39,3 +39,2 @@
+         text[2 * i] == operation_digit(byte / 16)
+-            && text[2 * i + 1] == operation_digit(byte % 16)
+     }

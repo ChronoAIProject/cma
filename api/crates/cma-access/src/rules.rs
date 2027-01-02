@@ -375,7 +375,7 @@ pub fn provider_membership(
 // Rule — Retain the exact accepted evidence. A missing membership contributes
 // nothing. A provider error or a response for a different authority is unavailable.
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    requires evidence is Ok ==> qualify.requires((&evidence->Ok_0,)),
+    requires stream_provider_answer(evidence, qualify),
     ensures stream_provider_result(evidence, qualify, out),
 ))]
 pub fn stream_provider_evidence<T>(
@@ -568,7 +568,10 @@ pub fn opening_covers(same_source: bool, retained: &SubjectId, requested: &Subje
 
 // Rule — Only a matching subject may attempt the claim. Return success exactly
 // when the claim changes from available to consumed.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires retained.0@ == requested.0@ ==> swap_claimed.requires(()), ensures standing_claim_result(retained, requested, swap_claimed, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires standing_claim_answer(retained, requested, swap_claimed),
+    ensures standing_claim_result(retained, requested, swap_claimed, out),
+))]
 pub fn claim_standing(
     retained: &SubjectId,
     requested: &SubjectId,
@@ -840,6 +843,29 @@ pub fn share_index(share: &cma_types::resource_access::ResourceShare) -> ShareIn
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures projected_index_field_result(field, out)))]
 pub fn projected_index_field(field: &str) -> bool {
     field != "record"
+}
+
+// Rule — Every expected field other than the decoded payload must match the retained index.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures index_projection_result(fields@, out)))]
+pub fn index_projection_matches(fields: &[(&str, bool)]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] fields@[i]).0@ == "record"@ || fields@[i].1,
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        let (key, matches) = fields[index];
+        if projected_index_field(key) && !matches {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(fields@[index as int].0@ != "record"@ && !fields@[index as int].1);
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -2206,7 +2232,7 @@ pub fn same_binding_caller(
 
 // Rule — Only matching lineage may advance the same snapshot and proof.
 // A read refusal takes precedence over the hidden-resource refusal.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires evidence is Ok && !evidence->Ok_0 ==> hidden.requires(()), ensures binding_lineage_result(evidence, snapshot, binding, hidden, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires evidence is Ok && !evidence->Ok_0 ==> one_access_answer(hidden), ensures binding_lineage_result(evidence, snapshot, binding, hidden, out)))]
 pub fn confirm_binding_lineage<S, P, E>(
     evidence: Result<bool, E>,
     snapshot: S,
@@ -2331,7 +2357,7 @@ pub fn binding_opening<A, B>(
 }
 
 // Rule — Return the exact authenticated session only for the same caller.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires candidate is Some ==> caller_matches.requires((candidate->Some_0,)), ensures binding_session_result(candidate, caller_matches, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires binding_session_answer(candidate, caller_matches), ensures binding_session_result(candidate, caller_matches, out)))]
 pub fn matching_binding_session<'a, T>(
     candidate: Option<&'a T>,
     caller_matches: impl FnOnce(&'a T) -> bool,
@@ -2443,7 +2469,7 @@ pub fn delegation_custody<T>(
 }
 
 // Rule — Establish the principal before consulting delegation custody.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires identity ==> observe_delegation.requires(()), ensures principal_custody(identity, observe_delegation, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires identity ==> one_access_answer(observe_delegation), ensures principal_custody(identity, observe_delegation, out)))]
 pub fn authorize_principal(
     identity: bool,
     observe_delegation: impl FnOnce() -> DelegationCustody,
@@ -2490,7 +2516,7 @@ pub enum AuthorityOpening {
 
 // Rule — Personal ownership takes precedence. Otherwise keep the independent
 // operator profile, and inspect membership and sharing only with own-use authority.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires !(same_owner && use_own) ==> operator.requires(()), ensures authority_opening_result(same_owner, use_own, operator, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires !(same_owner && use_own) ==> one_access_answer(operator), ensures authority_opening_result(same_owner, use_own, operator, out)))]
 pub fn authority_opening(
     same_owner: bool,
     use_own: bool,
@@ -3479,7 +3505,10 @@ pub fn matching_release_basis(
 
 // Rule — Preserve a first refusal before doing a final check, then return
 // the original successful value only if the final check succeeds.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires retained is Ok ==> recheck.requires(()), ensures retained_after_recheck(retained, recheck, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires retained_recheck_answer(retained, recheck),
+    ensures retained_after_recheck(retained, recheck, out),
+))]
 pub fn recheck_retained<T, E>(
     retained: Result<T, E>,
     recheck: impl FnOnce() -> Result<(), E>,

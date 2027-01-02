@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -487,3 +487,3 @@
+ pub fn ledger_request_file_allowed(is_file: bool, mode: u32, size: u64, limit: u64) -> bool {
+-    is_file && mode % 512 == 384 && size <= limit
++    is_file && mode % 512 == 384 && size < limit
+ }

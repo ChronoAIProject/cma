@@ -261,6 +261,17 @@ pub fn check_creation_legacy_bootstrap_lookup(owner: &str, key: &str) {
     assert(exact); // checks creation_legacy_bootstrap_lookup with creation_evidence_client::check_creation_legacy_bootstrap_lookup in strand_c::retained_creation_lookup_keeps_exact_subject_and_request_key
 }
 
+pub fn check_creation_legacy_origin_lookup(owner: &str, operation: &str) {
+    let plan = legacy_origin_lookup(owner, operation);
+    let ghost exact = plan.owner.0@ == "owner"@ && plan.owner.1@ == owner@
+        && plan.kind.0@ == "origin_type"@ && plan.kind.1@ == "lifecycle"@
+        && plan.operation.0@ == "origin_operation_id"@ && plan.operation.1@ == operation@
+        && plan.projection@[0]@ == "_id"@ && plan.projection@[1]@ == "document_schema_version"@
+        && plan.projection@[2]@ == "record.owner"@ && plan.projection@[3]@ == "record.origin"@
+        && plan.include == 1;
+    assert(exact); // checks creation_legacy_origin_lookup with creation_evidence_client::check_creation_legacy_origin_lookup in strand_c::retained_creation_origin_lookup_uses_exact_owner_and_operation
+}
+
 proof fn retained_owner_day_coverage_has_unique_result<F: FnOnce() -> Option<u64>>(
     day: i64,
     status: Option<&str>,

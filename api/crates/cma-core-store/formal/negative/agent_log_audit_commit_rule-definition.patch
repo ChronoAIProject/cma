@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn agent_log_audit_commit_rule<E>(outcome: &CommitResolution<E>, confirmed: bool) -> bool {
+-    confirmed == (*outcome is Committed)
++    confirmed ==> !(*outcome is Failed)
+ }

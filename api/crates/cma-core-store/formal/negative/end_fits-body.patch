@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -216,3 +216,2 @@
+         && end.command_unavailable
+-        && end.log_at == end.failed_at
+         && end.event_at == end.failed_at

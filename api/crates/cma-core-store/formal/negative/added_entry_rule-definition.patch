@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_apply/rules_spec.rs
+@@ -30,3 +30,3 @@
+     } else {
+-        forall |i: int| 0 <= i < next@.len() ==> kept.ensures((&#[trigger] next@[i],), true)
++        next@.len() == next@.len()
+     }

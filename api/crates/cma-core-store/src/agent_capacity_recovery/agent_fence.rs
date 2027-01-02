@@ -1,5 +1,7 @@
 //! Exact BSON filter for a captured capacity recovery Agent.
 
+use cma_kit_mongo::signed;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::bson::{doc, Document};
 
 #[cfg(verus_keep_ghost)]
@@ -68,4 +70,18 @@ pub fn recovery_agent_fence_filter(
         }
     }
     filter
+}
+
+/// Fence one Agent row that the caller has already read as exactly this Agent.
+// formal: core — Render the fence with the original revision and head of the read Agent. | BSON and Layer 2 Agent | Convert both counts with their own error text. | agent_capacity_recovery::agent_fence::recovery_agent_fence_plan
+pub fn agent_envelope_filter(agent: &Agent, row: &Document) -> Result<Document, SandboxStoreError> {
+    let number = |value, name| signed(value, name).map_err(SandboxStoreError::Corrupt);
+    Ok(recovery_agent_fence_filter(
+        agent.id.as_str(),
+        agent.owner.as_str(),
+        agent.sandbox_id.as_str(),
+        number(agent.revision, "recovery Agent revision")?,
+        number(agent.conversation.last_seq, "recovery Agent head")?,
+        row,
+    ))
 }

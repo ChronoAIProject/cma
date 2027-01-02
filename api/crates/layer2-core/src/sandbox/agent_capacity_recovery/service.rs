@@ -71,16 +71,18 @@ impl<S: CapacityRecoveryStore, R: CapacityRecoveryRuntime> CapacityRecoveryServi
         let activation = self.store.activation(caller, completed).await?;
         let attached = self.runtime.reattach_completed(&activation).await?;
         // Re-read authority, parents and the immutable result after native IO.
-        if self.store.activation(caller, completed).await? != activation {
-            return Err(RecoveryError::Conflict);
-        }
+        let current = self.store.activation(caller, completed).await?;
         match attached {
-            CompletedAttachment::AlreadyActivated => Ok(()),
+            CompletedAttachment::AlreadyActivated if current == activation => Ok(()),
+            CompletedAttachment::AlreadyActivated => Err(RecoveryError::Conflict),
             CompletedAttachment::Reattached {
                 attachment,
                 confirmation,
             } => {
-                activation.require_confirmation(&confirmation)?;
+                if !activation.accepts_readback(&current, self.runtime.has_verified_control(&attachment)) {
+                    return Err(RecoveryError::Conflict);
+                }
+                current.require_confirmation(&confirmation)?;
                 self.runtime.acknowledge(attachment, completed).await
             }
         }

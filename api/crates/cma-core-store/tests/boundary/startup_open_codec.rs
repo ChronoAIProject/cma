@@ -86,13 +86,14 @@ fn retained_worktree_refusal_matches_only_the_startup_fencing_effect() {
     );
 }
 
-fn claim() -> AgentStartupClaim {
+pub(super) fn claim() -> AgentStartupClaim {
     let mut agent = super::retained_decisions::agent();
     agent.profile.content.skills = serde_json::from_value(json!([
         {"source":"ornn", "id":"skill-a", "version":"v1"}
     ]))
     .unwrap();
     let mut sandbox = super::retained_decisions::sandbox();
+    sandbox.credential.delivered = false;
     sandbox.runtime = Some(
         serde_json::from_value(json!({
             "runtime_id":"runtime-abc", "runtime_version":"v4",
@@ -101,6 +102,9 @@ fn claim() -> AgentStartupClaim {
         }))
         .unwrap(),
     );
+    sandbox.lifecycle.runtime_generation_high_water = 12;
+    sandbox.status = layer2_core::sandbox::SandboxStatus::Active;
+    sandbox.retired_at = None;
     let mut home: layer2_core::sandbox::SandboxHome = serde_json::from_value(json!({
         "request":{
             "volume_id":"home_test", "sandbox_id":"sbx_lifecycle",
@@ -156,7 +160,7 @@ fn claim() -> AgentStartupClaim {
     }
 }
 
-fn payload(claim: &AgentStartupClaim) -> OpenAgentCompletePayload {
+pub(super) fn payload(claim: &AgentStartupClaim) -> OpenAgentCompletePayload {
     serde_json::from_value(json!({
         "rt_op_id": claim.lease.effect_keys("agt_fixture").supervisor_operation_key("open_agent_complete").as_str(),
         "resources":{"agent_id":"agt_fixture","worktree":{"workspace":"workspace-test","name":"wt-1"},
@@ -166,7 +170,7 @@ fn payload(claim: &AgentStartupClaim) -> OpenAgentCompletePayload {
     })).unwrap()
 }
 
-fn historical_skill() -> ResolvedAgentSkill {
+pub(super) fn historical_skill() -> ResolvedAgentSkill {
     serde_json::from_value(json!({
         "source":"ornn","id":"skill-a","version":"v1","archive_sha256":"a".repeat(64)
     }))
@@ -366,8 +370,8 @@ fn startup_skill_replay_rejects_changed_payload_before_selection() {
     assert!(!matches_new_skill_pin(&row, &claim.agent, &claim, valid).unwrap());
 }
 
-#[test]
-fn recovered_startup_command_reuses_the_original_positive_int64_fence() {
+/// The claim of a startup that runs on the replacement of its first Worktree.
+pub(super) fn recovered_claim() -> AgentStartupClaim {
     let mut claim = claim();
     let mut old_worktree = claim.worktree.clone();
     old_worktree.id = layer2_core::WorktreeId("wkt_original".into());
@@ -384,6 +388,12 @@ fn recovered_startup_command_reuses_the_original_positive_int64_fence() {
         "op_fence":7,"admitted_fence":4,"owner_member":"holder",
         "lease_until_ms":123,"deadline_at_ms":456,"phase":"executing"
     })).unwrap();
+    claim
+}
+
+#[test]
+fn recovered_startup_command_reuses_the_original_positive_int64_fence() {
+    let claim = recovered_claim();
     let read = |operation, fence| {
         startup_command_operation(
             &doc! {"startup_command_origin":{"op_id":operation,"originating_fence":fence}},
@@ -440,6 +450,17 @@ fn startup_skill_replay_checks_exact_runtime_order_after_selection() {
         supplied
     );
     payload.resources.skills.reverse();
+    assert!(matches!(
+        resolved_skills(&doc! {}, &claim.agent, &payload, Some(&supplied), validate),
+        Err(SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN))
+    ));
+    payload.resources.skills.reverse();
+    payload.resources.skills[1].id = "skill-c".into();
+    assert!(matches!(
+        resolved_skills(&doc! {}, &claim.agent, &payload, Some(&supplied), validate),
+        Err(SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN))
+    ));
+    payload.resources.skills.truncate(1);
     assert!(matches!(
         resolved_skills(&doc! {}, &claim.agent, &payload, Some(&supplied), validate),
         Err(SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN))

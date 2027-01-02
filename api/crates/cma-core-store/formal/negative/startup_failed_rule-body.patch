@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -134,3 +134,3 @@
+ pub fn startup_failed(change: Option<(AgentStatus, AgentStatus)>) -> bool {
+-    matches!(change, Some((AgentStatus::Starting, AgentStatus::Failed)))
++    matches!(change, Some((_, AgentStatus::Failed)))
+ }

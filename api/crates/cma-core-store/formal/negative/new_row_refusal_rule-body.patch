@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -203,5 +203,5 @@
+ pub fn new_row_refusal_text(refusal: NewRowRefusal) -> &'static str {
+     match refusal {
+-        NewRowRefusal::NeedsAdmission => "origin-bound sandboxes require atomic admission",
++        NewRowRefusal::NeedsAdmission => "sandbox admission fingerprint is invalid",
+         NewRowRefusal::Fingerprint => "sandbox admission fingerprint is invalid",
+     }

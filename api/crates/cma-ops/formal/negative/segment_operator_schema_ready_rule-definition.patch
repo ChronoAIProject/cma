@@ -1,0 +1,7 @@
+--- a/src/segment_operator_execution_rules_spec.rs
++++ b/src/segment_operator_execution_rules_spec.rs
+@@ -63,3 +63,3 @@
+     match result {
+-        Ok(()) => pending == 0,
++        Ok(()) => pending <= 1,
+         Err(message) => pending > 0 && match schema {

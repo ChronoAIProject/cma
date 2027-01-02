@@ -1,0 +1,7 @@
+--- a/src/sign_in_wake_spec.rs
++++ b/src/sign_in_wake_spec.rs
+@@ -10,3 +10,3 @@
+             Some(old) => result.is_some() && result.unwrap() <= old
+-                && result == (if owner@ == subject@ && waiting && old > now { Some(now) } else { Some(old) }),
++                && (owner@ != subject@ || result == (if waiting && old > now { Some(now) } else { Some(old) })),
+         }

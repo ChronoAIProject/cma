@@ -1,0 +1,7 @@
+--- a/src/agent_restart_receipt/rules.rs
++++ b/src/agent_restart_receipt/rules.rs
+@@ -57,3 +57,3 @@
+         (Some(open), Some(agent)) => open == agent,
+-        _ => false,
++        _ => true,
+     }

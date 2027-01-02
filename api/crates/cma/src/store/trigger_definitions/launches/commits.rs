@@ -1,10 +1,14 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::trigger_domain::{Launch, LaunchCommit, LaunchEvent, LaunchStoreError};
+use cma_core_store::credit_standing::CreditPreflight;
+use layer2_core::trigger_domain::{
+    Launch, LaunchCommit, LaunchEvent, LaunchState, LaunchStoreError,
+};
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, is_transient, signed, start_transaction,
+    CommitOutcome,
 };
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
@@ -28,6 +32,11 @@ pub(super) async fn commit(
     store: &MongoTriggerDefinitionStore,
     commit: LaunchCommit,
 ) -> Result<Launch, LaunchStoreError> {
+    let credit = if commit.launch.state == LaunchState::Resolving {
+        store.launch_credit_preflight(&commit.launch.owner).await
+    } else {
+        None
+    };
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         if attempt > 0 {
@@ -48,7 +57,7 @@ pub(super) async fn commit(
             }
             return Err(unavailable(error));
         }
-        let receipt = match commit_once(store, &commit, &mut session).await {
+        let receipt = match commit_once(store, &commit, credit.as_ref(), &mut session).await {
             Ok(receipt) => receipt,
             Err(AttemptError::Retry(reason)) => {
                 let _ = session.abort_guarded().await;
@@ -59,9 +68,7 @@ pub(super) async fn commit(
                 let _ = session.abort_guarded().await;
                 return Err(error);
             }
-            Err(AttemptError::Driver(error))
-                if is_transient(&error) || is_duplicate_key(&error) =>
-            {
+            Err(AttemptError::Driver(error)) if is_confirmed_body_retry(&error) => {
                 let _ = session.abort_guarded().await;
                 last_transient = Some(error.to_string());
                 continue;
@@ -96,6 +103,7 @@ pub(super) async fn commit(
 async fn commit_once(
     store: &MongoTriggerDefinitionStore,
     commit: &LaunchCommit,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<CommitReceipt, AttemptError> {
     let current = queries::launch_in_session(store, &commit.launch.id, session)
@@ -135,6 +143,17 @@ async fn commit_once(
         .validate()
         .map_err(LaunchStoreError::from)
         .map_err(AttemptError::Domain)?;
+    if matches!(
+        current.launch.state,
+        LaunchState::Draft | LaunchState::FailedRetryable
+    ) && changed.state == LaunchState::Resolving
+    {
+        store
+            .check_launch_credit(session, &current.launch.owner, credit)
+            .await
+            .map_err(AttemptError::Driver)?
+            .map_err(AttemptError::Domain)?;
+    }
     if current.home_capacity_admission {
         crate::store::launch_home_capacity::release(
             &store.launch_data.admissions,

@@ -1,0 +1,6 @@
+--- a/src/agent_worker_store/startup_claim/rules.rs
++++ b/src/agent_worker_store/startup_claim/rules.rs
+@@ -160,3 +160,2 @@
+     if lease.fence == 0
+-        || lease.fence != lease.origin
+         || !matches!(lease.phase, OpExecPhase::Executing)

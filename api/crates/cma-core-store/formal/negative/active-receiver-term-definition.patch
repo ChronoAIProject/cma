@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn grant_is_fresh_rule(expires_at_ms: i64, server_now_ms: i64, term_ms: i64, fresh: bool) -> bool {
+-    term_ms >= 0 ==> (fresh <==> expires_at_ms as int >= server_now_ms as int + term_ms as int / 2 + 1)
++    term_ms >= 0 ==> (fresh ==> expires_at_ms as int >= server_now_ms as int + term_ms as int / 2 + 1)
+ }

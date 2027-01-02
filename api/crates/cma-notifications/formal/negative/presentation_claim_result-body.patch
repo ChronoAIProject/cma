@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -288,3 +288,3 @@
+     match matched {
+-        0 => Ok(false),
++        0 => Ok(true),
+         1 => Ok(true),

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -61,3 +61,3 @@
+         Ok(None) => Err(ExclusiveParentError::Missing),
+-        Err(error) => Err(ExclusiveParentError::Driver(error)),
++        Err(_) => Err(ExclusiveParentError::Missing),
+     }
