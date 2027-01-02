@@ -8,8 +8,21 @@ async fn log_gate_redaction_waits_for_live_slots_and_preserves_other_cohorts() {
     use mongodb::bson::{spec::BinarySubtype, Binary, DateTime};
     let db = fixture().await;
     let agents = BTreeSet::from(["agt-erased".into()]);
-    let holder = "10:agt-erased:incarnation:3:key";
-    let original = doc! {"_id":"agent_log_segments_v1","format_version":1_i64,"revision":1_i64,"admission_fence":2_i64,"policy":{"enabled":true,"owners":["erased","other"],"agents":["agt-erased","agt-other"],"cohort_seed":"","basis_points":0_i32},"slots":[{"holder":holder,"fingerprint":Binary {subtype:BinarySubtype::Generic,bytes:vec![1;32]},"fence":1_i64,"expires_at":DateTime::from_millis(DateTime::now().timestamp_millis()+300000)}]};
+    let future = DateTime::from_millis(DateTime::now().timestamp_millis() + 300000);
+    let foreign = "11:agt-erasedx:incarnation:3:key";
+    let slot = |holder: &str, fence: i64, expires_at| {
+        doc! {"holder":holder,"fingerprint":Binary {subtype:BinarySubtype::Generic,bytes:vec![1;32]},"fence":fence,"expires_at":expires_at}
+    };
+    let original = doc! {
+        "_id":"agent_log_segments_v1", "format_version":1_i64, "revision":1_i64,
+        "admission_fence":3_i64,
+        "policy":{"enabled":true,"owners":["erased","other"],"agents":["agt-erased","agt-other"],"cohort_seed":"","basis_points":0_i32},
+        "slots":[
+            slot("10:agt-erased:incarnation:3:old", 1, DateTime::from_millis(1)),
+            slot(foreign, 2, future),
+            slot("10:agt-erased:incarnation:3:key", 3, future),
+        ],
+    };
     GateRecord::read(GateName::Segments, original.clone()).unwrap();
     db.collection::<Document>("agent_log_gates")
         .insert_one(original.clone())
@@ -35,7 +48,7 @@ async fn log_gate_redaction_waits_for_live_slots_and_preserves_other_cohorts() {
     db.collection::<Document>("agent_log_gates")
         .update_one(
             doc! {"_id":"agent_log_segments_v1"},
-            doc! {"$set":{"slots.0.expires_at":DateTime::from_millis(1)}},
+            doc! {"$set":{"slots.2.expires_at":DateTime::from_millis(1)}},
         )
         .await
         .unwrap();
@@ -61,7 +74,9 @@ async fn log_gate_redaction_waits_for_live_slots_and_preserves_other_cohorts() {
     assert_eq!(parsed.revision, 2);
     assert_eq!(parsed.policy.owners, ["other"]);
     assert_eq!(parsed.policy.agents, ["agt-other"]);
-    assert!(parsed.slots.is_empty());
+    assert_eq!(parsed.slots.len(), 1);
+    assert_eq!(parsed.slots[0].holder, foreign);
+    assert_eq!(parsed.slots[0].expires_at, future);
     db.drop().await.unwrap();
 }
 

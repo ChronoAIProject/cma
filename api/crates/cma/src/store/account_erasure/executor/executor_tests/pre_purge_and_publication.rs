@@ -180,6 +180,47 @@ async fn the_pre_purge_gate_rechecks_the_second_sandbox_before_any_record_page()
         .sandboxes
         .contains(&"sbx_second".to_owned()));
     intact().await;
+
+    // The receipt already knows the volume ID, but it has yet to save the attachment.
+    let second = doc! {"_id":"sbx_second"};
+    let row = sandboxes.find_one(second.clone()).await.unwrap().unwrap();
+    let mut second_sandbox = crate::store::sandboxes::read_sandbox(&row).unwrap();
+    let mut home = layer2_core::sandbox::SandboxHome::reserve(
+        &second_sandbox.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: layer3_adapter::HomeVolumeMode::LegacySnapshot,
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 1,
+            template_name: "fixture-template".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    ).unwrap();
+    let volume = home.request.volume_id.clone();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        volume_id: volume.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-home".into(),
+        storage_generation: "fixture-generation".into(),
+        native_authority: None,
+    }).unwrap();
+    home.released = true;
+    deletion.inventory.homes.push(volume.clone());
+    second_sandbox.lifecycle.home = Some(Box::new(home));
+    sandboxes.replace_one(
+        second,
+        crate::store::sandboxes::sandbox_document(&second_sandbox, 0).unwrap(),
+    ).await.unwrap();
+    let before = deletion.inventory.clone();
+    let home_only = records::run(&erasure, &deletion, &owner, retained)
+        .await
+        .unwrap();
+    assert!(matches!(&home_only, StepOutcome::Progressed { retry_after, .. } if retry_after.is_zero()));
+    let retained = resumed(&mut deletion, home_only);
+    assert_eq!(deletion.inventory, before);
+    assert!(retained.homes.iter().any(|home| home.request.volume_id == volume));
+    assert!(retained.cursor.drain_started.is_none());
+    intact().await;
+
     // The receipt already knows both Sandboxes. A single newly observed Mint
     // still needs a checkpoint write before the qualified engine opens a drain.
     put(
@@ -191,6 +232,7 @@ async fn the_pre_purge_gate_rechecks_the_second_sandbox_before_any_record_page()
     let mint_only = records::run(&erasure, &deletion, &owner, retained)
         .await
         .unwrap();
+    assert!(matches!(&mint_only, StepOutcome::Progressed { retry_after, .. } if retry_after.is_zero()));
     let before = deletion.inventory.clone();
     let retained = resumed(&mut deletion, mint_only);
     assert_eq!(deletion.inventory, before);

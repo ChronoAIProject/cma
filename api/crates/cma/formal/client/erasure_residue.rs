@@ -53,6 +53,15 @@ fn a_namespace_may_only_use_its_own_absence() {
     let foreign = skips_namespace("guild_launch_grants_other", observed, false, false);
     let execution = skips_namespace("resource_execution_grants_v1", observed, true, true);
     let missing_execution = skips_namespace("resource_execution_grants_v1", observed, true, false);
+    proof! {
+        assert(namespace_matches("guild_launch_grants", &observed@[1]));
+        assert forall|i: int| 0 <= i < observed@.len() implies
+            !namespace_matches("guild_launch_uses", &#[trigger] observed@[i])
+            && !namespace_matches("guild_launch_grants_other", &observed@[i])
+            && !namespace_matches("resource_execution_grants_v1", &observed@[i]) by {
+            assert(i == 0 || i == 1);
+        }
+    }
     assert(!uses && grants && !foreign && !execution && missing_execution); // checks account_skip_namespace_rule with a_namespace_may_only_use_its_own_absence in store::account_erasure::optional::tests::optional_receipt_binds_each_absence_to_its_collection
 }
 
