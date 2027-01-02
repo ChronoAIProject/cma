@@ -4792,6 +4792,13 @@ items = [
     "workspace_directory_tombstones::rules::tombstone_parent_matches",
     "workspace_directory_tombstones::rules::tombstone_home_matches",
     "workspace_directory_tombstones::rules::tombstone_path_allowed",
+    "workspace_directory_tombstones::rules::TombstoneClear",
+    "workspace_directory_tombstones::rules::TombstoneClear::Empty",
+    "workspace_directory_tombstones::rules::TombstoneClear::Conflict",
+    "workspace_directory_tombstones::rules::TombstoneClear::Pull",
+    "workspace_directory_tombstones::rules::TombstoneClear::Pull::0",
+    "workspace_directory_tombstones::rules::select_pending_tombstones",
+    "workspace_directory_tombstones::rules::tombstone_clear_plan",
 ]
 
 [[package.metadata.cma.does]]

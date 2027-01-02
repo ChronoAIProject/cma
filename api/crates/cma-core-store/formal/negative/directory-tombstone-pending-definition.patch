@@ -3,5 +3,5 @@
 @@ -115,3 +115,3 @@
  pub open spec fn select_pending_tombstones_rule<T>(rows: Seq<Option<T>>, selected: Seq<T>) -> bool {
 -    selected == pending_tombstones_prefix(rows, rows.len() as int)
-+    selected.len() <= rows.len()
++    selected == pending_tombstones_prefix(rows, rows.len() as int) || selected.is_empty()
  }
