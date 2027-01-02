@@ -255,3 +255,5 @@ verus! {
 }
 
 mod guarded_write_rules_client;
+
+mod unknown_commit_readback_client;

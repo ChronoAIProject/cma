@@ -12,6 +12,9 @@ pub mod rules;
 #[path = "guarded_types.rs"]
 mod types;
 pub use rules::FenceCheck;
+pub use unknown_commit::{
+    read_after_unknown_commit, start_unknown_commit_snapshot, start_unknown_commit_transaction,
+};
 use rules::{
     additional_lifecycle_predicate, fence_diagnostic, mutation_diagnostic, mutation_path,
     lease_of, preemption_row, readable_fence, retired_status, retirement_condition,
@@ -19,6 +22,8 @@ use rules::{
     MutationRefusal, StoredLease, UnmatchedWrite,
 };
 pub use types::{GuardedWriteError, PreemptionOutcome, RuntimeGenerationField, TransitionOutcome};
+mod unknown_commit;
+pub mod unknown_commit_rules;
 
 const LEASE: &str = "op_lease";
 const FENCE: &str = "op_fence";
