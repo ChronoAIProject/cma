@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -788,3 +788,3 @@
+ ) -> bool {
+-    requested == observed && !stopping && target.is_some() && target == active
++    requested == observed && !stopping && target == active
+ }

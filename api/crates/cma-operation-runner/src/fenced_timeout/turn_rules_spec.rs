@@ -150,4 +150,228 @@ pub open spec fn turn_inline_result(
     }
 }
 
+pub open spec fn turn_missed_result(read: MissedClaim, step: MissedStep) -> bool {
+    let prior_stop = read.followup matches Some(t)
+        && t.active_parent && t.ready_agent && t.blocking_interrupt;
+    let proceed = read.unchanged && (!prior_stop || (read.recovery is Some && !read.recovery.unwrap()));
+    let wait = proceed && read.ready_append is Some;
+    let free = proceed && read.ready_append is None;
+    let due = read.next_check matches Some(c)
+        && c.now matches Some(next) && c.deadline matches Some(end) && end <= next;
+    match step {
+        MissedStep::Changed => !read.unchanged,
+        MissedStep::ReadRecovery => read.unchanged && prior_stop && read.recovery is None,
+        MissedStep::Retired => read.unchanged && prior_stop && (read.recovery is Some && read.recovery.unwrap()),
+        MissedStep::PreviousOperation => wait && read.ready_append.unwrap().operation,
+        MissedStep::TurnTimeout => wait && !read.ready_append.unwrap().operation
+            && read.ready_append.unwrap().timeout,
+        MissedStep::PreviousMessage => wait && !read.ready_append.unwrap().operation
+            && !read.ready_append.unwrap().timeout && read.ready_append.unwrap().message,
+        MissedStep::LaneUnclaimed => wait && !read.ready_append.unwrap().operation
+            && !read.ready_append.unwrap().timeout && !read.ready_append.unwrap().message,
+        MissedStep::ReadClock => free && read.interrupt && read.next_check is None,
+        MissedStep::RecheckControl => free && read.interrupt && due,
+        MissedStep::Prepare => free && (!read.interrupt || (read.next_check is Some && !due)),
+    }
+}
+
+pub open spec fn turn_memory_scan_result(
+    held: bool, startup: bool, holds_messages: bool, message: bool, ready: Option<bool>, step: MemoryScan,
+) -> bool {
+    let available = !startup && (!message || (!held && !holds_messages));
+    match step {
+        MemoryScan::Hold => !available,
+        MemoryScan::Readiness => available && ready is None,
+        MemoryScan::Select => available && ready is Some && ready.unwrap(),
+        MemoryScan::Skip => available && ready is Some && !ready.unwrap() && !held && !holds_messages,
+        MemoryScan::SkipWithHold => available && ready is Some && !ready.unwrap() && (held || holds_messages),
+    }
+}
+
+pub open spec fn turn_approval_at(
+    pending: Seq<Option<&str>>, requested: &str, i: int,
+) -> bool {
+    0 <= i < pending.len() && (pending[i] matches Some(id) && id@ == requested@)
+}
+
+pub open spec fn first_approval(
+    pending: Seq<Option<&str>>, requested: &str, i: int,
+) -> bool {
+    turn_approval_at(pending, requested, i)
+        && forall |j: int| 0 <= j < i ==> !#[trigger] turn_approval_at(pending, requested, j)
+}
+
+pub open spec fn turn_answer_result(
+    pending: &[Option<&str>], requested: &str, step: ApprovalAnswer,
+) -> bool {
+    match step {
+        ApprovalAnswer::Missing => forall |i: int| 0 <= i < pending.len()
+            ==> !#[trigger] turn_approval_at(pending@, requested, i),
+        ApprovalAnswer::KeepWaiting(i) => pending.len() > 1 && first_approval(pending@, requested, i as int),
+        ApprovalAnswer::Resume(i) => pending.len() == 1 && first_approval(pending@, requested, i as int),
+    }
+}
+
+pub open spec fn turn_approval_rollback_result(
+    answer: bool, working: bool, waiting: bool, active: Option<u64>, turn: u64, step: ApprovalRollback,
+) -> bool {
+    let restore = active == Some(turn) && working;
+    let request = active == Some(turn) && answer && (working || waiting);
+    match step {
+        ApprovalRollback::None => !restore && !request,
+        ApprovalRollback::RestoreStatus => restore && !request,
+        ApprovalRollback::RestoreRequest => request && !restore,
+        ApprovalRollback::RestoreRequestAndStatus => request && restore,
+    }
+}
+
+pub open spec fn turn_renew_step_result(
+    remaining: u128, maximum: u128, reply: Option<RenewReply>, step: RenewStep,
+) -> bool {
+    match step {
+        RenewStep::Attempt(n) => reply is None && remaining > 0 && n <= remaining && n <= maximum
+            && (n == remaining || n == maximum),
+        RenewStep::Stop => reply is None && remaining == 0,
+        RenewStep::ReadConfirmation => reply == Some(RenewReply::Confirmed),
+        RenewStep::ReadFailureTime => reply == Some(RenewReply::TimedOut)
+            || reply == Some(RenewReply::Unavailable),
+        RenewStep::ClaimLost => reply == Some(RenewReply::Refused),
+    }
+}
+
+pub open spec fn turn_renew_retry_result(
+    remaining: u128, interval: u128, previous: u32, step: RenewRetry,
+) -> bool {
+    let count = if previous < u32::MAX { previous as int + 1 } else { u32::MAX as int };
+    match step {
+        RenewRetry::Stop(failures) => remaining == 0 && failures as int == count,
+        RenewRetry::Wait { failures, nanos } => remaining > 0 && failures as int == count
+            && nanos <= interval && nanos <= remaining && (nanos == remaining || nanos == interval),
+    }
+}
+
+
+pub open spec fn turn_issued_result(
+    requested: &str, observed: &str, stopping: bool, target: Option<u64>, active: Option<u64>,
+    use_issued: bool,
+) -> bool {
+    use_issued <==> !stopping && requested@ == observed@ && active is Some && active == target
+}
+
+pub open spec fn turn_bind_retry_result(
+    conflict: bool, admitted: bool, clock: Option<TurnClock>, step: BindRetry,
+) -> bool {
+    let expired = clock matches Some(sample) && sample.now matches Some(now)
+        && sample.deadline matches Some(limit) && limit <= now;
+    match step {
+        BindRetry::ReturnError => !conflict || (admitted && expired),
+        BindRetry::ReadClock => conflict && admitted && clock is None,
+        BindRetry::Refresh => conflict && (!admitted || (clock is Some && !expired)),
+    }
+}
+
+pub open spec fn turn_readiness_result(probe: ReadinessProbe, allowed: bool) -> bool {
+    match probe {
+        ReadinessProbe::Interrupt { interrupt } => allowed == interrupt,
+        ReadinessProbe::Envelope { continuation, guarded } => !allowed <==> guarded || continuation,
+        ReadinessProbe::Target { interactive, interrupt } => !allowed <==> !interactive && !interrupt,
+        ReadinessProbe::Pin { target, unique } => !allowed <==> !target || !unique,
+        ReadinessProbe::Append { ordinary, startup } => !allowed <==> startup || !ordinary,
+        ReadinessProbe::ReadyAppend { ready, active } => !allowed <==> !active || !ready,
+    }
+}
+
+pub open spec fn turn_input_result(
+    observed: InputObservation, step: InputStep,
+) -> bool {
+    let deferred = observed matches InputObservation::Failure { continuation, unavailable }
+        && continuation && unavailable;
+    let checked = observed matches InputObservation::Snapshot(Some(valid)) && valid;
+    let granted = observed matches InputObservation::Fence(current) && current;
+    match step {
+        InputStep::Refuse => !deferred && !checked && !granted,
+        InputStep::Unavailable => deferred,
+        InputStep::CheckFence => checked,
+        InputStep::Send => granted,
+    }
+}
+
+pub open spec fn turn_bind_gate_result(gate: BindGate<'_>, step: BindGateStep) -> bool {
+    match gate {
+        BindGate::Claim { needs_execution, execution, claimed } => {
+            let permitted = execution || !needs_execution;
+            match step {
+                BindGateStep::Authorization => !permitted,
+                BindGateStep::Invalid => permitted && !claimed,
+                _ => step is ValidateClaim && permitted && claimed,
+            }
+        }
+        BindGate::Lane { same_lease, order, last_order, execution, trigger } => {
+            let held = same_lease && order <= last_order;
+            match step {
+                BindGateStep::Corrupt => !held,
+                BindGateStep::Execution => held && execution,
+                BindGateStep::Trigger => held && !execution && trigger,
+                _ => step is Personal && held && !execution && !trigger,
+            }
+        }
+        BindGate::Personal { first, channel_actor, channel_source, owner_matches } => {
+            let ordinary = owner_matches && !first && !channel_actor && !channel_source;
+            (step is Personal && ordinary) || (step is Conflict && !ordinary)
+        }
+        BindGate::Queue {
+            guarded, before_restart, restarting, queued, dispatched, expired,
+            agent, proposed, command, stopping, blocked,
+        } => {
+            let waiting = guarded && queued && !dispatched && !before_restart && !restarting;
+            let target = agent@ == proposed@ && agent@ == command@ && !stopping && !blocked;
+            match step {
+                BindGateStep::Expired => waiting && expired,
+                BindGateStep::InspectOperation => waiting && !expired && target,
+                _ => step is Conflict && (!waiting || (!expired && !target)),
+            }
+        }
+    }
+}
+
+pub open spec fn turn_bind_write_result(evidence: BindEvidence<'_>, step: BindWrite) -> bool {
+    match evidence {
+        BindEvidence::Header {
+            last, generation, operation, fenced_at, appended_at, active, first_log,
+        } => {
+            let successor = operation.sequence as int == last as int + 1;
+            let same = operation.generation == generation;
+            let logged = operation.dispatch_fenced && fenced_at@ == appended_at@
+                && active == Some(operation.turn) && first_log;
+            match step {
+                BindWrite::Corrupt => last == u64::MAX,
+                BindWrite::WrongGeneration => successor && !same,
+                BindWrite::CheckTask => successor && same && logged,
+                _ => step is Conflict && last < u64::MAX && (!successor || (same && !logged)),
+            }
+        }
+        BindEvidence::Task { matches } => {
+            (step is CheckTarget && matches) || (step is Conflict && !matches)
+        }
+        BindEvidence::Payload { intent, text, metadata, revision } => {
+            let exact = metadata && text && intent;
+            match step {
+                BindWrite::Write(next) => exact && next as int == revision as int + 1,
+                BindWrite::Corrupt => exact && revision == u64::MAX,
+                _ => step is Conflict && !exact,
+            }
+        }
+    }
+}
+
+pub open spec fn turn_drive_result<A>(observed: DriveObservation<A>, step: DriveStep<A>) -> bool {
+    match step {
+        DriveStep::Abort => observed matches DriveObservation::Start { remaining } && remaining == 0,
+        DriveStep::Execute => observed matches DriveObservation::Start { remaining } && remaining > 0,
+        DriveStep::Retry => observed matches DriveObservation::Poll { renewal_ended, completed }
+            && (renewal_ended || completed is None),
+        DriveStep::Settle(attempt) => observed matches DriveObservation::Poll { renewal_ended, completed }
+            && !renewal_ended && completed == Some(attempt),
+    }
+}
 }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -804,3 +804,3 @@
+         if let (Some(now), Some(deadline)) = (sample.now, sample.deadline) {
+-            if now >= deadline {
++            if now > deadline {
+                 return BindRetry::ReturnError;

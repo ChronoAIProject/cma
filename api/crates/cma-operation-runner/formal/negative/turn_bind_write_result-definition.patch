@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -358,3 +358,3 @@
+             match step {
+-                BindWrite::Write(next) => exact && next as int == revision as int + 1,
++                BindWrite::Write(next) => exact && next > revision,
+                 BindWrite::Corrupt => exact && revision == u64::MAX,

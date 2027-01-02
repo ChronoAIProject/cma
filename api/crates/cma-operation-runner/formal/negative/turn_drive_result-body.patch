@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1085,3 +1085,3 @@
+         DriveObservation::Poll { renewal_ended, completed } => {
+-            if renewal_ended {
++            if renewal_ended && completed.is_none() {
+                 return DriveStep::Retry;
