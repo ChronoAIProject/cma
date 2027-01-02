@@ -118,4 +118,38 @@ pub fn terminal_keeps_complete_history_and_refusal_priority() {
     assert(exact); // checks retire_terminal_agent_result with retire_children_client::terminal_keeps_complete_history_and_refusal_priority in fenced_timeout::retire_children::terminal_history_preserves_all_events_and_first_error
 }
 
+pub proof fn retire_terminal_agent_has_one_answer<
+    'a, O, F, E,
+    P: FnOnce() -> Result<Option<O>, E>,
+    M: FnOnce() -> Result<Option<F>, E>,
+>(
+    before: AgentRetirementPreimage<'a>,
+    operation: P,
+    first_message: M,
+    left: &Result<AgentRetirementPostimage<'a, O, F>, AgentRetirementRefusal<E>>,
+    right: &Result<AgentRetirementPostimage<'a, O, F>, AgentRetirementRefusal<E>>,
+)
+    requires
+        retire_terminal_agent_answers(before, operation, first_message),
+        retire_terminal_agent_result(before, operation, first_message, left),
+        retire_terminal_agent_result(before, operation, first_message, right),
+    ensures
+        left == right,
+{
+    if !(before.status is Deleted) {
+        if exists|observed: Option<O>| #[trigger] operation.ensures((), Ok(observed)) {
+            let observed = choose|observed: Option<O>| #[trigger] operation.ensures((), Ok(observed));
+            if exists|message: Option<F>| #[trigger] first_message.ensures((), Ok(message)) {
+                let message = choose|message: Option<F>| #[trigger] first_message.ensures((), Ok(message));
+                assert(retire_terminal_agent_numbers(before, observed, message, left));
+                assert(retire_terminal_agent_numbers(before, observed, message, right));
+                if let (Ok(left_plan), Ok(right_plan)) = (left, right) {
+                    assert(left_plan.events@ == right_plan.events@);
+                    assert(left_plan.events == right_plan.events);
+                }
+            }
+        }
+    }
+}
+
 }
