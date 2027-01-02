@@ -1,6 +1,12 @@
 --- a/src/fenced_timeout/revive_rules.rs
 +++ b/src/fenced_timeout/revive_rules.rs
-@@ -184,2 +184,3 @@
+@@ -254,8 +254,9 @@
+             assert(revive_reopened_roster_prefix(
+                 agents@, receipts@, index as int + 1, selected@,
+             ));
+         }
          index += 1;
 +        return selected;
      }
+     selected
+ }
