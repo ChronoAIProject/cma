@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_publication.rs
++++ b/src/fenced_timeout/start_agent_publication.rs
+@@ -98,3 +98,3 @@
+                 (true, None) => ReadOwner,
+-                (true, Some(false)) => Refuse,
++                (true, Some(false)) => Accept,
+             }

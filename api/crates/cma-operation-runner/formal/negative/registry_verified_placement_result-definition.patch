@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/start_agent_publication_spec.rs
++++ b/src/fenced_timeout/start_agent_publication_spec.rs
+@@ -53,4 +53,7 @@
+     &&& (route is Refuse <==> !placed)
+-    &&& (route is Recover <==> placed && recovering)
+-    &&& (route is CheckWatermark <==> placed && !recovering)
++    &&& (placed && recovering ==> route is Recover)
++    &&& (route is Recover ==> placed
++        && (lost matches Some((Some(conversation), generation, _, fenced))
++            && fenced && (conversation@, generation) == (requested.0@, requested.1)))
++    &&& (route is CheckWatermark ==> placed && !recovering)
+ }
