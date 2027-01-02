@@ -327,4 +327,18 @@ pub fn check_turn_readiness(probe: ReadinessProbe) {
     }) && !source && !continuation && target && !shared && !missing && !startup && !stopped;
     assert(exact); // checks turn_readiness_result with turn_client::check_turn_readiness in fenced_timeout::turn::readiness_excludes_guarded_sources_and_shared_interrupt_pins
 }
+
+pub fn check_turn_input(observed: InputObservation) {
+    let step = turn_input_guard(observed);
+    let retry = turn_input_guard(InputObservation::Failure { continuation: true, unavailable: true });
+    let refused = turn_input_guard(InputObservation::Failure { continuation: false, unavailable: true });
+    let missing = turn_input_guard(InputObservation::Snapshot(None));
+    let stale = turn_input_guard(InputObservation::Fence(false));
+    let current = turn_input_guard(InputObservation::Fence(true));
+    let ghost exact = (step is Send <==> observed matches InputObservation::Fence(valid) && valid)
+        && (step is CheckFence <==> observed matches InputObservation::Snapshot(Some(valid)) && valid)
+        && retry is Unavailable && refused is Refuse && missing is Refuse && stale is Refuse && current is Send;
+    assert(exact); // checks turn_input_result with turn_client::check_turn_input in fenced_timeout::turn::guard_rechecks_authority_after_the_exact_snapshot
+}
+
 }

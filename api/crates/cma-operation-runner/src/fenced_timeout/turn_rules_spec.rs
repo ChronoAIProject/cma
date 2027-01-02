@@ -280,4 +280,19 @@ pub open spec fn turn_readiness_result(probe: ReadinessProbe, allowed: bool) -> 
         ReadinessProbe::ReadyAppend { ready, active } => !allowed <==> !active || !ready,
     }
 }
+
+pub open spec fn turn_input_result(
+    observed: InputObservation, step: InputStep,
+) -> bool {
+    let deferred = observed matches InputObservation::Failure { continuation, unavailable }
+        && continuation && unavailable;
+    let checked = observed matches InputObservation::Snapshot(Some(valid)) && valid;
+    let granted = observed matches InputObservation::Fence(current) && current;
+    match step {
+        InputStep::Refuse => !deferred && !checked && !granted,
+        InputStep::Unavailable => deferred,
+        InputStep::CheckFence => checked,
+        InputStep::Send => granted,
+    }
+}
 }

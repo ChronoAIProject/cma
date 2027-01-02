@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -862,3 +862,3 @@
+         InputObservation::Failure { continuation, unavailable } => {
+-            if continuation && unavailable {
++            if unavailable {
+                 return InputStep::Unavailable;

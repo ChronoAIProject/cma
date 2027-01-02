@@ -835,3 +835,42 @@ pub fn turn_readiness(probe: ReadinessProbe) -> bool {
         ReadinessProbe::ReadyAppend { ready, active } => ready && active,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InputObservation {
+    Failure { continuation: bool, unavailable: bool },
+    Snapshot(Option<bool>),
+    Fence(bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputStep {
+    Refuse,
+    Unavailable,
+    CheckFence,
+    Send,
+}
+
+// Rule — A matching snapshot permits one last authority check before the guarded input.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_input_result(observed, step),
+))]
+pub fn turn_input_guard(observed: InputObservation) -> InputStep {
+    match observed {
+        InputObservation::Failure { continuation, unavailable } => {
+            if continuation && unavailable {
+                return InputStep::Unavailable;
+            }
+        }
+        InputObservation::Snapshot(Some(true)) => return InputStep::CheckFence,
+        InputObservation::Snapshot(Some(false)) | InputObservation::Snapshot(None) => {}
+        InputObservation::Fence(current) => {
+            if current {
+                return InputStep::Send;
+            }
+        }
+    }
+    InputStep::Refuse
+}

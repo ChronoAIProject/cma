@@ -949,3 +949,47 @@ fn readiness_excludes_guarded_sources_and_shared_interrupt_pins() {
         assert_eq!(turn_readiness(probe), allowed);
     }
 }
+
+#[test]
+fn guard_rechecks_authority_after_the_exact_snapshot() {
+    use InputObservation::*;
+    use InputStep::*;
+    let dispatch = TurnDispatch {
+        agent: "a",
+        conversation: "c",
+        generation: 2,
+        turn: 3,
+        operation: 8,
+    };
+    let row = TurnSnapshot {
+        agent: "a",
+        conversation: Some("c"),
+        generation: Some(2),
+        turn: Some(3),
+        stop_requested: false,
+        agent_live: true,
+        capturing: false,
+        parent_active: true,
+        operation: Some(ObservedOperation {
+            sequence: 8,
+            turn: 3,
+            generation: 2,
+            dispatch_fenced: true,
+        }),
+    };
+    assert_eq!(turn_input_guard(Snapshot(None)), Refuse);
+    assert_eq!(turn_input_guard(Snapshot(Some(turn_send_allowed(dispatch, row)))), CheckFence);
+    let replaced = TurnSnapshot { turn: Some(4), ..row };
+    assert_eq!(turn_input_guard(Snapshot(Some(turn_send_allowed(dispatch, replaced)))), Refuse);
+    assert_eq!(turn_input_guard(Fence(false)), Refuse);
+    assert_eq!(turn_input_guard(Fence(true)), Send);
+    for (continuation, unavailable, expected) in [
+        (true, true, Unavailable),
+        (false, true, Refuse),
+        (true, false, Refuse),
+        (false, false, Refuse),
+    ] {
+        let failure = Failure { continuation, unavailable };
+        assert_eq!(turn_input_guard(failure), expected);
+    }
+}
