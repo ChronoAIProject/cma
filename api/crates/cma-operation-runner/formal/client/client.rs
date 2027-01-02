@@ -993,5 +993,6 @@ mod turn_record_client;
 mod turn_authority_client;
 mod turn_worker_client;
 
-#[path = "agent_model_validation_client.rs"]
-mod agent_model_validation_client;
+
+#[path = "agent_validation_client.rs"]
+mod agent_validation_client;

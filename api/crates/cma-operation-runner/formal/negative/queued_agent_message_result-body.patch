@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules.rs
++++ b/src/fenced_timeout/agent_validation_rules.rs
+@@ -438,3 +438,3 @@
+                 && nonblank(content)
+-                && utf8_len(content) <= QUEUED_MESSAGE_CONTENT_LIMIT
++                && utf8_len(content) < QUEUED_MESSAGE_CONTENT_LIMIT
+             {

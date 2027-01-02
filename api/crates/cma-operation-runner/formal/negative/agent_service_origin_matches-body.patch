@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules.rs
++++ b/src/fenced_timeout/agent_validation_rules.rs
+@@ -143,3 +143,3 @@
+     url.scheme == "https"
+-        && url.host.is_some()
++        && url.host.is_none()
+         && url.username.is_empty()

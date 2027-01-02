@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules.rs
++++ b/src/fenced_timeout/agent_validation_rules.rs
+@@ -76,3 +76,3 @@
+ pub fn agent_settings_refusal(model: &str, prompt: Option<&str>) -> Option<SettingsRefusal> {
+-    if utf8_len(model) > MODEL_LIMIT || !provider_finality::identifier(model) {
++    if utf8_len(model) >= MODEL_LIMIT || !provider_finality::identifier(model) {
+         return Some(SettingsRefusal::Model);
