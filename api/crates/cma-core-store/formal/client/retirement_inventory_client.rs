@@ -106,7 +106,7 @@ verus! {
 
     pub fn check_retirement_material_connection() {
         let mismatch = retirement_material_connection(false, Some(23u64));
-        assert(mismatch == Err(())); // checks retirement_material_connection_rule as retirement_material_connection with retirement_inventory_client::check_retirement_material_connection in retirement_inventory::keeps_original_retirement_credential_custody
+        assert(mismatch is Err); // checks retirement_material_connection_rule as retirement_material_connection with retirement_inventory_client::check_retirement_material_connection in retirement_inventory::keeps_original_retirement_credential_custody
         let exact = retirement_material_connection(true, Some(23u64));
         let missing = retirement_material_connection(true, None::<u64>);
         assert(exact == Ok(Some(23)) && missing == Ok(None));
