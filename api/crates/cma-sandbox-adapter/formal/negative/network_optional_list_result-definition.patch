@@ -2,4 +2,4 @@
 +++ b/src/template_network_admission_spec.rs
 @@ -17,1 +17,1 @@
 -        Some(original) => result == original,
-+        Some(original) => result == original || result@.is_empty(),
++        Some(original) => result == original || result@.len() == 0,
