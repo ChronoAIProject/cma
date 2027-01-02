@@ -438,6 +438,7 @@ mod retained_pause;
 mod prepared_create;
 mod prepared_create_store;
 mod provision_sandbox;
+mod provision_runtime_binding;
 mod retire_sandbox;
 mod turn;
 mod create_terminal_store;
