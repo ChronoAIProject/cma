@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -123,3 +123,3 @@
+         && open_optional_text_rule(observed.live_conversation, conversation)
+-        && open_optional_text_rule(observed.resume, conversation)
++        && (open_optional_text_rule(observed.resume, conversation) || valid)
+ }

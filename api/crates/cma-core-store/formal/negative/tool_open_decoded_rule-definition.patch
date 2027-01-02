@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn tool_open_decoded_rule<T, E>(observed: Result<T, E>, decoded: Option<T>) -> bool {
+-    &&& (decoded is None <==> observed is Err)
++    &&& (observed is Err ==> decoded is None)
+     &&& (decoded matches Some(record) ==> observed == Ok(record))

@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -14,3 +14,3 @@
+     let accepted = observed matches Some(record) && (exists |answer: bool| #[trigger] qualify.ensures((record,), answer) && answer);
+-    &&& (subject is None <==> !accepted)
++    &&& (accepted ==> subject is None || subject == observed)
+     &&& (subject is Some ==> subject == observed)

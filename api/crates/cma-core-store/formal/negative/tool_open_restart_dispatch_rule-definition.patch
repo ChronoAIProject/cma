@@ -1,0 +1,10 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -112,4 +112,5 @@
+     valid <==> (tree is Ready)
+-        && (observed.fence, observed.effect@, derived@, observed.digest@)
+-            == (expected.fence, expected.effect@, expected.effect@, expected.digest@)
++        && (observed.effect@, derived@, observed.digest@)
++            == (expected.effect@, expected.effect@, expected.digest@)
++        && (observed.fence == expected.fence || (observed.fence < expected.fence && valid))
+ }

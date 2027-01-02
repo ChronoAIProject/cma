@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -190,3 +190,3 @@
+         Some(stored) => same(stored, expected),
+-        None => false,
++        None => true,
+     }
