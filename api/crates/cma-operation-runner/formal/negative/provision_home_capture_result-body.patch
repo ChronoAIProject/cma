@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -932,3 +932,3 @@
+         Observation::Expired(Ok(true)) => Action::Outstanding,
+-        Observation::Expired(Ok(false)) => Action::Pending,
++        Observation::Expired(Ok(false)) => Action::Outstanding,
+         Observation::Inventory(Err(error))

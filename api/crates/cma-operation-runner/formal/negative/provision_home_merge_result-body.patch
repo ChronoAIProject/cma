@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -1319,1 +1319,1 @@
+-        } if current_revision >= observed_revision
++        } if current_revision > observed_revision

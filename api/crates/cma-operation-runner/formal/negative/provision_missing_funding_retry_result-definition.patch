@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_missing_funding_rules_spec.rs
++++ b/src/fenced_timeout/provision_missing_funding_rules_spec.rs
+@@ -81,1 +81,1 @@
+-                && (updated_attempts as int == if attempts < u32::MAX { attempts as int + 1 } else { u32::MAX as int })
++                && (updated_attempts == attempts || updated_attempts as int == if attempts < u32::MAX { attempts as int + 1 } else { u32::MAX as int })

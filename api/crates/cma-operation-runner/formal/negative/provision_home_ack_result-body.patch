@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -575,3 +575,2 @@
+                 || current.storage_reference != acknowledged.storage_reference
+-                || current.storage_generation != acknowledged.storage_generation
+                 || !same_native_authority

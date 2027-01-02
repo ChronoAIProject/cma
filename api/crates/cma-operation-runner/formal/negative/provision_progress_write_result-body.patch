@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -807,3 +807,3 @@
+         ProvisionProgressWrite::Applied => ProvisionProgressAction::Continue,
+-        ProvisionProgressWrite::StaleFence => ProvisionProgressAction::LoseCustody,
++        ProvisionProgressWrite::StaleFence => ProvisionProgressAction::Retry,
+         ProvisionProgressWrite::Superseded | ProvisionProgressWrite::Unavailable => {

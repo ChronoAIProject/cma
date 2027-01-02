@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -350,5 +350,5 @@
+     let pinned = provision_bootstrap_pin(plan, readback);
+-    &&& (result == Err(ProvisionBootstrapRefusal::Wire)) <==> !wire
++    &&& (result == Err(ProvisionBootstrapRefusal::Wire)) ==> !wire
+     &&& (result == Err(ProvisionBootstrapRefusal::Startup)) <==> (wire && !pinned)
+-    &&& (result == Ok(())) <==> (wire && pinned)
++    &&& (wire && pinned) ==> (result == Ok(()))
+ }
