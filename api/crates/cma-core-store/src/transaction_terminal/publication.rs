@@ -123,12 +123,13 @@ pub async fn start_transaction_with_phase(
         .map(|_| ())
 }
 
-/// Report whether the snapshot barrier or a scoped fence used the transaction.
-// formal: core — Run the original snapshot and fence workflow, retaining whether the transaction may have sent a command. | transaction_terminal::publication_rules::barrier_cleanup
+/// Report separately whether the snapshot barrier sent a command and whether a
+/// scoped fence ran. A successful fence may have sent a command.
+// formal: core — Run the original snapshot and fence workflow, retaining each observation. | transaction_terminal::publication_rules::barrier_cleanup
 pub async fn start_transaction_with_activity(
     session: &mut ClientSession,
     work_fence_abort: WorkFenceAbort,
-) -> Result<bool, TransactionStartError> {
+) -> Result<(bool, bool), TransactionStartError> {
     cma_kit_mongo::session::start_snapshot_transaction(session)
         .await
         .map_err(|error| TransactionStartError {
@@ -172,8 +173,8 @@ pub async fn start_transaction_with_activity(
             });
         }
     };
-    let fence_used = match fence_current(session).await {
-        Ok(used) => used,
+    let fence_ran = match fence_current(session).await {
+        Ok(ran) => ran,
         Err(error) => {
             let confirmed_fence_abort = match fence_cleanup(
                 matches!(work_fence_abort, WorkFenceAbort::ConfirmWriteConflict),
@@ -200,7 +201,7 @@ pub async fn start_transaction_with_activity(
             });
         }
     };
-    Ok(barrier_sent || fence_used)
+    Ok((barrier_sent, fence_ran))
 }
 
 // formal: no decision — Commit without an observer.
@@ -252,19 +253,6 @@ pub async fn commit_transaction_with_refusal(
 
 // formal: blocked — Accept only an unqualified success reply on the same session. | MongoDB driver | Decided by cma_kit_mongo::transactions::rules::abort_acknowledged. | transaction_publication::an_unanswered_abort_is_not_confirmed
 pub async fn abort_with_acknowledgment(session: &mut ClientSession) -> Result<(), Error> {
-    abort_with_activity(session, true).await
-}
-
-/// Close an unused transaction locally. Require acknowledgement if any command
-/// could have opened it on MongoDB.
-// formal: blocked — End the transaction at the selected local or server boundary. | MongoDB driver | transaction_terminal::publication_rules::abort_route | transaction_publication::only_a_used_transaction_sends_an_abort
-pub async fn abort_with_activity(
-    session: &mut ClientSession,
-    may_have_sent: bool,
-) -> Result<(), Error> {
-    if matches!(abort_route(may_have_sent), AbortRoute::Local) {
-        return session.abort_guarded().await;
-    }
     // The driver's convenience abort suppresses command failures. Observe the
     // reply on the same session and pinned route, then close local driver state.
     let guard = TerminalSession::borrow(session).await?;
@@ -281,6 +269,21 @@ pub async fn abort_with_activity(
         return Ok(());
     }
     Err(Error::custom("precommit abort acknowledgment is uncertain"))
+}
+
+/// Close an unused transaction locally. Require acknowledgement if any command
+/// could have opened it on MongoDB.
+// formal: blocked — End the transaction at the selected local or server boundary. | MongoDB driver | transaction_terminal::publication_rules::abort_route | transaction_publication::only_a_used_transaction_sends_an_abort
+pub async fn abort_with_activity(
+    session: &mut ClientSession,
+    barrier_sent: bool,
+    fence_ran: bool,
+    stage_entered: bool,
+) -> Result<(), Error> {
+    match abort_route(barrier_sent, fence_ran, stage_entered) {
+        AbortRoute::Local => session.abort_guarded().await,
+        AbortRoute::Acknowledge => abort_with_acknowledgment(session).await,
+    }
 }
 
 /// The exact precommit transaction can already have been discarded by MongoDB.

@@ -1,7 +1,0 @@
---- a/src/transaction_terminal/publication_rules.rs
-+++ b/src/transaction_terminal/publication_rules.rs
-@@ -104,3 +104,3 @@
- pub fn abort_route(may_have_sent: bool) -> AbortRoute {
--    if may_have_sent {
-+    if !may_have_sent {
-         AbortRoute::Acknowledge

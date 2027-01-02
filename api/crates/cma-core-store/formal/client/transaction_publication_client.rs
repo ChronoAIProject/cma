@@ -7,9 +7,13 @@ use vstd::prelude::*;
 
 verus! {
     pub fn check_abort_route() {
-        let unused = abort_route(false);
-        let used = abort_route(true);
-        assert(unused is Local && used is Acknowledge); // checks abort_route_result with transaction_publication_client::check_abort_route in transaction_publication::only_a_used_transaction_sends_an_abort
+        let unused = abort_route(false, false, false);
+        let barrier = abort_route(true, false, false);
+        let fence = abort_route(false, true, false);
+        let stage = abort_route(false, false, true);
+        assert(barrier is Acknowledge); // checks abort_route_result as abort-route-barrier with transaction_publication_client::check_abort_route in transaction_publication::only_a_used_transaction_sends_an_abort definition of transaction_terminal::publication_rules::abort_route
+        assert(fence is Acknowledge); // checks abort_route_result as abort-route-fence with transaction_publication_client::check_abort_route in transaction_publication::only_a_used_transaction_sends_an_abort definition of transaction_terminal::publication_rules::abort_route
+        assert(unused is Local && stage is Acknowledge); // checks abort_route_result as abort-route-stage with transaction_publication_client::check_abort_route in transaction_publication::only_a_used_transaction_sends_an_abort
     }
 
     pub fn a_scoped_start_reads_before_its_fence() {

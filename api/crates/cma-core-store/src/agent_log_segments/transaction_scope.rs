@@ -60,10 +60,10 @@ impl<'session> TransactionScope<'session> {
     // formal: no decision — Return the scope and the activity selected by transaction_terminal::publication::start_transaction_with_activity.
     pub async fn start_agent_control_with_activity(
         session: &'session mut ClientSession,
-    ) -> Result<(Self, bool), TransactionStartError> {
+    ) -> Result<(Self, bool, bool), TransactionStartError> {
         start_transaction_with_activity(session, WorkFenceAbort::ConfirmWriteConflict)
             .await
-            .map(move |used| (Self::opened(session), used))
+            .map(move |(barrier_sent, fence_ran)| (Self::opened(session), barrier_sent, fence_ran))
     }
 
     /// Own Create Phase C's fresh transaction. A confirmed fence abort stays

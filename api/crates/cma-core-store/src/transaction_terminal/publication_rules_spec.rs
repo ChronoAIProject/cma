@@ -44,9 +44,12 @@ pub open spec fn commit_notifies_observer_rule<E>(
     notify <==> (result matches Err(failure) && failure is Unknown)
 }
 
-pub open spec fn abort_route_result(may_have_sent: bool, route: AbortRoute) -> bool {
-    &&& (route is Local <==> !may_have_sent)
-    &&& (route is Acknowledge <==> may_have_sent)
+pub open spec fn abort_route_result(
+    barrier_sent: bool, fence_ran: bool, stage_entered: bool, route: AbortRoute,
+) -> bool {
+    let used = barrier_sent || fence_ran || stage_entered;
+    &&& (route is Local <==> !used)
+    &&& (route is Acknowledge <==> used)
 }
 
 }

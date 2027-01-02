@@ -20,6 +20,7 @@ pub(super) struct Script {
     pub updates: VecDeque<Document>,
     pub inserts: VecDeque<Document>,
     pub commits: VecDeque<Document>,
+    pub aborts: VecDeque<Document>,
     /// A missing reply leaves the server command in flight.
     pub kills: VecDeque<Option<Document>>,
     /// The time that every answer carries.
@@ -75,6 +76,7 @@ impl Script {
                 .pop_front()
                 .unwrap_or_else(|| doc! {"ok": 1, "n": 1_i32}),
             "commitTransaction" => self.commits.pop_front().unwrap_or_else(done),
+            "abortTransaction" => self.aborts.pop_front().unwrap_or_else(done),
             _ => done(),
         };
         if let Some(time) = self.time {
