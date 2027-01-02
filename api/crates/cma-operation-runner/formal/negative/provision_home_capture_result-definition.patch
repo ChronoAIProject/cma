@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -459,3 +459,3 @@
+         ProvisionHomeCaptureAction::Outstanding =>
+-            observed matches Observation::Expired(Ok(expired)) && expired,
++            observed matches Observation::Expired(Ok(_)),
+         ProvisionHomeCaptureAction::Observed(receipt) =>

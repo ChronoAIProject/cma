@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -696,1 +696,1 @@
+-                &&& (timer is None <==> ms < 0)
++                &&& (timer is None ==> ms <= 0)

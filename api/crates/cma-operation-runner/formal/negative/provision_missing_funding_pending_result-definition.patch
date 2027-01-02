@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_missing_funding_rules_spec.rs
++++ b/src/fenced_timeout/provision_missing_funding_rules_spec.rs
+@@ -59,1 +59,1 @@
+-            && request == original.payload && missing_funding_pending_valid(authority, original),
++            && request == original.payload && (missing_funding_pending_valid(authority, original) || authority.quote is None),

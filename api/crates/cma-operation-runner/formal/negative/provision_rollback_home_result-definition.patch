@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -395,3 +395,3 @@
+         && (home matches Some(original) && !original.released && !original.native_claim && !original.receipt);
+-    &&& selected is Some <==> eligible
++    &&& eligible ==> selected is Some
+     &&& selected matches Some(actual) ==> (home matches Some(original) && actual == original.request)

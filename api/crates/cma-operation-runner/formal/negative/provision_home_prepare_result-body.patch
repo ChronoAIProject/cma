@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -1039,1 +1039,1 @@
+-        Observation::Plan(home, storage, Ok(plan)) => Action::RecheckPlacement(home, storage, plan),
++        Observation::Plan(home, storage, Ok(plan)) => Action::RequestGrant(home, storage, plan),

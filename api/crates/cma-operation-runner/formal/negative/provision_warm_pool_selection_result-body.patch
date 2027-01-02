@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -1084,1 +1084,1 @@
+-        Observation::OpenClaim(Ok(true)) => Action::Retry,
++        Observation::OpenClaim(Ok(true)) => Action::OrdinaryHome,

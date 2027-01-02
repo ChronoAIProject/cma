@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -238,3 +238,4 @@
+     match selected {
+-        Some(boot) => matching && (binding matches Some(runtime) && runtime.boot_id->0@ == boot@),
++        Some(boot) => matching && (binding matches Some(runtime) && runtime.boot_id->0@ == boot@)
++            || (binding matches Some(runtime) && runtime.boot_id is Some && runtime.boot_id->0@ == boot@),
+         None => !matching,

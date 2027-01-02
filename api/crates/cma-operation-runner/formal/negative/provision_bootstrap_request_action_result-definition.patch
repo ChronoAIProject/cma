@@ -1,0 +1,13 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -376,3 +376,3 @@
+                 target: expected, boot: original, admitted: Some((cmd, max, depth)), planned_depth,
+-            } && depth == planned_depth
++            }
+                 && (target, boot@, command, total) == (expected, original@, cmd, max),
+@@ -381,4 +381,3 @@
+                 provision_bootstrap_entry_result(entry, action is ReadBoot),
+-            ProvisionBootstrapRequestObservation::Execution { admitted, planned_depth, .. } =>
+-                !provision_execution_matches(admitted, planned_depth),
++            ProvisionBootstrapRequestObservation::Execution { .. } => observed is Execution,
+             _ => observed matches ProvisionBootstrapRequestObservation::Boot(None),
