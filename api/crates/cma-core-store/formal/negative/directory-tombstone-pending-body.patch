@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules.rs
++++ b/src/workspace_directory_tombstones/rules.rs
+@@ -182,3 +182,3 @@
+         if let Some(row) = rows[index] {
+-            selected.push(row);
++            let _ = row;
+         }

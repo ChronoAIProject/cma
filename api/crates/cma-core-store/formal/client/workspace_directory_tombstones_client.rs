@@ -104,4 +104,24 @@ verus! {
             one == other,
     {
     }
+
+    pub fn clear_requires_every_confirmed_home<'a>(home: &str, confirmed: &'a [(&'a str, &'a str, &'a str)]) {
+        let result = tombstone_clear_plan(home, confirmed);
+        let ghost foreign = exists|i: int| 0 <= i < confirmed.len() && (#[trigger] confirmed[i]).0@ != home@;
+        let ghost exact = match result {
+            TombstoneClear::Empty => confirmed.len() == 0,
+            TombstoneClear::Conflict => foreign,
+            TombstoneClear::Pull(rows) => confirmed.len() > 0 && !foreign && rows@ == confirmed@,
+        };
+        let empty = tombstone_clear_plan("home", &[]);
+        let mixed = tombstone_clear_plan("home", &[("home", "old", "/same"), ("other", "new", "/same")]);
+        assert(exact && empty is Empty && mixed is Conflict); // checks tombstone_clear_plan_rule as directory-tombstone-clear with workspace_directory_tombstones_client::clear_requires_every_confirmed_home in workspace_directory_tombstones::confirmed_directories_keep_their_order_and_complete_identity
+    }
+
+    pub fn pending_directories_preserve_every_present_row(rows: &[Option<u64>]) {
+        let selected = select_pending_tombstones(rows);
+        let repeated = select_pending_tombstones(&[Some(7u64), None, Some(9u64), Some(7u64)]);
+        proof { reveal_with_fuel(pending_tombstones_prefix, 5); }
+        assert(selected@ == pending_tombstones_prefix(rows@, rows.len() as int) && repeated@ == seq![7u64, 9u64, 7u64]); // checks select_pending_tombstones_rule as directory-tombstone-pending with workspace_directory_tombstones_client::pending_directories_preserve_every_present_row in workspace_directory_tombstones::confirmed_directories_keep_their_order_and_complete_identity
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules.rs
++++ b/src/workspace_directory_tombstones/rules.rs
+@@ -160,3 +160,3 @@
+     while index < confirmed.len() {
+-        if confirmed[index].0 != home {
++        if confirmed[index].0 == home {
+             return TombstoneClear::Conflict;

@@ -131,3 +131,58 @@ pub fn tombstone_path_allowed(incarnation: &str, path: &str) -> bool {
     }
     incarnation_allowed && !controls && under_home && read == 10 && !refused && name == 3
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TombstoneClear<'a, T> {
+    Empty,
+    Conflict,
+    Pull(&'a [T]),
+}
+
+// Rule — No encoding precedes the full ordered Home check. The mutation
+// must use the entire original list of acknowledged directory records.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures tombstone_clear_plan_rule(home, confirmed, plan)))]
+pub fn tombstone_clear_plan<'a>(
+    home: &str,
+    confirmed: &'a [(&'a str, &'a str, &'a str)],
+) -> TombstoneClear<'a, (&'a str, &'a str, &'a str)> {
+    if confirmed.is_empty() {
+        return TombstoneClear::Empty;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= confirmed.len(),
+            confirmed.len() > 0,
+            forall|i: int| 0 <= i < index ==> (#[trigger] confirmed[i]).0@ == home@,
+        decreases confirmed.len() - index,
+    ))]
+    while index < confirmed.len() {
+        if confirmed[index].0 != home {
+            return TombstoneClear::Conflict;
+        }
+        index += 1;
+    }
+    TombstoneClear::Pull(confirmed)
+}
+
+// Rule — Preserve the local-home entries returned by the ordered decoder.
+// Each missing entry belongs to another Home and carries no deletion right.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures select_pending_tombstones_rule(rows@, selected@)))]
+pub fn select_pending_tombstones<T: Copy>(rows: &[Option<T>]) -> Vec<T> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(),
+            selected@ == pending_tombstones_prefix(rows@, index as int),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        if let Some(row) = rows[index] {
+            selected.push(row);
+        }
+        index += 1;
+    }
+    selected
+}

@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules_spec.rs
++++ b/src/workspace_directory_tombstones/rules_spec.rs
+@@ -95,3 +95,3 @@
+         TombstoneClear::Empty => confirmed.len() == 0,
+-        TombstoneClear::Conflict => foreign,
++        TombstoneClear::Conflict => confirmed.len() > 0,
+         TombstoneClear::Pull(rows) => confirmed.len() > 0 && !foreign && rows@ == confirmed@,

@@ -13,7 +13,8 @@ pub const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
 
 pub mod rules;
 use rules::{
-    tombstone_home_matches, tombstone_parent_matches, tombstone_path_allowed, TombstoneParentFacts,
+    select_pending_tombstones, tombstone_clear_plan, tombstone_home_matches, tombstone_parent_matches,
+    tombstone_path_allowed, TombstoneClear, TombstoneParentFacts,
 };
 
 /// The parent and current operation fence observed in the caller's transaction.
@@ -79,22 +80,27 @@ pub fn append_dir_tombstones(
     ))
 }
 
-// formal: core — Clear only exact acknowledgements from the retained home. | BSON Document | Refuse any foreign home before encoding the targeted pull. | workspace_directory_tombstones::rules::tombstone_home_matches
+// formal: core — Authorize the complete original list before encoding the exact pull. | BSON Document | Borrow each acknowledged Home, incarnation and path, then encode only the selected records. | workspace_directory_tombstones::rules::tombstone_clear_plan
 pub fn clear_dir_tombstones(
     home_identity: &str,
     confirmed: &[DirTombstone],
 ) -> Result<Option<Document>, ApplyError> {
-    if confirmed.is_empty() {
-        return Ok(None);
-    }
-    for row in confirmed {
-        if !tombstone_home_matches(home_identity, &row.home_identity) {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-    }
-    let rows = confirmed
+    let entries = confirmed
         .iter()
-        .map(tombstone_bson)
+        .map(|row| (row.home_identity.as_str(), row.incarnation_id.as_str(), row.path.as_str()))
+        .collect::<Vec<_>>();
+    let selected = match tombstone_clear_plan(home_identity, &entries) {
+        TombstoneClear::Empty => return Ok(None),
+        TombstoneClear::Conflict => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+        TombstoneClear::Pull(selected) => selected,
+    };
+    let rows = selected
+        .iter()
+        .map(|&(home, incarnation, path)| tombstone_bson(&DirTombstone {
+            home_identity: home.into(),
+            incarnation_id: incarnation.into(),
+            path: path.into(),
+        }))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(
         doc! {"$pull": {PENDING_DIR_TOMBSTONES: {"$in": rows}}},
@@ -149,7 +155,7 @@ pub async fn read_tombstone_parent(
     Ok((row, home_identity))
 }
 
-// formal: core — Decode every row and retain only exact local-home paths. | BSON and Serde | Refuse malformed rows as before and validate paths only for the retained home. Also decided by workspace_directory_tombstones::rules::tombstone_path_allowed. | workspace_directory_tombstones::rules::tombstone_home_matches
+// formal: core — Decode in order and retain only exact local-home paths. | BSON and Serde | lifecycle_execution::agent_rules::decoded_rows preserves the first decode or local path failure. Apply tombstone_home_matches and tombstone_path_allowed before selecting the retained rows. | workspace_directory_tombstones::rules::select_pending_tombstones
 pub fn parse_dir_tombstones(
     rows: Option<&Bson>,
     home_identity: &str,
@@ -162,16 +168,17 @@ pub fn parse_dir_tombstones(
             "directory tombstones are not an array".into(),
         ))
     })?;
-    let mut pending = Vec::new();
-    for row in rows {
+    let decoded = crate::lifecycle_execution::agent_rules::decoded_rows(rows, |row| -> Result<Option<DirTombstone>, ApplyError> {
         let tombstone: DirTombstone = mongodb::bson::deserialize_from_bson(row.clone())
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-        if tombstone_home_matches(home_identity, &tombstone.home_identity) {
-            validate_incarnation_path(&tombstone.incarnation_id, &tombstone.path)?;
-            pending.push(tombstone);
+        if !tombstone_home_matches(home_identity, &tombstone.home_identity) {
+            return Ok(None);
         }
-    }
-    Ok(pending)
+        validate_incarnation_path(&tombstone.incarnation_id, &tombstone.path)?;
+        Ok(Some(tombstone))
+    })?;
+    let observed = decoded.iter().map(Option::as_ref).collect::<Vec<_>>();
+    Ok(select_pending_tombstones(&observed).into_iter().cloned().collect())
 }
 
 // formal: no decision — Encode the supplied tombstone with the BSON driver and preserve its error.
