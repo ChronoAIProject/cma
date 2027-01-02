@@ -207,4 +207,13 @@ pub open spec fn later_deadline_result<T>(previous: T, renewed: T, extension_ns:
     &&& (extension_ns == 0 ==> result == previous)
 }
 
+pub open spec fn earlier_deadline_result<T>(until: T, limit: T, excess_ns: u128, result: T) -> bool {
+    &&& (excess_ns > 0 ==> result == limit)
+    &&& (excess_ns == 0 ==> result == until)
+}
+
+pub open spec fn created_receiver_lent_result(undispatched: bool, result: bool) -> bool {
+    result <==> !undispatched
+}
+
 }

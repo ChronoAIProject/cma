@@ -6009,6 +6009,8 @@ items = [
     "receiver_claim_rules::undispatched_create_read",
     "receiver_claim_rules::undispatched_create_source",
     "receiver_claim_rules::unpublished_target_read",
+    "receiver_claim_rules::created_receiver_lent",
+    "receiver_claim_rules::earlier_deadline",
 ]
 
 [[package.metadata.cma.does]]

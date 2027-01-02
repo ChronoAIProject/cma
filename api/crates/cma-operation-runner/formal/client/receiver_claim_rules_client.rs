@@ -278,4 +278,18 @@ fn kept_deadline(previous: u64, renewed: u64) {
     assert(kept == previous);
 }
 
+fn limited_deadline(until: u64, limit: u64) {
+    let cut = earlier_deadline(until, limit, 1);
+    assert(cut == limit); // checks earlier_deadline_result with receiver_claim_rules::limited_deadline in receiver_claim_rules::a_grant_ends_at_its_earlier_limit
+    let kept = earlier_deadline(until, limit, 0);
+    assert(kept == until);
+}
+
+fn undispatched_create() {
+    let refused = created_receiver_lent(true);
+    assert(!refused); // checks created_receiver_lent_result with receiver_claim_rules::undispatched_create in receiver_claim_rules::only_a_dispatched_create_lends_its_receiver
+    let lent = created_receiver_lent(false);
+    assert(lent);
+}
+
 }
