@@ -268,9 +268,9 @@ fn matches_startup(
     else {
         return Ok(false);
     };
-    if generation(lease, "op_fence")? != Some(claim.lease.op_fence)
+    if generation(lease, "op_fence", null)? != Some(claim.lease.op_fence)
         || lease.contains_key("op_id")
-        || generation(settled, "op_fence")? != Some(claim.lease.op_fence)
+        || generation(settled, "op_fence", null)? != Some(claim.lease.op_fence)
         || readable(text(settled.get("operation_id"), null), invalid())?
             != Some(claim.lease.op_id.as_str())
     {
@@ -330,8 +330,9 @@ fn matches_startup(
             == Some(claim.lease.op_id.as_str())
             && readable(text(witness.get("owner_member"), null), invalid())?
                 == Some(owner.instance_id.as_str())
-            && generation(witness, "receiver_epoch")? == Some(owner.epoch)
-            && generation(witness, "originating_fence")? == Some(claim.lease.originating_fence())
+            && generation(witness, "receiver_epoch", StoredNull::IsAbsent)? == Some(owner.epoch)
+            && generation(witness, "originating_fence", null)?
+                == Some(claim.lease.originating_fence())
             && readable(text(witness.get("agent_created_at"), null), invalid())?
                 == Some(agent.created_at.as_str())
             && readable(text(witness.get("open_request_sha256"), null), invalid())?
@@ -350,10 +351,14 @@ fn matches_startup(
 }
 
 // formal: no decision — Use cma_core_store::stored_value::rules::readable and preserve the Int64 storage width before a checked conversion.
-fn generation(row: &Document, key: &str) -> Result<Option<u64>, SandboxStoreError> {
-    use cma_core_store::stored_value::{int64, readable, StoredNull};
+fn generation(
+    row: &Document,
+    key: &str,
+    null: cma_core_store::stored_value::StoredNull,
+) -> Result<Option<u64>, SandboxStoreError> {
+    use cma_core_store::stored_value::{int64, readable};
 
-    readable(int64(row.get(key), StoredNull::IsMalformed), invalid())?
+    readable(int64(row.get(key), null), invalid())?
         .map(|value| u64::try_from(value).map_err(|_| invalid()))
         .transpose()
 }
@@ -436,9 +441,19 @@ mod tests {
 
     #[test]
     fn startup_generation_keeps_missing_distinct_from_unreadable() {
-        assert_eq!(generation(&doc! {}, "op_fence").unwrap(), None);
+        use cma_core_store::stored_value::StoredNull;
+
         assert_eq!(
-            generation(&doc! {"op_fence": 7_i64}, "op_fence").unwrap(),
+            generation(&doc! {}, "op_fence", StoredNull::IsMalformed).unwrap(),
+            None
+        );
+        assert_eq!(
+            generation(
+                &doc! {"op_fence": 7_i64},
+                "op_fence",
+                StoredNull::IsMalformed
+            )
+            .unwrap(),
             Some(7)
         );
         for invalid in [
@@ -447,10 +462,23 @@ mod tests {
             bson::Bson::Null,
         ] {
             assert!(matches!(
-                generation(&doc! {"op_fence": invalid}, "op_fence"),
+                generation(
+                    &doc! {"op_fence": invalid},
+                    "op_fence",
+                    StoredNull::IsMalformed
+                ),
                 Err(SandboxStoreError::Corrupt(_))
             ));
         }
+        assert_eq!(
+            generation(
+                &doc! {"receiver_epoch": Bson::Null},
+                "receiver_epoch",
+                StoredNull::IsAbsent
+            )
+            .unwrap(),
+            None,
+        );
     }
 
     fn row() -> Document {

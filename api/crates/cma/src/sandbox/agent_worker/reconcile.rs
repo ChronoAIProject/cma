@@ -446,17 +446,21 @@ impl AgentWorker {
                     self.dependencies.registry.as_ref(),
                     &runtime_target,
                 )
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-                // A local refusal grants no authority and performs no
-                // runtime IO. Recheck it every sweep; a positive hint
-                // still takes the ordinary fresh admission/write path.
-                // Explicit transport migration can prove native-goal
-                // absence after reattachment without a replayed goal
-                // snapshot. Leave that proof behind fresh admission.
-                if migration.is_none() && !connection.input.managed_context_may_be_ready().await {
-                    counts.context_runtime_deferred += 1;
-                    return Ok(());
+                .await;
+                if let Some(connection) = maintenance_connection(connection)
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                {
+                    // A local refusal grants no authority and performs no
+                    // runtime IO. Recheck it every sweep; a positive hint
+                    // still takes the ordinary fresh admission/write path.
+                    // Explicit transport migration can prove native-goal
+                    // absence after reattachment without a replayed goal
+                    // snapshot. Leave that proof behind fresh admission.
+                    if migration.is_none() && !connection.input.managed_context_may_be_ready().await
+                    {
+                        counts.context_runtime_deferred += 1;
+                        return Ok(());
+                    }
                 }
                 // Do not record a maintenance throttle for a local
                 // refusal: the attachment may become ready before the
@@ -580,5 +584,36 @@ impl ReconcileCounts {
         self.context_checks += other.context_checks;
         self.context_throttled += other.context_throttled;
         self.transport_attempts += other.transport_attempts;
+    }
+}
+
+// formal: no decision — Preserve the registry failure and adapt its explicit NotFound variant to absence.
+fn maintenance_connection<T>(
+    observed: Result<T, layer2_core::sandbox::AgentRuntimeError>,
+) -> Result<Option<T>, layer2_core::sandbox::AgentRuntimeError> {
+    use layer2_core::sandbox::AgentRuntimeError;
+
+    match observed {
+        Ok(connection) => Ok(Some(connection)),
+        Err(AgentRuntimeError::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn maintenance_connection_distinguishes_absence_from_a_failed_lookup() {
+    use layer2_core::sandbox::AgentRuntimeError;
+
+    assert_eq!(maintenance_connection(Ok(7_u8)), Ok(Some(7)));
+    assert_eq!(
+        maintenance_connection::<u8>(Err(AgentRuntimeError::NotFound)),
+        Ok(None)
+    );
+    for error in [
+        AgentRuntimeError::StaleGeneration,
+        AgentRuntimeError::Unavailable("fixture registry unavailable".into()),
+    ] {
+        assert_eq!(maintenance_connection::<u8>(Err(error.clone())), Err(error));
     }
 }

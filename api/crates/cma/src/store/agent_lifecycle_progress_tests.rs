@@ -37,7 +37,7 @@ async fn lifecycle_progress_refuses_an_unrepresentable_accepted_timestamp() {
     let fixture = Fixture::new().await;
     let mut record = fixture.read().await;
     assert!(record.view().unwrap().accepted_at.is_some());
-    record.created_at = mongodb::bson::DateTime::from_millis(i64::MAX);
+    record.created_at = mongodb::bson::DateTime::MIN;
     assert!(matches!(record.view(), Err(StoreError::Malformed(_))));
 }
 
