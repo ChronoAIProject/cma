@@ -63,7 +63,7 @@ impl ScopedTimeout<'_> {
         }
     }
 
-    // formal: core — Sample local scope for the proved startup context rule before the first caller command.
+    // formal: no decision — Pass the current local scope and both startup identities to cma_operation_runner::fenced_timeout::start_agent_rules::startup_store_context_matches. | sandbox::agent_worker_tests::lifecycle_mongo::startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof
     pub(super) fn startup_context_is_current(&self, ctx: &OperationContext) -> bool {
         let claim = self.claim;
         startup_store_context_matches(

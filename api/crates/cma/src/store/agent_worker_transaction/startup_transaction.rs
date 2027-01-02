@@ -160,15 +160,17 @@ async fn run_attempts<C: Sync, T: Send>(
             || async {
                 let staged = timeout_at(deadline, async {
                     match TransactionScope::start_agent_control_with_activity(&mut session).await {
-                        Ok((scope, initial_activity)) => match refuse(context) {
-                            Some(value) => Ok((Ok((value, false)), initial_activity)),
-                            None => Ok((stage(context, scope).await, true)),
+                        Ok((scope, barrier_sent, fence_ran)) => match refuse(context) {
+                            Some(value) => Ok((Ok((value, false)), barrier_sent, fence_ran, false)),
+                            None => {
+                                Ok((stage(context, scope).await, barrier_sent, fence_ran, true))
+                            }
                         },
                         Err(error) => Err(error),
                     }
                 })
                 .await;
-                let (result, may_have_sent) = match staged {
+                let (result, barrier_sent, fence_ran, stage_entered) = match staged {
                     Ok(Ok(result)) => result,
                     Ok(Err(failure)) if failure.confirmed_fence_abort => {
                         return Ok(Attempt::Aborted(failure.error));
@@ -186,7 +188,7 @@ async fn run_attempts<C: Sync, T: Send>(
                     }
                     Ok((_, true)) => Ok(Attempt::Deadline),
                     Ok((value, false)) => {
-                        abort_with_activity(&mut session, may_have_sent)
+                        abort_with_activity(&mut session, barrier_sent, fence_ran, stage_entered)
                             .await
                             .map_err(unavailable)?;
                         Ok(Attempt::Settled(value))

@@ -1,0 +1,10 @@
+--- a/src/transaction_terminal/publication_rules_spec.rs
++++ b/src/transaction_terminal/publication_rules_spec.rs
+@@ -50,4 +50,5 @@
+     let used = barrier_sent || fence_ran || stage_entered;
+-    &&& (route is Local <==> !used)
+-    &&& (route is Acknowledge <==> used)
++    (!barrier_sent || fence_ran || stage_entered) ==> (
++        (route is Local <==> !used) && (route is Acknowledge <==> used)
++    )
+ }

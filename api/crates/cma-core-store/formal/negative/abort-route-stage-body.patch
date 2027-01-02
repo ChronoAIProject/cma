@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/publication_rules.rs
++++ b/src/transaction_terminal/publication_rules.rs
+@@ -104,3 +104,3 @@
+ pub fn abort_route(barrier_sent: bool, fence_ran: bool, stage_entered: bool) -> AbortRoute {
+-    if barrier_sent || fence_ran || stage_entered {
++    if barrier_sent || fence_ran {
+         AbortRoute::Acknowledge

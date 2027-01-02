@@ -100,9 +100,9 @@ pub enum AbortRoute {
 
 /// Rule — A transaction that may have reached MongoDB needs an acknowledged
 /// abort. A transaction known to be unused can end in the driver.
-#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures abort_route_result(may_have_sent, route)))]
-pub fn abort_route(may_have_sent: bool) -> AbortRoute {
-    if may_have_sent {
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures abort_route_result(barrier_sent, fence_ran, stage_entered, route)))]
+pub fn abort_route(barrier_sent: bool, fence_ran: bool, stage_entered: bool) -> AbortRoute {
+    if barrier_sent || fence_ran || stage_entered {
         AbortRoute::Acknowledge
     } else {
         AbortRoute::Local
