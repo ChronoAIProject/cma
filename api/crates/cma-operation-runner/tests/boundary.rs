@@ -322,3 +322,8 @@ mod agent_cleanup_retry;
 
 #[path = "boundary/delete_settlement_rules.rs"]
 mod delete_settlement_rules;
+
+mod workspace_removal_terminal;
+mod create_workspace_terminal_frame;
+mod create_workspace_write_frame;
+mod workspace_memory_renewal;

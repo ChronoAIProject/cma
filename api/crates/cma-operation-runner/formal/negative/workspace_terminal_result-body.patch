@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal.rs
++++ b/src/fenced_timeout/workspace_removal_terminal.rs
+@@ -65,3 +65,3 @@
+         let observed = status(&worktrees[index]);
+-        if !matches!(observed, WorktreeStatus::Removed) {
++        if index < worktrees.len() - 1 && !matches!(observed, WorktreeStatus::Removed) {
+             #[cfg(verus_keep_ghost)]

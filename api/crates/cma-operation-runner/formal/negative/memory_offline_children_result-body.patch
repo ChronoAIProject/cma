@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal.rs
++++ b/src/fenced_timeout/workspace_removal_terminal.rs
+@@ -269,3 +269,3 @@
+         if !matches!(tree.status, WorktreeStatus::Removed)
+-            && !matches!(tree.linked_agent, Some(status) if !matches!(status, AgentStatus::Deleted))
++            && !matches!(tree.linked_agent, Some(_))
+         {

@@ -1,0 +1,7 @@
+--- a/src/memory_write_spec.rs
++++ b/src/memory_write_spec.rs
+@@ -59,3 +59,3 @@
+         MemoryWorkspaceRenewal::Decline => (kind is Some || incumbent is Some)
+-            && (!matched || (incumbent matches Some(held) && lease_renew_rule(held, now_ms, None))),
++            && (kind is Some || !matched || (incumbent matches Some(held) && lease_renew_rule(held, now_ms, None))),
+     }

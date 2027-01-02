@@ -49,4 +49,15 @@ pub fn check_workspace_fence_miss() {
     assert(stale is Stale && current is Superseded && superseded is Superseded); // checks workspace_fence_miss_result with create_workspace_guarded_publication_client::check_workspace_fence_miss in create_workspace_guarded_publication::rollback_miss_preserves_stale_and_superseded_distinction
 }
 
+proof fn workspace_locked_publication_parent_matches_has_one_answer<H, F: FnOnce(H, H) -> bool>(
+    expected: WorkspacePublicationParent<'_>, observed: WorkspacePublicationParent<'_>,
+    expected_home: H, observed_home: H, same_home: F, first: bool, second: bool,
+)
+    requires
+        workspace_home_comparison_bound(expected, observed, expected_home, observed_home, same_home),
+        workspace_locked_publication_parent_result(expected, observed, expected_home, observed_home, same_home, first),
+        workspace_locked_publication_parent_result(expected, observed, expected_home, observed_home, same_home, second),
+    ensures first == second,
+{}
+
 }

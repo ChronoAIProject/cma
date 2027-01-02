@@ -892,3 +892,12 @@ mod delete_settlement_client;
 
 #[path = "provision_publication_preparation_client.rs"]
 mod provision_publication_preparation_client;
+
+#[path = "workspace_removal_terminal_client.rs"]
+mod workspace_removal_terminal_client;
+#[path = "create_workspace_terminal_frame_client.rs"]
+mod create_workspace_terminal_frame_client;
+#[path = "create_workspace_write_frame_client.rs"]
+mod create_workspace_write_frame_client;
+#[path = "workspace_memory_renewal_client.rs"]
+mod workspace_memory_renewal_client;

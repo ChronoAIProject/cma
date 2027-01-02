@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -184,1 +183,0 @@
+-    &&& (result is Missing <==> observed == Ok(None))

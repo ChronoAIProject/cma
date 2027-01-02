@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -587,1 +587,1 @@
+-        Err(error) => Err(RemovalRetry::Inspection(error)),
++        Err(_) => Err(RemovalRetry::RuntimeUnavailable),

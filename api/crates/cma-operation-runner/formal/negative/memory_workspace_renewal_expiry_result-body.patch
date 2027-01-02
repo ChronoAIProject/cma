@@ -1,0 +1,7 @@
+--- a/src/memory_write.rs
++++ b/src/memory_write.rs
+@@ -143,3 +143,3 @@
+     match numbered {
+-        Some(numbered) => cap_expiry(ordinary, numbered),
++        Some(_numbered) => ordinary,
+         None => ordinary,

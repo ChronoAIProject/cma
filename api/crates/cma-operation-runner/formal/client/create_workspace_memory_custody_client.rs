@@ -68,4 +68,18 @@ pub fn check_memory_workspace_pin() {
     assert(exact == Some(43) && missing is None && changed is None); // checks memory_workspace_pin_result with create_workspace_memory_custody_client::check_memory_workspace_pin in create_workspace_memory_custody::memory_pin_releases_exact_effect_only_on_all_coordinates
 }
 
+proof fn memory_workspace_expiry_read_has_one_answer<'a, W, F: FnOnce(W, W) -> bool>(
+    observed: MemoryWorkspaceContent<'a, W>, same: F,
+    first: Option<MemoryWorkspaceExpiry<'a>>, second: Option<MemoryWorkspaceExpiry<'a>>,
+)
+    requires
+        memory_workspace_content_comparison_bound(observed, same),
+        memory_workspace_expiry_read_result(observed, same, first),
+        memory_workspace_expiry_read_result(observed, same, second),
+    ensures match (first, second) {
+        (Some(left), Some(right)) => (left.stamp@, left.holder@) == (right.stamp@, right.holder@),
+        _ => first == second,
+    },
+{}
+
 }

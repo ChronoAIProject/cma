@@ -406,3 +406,7 @@ pub mod agent_cleanup_retry_rules;
 pub mod delete_settlement_rules;
 
 pub mod provision_publication_preparation;
+
+pub mod workspace_removal_terminal;
+pub mod create_workspace_terminal_frame;
+pub mod create_workspace_write_frame;

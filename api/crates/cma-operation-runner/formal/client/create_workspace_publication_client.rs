@@ -66,4 +66,15 @@ pub fn check_workspace_commit_confirmation() {
     assert(exact == Ok(()) && different == Err(17) && absent == Err(17)); // checks workspace_commit_confirmation_result with create_workspace_publication_client::check_workspace_commit_confirmation in create_workspace_publication::unknown_commit_confirms_exact_readback_only
 }
 
+proof fn workspace_commit_confirmation_has_one_answer<T, E, F: FnOnce(T, T) -> bool>(
+    intended: T, observed: Option<T>, same: F, error: E,
+    first: Result<(), E>, second: Result<(), E>,
+)
+    requires
+        workspace_commit_comparison_bound(intended, observed, same),
+        workspace_commit_confirmation_result(intended, observed, same, error, first),
+        workspace_commit_confirmation_result(intended, observed, same, error, second),
+    ensures first == second,
+{}
+
 }

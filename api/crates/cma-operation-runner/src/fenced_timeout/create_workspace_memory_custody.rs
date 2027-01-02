@@ -97,7 +97,10 @@ pub fn memory_workspace_live<E>(
     numbered: &ActiveOpLease,
     now: i64,
 ) -> Result<(), MemoryWorkspaceCustodyError<E>> {
-    let expiry = expiry.map_err(MemoryWorkspaceCustodyError::Observation)?;
+    let expiry = match expiry {
+        Ok(expiry) => expiry,
+        Err(error) => return Err(MemoryWorkspaceCustodyError::Observation(error)),
+    };
     if live(true, status, Some(expiry), holder, numbered, now) {
         Ok(())
     } else {
@@ -112,7 +115,10 @@ pub fn memory_workspace_parent_target<T, E>(
     actual: PublicationParent<'_>,
     supplied: PublicationParent<'_>,
 ) -> Result<T, MemoryWorkspaceCustodyError<E>> {
-    let target = built.map_err(MemoryWorkspaceCustodyError::Observation)?;
+    let target = match built {
+        Ok(target) => target,
+        Err(error) => return Err(MemoryWorkspaceCustodyError::Observation(error)),
+    };
     if !publication_parent_matches(actual, supplied) {
         return Err(MemoryWorkspaceCustodyError::Conflict);
     }
@@ -125,7 +131,10 @@ pub fn memory_workspace_target<E>(
     actual: PublicationTarget<'_>,
     supplied: Result<PublicationTarget<'_>, E>,
 ) -> Result<(), MemoryWorkspaceCustodyError<E>> {
-    let supplied = supplied.map_err(MemoryWorkspaceCustodyError::Observation)?;
+    let supplied = match supplied {
+        Ok(supplied) => supplied,
+        Err(error) => return Err(MemoryWorkspaceCustodyError::Observation(error)),
+    };
     if !publication_target_matches(Some(actual), supplied) {
         return Err(MemoryWorkspaceCustodyError::Conflict);
     }
