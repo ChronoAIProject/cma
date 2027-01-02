@@ -6,7 +6,7 @@ use layer3_adapter::{
     AdapterError, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus, SandboxAdapter,
 };
 
-use super::{MongoSandboxStore, OperationContext, PhaseBError, provider_failure, save_progress};
+use super::{provider_failure, save_progress, MongoSandboxStore, OperationContext, PhaseBError};
 
 pub(super) struct RuntimeBindingEffects<'a> {
     pub(super) adapter: &'a dyn SandboxAdapter,
@@ -20,7 +20,7 @@ impl ProvisionRuntimeBindingPort for RuntimeBindingEffects<'_> {
     type ProviderError = AdapterError;
     type Error = PhaseBError;
 
-    // formal: blocked — Read status for the exact dispatched specification, returned handle and dispatched generation. | provider future | The existing status helper validates the original request and status. | sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
+    // formal: blocked — Read status for the exact dispatched specification, returned handle and dispatched generation. | provider future | The existing status helper validates the original request and status. | sandbox::worker::home::runtime_binding::tests::post_pod_status_refusals_skip_progress_and_stale_save_drops_the_binding
     async fn status(
         &self,
         request: &RuntimeProvisionRequest,
@@ -35,7 +35,7 @@ impl ProvisionRuntimeBindingPort for RuntimeBindingEffects<'_> {
         .await
     }
 
-    // formal: blocked — Apply the existing Create provider error mapping to the exact returned error. | shared provider error classifier | The status rule forwards the original AdapterError to the same provider failure handler as the legacy path. | sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
+    // formal: blocked — Apply the existing Create provider error mapping to the exact returned error. | shared provider error classifier | The status rule forwards the original AdapterError to the same provider failure handler as the legacy path. | sandbox::worker::home::runtime_binding::tests::post_pod_status_refusals_skip_progress_and_stale_save_drops_the_binding
     fn provider_failure(&self, error: AdapterError) -> PhaseBError {
         provider_failure(self.ctx, error)
     }
@@ -56,8 +56,12 @@ impl ProvisionRuntimeBindingPort for RuntimeBindingEffects<'_> {
         parent.lifecycle.runtime_generation_high_water = high_water;
     }
 
-    // formal: blocked — Save progress on the same bound parent under the executing context. | MongoDB future | The existing save controls revision, timestamp and write-outcome mapping. | sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
+    // formal: blocked — Save progress on the same bound parent under the executing context. | MongoDB future | The existing save controls revision, timestamp and write-outcome mapping. | sandbox::worker::home::runtime_binding::tests::post_pod_status_refusals_skip_progress_and_stale_save_drops_the_binding
     async fn save(&self, parent: &mut Sandbox) -> Result<(), PhaseBError> {
         save_progress(self.store, self.ctx, parent, None).await
     }
 }
+
+#[cfg(test)]
+#[path = "runtime_binding/tests.rs"]
+mod tests;

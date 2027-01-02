@@ -31,7 +31,7 @@ use crate::sandbox::provision_pool_v2::ProvisionPoolV2Error;
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
-    // formal: blocked — Execute the guarded cold allocation route. | MongoDB and provider effects | provision_allocation_action carries the original release preview. A preview error stops before the support read. A journal transport error retries before any plain dispatch. | sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover
+    // formal: blocked — Execute the guarded cold allocation route. | MongoDB and provider effects | provision_allocation_action carries the original release preview. A preview error stops before the support read. A journal transport error retries before any plain dispatch. The post-Pod bind orders the exact status, binding and confirmed save. | sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover, sandbox::worker::home::runtime_binding::tests::post_pod_status_refusals_skip_progress_and_stale_save_drops_the_binding
     pub(in crate::sandbox) async fn bind_cold_runtime(
         &self,
         store: &MongoSandboxStore,
