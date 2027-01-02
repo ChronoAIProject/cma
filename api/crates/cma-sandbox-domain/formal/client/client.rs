@@ -256,3 +256,5 @@ mod answer_context_client;
 mod startup_parents_client;
 
 mod first_message_validation_client;
+
+mod first_message_failure_client;

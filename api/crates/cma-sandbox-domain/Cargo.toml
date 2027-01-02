@@ -1498,3 +1498,14 @@ items = [
     "first_message_validation::FirstMessageValidation::Valid",
     "first_message_validation::first_message_validation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact retained first-message failure routes."
+items = [
+    "first_message_failure",
+    "first_message_failure::first_message_without_dispatch",
+    "first_message_failure::unattempted_common_failure",
+    "first_message_failure::unattempted_runtime_loss",
+    "first_message_failure::unattempted_startup_failure",
+]

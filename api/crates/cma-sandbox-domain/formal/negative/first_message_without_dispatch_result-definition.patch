@@ -1,0 +1,9 @@
+--- a/src/first_message_failure_spec.rs
++++ b/src/first_message_failure_spec.rs
+@@ -7,3 +7,5 @@
+ pub open spec fn first_message_without_dispatch_result(record: &FirstMessageShape, absent: bool) -> bool {
+-    absent <==> first_message_dispatch_is_empty(record)
++    &&& (first_message_dispatch_is_empty(record) ==> absent)
++    &&& (absent ==> record.dispatch_generation == 0 && record.dispatch_fenced_at is None
++        && record.execution_observed_at is None)
+ }

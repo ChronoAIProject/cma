@@ -52,3 +52,5 @@ pub use repository_credential_requirement::RepositoryCredentialRequirement;
 include!("lib_spec.rs");
 
 pub mod first_message_validation;
+
+pub mod first_message_failure;

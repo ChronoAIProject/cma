@@ -1,0 +1,6 @@
+--- a/src/first_message_failure.rs
++++ b/src/first_message_failure.rs
+@@ -14,3 +14,2 @@
+         && record.dispatch_fenced_at.is_none()
+-        && record.write_confirmed_at.is_none()
+         && record.execution_observed_at.is_none()

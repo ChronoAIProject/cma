@@ -1,0 +1,10 @@
+--- a/src/first_message_failure_spec.rs
++++ b/src/first_message_failure_spec.rs
+@@ -26,3 +26,6 @@
+         && (record.failed_at matches Some(at) && at@ == failure.occurred_at@);
+-    allowed <==> first_message_never_attempted(record) && refusal
++    &&& (first_message_never_attempted(record) && refusal ==> allowed)
++    &&& (allowed ==> first_message_never_attempted(record)
++        && (record.failure matches Some(failure)
++            && first_message_startup_refusal(failure.code) && !failure.retryable))
+ }

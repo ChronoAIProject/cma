@@ -1,0 +1,7 @@
+--- a/src/first_message_failure.rs
++++ b/src/first_message_failure.rs
+@@ -22,3 +22,3 @@
+     first_message_without_dispatch(record)
+-        && matches!(record.failure, Some(failure) if failure.code == "runtime_lost" && !failure.retryable)
++        && matches!(record.failure, Some(failure) if failure.code == "runtime_lost")
+ }

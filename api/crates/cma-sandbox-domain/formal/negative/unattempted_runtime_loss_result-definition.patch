@@ -1,0 +1,9 @@
+--- a/src/first_message_failure_spec.rs
++++ b/src/first_message_failure_spec.rs
+@@ -13,3 +13,5 @@
+         && failure.code@ == "runtime_lost"@ && !failure.retryable;
+-    allowed <==> first_message_dispatch_is_empty(record) && loss
++    &&& (first_message_dispatch_is_empty(record) && loss ==> allowed)
++    &&& (allowed ==> first_message_dispatch_is_empty(record)
++        && (record.failure matches Some(failure) && failure.code@ == "runtime_lost"@))
+ }

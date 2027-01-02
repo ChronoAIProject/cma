@@ -1,5 +1,9 @@
 //! Structural validation for persisted first-message delivery evidence.
 
+use crate::first_message_failure::{
+    first_message_without_dispatch, unattempted_common_failure, unattempted_runtime_loss,
+    unattempted_startup_failure,
+};
 use cma_types::seconds_from_rfc3339;
 use serde::{Deserialize, Serialize};
 
@@ -87,15 +91,6 @@ pub fn first_message_startup_step(record: &FirstMessageShape<'_>) -> FirstMessag
 // evidence. A failure before dispatch must carry an admitted terminal reason.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_shape_matches(record, result)))]
 pub fn valid_first_message_shape(record: &FirstMessageShape<'_>) -> bool {
-    let no_dispatch = record.dispatch_generation == 0
-        && record.dispatch_fenced_at.is_none()
-        && record.write_confirmed_at.is_none()
-        && record.execution_observed_at.is_none();
-    let unattempted = no_dispatch
-        && record.attempt == 0
-        && record.recovery_generation == 0
-        && record.fence_sequence == 0
-        && record.turn_sequence.is_none();
     let fenced = record.attempt > 0
         && record.fence_sequence > 0
         && record.dispatch_generation > 0
@@ -103,10 +98,8 @@ pub fn valid_first_message_shape(record: &FirstMessageShape<'_>) -> bool {
         && matches!(record.turn_sequence, Some(turn) if turn > 0);
     let no_terminal =
         record.completed_at.is_none() && record.failed_at.is_none() && record.failure.is_none();
-    let terminal_failure =
-        record.failed_at.is_some() && record.completed_at.is_none() && record.failure.is_some();
     match record.state {
-        FirstMessageDelivery::Queued => no_dispatch && no_terminal,
+        FirstMessageDelivery::Queued => first_message_without_dispatch(record) && no_terminal,
         FirstMessageDelivery::DispatchFenced => {
             fenced
                 && record.write_confirmed_at.is_none()
@@ -126,26 +119,20 @@ pub fn valid_first_message_shape(record: &FirstMessageShape<'_>) -> bool {
             fenced && record.completed_at.is_some() && record.failure.is_none()
         }
         FirstMessageDelivery::Failed => {
-            if !terminal_failure || fenced {
-                return terminal_failure;
-            }
-            match record.failure {
-                Some(failure) if !failure.retryable => {
-                    (no_dispatch && failure.code == "runtime_lost")
-                        || (unattempted
-                            && (failure.code == "trigger_command_refused_before_dispatch"
-                                || ((failure.code == "agent_startup_failed"
-                                    || failure.code == "owner_budget_exhausted"
-                                    || failure.code == "turn_budget_exhausted"
-                                    || failure.code == "budget_unavailable"
-                                    || failure.code == "platform_budget_exhausted"
-                                    || failure.code == "session_capacity_unavailable")
-                                    && matches!(record.failed_at, Some(at) if at == failure.occurred_at))))
-                }
-                _ => false,
-            }
+            (fenced
+                || unattempted_runtime_loss(record)
+                || unattempted_common_failure(record)
+                || unattempted_startup_failure(record))
+                && record.failed_at.is_some()
+                && record.completed_at.is_none()
+                && record.failure.is_some()
         }
-        FirstMessageDelivery::RecoveryRequired => fenced && terminal_failure,
+        FirstMessageDelivery::RecoveryRequired => {
+            fenced
+                && record.failed_at.is_some()
+                && record.completed_at.is_none()
+                && record.failure.is_some()
+        }
     }
 }
 
