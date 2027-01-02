@@ -125,18 +125,23 @@ pub open spec fn memory_removal_roster_result(
     let exact = removal_roster_lengths(admitted, agents, worktrees)
         && removal_agent_prefix(workspace, admitted, agents, agents.len() as int)
         && removal_worktree_prefix(workspace, admitted, worktrees, worktrees.len() as int);
-    &&& (result is Corrupt <==> !sound)
-    &&& (result is Conflict <==> sound && !exact)
-    &&& (result is Matched <==> sound && exact)
+    match result {
+        MemoryRemovalRoster::Corrupt => !sound,
+        MemoryRemovalRoster::Conflict => sound && !exact,
+        MemoryRemovalRoster::Matched => sound && exact,
+    }
 }
 
 pub open spec fn memory_removal_evidence_result(
     roster: MemoryRemovalRoster, evidence: Option<bool>, result: MemoryRemovalEvidence,
 ) -> bool {
-    &&& (result is Corrupt <==> roster is Corrupt)
-    &&& (result is Conflict <==> roster is Conflict || roster is Matched && evidence == Some(false))
-    &&& (result is Read <==> roster is Matched && evidence is None)
-    &&& (result is Accepted <==> roster is Matched && evidence == Some(true))
+    match result {
+        MemoryRemovalEvidence::Corrupt => roster is Corrupt,
+        MemoryRemovalEvidence::Conflict => roster is Conflict
+            || (roster is Matched && (evidence matches Some(answer) && !answer)),
+        MemoryRemovalEvidence::Read => roster is Matched && evidence is None,
+        MemoryRemovalEvidence::Accepted => roster is Matched && (evidence matches Some(answer) && answer),
+    }
 }
 
 pub open spec fn memory_removal_terminal_input_result(
