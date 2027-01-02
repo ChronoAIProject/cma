@@ -1,0 +1,7 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -239,4 +239,3 @@
+         && !observed.active_turn
+         && !observed.operation
+-        && !observed.queued
+ }

@@ -1,0 +1,5 @@
+--- a/src/workspace_admission_retry/rules.rs
++++ b/src/workspace_admission_retry/rules.rs
+@@ -130,1 +130,1 @@
+-        Ok(false) => Err(ClaimedRemovalReadbackError::Unknown(unknown)),
++        Ok(false) => Ok(workspace),

@@ -1,6 +1,6 @@
 --- a/src/workspace_worker_store/scoped_evidence/lease_choice.rs
 +++ b/src/workspace_worker_store/scoped_evidence/lease_choice.rs
-@@ -172,3 +172,3 @@
+@@ -135,3 +135,3 @@
      }
 -    result
 +    LeasePlan::Decline

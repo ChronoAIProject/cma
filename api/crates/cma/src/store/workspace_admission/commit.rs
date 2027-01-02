@@ -7,6 +7,11 @@ use cma_am_mongo_primitives::guarded::{
     transition_with_fence, GuardedWriteError, TransitionOutcome,
 };
 use cma_core_store::workspace_operation_custody::SettlementPort;
+use cma_core_store::workspace_admission_retry::rules::{
+    claimed_removal_apply, claimed_removal_commit, claimed_removal_open, claimed_removal_readback,
+    ClaimedRemovalApply, ClaimedRemovalCommit, ClaimedRemovalFault, ClaimedRemovalOpen,
+    ClaimedRemovalReadbackError,
+};
 pub(in crate::store) use cma_core_store::workspace_operation_custody::{
     initial_workspace_lease, lease_bson, settle_paused_workspace_removal, settle_workspace_removal,
     workspace_operation_lease,
@@ -169,6 +174,86 @@ impl MongoSandboxStore {
         }
         Err(exhausted("workspace admission", last_transient))
     }
+    // formal: blocked — Execute the selected offline Workspace attempt through its own Mongo session. | Mongo session, retries, abort, commit and readback | The Core Store chooses whether to abort, retry, commit or reconcile the original Workspace. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::uncertain_claimed_offline_removal_requires_the_exact_workspace_readback
+    pub(in crate::store) async fn commit_claimed_workspace_removal(
+        &self,
+        claimed: &Workspace,
+        now: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        let mut last_transient = None;
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            retry_delay(attempt).await;
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            let opened = TransactionScope::start_workspace_offline_removal(&mut session)
+                .await
+                .map_err(|error| {
+                    let transient = is_transient(&error);
+                    (error, transient)
+                });
+            let scope = match claimed_removal_open(opened) {
+                ClaimedRemovalOpen::Opened(scope) => scope,
+                ClaimedRemovalOpen::Retry(error) => {
+                    last_transient = Some(error.to_string());
+                    continue;
+                }
+                ClaimedRemovalOpen::Unavailable(error) => {
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            };
+            let observed = apply_removal(self, &claimed.id, &claimed.owner, now, Some(claimed), scope)
+                .await
+                .map_err(|error| match error {
+                    ApplyError::Domain(error) => ClaimedRemovalFault::Domain(error),
+                    ApplyError::Retry(error) => ClaimedRemovalFault::Retry(error),
+                    ApplyError::Driver(error) => {
+                        let transient = is_transient(&error);
+                        ClaimedRemovalFault::Driver { error, transient }
+                    }
+                });
+            let workspace = match claimed_removal_apply(observed) {
+                ClaimedRemovalApply::Commit(workspace) => workspace,
+                ClaimedRemovalApply::AbortDomain(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error);
+                }
+                ClaimedRemovalApply::AbortRetry(error) => {
+                    let _ = session.abort_guarded().await;
+                    last_transient = Some(error.to_string());
+                    continue;
+                }
+                ClaimedRemovalApply::AbortUnavailable(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            };
+            match claimed_removal_commit(commit_transaction(&mut session).await) {
+                ClaimedRemovalCommit::Return => return Ok(workspace),
+                ClaimedRemovalCommit::Retry(error) => last_transient = Some(error.to_string()),
+                ClaimedRemovalCommit::Reconcile(error) => {
+                    let observed = reconcile_workspace(self.core(), &workspace).await;
+                    return claimed_removal_readback(workspace, error, observed).map_err(|error| {
+                        match error {
+                            ClaimedRemovalReadbackError::Read(error) => error,
+                            ClaimedRemovalReadbackError::Unknown(error) => {
+                                SandboxStoreError::Unavailable(format!(
+                                    "workspace removal admission commit remained unknown: {error}"
+                                ))
+                            }
+                        }
+                    });
+                }
+                ClaimedRemovalCommit::Unavailable(error) => {
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            }
+        }
+        Err(exhausted("workspace removal admission", last_transient))
+    }
+
     pub(in crate::store) async fn commit_workspace_removal(
         &self,
         id: &WorkspaceId,

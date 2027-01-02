@@ -1,5 +1,8 @@
 //! Mongo work discovery and fenced lease claims for workspaces.
 
+use cma_core_store::workspace_admission_retry::rules::{
+    claimed_removal_outcome, ClaimedOfflineRemoval,
+};
 use cma_core_store::workspace_operation_custody;
 use cma_core_store::workspace_removal_cascade::{self, ChildControls, ClaimedRemoval};
 use cma_core_store::workspace_worker_store::due_page::{self, DueKey, DueWorkPage, EmptyDiscovery};
@@ -11,7 +14,7 @@ use layer2_core::ids::WorkspaceId;
 use layer2_core::sandbox::store::{
     SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore,
 };
-use layer2_core::sandbox::{Agent, Sandbox, Workspace, WorkspaceStatus};
+use layer2_core::sandbox::{Agent, Sandbox, Workspace};
 use mongodb::bson::{doc, Bson, Document};
 
 use super::agent_control_receipt::ControlRequest;
@@ -100,20 +103,19 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         .await
     }
 
+    // formal: blocked — Settle the exact claimed Workspace in the offline transaction. | Task-local authority and Mongo session | The Core Store classifies the observed terminal row, pending parent or original error. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::claimed_workspace_removal_settles_paused_and_retired_parents
     async fn settle_offline_workspace_work(
         &self,
         workspace: &Workspace,
         at: String,
     ) -> Result<bool, SandboxStoreError> {
         WorkAuthority::current()?;
-        match self
-            .commit_workspace_removal(&workspace.id, &workspace.owner, at, Some(workspace))
-            .await
-        {
-            Ok(result) => Ok(result.status == WorkspaceStatus::Removed),
-            Err(SandboxStoreError::SandboxNotReady) => Ok(false),
-            Err(error) => Err(error),
-        }
+        let observed = match self.commit_claimed_workspace_removal(workspace, &at).await {
+            Ok(result) => ClaimedOfflineRemoval::Observed(result.status),
+            Err(SandboxStoreError::SandboxNotReady) => ClaimedOfflineRemoval::ParentNotReady,
+            Err(error) => ClaimedOfflineRemoval::Failed(error),
+        };
+        claimed_removal_outcome(observed)
     }
 
     async fn advance_workspace_removal_children(

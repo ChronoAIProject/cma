@@ -348,9 +348,11 @@ impl RemoveWorkspacePort for WorkspaceRemoval<'_> {
         })
     }
 
-    // formal: blocked — Read the existing SystemTime budget with its original conversion and equality behavior. | SystemTime sample | The Runner selects when to sample and interprets the resulting forward budget. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    // formal: no decision — Forward the checked budget observation to cma_operation_runner::fenced_timeout::remove_workspace_store::removal_budget_sample.
     fn sample_budget(&self, claim: &RemovalClaim) -> Option<Duration> {
-        super::support::workspace_effect_budget(&claim.lease).ok()
+        cma_operation_runner::fenced_timeout::remove_workspace_store::removal_budget_sample(
+            super::support::workspace_effect_budget(&claim.lease),
+        )
     }
 
     // formal: blocked — Advance children under the exact parent, claim and existing captured time. | Guarded child settlement | Pass the original Workspace claim, observed Sandbox, numbered lease and captured time to the store. | sandbox::agent_worker_tests::workspace_removal_tests::cascade_regression_tests::child_finality::active_workspace_removal_worker_rejects_child_delete_drift

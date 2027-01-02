@@ -205,12 +205,45 @@ async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
         .unwrap()
         .lease
         .deadline_at_ms = live.deadline_at_ms;
+    let foreign = crate::sandbox::lifecycle_test_support::agent(
+        "agt_unadmitted_removal_pin", "unadmitted-removal-pin", 0,
+    );
+    assert_eq!(
+        store.pin_workspace_effect_target(&claim, &live, &parent, &[foreign]).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert!(store.lock().workspace_effects[&removal.id].target.is_none());
     store
         .pin_workspace_effect_target(&claim, &live, &parent, &[])
         .await
         .unwrap();
     let pinned = store.lock().workspace_effects[&removal.id].target.clone();
     assert!(pinned.is_some());
+
+    let mut unadmitted = crate::sandbox::lifecycle_test_support::agent(
+        "agt_unadmitted_removal_publication",
+        "unadmitted-removal-publication",
+        0,
+    );
+    unadmitted.workspace_id = claim.id.clone();
+    unadmitted.sandbox_id = parent.id.clone();
+    unadmitted.owner = parent.owner.clone();
+    store
+        .lock()
+        .agents
+        .insert(unadmitted.id.clone(), unadmitted.clone());
+    assert_eq!(
+        store
+            .publish_workspace_removal(&claim, &parent, &live, &at)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        events
+    );
+    store.lock().agents.remove(&unadmitted.id);
+
     let changes: [fn(&mut Sandbox); 4] = [
         |row| row.runtime.as_mut().unwrap().runtime_id = "other-runtime".into(),
         |row| {
@@ -299,6 +332,14 @@ async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
         store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
         events
     );
+    let mut wrong_runtime = parent.clone();
+    wrong_runtime.runtime.as_mut().unwrap().boot_id = Some("e".repeat(32));
+    assert_eq!(
+        store.publish_workspace_removal(&successor, &wrong_runtime, &successor_lease, &committed_at).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(store.get_workspace(&successor.id).await.unwrap(), Some(successor.clone()));
+    assert_eq!(store.sandbox_events(&parent.id, 0, 20).await.unwrap(), events);
     let removed = store
         .publish_workspace_removal(&successor, &parent, &successor_lease, &committed_at)
         .await
@@ -307,6 +348,15 @@ async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
     assert_eq!(removed.revision, successor.revision + 1);
     assert_eq!(removed.removed_at.as_deref(), Some(committed_at.as_str()));
     assert!(removed.work.lease.is_none());
+    assert_eq!(removed.work.ready_at, committed_at);
+    assert_eq!(removed.work.attempts, 0);
+    assert!(removed.operation_lease().is_none());
+    {
+        let state = store.lock();
+        let retained = &state.workspace_effects[&removed.id];
+        assert_eq!(retained.lease, successor_lease);
+        assert!(retained.target == pinned);
+    }
     assert_eq!(
         store
             .publish_workspace_removal(&successor, &parent, &successor_lease, &committed_at)

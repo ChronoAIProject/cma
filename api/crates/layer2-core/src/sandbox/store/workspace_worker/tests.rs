@@ -70,6 +70,69 @@ pub(crate) fn bind_home(parent: &mut Sandbox) {
 }
 
 #[test]
+fn removal_directory_paths_binds_the_root_and_worktree_name() {
+    let parent = sandbox();
+    let workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_retained_path".into()),
+            revision: 1,
+        },
+    );
+    let mut tree = Worktree {
+        id: WorktreeId("wkt_retained_path".into()),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        name: "wt-01".into(),
+        path: format!("{}/.worktrees/wt-01", workspace.path),
+        branch: "cma/wt-01".into(),
+        base_commit: "base".into(),
+        status: crate::sandbox::WorktreeStatus::Removed,
+        agent_id: None,
+        revision: 1,
+    };
+    assert_eq!(
+        workspace.removal_directory_paths([], [&tree]).unwrap(),
+        vec![(workspace.id.to_string(), workspace.path.clone())]
+    );
+    tree.name = "wt-+01".into();
+    tree.path = format!("{}/.worktrees/{}", workspace.path, tree.name);
+    assert!(workspace.removal_directory_paths([], [&tree]).is_ok());
+    for refused in ["wt-0", "wt-+", "wt-18446744073709551616", "checkout-1"] {
+        tree.name = refused.into();
+        tree.path = format!("{}/.worktrees/{}", workspace.path, tree.name);
+        assert!(matches!(
+            workspace.removal_directory_paths([], [&tree]),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+    tree.name = "wt-01".into();
+    tree.path = format!("{}/.worktrees/wt-1", workspace.path);
+    assert!(matches!(
+        workspace.removal_directory_paths([], [&tree]),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    let mut renamed = workspace.clone();
+    renamed.name = "other".into();
+    assert!(matches!(
+        renamed.removal_directory_paths([], []),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+}
+
+#[test]
+fn paused_workspace_removal_selects_only_unfinished_children() {
+    use crate::sandbox::AgentStatus;
+
+    for status in [AgentStatus::Stopping, AgentStatus::Stopped, AgentStatus::Deleting] {
+        assert_eq!(Workspace::removal_agent_action(SandboxStatus::Paused, status), Some(MajorOpKind::DeleteAgent));
+    }
+    assert_eq!(Workspace::removal_agent_action(SandboxStatus::Paused, AgentStatus::Deleted), None);
+    assert_eq!(Workspace::removal_agent_action(SandboxStatus::Active, AgentStatus::Ready), Some(MajorOpKind::StopAgent));
+}
+
+#[test]
 fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime() {
     let mut parent = sandbox();
     parent.status = SandboxStatus::Provisioning;

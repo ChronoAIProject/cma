@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_claimed_memory.rs
++++ b/src/fenced_timeout/remove_workspace_claimed_memory.rs
+@@ -41,1 +41,1 @@
+-            RemovalEvidenceMode::ValidateDeleted => RemovalEvidenceRead::DeletedAgents,
++            RemovalEvidenceMode::ValidateDeleted => RemovalEvidenceRead::AllVictims,

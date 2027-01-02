@@ -50,6 +50,68 @@ fn provenance(claim: &AgentStartupClaim) -> Option<(String, MutationProvenance)>
     ))
 }
 
+// formal: no decision — Borrow the seven Workspace coordinates checked by the offline Open rule.
+pub(in crate::sandbox::store::memory) fn observed_workspace(
+    workspace: &Workspace,
+) -> cma_operation_runner::original_open::OfflineWorkspace<'_> {
+    cma_operation_runner::original_open::OfflineWorkspace {
+        id: workspace.id.as_str(),
+        sandbox: workspace.sandbox_id.as_str(),
+        owner: workspace.owner.as_str(),
+        created_at: &workspace.created_at,
+        name: &workspace.name,
+        path: &workspace.path,
+        commit: workspace.resolved_commit.as_deref(),
+    }
+}
+
+// formal: no decision — Borrow the original checkout and its linked Agent and scope.
+pub(in crate::sandbox::store::memory) fn observed_tree(
+    tree: &Worktree,
+) -> cma_operation_runner::original_open::OfflineTree<'_> {
+    cma_operation_runner::original_open::OfflineTree {
+        id: tree.id.as_str(),
+        agent: tree.agent_id.as_ref().map(AgentId::as_str),
+        workspace: tree.workspace_id.as_str(),
+        sandbox: tree.sandbox_id.as_str(),
+        owner: tree.owner.as_str(),
+        name: &tree.name,
+        path: &tree.path,
+        base: &tree.base_commit,
+        status: tree.status,
+        branch: &tree.branch,
+    }
+}
+
+// formal: no decision — Borrow the original admitted lease fields.
+pub(in crate::sandbox::store::memory) fn observed_lease(
+    lease: &crate::sandbox::lifecycle::ActiveOpLease,
+) -> cma_operation_runner::original_open::StartupLease<'_> {
+    cma_operation_runner::original_open::StartupLease {
+        id: &lease.op_id,
+        kind: lease.op_kind,
+        fence: lease.op_fence,
+        origin: lease.originating_fence(),
+        owner: &lease.owner_member,
+        phase: lease.phase,
+    }
+}
+
+// formal: no decision — Borrow the stored Ready proof fields inspected during offline recovery.
+pub(in crate::sandbox::store::memory) fn observed_proof(
+    proof: &AgentStartupReady,
+) -> cma_operation_runner::original_open::OpenProof<'_> {
+    cma_operation_runner::original_open::OpenProof {
+        key: &proof.effect_key,
+        digest: &proof.open_request_sha256,
+        agent: proof.agent_id.as_str(),
+        fence: proof.authority_fence,
+        path: &proof.worktree_path,
+        branch: &proof.worktree_branch,
+        base: &proof.worktree_base_commit,
+    }
+}
+
 impl StartupOpen {
     fn matches_claim(&self, claim: &AgentStartupClaim) -> bool {
         provenance(claim).is_some_and(|(runtime, provenance)| {
@@ -70,69 +132,73 @@ impl StartupOpen {
     }
 
     /// Qualify the retained pin without requiring the original receiver to be online.
+    // formal: open — Bind the exact persisted pin, Worktree, selected lease and optional Ready proof. | cma_operation_runner::original_open::offline_open_pin
     pub(in crate::sandbox::store::memory) fn offline_worktree_key(
         &self,
         home_identity: &str,
         workspace: &Workspace,
         tree: &Worktree,
-        lease: Option<&crate::sandbox::lifecycle::ActiveOpLease>,
+        lease: Option<cma_operation_runner::original_open::StartupLease<'_>>,
         proof: Option<&AgentStartupReady>,
     ) -> Option<&str> {
+        use cma_operation_runner::original_open::{OpenKey, OpenPin, offline_open_pin};
         let agent = tree.agent_id.as_ref()?;
         let original_fence = self.provenance.originating_fence;
         let key =
             crate::DeterministicKeyTree::new(agent.as_str(), &self.operation_id, original_fence)
                 .supervisor_operation_key("open_agent_complete");
         let target = &self.payload.resources;
-        let unmaterialized_branch = format!("cma/{}", tree.name);
-        let materialized_branch = format!("{unmaterialized_branch}-{key}");
-        let branch_matches = match tree.status {
-            crate::sandbox::WorktreeStatus::Creating | crate::sandbox::WorktreeStatus::Failed => {
-                tree.branch == unmaterialized_branch
-            }
-            crate::sandbox::WorktreeStatus::Ready => tree.branch == materialized_branch,
-            crate::sandbox::WorktreeStatus::Removing | crate::sandbox::WorktreeStatus::Removed => {
-                tree.branch == materialized_branch || tree.branch == unmaterialized_branch
-            }
-        };
-        (original_fence > 0
-            && !self.operation_id.is_empty()
-            && self.payload.rt_op_id == key.as_str()
-            && self.provenance.runtime.sandbox_id == tree.sandbox_id.as_str()
-            && self.home_identity() == home_identity
-            && self.provenance.workspace_id.as_deref() == Some(workspace.id.as_str())
-            && self.worktree_id == tree.id
-            && self.worktree_path == tree.path
-            && self.worktree_branch == unmaterialized_branch
-            && branch_matches
-            && target.agent_id.as_str() == agent.as_str()
-            && target.worktree.workspace == workspace.name
-            && target.worktree.name == tree.name
-            && !target.base.is_empty()
-            && target.base == tree.base_commit
-            && workspace.resolved_commit.as_ref() == Some(&target.base)
-            && lease.is_none_or(|lease| {
-                self.operation_id == lease.op_id && original_fence == lease.originating_fence()
-            })
-            && proof.is_none_or(|proof| {
-                proof.effect_key == self.payload.rt_op_id
-                    && proof.open_request_sha256 == self.digest
-            }))
-        .then_some(self.payload.rt_op_id.as_str())
+        let unmaterialized = format!("cma/{}", tree.name);
+        let materialized = format!("{unmaterialized}-{key}");
+        offline_open_pin(
+            OpenPin {
+                operation: &self.operation_id,
+                origin: original_fence,
+                key: &self.payload.rt_op_id,
+                digest: &self.digest,
+                sandbox: &self.provenance.runtime.sandbox_id,
+                home: self.home_identity(),
+                workspace: self.provenance.workspace_id.as_deref(),
+                tree: self.worktree_id.as_str(),
+                path: &self.worktree_path,
+                branch: &self.worktree_branch,
+                agent: target.agent_id.as_str(),
+                target_workspace: &target.worktree.workspace,
+                target_tree: &target.worktree.name,
+                base: &target.base,
+            },
+            home_identity,
+            observed_workspace(workspace),
+            observed_tree(tree),
+            OpenKey {
+                effect: key.as_str(),
+                unmaterialized: &unmaterialized,
+                materialized: &materialized,
+            },
+            lease,
+            proof.map(observed_proof),
+        )
     }
 
-    pub(in crate::sandbox::store::memory) fn matches_offline_receipt(
+    // formal: no decision — Pass the qualified pin, exact stored receipt and retained conversation to cma_operation_runner::original_open::offline_pinned_receipt, with identity validated by cma_operation_runner::original_open::original_open_receipt_validation.
+    pub(in crate::sandbox::store::memory) fn check_offline_receipt(
         &self,
         agent: &Agent,
-        receipt: &crate::sandbox::agent_work::OriginalOpenReceipt,
-    ) -> bool {
-        receipt.operation_id == self.payload.rt_op_id
-            && receipt.request_sha256 == self.digest
-            && agent
-                .conversation
-                .conversation_id
-                .as_deref()
-                .is_some_and(|conversation| receipt.matches(&agent.id, conversation))
+        receipt: Option<&crate::sandbox::agent_work::OriginalOpenReceipt>,
+    ) -> Result<(), ()> {
+        use cma_operation_runner::original_open::{StoredOpenReceipt, offline_pinned_receipt};
+
+        offline_pinned_receipt(
+            &self.payload.rt_op_id,
+            &self.digest,
+            receipt.map(|record| StoredOpenReceipt {
+                record,
+                key: &record.operation_id,
+                digest: &record.request_sha256,
+            }),
+            agent.conversation.conversation_id.as_deref(),
+            |receipt, conversation| receipt.matches(&agent.id, conversation),
+        )
     }
 
     pub(in crate::sandbox::store::memory) fn matches_ready(

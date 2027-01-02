@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -169,5 +169,5 @@
+     workspace: OfflineWorkspace<'_>, tree: OfflineTree<'_>, ready: OfflineTree<'_>, accepted: bool,
+ ) -> bool {
+-    accepted <==> !current_lease && published_home@ == home@
++    accepted ==> !current_lease && published_home@ == home@
+         && (tree.status is Ready || tree.status is Removing || tree.status is Removed)
+         && ready.base@.len() > 0 && (workspace.commit matches Some(base) && base@ == tree.base@)

@@ -444,7 +444,7 @@ fn claim_workspace_creation(
         })
 }
 
-// formal: blocked — Decode the exact numbered incumbent and pass it with the observed Workspace, target and server clock to the Core Store removal rule. | BSON | Keep a decoder error distinct from a refused write. | store::workspace_worker_store::scoped::tests::mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline
+// formal: no decision — Forward the raw BSON binding and incumbent through cma_operation_runner::fenced_timeout::remove_workspace_store::removal_binding_read and cma_operation_runner::claim::decode_removal_incumbent, then apply cma_core_store::operation_rules::workspace_claim_rules::workspace_removal_claim.
 fn claim_workspace_removal(
     workspace: &Workspace,
     row: &Document,
@@ -455,9 +455,9 @@ fn claim_workspace_removal(
         workspace_removal_claim, WorkspaceRemovalClaim, WorkspaceRemovalClaimError,
     };
 
-    let binding_matches = binding(
+    let binding_matches = cma_operation_runner::fenced_timeout::remove_workspace_store::removal_binding_read(
         row.contains_key("workspace_operation_claim"),
-        row.get_bool("incumbent_matches_claim").ok(),
+        row.get_bool("incumbent_matches_claim"),
     );
     let observed = decode_removal_incumbent(row.get("op_lease"), binding_matches, |raw| {
         decode_incumbent(raw).map(|lease| (lease, mongo_custody(binding_matches, raw)))
@@ -481,7 +481,7 @@ fn claim_workspace_removal(
     })
 }
 
-// formal: blocked — The BSON codec distinguishes a missing origin from a stored null. | BSON | Core Store proves admitted_origin_present. This function passes it the raw value and keeps the binding answer. | store::workspace_worker_store::scoped::tests::mongo_removal_claim_distinguishes_missing_and_null_admitted_fence
+// formal: no decision — Forward the original binding and cma_core_store::workspace_worker_store::scoped_evidence::admitted_origin_present for the exact raw incumbent.
 fn mongo_custody(binding_matches: Option<bool>, raw: &Bson) -> ObservedCustody {
     ObservedCustody::Mongo {
         binding_matches,
@@ -546,6 +546,21 @@ mod tests {
 
         let absent = doc! { "op_lease": absent };
         let present = doc! { "op_lease": present };
+
+        let mut bound = present.clone();
+        bound.insert("workspace_operation_claim", doc! {});
+        assert!(matches!(claim_workspace_removal(&workspace, &bound, "worker", 0), Ok(None)));
+        for projection in [Bson::Null, Bson::String("true".into()), Bson::Boolean(false)] {
+            bound.insert("incumbent_matches_claim", projection);
+            assert!(matches!(claim_workspace_removal(&workspace, &bound, "worker", 0), Ok(None)));
+        }
+        bound.insert("incumbent_matches_claim", true);
+        let Ok(Some(bound_claim)) = claim_workspace_removal(&workspace, &bound, "worker", 0) else {
+            panic!("an exact bound incumbent can transfer even with an explicit origin field");
+        };
+        assert_eq!(bound_claim.op_id, incumbent.op_id);
+        assert_eq!(bound_claim.op_fence, 2);
+        assert_eq!(bound_claim.originating_fence(), 1);
         let Ok(Some(claimed)) = claim_workspace_removal(&workspace, &absent, "worker", 0) else {
             panic!("canonical unbound removal with no origin key must transfer");
         };

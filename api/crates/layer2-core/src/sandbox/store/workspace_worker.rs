@@ -1,4 +1,8 @@
 use async_trait::async_trait;
+use cma_operation_runner::fenced_timeout::remove_workspace_offline::{
+    paused_removal_child_action, removal_directory_root, removal_directory_segment, removal_directory_worktree,
+    removal_worktree_ordinal,
+};
 use cma_sandbox_domain::workspace_bootstrap::{
     workspace_bootstrap_allows, BootstrapParent, BootstrapRuntime, BootstrapUse, BootstrapWorkspace,
 };
@@ -143,25 +147,19 @@ impl Workspace {
         worktrees: impl IntoIterator<Item = &'a Worktree>,
     ) -> Result<Vec<(String, String)>, SandboxStoreError> {
         let invalid = || SandboxStoreError::Corrupt("invalid Workspace removal directory".into());
-        let valid_segment = |value: &str| {
-            !matches!(value, "" | "." | "..")
-                && !value.contains('/')
-                && !value.chars().any(char::is_control)
-        };
-        if !valid_segment(self.id.as_str())
-            || validate_workspace_name(&self.name).is_err()
-            || self.path != format!("{SANDBOX_HOME}{}", self.name)
+        if !removal_directory_segment(self.id.as_str())
+            || !removal_directory_root(
+                SANDBOX_HOME,
+                &self.name,
+                validate_workspace_name(&self.name).is_ok(),
+                &self.path,
+            )
         {
             return Err(invalid());
         }
         for tree in worktrees {
-            if tree
-                .name
-                .strip_prefix("wt-")
-                .and_then(|number| number.parse::<u64>().ok())
-                .is_none_or(|number| number == 0)
-                || tree.path != format!("{}/.worktrees/{}", self.path, tree.name)
-            {
+            let ordinal = removal_worktree_ordinal(&tree.name);
+            if !removal_directory_worktree(&self.path, &tree.name, ordinal, &tree.path) {
                 return Err(invalid());
             }
         }
@@ -169,7 +167,7 @@ impl Workspace {
         let mut paths = vec![(self.id.to_string(), self.path.clone())];
         for agent in agents {
             let slot = agent.id.as_str();
-            if !valid_segment(slot) {
+            if !removal_directory_segment(slot) {
                 return Err(invalid());
             }
             paths.push((
@@ -187,12 +185,7 @@ impl Workspace {
         };
 
         let requested = match (parent, child) {
-            (SandboxStatus::Paused, AgentStatus::Deleting) => {
-                return Some(MajorOpKind::DeleteAgent)
-            }
-            (SandboxStatus::Paused, status) if status != AgentStatus::Deleted => {
-                AdmissionRequest::DeleteAgent(status)
-            }
+            (SandboxStatus::Paused, status) => return paused_removal_child_action(status),
             (SandboxStatus::Active, AgentStatus::Stopped | AgentStatus::Failed) => {
                 AdmissionRequest::DeleteAgent(child)
             }

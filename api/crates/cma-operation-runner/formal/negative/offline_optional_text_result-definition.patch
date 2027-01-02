@@ -1,0 +1,7 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn offline_optional_text_result(a: Option<&str>, b: Option<&str>, same: bool) -> bool {
+-    same <==> ((a is None && b is None) || (a matches Some(a) && b matches Some(b) && a@ == b@))
++    same ==> ((a is None && b is None) || (a matches Some(a) && b matches Some(b) && a@ == b@))
+ }

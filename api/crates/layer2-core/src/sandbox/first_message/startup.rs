@@ -67,7 +67,9 @@ impl FirstMessageRecord {
         first_message_unattempted(&self.startup_shape())
     }
 
-    // formal: blocked — Borrow the exact stored delivery state, attempt fields and terminal evidence. | cross-crate call | Sandbox Domain proves both answers for this record. This function passes the stored state and every field. | sandbox::first_message::startup::tests::every_stored_state_reaches_the_startup_rules_under_its_own_name
+    // formal: no decision — Borrow the stored delivery state, attempt fields and terminal evidence for
+    // cma_sandbox_domain::first_message_shape::{first_message_unattempted, first_message_startup_step}.
+    // Witnesses: every_stored_state_reaches_the_startup_rules_under_its_own_name and startup_shape_preserves_each_stored_field.
     pub(super) fn startup_shape(&self) -> FirstMessageShape<'_> {
         FirstMessageShape {
             state: self.state,
@@ -200,5 +202,47 @@ mod tests {
         assert_eq!(failed, expected);
         failed.fail_startup("invalid time".into()).unwrap();
         assert_eq!(failed, expected);
+    }
+
+    #[test]
+    fn startup_shape_preserves_each_stored_field() {
+        let mut record = FirstMessageRecord::new("projection-fixture", "original message", NOW).unwrap();
+        assert!(record.startup_shape().failure.is_none());
+        record.state = FirstMessageDelivery::Failed;
+        record.attempt = 2;
+        record.recovery_generation = 3;
+        record.fence_sequence = 5;
+        record.dispatch_generation = 7;
+        record.turn_sequence = Some(11);
+        record.dispatch_fenced_at = Some("2026-09-05T00:30:01Z".into());
+        record.write_confirmed_at = Some("2026-09-05T00:30:02Z".into());
+        record.execution_observed_at = Some("2026-09-05T00:30:03Z".into());
+        record.completed_at = Some("2026-09-05T00:30:04Z".into());
+        record.failed_at = Some("2026-09-05T00:30:05Z".into());
+        record.failure = Some(
+            FirstMessageFailure::new(
+                "fixture_failure",
+                "original failure detail",
+                true,
+                "2026-09-05T00:30:06Z",
+            )
+            .unwrap(),
+        );
+
+        let shape = record.startup_shape();
+        assert_eq!(shape.state, FirstMessageDelivery::Failed);
+        assert_eq!((shape.attempt, shape.recovery_generation), (2, 3));
+        assert_eq!((shape.fence_sequence, shape.dispatch_generation), (5, 7));
+        assert_eq!(shape.turn_sequence, Some(11));
+        assert_eq!(shape.dispatch_fenced_at, Some("2026-09-05T00:30:01Z"));
+        assert_eq!(shape.write_confirmed_at, Some("2026-09-05T00:30:02Z"));
+        assert_eq!(shape.execution_observed_at, Some("2026-09-05T00:30:03Z"));
+        assert_eq!(shape.completed_at, Some("2026-09-05T00:30:04Z"));
+        assert_eq!(shape.failed_at, Some("2026-09-05T00:30:05Z"));
+        let failure = shape.failure.unwrap();
+        assert_eq!(failure.code, "fixture_failure");
+        assert_eq!(failure.detail, "original failure detail");
+        assert!(failure.retryable);
+        assert_eq!(failure.occurred_at, "2026-09-05T00:30:06Z");
     }
 }

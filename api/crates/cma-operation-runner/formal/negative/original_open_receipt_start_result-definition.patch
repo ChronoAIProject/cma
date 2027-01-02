@@ -1,0 +1,8 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -240,4 +240,4 @@
+     authority: u64, origin: u64, generation: u64, allowed: bool,
+ ) -> bool {
+-    allowed <==> 0 < generation && origin <= authority
++    allowed ==> 0 < generation && origin <= authority
+ }

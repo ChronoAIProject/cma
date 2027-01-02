@@ -1,0 +1,9 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -483,5 +483,5 @@
+         PublishedOpenReceipt::Exact
+     } else {
+-        PublishedOpenReceipt::Mismatch
++        PublishedOpenReceipt::Exact
+     }
+ }

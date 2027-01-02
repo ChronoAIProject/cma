@@ -18,7 +18,10 @@ pub(super) fn bounded_events<T: Clone>(
         .collect())
 }
 
-// formal: blocked — Read the parent and exact event count and apply the selected sequence. | Locked memory collections | A missing parent or exhausted sequence writes no event; success appends exactly the selected next event. | sandbox::store::memory::workspace_lifecycle::renewal_tests::memory_terminal_frame_appends_before_installing_the_row
+// formal: open — Read the parent presence and existing event count for
+// cma_operation_runner::fenced_timeout::create_workspace_memory_finish::memory_event_sequence.
+// The caller maps the distinct sequence failures before appending under the same lock.
+// Witness: sandbox::store::memory::workspace_lifecycle::renewal_tests::memory_terminal_frame_appends_before_installing_the_row.
 pub(super) fn append_sandbox_event(
     state: &mut State,
     sandbox_id: &SandboxId,

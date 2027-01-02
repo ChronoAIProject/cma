@@ -265,7 +265,7 @@ async fn store_only_paused_delete_emits_zero_runtime_removal_attempts() {
 
 #[test]
 fn remove_request_binds_original_origin_and_current_fence_after_refusals() {
-    use super::removal_request;
+    use super::{removal_request, RemovalClaim, RemoveWorkspacePort, WorkspaceRemoval};
     use crate::sandbox::title_worker::tests::fixtures::{agent, sandbox};
     use layer2_core::sandbox::store::SandboxStoreError;
     use layer2_core::AgentId;
@@ -322,10 +322,59 @@ fn remove_request_binds_original_origin_and_current_fence_after_refusals() {
         Err(SandboxStoreError::Corrupt(message)) if message == "Workspace removal child inventory is inconsistent"
     ));
 
-    let request = removal_request(&workspace, &parent, &lease, origin, &[later, earlier]).unwrap();
-    assert_eq!(request.authority_fence, lease.op_fence);
-    assert_ne!(request.authority_fence, origin);
-    assert_eq!(request.provenance.unwrap().originating_fence, origin);
+    let mut wrong_kind = lease.clone();
+    wrong_kind.op_kind = MajorOpKind::CreateWorkspace;
+    assert!(matches!(
+        removal_request(&workspace, &parent, &wrong_kind, origin, &[]),
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    let worker = native_removal_worker("request-worker");
+    let port = WorkspaceRemoval {
+        worker: &worker,
+        workspace: workspace.clone(),
+        now: SystemTime::UNIX_EPOCH,
+    };
+    let claim = RemovalClaim {
+        lease,
+        originating_fence: 9,
+    };
+    assert_ne!(claim.originating_fence, claim.lease.originating_fence());
+    let mut unbooted = parent.clone();
+    unbooted.runtime.as_mut().unwrap().boot_id = None;
+    assert!(matches!(
+        port.request(
+            &(unbooted, RuntimeHandle("fixture-handle".into())),
+            &claim,
+            &Vec::new()
+        ),
+        Err(SandboxStoreError::SandboxNotReady)
+    ));
+    let request = port
+        .request(
+            &(parent.clone(), RuntimeHandle("fixture-handle".into())),
+            &claim,
+            &vec![later, earlier],
+        )
+        .unwrap();
+    assert_eq!(request.authority_fence, claim.lease.op_fence);
+    assert_ne!(request.authority_fence, claim.originating_fence);
+    let provenance = request.provenance.unwrap();
+    assert_eq!(provenance.originating_fence, claim.originating_fence);
+    assert_eq!(provenance.runtime.sandbox_id, parent.id.as_str());
+    assert_eq!(provenance.runtime.generation, 1);
+    assert_eq!(provenance.runtime.boot_id, "a".repeat(32));
+    let home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap()
+        .identity()
+        .unwrap();
+    assert_eq!(provenance.runtime.home_identity, home);
+    assert!(provenance.workspace_id.is_none());
     assert_eq!(request.request.workspace_id, workspace.id.as_str());
     assert_eq!(request.request.name, workspace.name);
     assert_eq!(
@@ -350,13 +399,7 @@ fn remove_port_budget_distinguishes_forward_time_from_expiry_and_rollback() {
     use crate::sandbox::title_worker::tests::fixtures::sandbox;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
 
-    let worker = WorkspaceWorker::new(
-        WorkspaceWorkerDependencies {
-            store: Arc::new(InMemorySandboxStore::default()),
-            adapter: Arc::new(NoRuntimeAdapter),
-        },
-        WorkspaceWorkerConfig::new("budget-worker", "budget-deployment"),
-    );
+    let worker = native_removal_worker("budget-worker");
     let parent = sandbox();
     let now = SystemTime::now();
     let mut workspace = make_workspace(&parent, "wks_budget", "budget-fixture", &rfc3339_at(now));
@@ -393,4 +436,170 @@ fn remove_port_budget_distinguishes_forward_time_from_expiry_and_rollback() {
     claim.lease.deadline_at_ms = forward_deadline;
     claim.lease.phase = OpExecPhase::FencingRollback;
     assert_eq!(port.sample_budget(&claim), None);
+}
+
+fn native_removal_worker(member: &str) -> Arc<WorkspaceWorker> {
+    WorkspaceWorker::new(
+        WorkspaceWorkerDependencies {
+            store: Arc::new(InMemorySandboxStore::default()),
+            adapter: Arc::new(NoRuntimeAdapter),
+        },
+        WorkspaceWorkerConfig::new(member, "fixture-deployment"),
+    )
+}
+
+#[test]
+fn removal_parent_fields_follow_the_observed_status_owner_capture_and_archive() {
+    use super::{RemoveWorkspacePort, WorkspaceRemoval};
+    use crate::sandbox::title_worker::tests::fixtures::sandbox;
+    use layer2_core::sandbox::retirement_archive::{
+        RetirementArchiveReceipt, RetirementArchiveRequirement,
+    };
+    use layer2_core::sandbox::{SandboxCheckpointCapture, SandboxCheckpointCapturePhase};
+
+    let parent = sandbox();
+    let worker = native_removal_worker("parent-fields-worker");
+    let workspace = make_workspace(
+        &parent,
+        "wks_parent_fields",
+        "parent-fields-fixture",
+        &parent.created_at,
+    );
+    let port = WorkspaceRemoval {
+        worker: &worker,
+        workspace,
+        now: SystemTime::UNIX_EPOCH,
+    };
+    let observed = port.parent_fields(&parent);
+    assert_eq!(observed.status, SandboxStatus::Active);
+    assert_eq!(observed.owner, parent.owner.as_str());
+    assert!(!observed.capturing && !observed.archive_pending);
+
+    let mut changed = parent.clone();
+    changed.status = SandboxStatus::Paused;
+    changed.runtime = None;
+    changed.owner = SubjectId::new("replacement-owner");
+    let observed = port.parent_fields(&changed);
+    assert_eq!(observed.status, SandboxStatus::Paused);
+    assert_eq!(observed.owner, "replacement-owner");
+    assert!(!observed.capturing && !observed.archive_pending);
+
+    let mut capturing = parent.clone();
+    capturing.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
+        capture_id: "capture-fixture".into(),
+        started_at: parent.created_at.clone(),
+        runtime: parent.runtime.clone().unwrap(),
+        checkpoint_epoch: 1,
+        phase: SandboxCheckpointCapturePhase::Capture,
+        work: serde_json::from_value(serde_json::json!({
+            "ready_at": parent.created_at,
+            "next_fence": 1,
+            "attempts": 0,
+        }))
+        .unwrap(),
+    });
+    let observed = port.parent_fields(&capturing);
+    assert!(observed.capturing && !observed.archive_pending);
+
+    let mut archiving = parent.clone();
+    archiving.status = SandboxStatus::Retiring;
+    archiving.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
+        format: 1,
+        operation_id: "00000000-0000-0000-0000-000000000001".into(),
+        plan_sha256: "a".repeat(64),
+        source_sha256: "b".repeat(64),
+        exclusion_sha256: "c".repeat(64),
+        verified: None,
+    });
+    let observed = port.parent_fields(&archiving);
+    assert!(!observed.capturing && observed.archive_pending);
+    archiving
+        .lifecycle
+        .retirement_archive
+        .as_mut()
+        .unwrap()
+        .verified = Some(RetirementArchiveReceipt {
+        manifest_sha256: "c".repeat(64),
+        custody_sha256: "d".repeat(64),
+        verification_sha256: "e".repeat(64),
+    });
+    assert!(!port.parent_fields(&archiving).archive_pending);
+}
+
+#[tokio::test(start_paused = true)]
+async fn removal_port_checks_all_captured_parents_and_refuses_closed_authority() {
+    use super::{RemovalAuthority, RemoveWorkspacePort, WorkspaceRemoval};
+    use crate::sandbox::title_worker::tests::fixtures::sandbox;
+    use layer2_core::sandbox::store::{ClaimedWork, SandboxStoreError, WorkAuthority, WorkLeaseGrant};
+
+    let parent = sandbox();
+    let mut changed = parent.clone();
+    changed.credential.key_generation += 1;
+    let worker = native_removal_worker("parent-authority-worker");
+    let mut workspace = make_workspace(
+        &parent,
+        "wks_parent_authority",
+        "parent-authority-fixture",
+        &parent.created_at,
+    );
+    workspace.status = WorkspaceStatus::Removing;
+    let port = WorkspaceRemoval {
+        worker: &worker,
+        workspace: workspace.clone(),
+        now: SystemTime::UNIX_EPOCH,
+    };
+
+    let authority = |parent: &Sandbox| {
+        WorkAuthority::new(
+            ClaimedWork::Workspace(Box::new(workspace.clone())),
+            tokio::time::Instant::now(),
+        )
+        .with_parent(parent.clone())
+        .unwrap()
+    };
+    let matching = authority(&parent);
+    let different = authority(&changed);
+    let renew = || async { WorkLeaseGrant::new("2027-01-02T12:00:15Z".into(), 15_000).map(Some) };
+
+    matching
+        .run(
+            async {
+                assert!(matches!(
+                    port.parent_authority(&parent),
+                    RemovalAuthority::Current
+                ));
+                assert_eq!(port.check_work_authority(), Ok(()));
+
+                different
+                    .run(
+                        async {
+                            assert!(matches!(
+                                port.parent_authority(&parent),
+                                RemovalAuthority::ParentChanged
+                            ));
+                            assert!(matches!(
+                                port.parent_authority(&changed),
+                                RemovalAuthority::ParentChanged
+                            ));
+                            assert_eq!(port.check_work_authority(), Ok(()));
+                            Ok(())
+                        },
+                        renew,
+                    )
+                    .await?;
+
+                // Completing a nested scope on the same lease closes the
+                // shared validity while the outer scope still holds its snapshot.
+                matching.run(async { Ok(()) }, renew).await?;
+                assert!(matches!(
+                    port.parent_authority(&changed),
+                    RemovalAuthority::Expired
+                ));
+                assert_eq!(port.check_work_authority(), Err(SandboxStoreError::Conflict));
+                Ok(())
+            },
+            renew,
+        )
+        .await
+        .unwrap();
 }

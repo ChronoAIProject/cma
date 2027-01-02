@@ -20,6 +20,7 @@ async fn offline_worktree_materialization_qualifies_original_open() {
         let runtime = sandbox.runtime.take();
         sandbox.status = SandboxStatus::Paused;
         assert_eq!(materialization(&state, id), Ok(None));
+        assert_locked_rows_and_absent_startup(&mut state, id);
         let sandbox = state.sandboxes.values_mut().next().unwrap();
         sandbox.runtime = runtime;
         sandbox.status = SandboxStatus::Active;
@@ -37,6 +38,49 @@ async fn offline_worktree_materialization_qualifies_original_open() {
         AgentStartupPublication::Committed
     );
     assert_ready_proofs(&mut store.lock(), &claim, &proof.effect_key);
+}
+
+fn assert_locked_rows_and_absent_startup(state: &mut State, id: &crate::ids::AgentId) {
+    let captured = state.agents[id].clone();
+    let tree = state.worktrees[&captured.worktree_id].clone();
+    let check = |state: &State| {
+        offline_worktree_materialization(
+            state,
+            &captured,
+            &state.workspaces[&captured.workspace_id],
+            &tree,
+        )
+    };
+    assert_eq!(check(state), Ok(None));
+
+    state.agents.get_mut(id).unwrap().revision += 1;
+    assert_eq!(check(state), Err(SandboxStoreError::Conflict));
+    state.agents.remove(id).unwrap();
+    assert_eq!(check(state), Err(SandboxStoreError::Conflict));
+    state.agents.insert(id.clone(), captured.clone());
+
+    state.worktrees.get_mut(&tree.id).unwrap().revision += 1;
+    assert_eq!(check(state), Err(SandboxStoreError::Conflict));
+    state.worktrees.remove(&tree.id).unwrap();
+    assert_eq!(check(state), Err(SandboxStoreError::Conflict));
+    state.worktrees.insert(tree.id.clone(), tree);
+
+    let startup = state.agent_startup.remove(id).unwrap();
+    let removed = state.worktrees.get_mut(&captured.worktree_id).unwrap();
+    let original_status = removed.status;
+    removed.status = WorktreeStatus::Removed;
+    let branch = removed.branch.clone();
+    assert_eq!(materialization(state, id), Ok(None));
+    state
+        .worktrees
+        .get_mut(&captured.worktree_id)
+        .unwrap()
+        .branch = "cma/other".into();
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    let removed = state.worktrees.get_mut(&captured.worktree_id).unwrap();
+    removed.status = original_status;
+    removed.branch = branch;
+    state.agent_startup.insert(id.clone(), startup);
 }
 
 fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
@@ -84,8 +128,15 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     let expected = Ok(Some(key.to_owned()));
     assert_eq!(materialization(state, id), expected);
 
+    // A completed publication still refuses while any current startup lease survives.
+    let record = state.agent_startup.get_mut(id).unwrap();
+    record.lease = Some(claim.lease.clone());
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    state.agent_startup.get_mut(id).unwrap().lease = None;
+
     let pin = state.agent_startup.get_mut(id).unwrap().open.take();
     assert_eq!(materialization(state, id), expected);
+    assert_published_receipts(state, id, key);
     replace_home(state, &claim.sandbox);
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
     state
@@ -113,6 +164,21 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
             serde_json::from_value(record).unwrap();
         assert_eq!(changed.operation_id, original.operation_id);
         assert_eq!(changed.request_sha256, original.request_sha256);
+        state.agents.get_mut(id).unwrap().work.original_open = Some(changed);
+        assert_eq!(
+            materialization(state, id),
+            Err(SandboxStoreError::Conflict),
+            "{field}"
+        );
+    }
+    for (field, replacement) in [
+        ("request_sha256", serde_json::json!("A".repeat(64))),
+        ("completed_at", serde_json::json!("invalid")),
+    ] {
+        let mut record = serde_json::to_value(&original).unwrap();
+        record[field] = replacement;
+        let changed: crate::sandbox::agent_work::OriginalOpenReceipt =
+            serde_json::from_value(record).unwrap();
         state.agents.get_mut(id).unwrap().work.original_open = Some(changed);
         assert_eq!(
             materialization(state, id),
@@ -152,6 +218,76 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     startup.publication = None;
     startup.open = pin;
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+}
+
+fn assert_published_receipts(state: &mut State, id: &crate::ids::AgentId, key: &str) {
+    let original = state
+        .agents
+        .get_mut(id)
+        .unwrap()
+        .work
+        .original_open
+        .take()
+        .unwrap();
+    let expected = Ok(Some(key.to_owned()));
+    assert_eq!(materialization(state, id), expected);
+
+    let conversation = state.agents[id]
+        .conversation
+        .conversation_id
+        .as_deref()
+        .unwrap();
+    let mut changed = original.clone();
+    changed.completed_at = "1970-01-01T00:00:00Z".into();
+    assert_ne!(changed.completed_at, original.completed_at);
+    assert!(changed.matches(id, conversation));
+    state.agents.get_mut(id).unwrap().work.original_open = Some(changed);
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+
+    state.agents.get_mut(id).unwrap().work.original_open = Some(original.clone());
+    let publication = state
+        .agent_startup
+        .get_mut(id)
+        .unwrap()
+        .publication
+        .as_mut()
+        .unwrap();
+    let generation = std::mem::replace(&mut publication.proof.runtime_generation, 0);
+    assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
+    state
+        .agent_startup
+        .get_mut(id)
+        .unwrap()
+        .publication
+        .as_mut()
+        .unwrap()
+        .proof
+        .runtime_generation = generation;
+    assert_eq!(materialization(state, id), expected);
+
+    let conversation = state.agents[id]
+        .conversation
+        .conversation_id
+        .as_deref()
+        .unwrap();
+    assert!(original.matches(id, conversation));
+    let mut bad_digest = original.clone();
+    bad_digest.request_sha256 = "A".repeat(64);
+    assert!(!bad_digest.matches(id, conversation));
+    let mut bad_time = original.clone();
+    bad_time.completed_at = "2026-02-30T00:00:00Z".into();
+    assert!(!bad_time.matches(id, conversation));
+    assert!(!original.matches(id, "different-conversation"));
+
+    let legacy = crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        format!("agent:{id}:open:v1"),
+        original.request_sha256,
+        original.completed_at,
+    );
+    assert!(legacy.matches(id, conversation));
+    let mut wrong_legacy = legacy.clone();
+    wrong_legacy.operation_id.push_str("-other");
+    assert!(!wrong_legacy.matches(id, conversation));
 }
 
 fn replace_home(state: &mut State, original: &Sandbox) {

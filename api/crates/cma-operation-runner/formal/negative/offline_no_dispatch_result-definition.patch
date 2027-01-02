@@ -1,0 +1,8 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -65,4 +65,4 @@
+ pub open spec fn offline_no_dispatch_result(observed: OfflineDispatch, absent: bool) -> bool {
+-    absent <==> !(observed.original_open || observed.work_lease || observed.work_receipts
++    absent ==> !(observed.original_open || observed.work_lease || observed.work_receipts
+         || observed.cleanup_debt || observed.cleanup_hold || observed.restart_order || observed.skills
+         || observed.warm_conversation || observed.live_skills || observed.recovered_trees

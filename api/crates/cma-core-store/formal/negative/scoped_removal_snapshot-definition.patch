@@ -1,6 +1,6 @@
 --- a/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
 +++ b/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
-@@ -100,4 +100,4 @@
+@@ -45,4 +45,4 @@
      &&& snapshot.custody == custody && snapshot.target_present == target_present
 -    &&& snapshot.successor_id@ == "workspace:"@ + workspace@ + ":remove-after:"@
 -        + unsigned_decimal_representation(observed.2)

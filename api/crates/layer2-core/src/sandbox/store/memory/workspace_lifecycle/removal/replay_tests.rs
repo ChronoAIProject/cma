@@ -213,6 +213,23 @@ async fn verify_claimed_offline_removal(offline_status: SandboxStatus) {
         .save_worktree(previous_revision, tree.clone())
         .await
         .unwrap();
+    {
+        let mut state = store.lock();
+        let mut wrong_status = claimed.clone();
+        wrong_status.status = WorkspaceStatus::Ready;
+        assert_eq!(
+            super::settle_claimed_offline_memory(&mut state, &wrong_status, &at),
+            Err(SandboxStoreError::Conflict)
+        );
+    }
+    if offline_status == SandboxStatus::Retired {
+        let mut invalid = offline_parent.clone();
+        invalid.limits.max_workspaces = 0;
+        store.lock().sandboxes.insert(parent.id.clone(), invalid);
+        assert_eq!(settle().await, Ok(false));
+        assert_eq!(store.sandbox_events(&parent.id, 0, 20).await.unwrap(), offline_events);
+        store.lock().sandboxes.insert(parent.id.clone(), offline_parent.clone());
+    }
     assert_eq!(settle().await, Ok(true));
     let removed = store.get_workspace(&claimed.id).await.unwrap().unwrap();
     assert_eq!(removed.status, WorkspaceStatus::Removed);

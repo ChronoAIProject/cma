@@ -1,11 +1,24 @@
 //! Original Open evidence for Worktree removal while the Sandbox is offline.
 
+use super::open::{observed_lease, observed_proof, observed_tree, observed_workspace};
 use super::*;
+use cma_operation_runner::fenced_timeout::remove_workspace_offline::{
+    removal_directory_worktree, removal_home_identity, removal_worktree_ordinal,
+};
+use cma_operation_runner::fenced_timeout::remove_workspace_store::memory_removal_locked_parent;
+use cma_operation_runner::original_open::{
+    OfflineAgent, OfflineDispatch, OfflineOpenRoute, OfflineParent, OfflineStartup,
+    OfflineStartupJournal, OpenKey, PublishedCheckout, compare_published_open_receipt,
+    offline_no_dispatch, offline_open_pristine, offline_open_reserved, offline_open_route,
+    offline_open_scope, offline_published_checkout, offline_published_entry, offline_startup_lease,
+    offline_startup_unclaimed,
+};
 
 #[cfg(test)]
 mod tests;
 
 /// Read the original Open key from the caller's locked Workspace removal candidate.
+// formal: open — Qualify the locked scope, pristine removed checkout, original lease, pin, published checkout or reserved route. | cma_operation_runner::original_open::{offline_open_scope, offline_open_pristine, offline_startup_lease, offline_open_route, offline_open_reserved}
 pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
     state: &State,
     agent: &Agent,
@@ -15,73 +28,81 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
     use SandboxStoreError::Conflict;
     let sandbox = state.sandboxes.get(&agent.sandbox_id).ok_or(Conflict)?;
     let current = state.workspaces.get(&workspace.id).ok_or(Conflict)?;
-    if state.agents.get(&agent.id) != Some(agent)
-        || state.worktrees.get(&tree.id) != Some(tree)
-        || sandbox.id != agent.sandbox_id
-        || sandbox.owner != agent.owner
-        || sandbox.status != SandboxStatus::Paused
-        || sandbox.runtime.is_some()
-        || workspace.id != agent.workspace_id
-        || workspace.sandbox_id != sandbox.id
-        || workspace.owner != agent.owner
-        || current.id != workspace.id
-        || current.sandbox_id != workspace.sandbox_id
-        || current.owner != workspace.owner
-        || current.created_at != workspace.created_at
-        || current.name != workspace.name
-        || current.path != workspace.path
-        || current.resolved_commit != workspace.resolved_commit
-        || tree.id != agent.worktree_id
-        || tree.agent_id.as_ref() != Some(&agent.id)
-        || tree.workspace_id != workspace.id
-        || tree.sandbox_id != sandbox.id
-        || tree.owner != agent.owner
-        || tree
-            .name
-            .strip_prefix("wt-")
-            .and_then(|number| number.parse::<u64>().ok())
-            .is_none_or(|number| number == 0)
-        || tree.path != format!("{}/.worktrees/{}", workspace.path, tree.name)
-    {
+    let ordinal = removal_worktree_ordinal(&tree.name);
+    let path = removal_directory_worktree(&workspace.path, &tree.name, ordinal, &tree.path);
+    if !offline_open_scope(
+        OfflineParent {
+            id: sandbox.id.as_str(),
+            owner: sandbox.owner.as_str(),
+            status: sandbox.status,
+            runtime: sandbox.runtime.is_some(),
+        },
+        observed_workspace(current),
+        observed_workspace(workspace),
+        OfflineAgent {
+            id: agent.id.as_str(),
+            workspace: agent.workspace_id.as_str(),
+            sandbox: agent.sandbox_id.as_str(),
+            owner: agent.owner.as_str(),
+            tree: agent.worktree_id.as_str(),
+        },
+        observed_tree(tree),
+        memory_removal_locked_parent(state.agents.get(&agent.id), agent, |locked, captured| {
+            locked == captured
+        }),
+        memory_removal_locked_parent(state.worktrees.get(&tree.id), tree, |locked, captured| {
+            locked == captured
+        }),
+        path,
+    ) {
         return Err(Conflict);
     }
-    let already_removed = tree.status == WorktreeStatus::Removed;
     let startup = state.agent_startup.get(&agent.id);
-    if already_removed
-        && agent.has_no_runtime_effects()
-        && never_dispatched(agent)
-        && tree.branch == format!("cma/{}", tree.name)
-        && startup.is_none_or(|startup| {
-            startup.open.is_none()
-                && startup.publication.is_none()
-                && empty_startup_journal(startup)
-                && startup.lease.as_ref().is_none_or(unclaimed_startup)
-        })
-    {
+    let unmaterialized_branch = format!("cma/{}", tree.name);
+    let journal = |startup: &MemoryAgentStartup| OfflineStartupJournal {
+        receiver: startup.receiver_epoch.is_some(),
+        first_release: startup
+            .first_command
+            .as_ref()
+            .is_some_and(|first| first.release_fence.is_some()),
+        first_interruption: startup
+            .first_command
+            .as_ref()
+            .is_some_and(|first| first.interruption.is_some()),
+    };
+    if offline_open_pristine(
+        tree.status,
+        agent.has_no_runtime_effects(),
+        never_dispatched(agent),
+        &tree.branch,
+        &unmaterialized_branch,
+        startup.map(|startup| OfflineStartup {
+            pin: startup.open.is_some(),
+            publication: startup.publication.is_some(),
+            journal: journal(startup),
+            lease_unclaimed: startup.lease.as_ref().map(unclaimed_startup),
+        }),
+    ) {
         return Ok(None);
     }
 
     let startup = startup.ok_or(Conflict)?;
     let publication = startup.publication.as_ref();
-    let lease = publication
-        .map(|prior| &prior.lease)
-        .or(startup.lease.as_ref());
-    if lease.is_some_and(|lease| {
-        lease.op_kind != MajorOpKind::StartAgent
-            || lease.op_id.is_empty()
-            || lease.originating_fence() == 0
-            || lease.originating_fence() > lease.op_fence
-    }) {
-        return Err(Conflict);
-    }
+    let lease = offline_startup_lease(
+        publication.map(|prior| observed_lease(&prior.lease)),
+        startup.lease.as_ref().map(observed_lease),
+    )
+    .map_err(|()| Conflict)?;
 
-    let home_identity = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .and_then(|home| home.identity().ok())
-        .ok_or(Conflict)?;
+    let home_identity = removal_home_identity(
+        sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .map(|home| home.identity()),
+    )
+    .map_err(|_| Conflict)?;
     let pinned_key = startup
         .open
         .as_ref()
@@ -94,138 +115,111 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
                     lease,
                     publication.map(|prior| &prior.proof),
                 )
-                .ok_or(Conflict)?;
-            if agent
-                .work
-                .original_open
-                .as_ref()
-                .is_some_and(|receipt| !pin.matches_offline_receipt(agent, receipt))
-            {
-                return Err(Conflict);
-            }
+                .ok_or(())?;
+            pin.check_offline_receipt(agent, agent.work.original_open.as_ref())?;
             Ok(key)
         })
-        .transpose()?;
+        .transpose();
 
-    if let Some(prior) = publication {
-        if startup.lease.is_some()
-            || prior.home_identity != home_identity
-            || !matches!(
-                tree.status,
-                WorktreeStatus::Ready | WorktreeStatus::Removing | WorktreeStatus::Removed
-            )
-            || prior.ready_tree.base_commit.is_empty()
-            || workspace.resolved_commit.as_ref() != Some(&tree.base_commit)
-            || !published_worktree_matches(prior, agent, tree)
-        {
-            return Err(Conflict);
+    match offline_open_route(pinned_key, publication.is_some(), tree.status) {
+        OfflineOpenRoute::Conflict => return Err(Conflict),
+        OfflineOpenRoute::Pinned(key) => return Ok(key.map(str::to_owned)),
+        OfflineOpenRoute::ReadPublication => {
+            let prior = publication.ok_or(Conflict)?;
+            if !offline_published_entry(
+                startup.lease.is_some(),
+                &prior.home_identity,
+                &home_identity,
+                observed_workspace(workspace),
+                observed_tree(tree),
+                observed_tree(&prior.ready_tree),
+            ) {
+                return Err(Conflict);
+            }
+            return published_worktree_key(prior, agent, tree)
+                .map_err(|()| Conflict)
+                .map(|key| key.map(str::to_owned));
         }
-        return Ok((!already_removed).then(|| prior.proof.effect_key.clone()));
+        OfflineOpenRoute::CheckReservation => {}
     }
 
-    // A pinned Open may have reached the receiver before its reply was lost.
-    if let Some(key) = pinned_key {
-        return Ok((!already_removed).then(|| key.to_owned()));
+    if offline_open_reserved(
+        observed_workspace(workspace),
+        observed_tree(tree),
+        &unmaterialized_branch,
+        journal(startup),
+        lease.is_some_and(|lease| offline_startup_unclaimed(lease, UNCLAIMED_STARTUP)),
+        never_dispatched(agent),
+    ) {
+        Ok(None)
+    } else {
+        Err(Conflict)
     }
-
-    // All numbered startup dispatches pin Open before sending. The unclaimed
-    // admission and the absence of runtime evidence qualify a reserved checkout.
-    if tree.status == WorktreeStatus::Creating
-        && tree.branch == format!("cma/{}", tree.name)
-        && (tree.base_commit.is_empty()
-            || workspace.resolved_commit.as_ref() == Some(&tree.base_commit))
-        && empty_startup_journal(startup)
-        && lease.is_some_and(unclaimed_startup)
-        && never_dispatched(agent)
-    {
-        return Ok(None);
-    }
-    Err(Conflict)
 }
 
-fn published_worktree_matches(
-    prior: &MemoryStartupPublication,
+// formal: open — Construct the exact receipt and compare the stored source, Ready tree and original key. | cma_operation_runner::original_open::{compare_published_open_receipt, offline_published_checkout}
+fn published_worktree_key<'a>(
+    prior: &'a MemoryStartupPublication,
     agent: &Agent,
     tree: &Worktree,
-) -> bool {
-    let ready = &prior.ready_tree;
-    let source = &prior.source_tree;
+) -> Result<Option<&'a str>, ()> {
     let proof = &prior.proof;
-    let Some(receipt) = crate::sandbox::agent_work::OriginalOpenReceipt::from_startup(
+    let receipt = crate::sandbox::agent_work::OriginalOpenReceipt::from_startup(
         prior.lease.op_id.clone(),
         prior.lease.originating_fence(),
         proof,
         prior.event.appended_at.clone(),
-    ) else {
-        return false;
-    };
+    );
+    let receipt = compare_published_open_receipt(
+        receipt.as_ref(),
+        agent.work.original_open.as_ref(),
+        |stored, constructed| stored == constructed,
+    );
     let key = prior
         .lease
         .effect_keys(agent.id.as_str())
         .supervisor_operation_key("open_agent_complete");
-    source.status == WorktreeStatus::Creating
-        && source.branch == format!("cma/{}", source.name)
-        && same_checkout(source, tree)
-        && ready.status == WorktreeStatus::Ready
-        && same_checkout(ready, tree)
-        && ready.branch == tree.branch
-        && proof.agent_id == agent.id
-        && proof.authority_fence == prior.lease.op_fence
-        && proof.effect_key == key.as_str()
-        && proof.worktree_path == tree.path
-        && proof.worktree_branch == tree.branch
-        && tree.branch == format!("cma/{}-{key}", tree.name)
-        && proof.worktree_base_commit == tree.base_commit
-        && agent
-            .work
-            .original_open
-            .as_ref()
-            .is_none_or(|stored| stored == &receipt)
+    let unmaterialized = format!("cma/{}", tree.name);
+    let materialized = format!("{unmaterialized}-{key}");
+    offline_published_checkout(PublishedCheckout {
+        source: observed_tree(&prior.source_tree),
+        ready: observed_tree(&prior.ready_tree),
+        current: observed_tree(tree),
+        proof: observed_proof(proof),
+        expected: OpenKey {
+            effect: key.as_str(),
+            unmaterialized: &unmaterialized,
+            materialized: &materialized,
+        },
+        agent: agent.id.as_str(),
+        fence: prior.lease.op_fence,
+        receipt,
+    })
 }
 
-fn same_checkout(original: &Worktree, current: &Worktree) -> bool {
-    original.id == current.id
-        && original.agent_id == current.agent_id
-        && original.workspace_id == current.workspace_id
-        && original.sandbox_id == current.sandbox_id
-        && original.owner == current.owner
-        && original.name == current.name
-        && original.path == current.path
-        && original.base_commit == current.base_commit
-}
-
+// formal: no decision — Apply the whole unclaimed reservation rule to the actual lease.
 fn unclaimed_startup(lease: &ActiveOpLease) -> bool {
-    lease.op_kind == MajorOpKind::StartAgent
-        && !lease.op_id.is_empty()
-        && lease.owner_member == UNCLAIMED_STARTUP
-        && lease.op_fence == 1
-        && lease.originating_fence() == 1
-        && lease.phase == OpExecPhase::Executing
+    offline_startup_unclaimed(observed_lease(lease), UNCLAIMED_STARTUP)
 }
 
-fn empty_startup_journal(startup: &MemoryAgentStartup) -> bool {
-    startup.receiver_epoch.is_none()
-        && startup
-            .first_command
-            .as_ref()
-            .is_none_or(|first| first.release_fence.is_none() && first.interruption.is_none())
-}
-
+// formal: no decision — Project every retained dispatch and recovery field from the original Agent.
 fn never_dispatched(agent: &Agent) -> bool {
-    agent.work.original_open.is_none()
-        && agent.work.lease.is_none()
-        && agent.work.receipts.is_empty()
-        && agent.work.cleanup_debt.is_empty()
-        && agent.work.cleanup_not_before.is_none()
-        && agent.work.pre_restart_command_order.is_none()
-        && agent.work.resolved_skills.is_none()
-        && agent.work.warm_conversation_id.is_none()
-        && agent.work.live_skills.is_empty()
-        && agent.work.worktree_recoveries.is_empty()
-        && agent.ready_at.is_none()
-        && agent.conversation.conversation_id.is_none()
-        && agent.conversation.runtime_generation.is_none()
-        && agent.conversation.active_turn.is_none()
-        && agent.conversation.operation.is_none()
-        && agent.conversation.queued_messages.is_empty()
+    offline_no_dispatch(OfflineDispatch {
+        original_open: agent.work.original_open.is_some(),
+        work_lease: agent.work.lease.is_some(),
+        work_receipts: !agent.work.receipts.is_empty(),
+        cleanup_debt: !agent.work.cleanup_debt.is_empty(),
+        cleanup_hold: agent.work.cleanup_not_before.is_some(),
+        restart_order: agent.work.pre_restart_command_order.is_some(),
+        skills: agent.work.resolved_skills.is_some(),
+        warm_conversation: agent.work.warm_conversation_id.is_some(),
+        live_skills: !agent.work.live_skills.is_empty(),
+        recovered_trees: !agent.work.worktree_recoveries.is_empty(),
+        ready: agent.ready_at.is_some(),
+        conversation: agent.conversation.conversation_id.is_some(),
+        generation: agent.conversation.runtime_generation.is_some(),
+        active_turn: agent.conversation.active_turn.is_some(),
+        operation: agent.conversation.operation.is_some(),
+        queued: !agent.conversation.queued_messages.is_empty(),
+    })
 }

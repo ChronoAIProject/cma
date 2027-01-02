@@ -107,6 +107,9 @@ fn workspace_removal_keeps_exact_agent_and_worktree_victims() {
 
 #[test]
 fn workspace_removal_requires_the_guarded_memory_delete_publication() {
+    use crate::profiles::{SkillRef, SkillSource};
+    use crate::sandbox::{AgentCleanupDebt, AgentSkillInstallation};
+
     let mut child = agent("agt_delete_publication", "original-conversation", 1);
     child.status = AgentStatus::Deleted;
     child.deleted_at = Some(NOW.to_owned());
@@ -172,6 +175,32 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
     record_agent_delete_witness(&mut state, &lease, &child).unwrap();
     state.agents.insert(child.id.clone(), child.clone());
     assert!(qualified_child_delete(&state, &child));
+
+    let mut unfinished = child.clone();
+    unfinished.work.cleanup_debt.push(AgentCleanupDebt::open(
+        "fixture-open".into(),
+        "a".repeat(64),
+    ));
+    assert!(!qualified_child_delete(&state, &unfinished));
+    unfinished.work.cleanup_debt.clear();
+    unfinished.work.cleanup_not_before = Some(NOW.into());
+    assert!(!qualified_child_delete(&state, &unfinished));
+    unfinished.work.cleanup_not_before = None;
+    assert!(qualified_child_delete(&state, &unfinished));
+
+    let pending = AgentSkillInstallation::new(SkillRef {
+        source: SkillSource::Ornn,
+        id: crate::SkillId("fixture-skill".into()),
+        version: Some("1".into()),
+    });
+    let mut installed = pending.clone();
+    installed.status = AgentSkillInstallStatus::Installed;
+    unfinished.work.live_skills = vec![pending.clone(), installed.clone()];
+    assert!(qualified_child_delete(&state, &unfinished));
+    unfinished.work.live_skills = vec![installed, pending];
+    assert!(!qualified_child_delete(&state, &unfinished));
+    unfinished.work.live_skills[1].status = AgentSkillInstallStatus::Failed;
+    assert!(qualified_child_delete(&state, &unfinished));
 
     let mut other = child.clone();
     other.hydrate_operation_fence(lease.op_fence + 1);
@@ -415,6 +444,7 @@ async fn active_workspace_removal_orders_victim_validation_and_child_controls() 
         (true, true, false, false),
         (true, false, false, false),
         (true, false, true, false),
+        (false, false, true, false),
         (false, false, false, false),
         (false, false, false, true),
     ] {
@@ -496,6 +526,26 @@ async fn active_workspace_removal_orders_victim_validation_and_child_controls() 
         if !terminal {
             assert_eq!(store.lock().agents.get(&child.id), Some(&child));
         }
+        if !terminal && !mismatch && !corrupt {
+            let captured = store.lock().sandboxes.remove(&parent.id).unwrap();
+            assert_eq!(
+                store
+                    .advance_workspace_removal_children(&claimed, &parent, &lease, NOW)
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            );
+            let mut changed = captured.clone();
+            changed.last_activity_at = "2026-12-02T00:00:00Z".into();
+            store.lock().sandboxes.insert(changed.id.clone(), changed);
+            assert_eq!(
+                store
+                    .advance_workspace_removal_children(&claimed, &captured, &lease, NOW)
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_eq!(store.lock().agents.get(&child.id), Some(&child));
+            store.lock().sandboxes.insert(captured.id.clone(), captured);
+        }
         let result = store
             .advance_workspace_removal_children(&claimed, &parent, &lease, NOW)
             .await;
@@ -516,7 +566,7 @@ async fn active_workspace_removal_orders_victim_validation_and_child_controls() 
         if !terminal {
             let state = store.lock();
             let stored = &state.agents[&child.id];
-            if rollback || corrupt {
+            if rollback || corrupt || mismatch {
                 assert_eq!(stored, &child);
             } else {
                 assert_eq!(stored.status, AgentStatus::Stopping);
@@ -615,4 +665,235 @@ async fn memory_removal_writer_restarts_only_canonical_unpinned_custody_at_deadl
         }
         assert_eq!(next_lease.originating_fence(), next.originating_fence);
     }
+}
+
+#[test]
+fn claimed_children_can_settle_offline_accepts_removed_or_a_live_agent() {
+    let parent = sandbox();
+    let workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_offline_children".into()),
+            revision: 1,
+        },
+    );
+    let mut live = agent("agt_live", "live-conversation", 1);
+    live.status = AgentStatus::Starting;
+    let mut deleted = agent("agt_deleted", "deleted-conversation", 1);
+    deleted.status = AgentStatus::Deleted;
+    let mut state = State::default();
+    state.agents.insert(live.id.clone(), live.clone());
+    state.agents.insert(deleted.id.clone(), deleted.clone());
+    let mut effect =
+        admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+    assert!(claimed_children_can_settle_offline(&state, &effect));
+
+    let removed = offline_tree(
+        "wkt_removed",
+        &workspace,
+        &parent,
+        WorktreeStatus::Removed,
+        Some(deleted.id.clone()),
+    );
+    state
+        .worktrees
+        .insert(removed.id.clone(), removed.clone());
+    effect.worktrees = vec![removed.id.clone()];
+    assert!(claimed_children_can_settle_offline(&state, &effect));
+
+    let ready_live = offline_tree(
+        "wkt_ready_live",
+        &workspace,
+        &parent,
+        WorktreeStatus::Ready,
+        Some(live.id.clone()),
+    );
+    state
+        .worktrees
+        .insert(ready_live.id.clone(), ready_live.clone());
+    effect.worktrees = vec![ready_live.id.clone()];
+    assert!(claimed_children_can_settle_offline(&state, &effect));
+
+    let ready_deleted = offline_tree(
+        "wkt_ready_deleted",
+        &workspace,
+        &parent,
+        WorktreeStatus::Ready,
+        Some(deleted.id.clone()),
+    );
+    state
+        .worktrees
+        .insert(ready_deleted.id.clone(), ready_deleted.clone());
+    effect.worktrees = vec![ready_deleted.id.clone()];
+    assert!(!claimed_children_can_settle_offline(&state, &effect));
+
+    let ready_unlinked = offline_tree(
+        "wkt_ready_unlinked",
+        &workspace,
+        &parent,
+        WorktreeStatus::Ready,
+        None,
+    );
+    state
+        .worktrees
+        .insert(ready_unlinked.id.clone(), ready_unlinked.clone());
+    effect.worktrees = vec![ready_unlinked.id];
+    assert!(!claimed_children_can_settle_offline(&state, &effect));
+
+    effect.worktrees = vec![ready_live.id, ready_deleted.id];
+    assert!(!claimed_children_can_settle_offline(&state, &effect));
+}
+
+fn offline_tree(
+    id: &str,
+    workspace: &Workspace,
+    parent: &Sandbox,
+    status: WorktreeStatus,
+    agent_id: Option<AgentId>,
+) -> Worktree {
+    Worktree {
+        id: WorktreeId(id.into()),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        name: id.into(),
+        path: format!("{}/.worktrees/{id}", workspace.path),
+        branch: format!("cma/{id}"),
+        base_commit: "a".repeat(40),
+        status,
+        agent_id,
+        revision: 1,
+    }
+}
+
+#[test]
+fn matched_claimed_victims_are_terminal_reads_agents_before_worktrees() {
+    let parent = sandbox();
+    let mut workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_terminal_victims".into()),
+            revision: 1,
+        },
+    );
+    workspace.status = WorkspaceStatus::Removing;
+    let mut effect =
+        admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+    let state = State::default();
+    assert!(super::matched_claimed_victims_are_terminal(&state, &effect));
+
+    let ready = offline_tree(
+        "wkt_ready",
+        &workspace,
+        &parent,
+        WorktreeStatus::Ready,
+        None,
+    );
+    let mut state = State::default();
+    state.worktrees.insert(ready.id.clone(), ready.clone());
+    effect.agents.clear();
+    effect.worktrees = vec![ready.id.clone()];
+    assert!(!super::matched_claimed_victims_are_terminal(&state, &effect));
+
+    let removed = offline_tree(
+        "wkt_removed",
+        &workspace,
+        &parent,
+        WorktreeStatus::Removed,
+        None,
+    );
+    state.worktrees.insert(removed.id.clone(), removed.clone());
+    effect.worktrees = vec![removed.id.clone()];
+    assert!(super::matched_claimed_victims_are_terminal(&state, &effect));
+
+    let child = agent("agt_live", "live-conversation", 1);
+    state.agents.insert(child.id.clone(), child.clone());
+    effect.agents = vec![child.id.clone()];
+    effect.worktrees = vec![WorktreeId("wkt_absent".into())];
+    assert!(!super::matched_claimed_victims_are_terminal(&state, &effect));
+}
+
+#[test]
+fn validate_claimed_removal_lease_requires_a_valid_lease_at_the_origin_fence() {
+    let parent = sandbox();
+    let mut workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_claimed_removal_lease".into()),
+            revision: 1,
+        },
+    );
+    workspace
+        .transition(WorkspaceStatus::Removing, NOW.into(), None)
+        .unwrap();
+    workspace.revision = 8;
+    let mut effect =
+        admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+    assert_eq!(effect.originating_fence, effect.lease.originating_fence());
+    assert!(super::validate_claimed_removal_lease(&workspace, &effect).is_ok());
+
+    effect.originating_fence = effect.lease.originating_fence() + 1;
+    assert_eq!(
+        super::validate_claimed_removal_lease(&workspace, &effect),
+        Err(SandboxStoreError::Conflict)
+    );
+
+    effect.originating_fence = effect.lease.originating_fence();
+    workspace.status = WorkspaceStatus::Ready;
+    assert_eq!(
+        super::validate_claimed_removal_lease(&workspace, &effect),
+        Err(SandboxStoreError::Conflict)
+    );
+}
+
+#[test]
+fn claimed_terminal_facade_refuses_drift_corruption_and_incomplete_finality() {
+    let parent = sandbox();
+    let mut workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_claimed_terminal".into()),
+            revision: 1,
+        },
+    );
+    workspace.status = WorkspaceStatus::Removing;
+    let mut effect =
+        admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+    let first = offline_tree(
+        "wkt_first",
+        &workspace,
+        &parent,
+        WorktreeStatus::Removed,
+        None,
+    );
+    let last = offline_tree(
+        "wkt_last",
+        &workspace,
+        &parent,
+        WorktreeStatus::Removed,
+        None,
+    );
+    let mut outside = offline_tree(
+        "wkt_outside",
+        &workspace,
+        &parent,
+        WorktreeStatus::Ready,
+        None,
+    );
+    outside.workspace_id = WorkspaceId("wks_outside".into());
+    let mut state = State::default();
+    state.worktrees.insert(last.id.clone(), last.clone());
+    state.worktrees.insert(first.id.clone(), first.clone());
+    state.worktrees.insert(outside.id.clone(), outside);
+    effect.worktrees = vec![first.id.clone(), last.id.clone()];
+    assert!(claimed_victims_are_terminal(&state, &workspace, &effect));
+
+    effect.worktrees.swap(0, 1);
+    assert!(!claimed_victims_are_terminal(&state, &workspace, &effect));
+    effect.worktrees.swap(0, 1);
+    state.worktrees.get_mut(&last.id).unwrap().status = WorktreeStatus::Ready;
+    assert!(!claimed_victims_are_terminal(&state, &workspace, &effect));
+    state.worktrees.get_mut(&last.id).unwrap().status = WorktreeStatus::Removed;
+    state.worktrees.get_mut(&last.id).unwrap().owner = crate::SubjectId("other-owner".into());
+    assert!(!claimed_victims_are_terminal(&state, &workspace, &effect));
 }

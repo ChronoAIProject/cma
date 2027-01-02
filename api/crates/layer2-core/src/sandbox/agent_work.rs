@@ -177,7 +177,11 @@ impl OriginalOpenReceipt {
         proof: &crate::sandbox::store::AgentStartupReady,
         completed_at: String,
     ) -> Option<Self> {
-        if proof.authority_fence < originating_fence || proof.runtime_generation == 0 {
+        if !cma_operation_runner::original_open::original_open_receipt_start(
+            proof.authority_fence,
+            originating_fence,
+            proof.runtime_generation,
+        ) {
             return None;
         }
         let receipt = Self {
@@ -196,33 +200,41 @@ impl OriginalOpenReceipt {
             .then_some(receipt)
     }
 
+    // formal: open — Validate the recorded digest/time and check exactly the numbered or historical Open identity. | cma_operation_runner::original_open::{original_open_receipt_validation, original_open_receipt_identity}
     pub(in crate::sandbox) fn matches(&self, agent_id: &AgentId, conversation_id: &str) -> bool {
-        if self.request_sha256.len() != 64
-            || !self
-                .request_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || crate::seconds_from_rfc3339(&self.completed_at).is_none()
-        {
-            return false;
-        }
-        match &self.startup {
-            Some(startup) => {
-                startup.originating_fence > 0
-                    && !startup.operation_id.trim().is_empty()
-                    && !startup.conversation_id.trim().is_empty()
-                    && startup.conversation_id == conversation_id
-                    && crate::operation_keys::DeterministicKeyTree::new(
+        use cma_operation_runner::original_open::{
+            NumberedOpenReceipt, OriginalOpenIdentity, original_open_receipt_identity,
+            original_open_receipt_validation,
+        };
+
+        original_open_receipt_validation(&self.request_sha256, &self.completed_at, || {
+            match &self.startup {
+                Some(startup) => {
+                    let expected = crate::operation_keys::DeterministicKeyTree::new(
                         agent_id.as_str(),
                         &startup.operation_id,
                         startup.originating_fence,
                     )
-                    .supervisor_operation_key("open_agent_complete")
-                    .as_str()
-                        == self.operation_id
+                    .supervisor_operation_key("open_agent_complete");
+                    original_open_receipt_identity(
+                        &self.operation_id,
+                        conversation_id,
+                        OriginalOpenIdentity::Numbered(NumberedOpenReceipt {
+                            origin: startup.originating_fence,
+                            admitted_operation_nonblank: cma_types::nonblank(&startup.operation_id),
+                            conversation_nonblank: cma_types::nonblank(&startup.conversation_id),
+                            conversation: &startup.conversation_id,
+                            expected_effect: expected.as_str(),
+                        }),
+                    )
+                }
+                None => original_open_receipt_identity(
+                    &self.operation_id,
+                    conversation_id,
+                    OriginalOpenIdentity::Legacy(&format!("agent:{agent_id}:open:v1")),
+                ),
             }
-            None => self.operation_id == format!("agent:{agent_id}:open:v1"),
-        }
+        })
     }
 }
 

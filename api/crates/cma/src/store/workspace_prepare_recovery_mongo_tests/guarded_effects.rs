@@ -823,3 +823,171 @@ async fn claimed_workspace_removal_settles_paused_and_retired_parents() {
         f.drop_database().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn uncertain_claimed_offline_removal_requires_the_exact_workspace_readback() {
+    for drift in [false, true] {
+        verify_uncertain_claimed_offline_removal(drift).await;
+    }
+}
+
+async fn verify_uncertain_claimed_offline_removal(drift: bool) {
+    use layer2_core::sandbox::SandboxEventKind;
+    use mongodb::options::{ReadConcern, WriteConcern};
+    use std::sync::Condvar;
+    use tokio::sync::Notify;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let name = format!("claimed_offline_ack_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    let peer = Client::with_options(options.clone()).unwrap();
+    options.app_name = Some(name.clone());
+    let commands = Arc::new(Mutex::new(Vec::<(String, Document)>::new()));
+    let monitor = Arc::clone(&commands);
+    let reached = Arc::new(Notify::new());
+    let commit_replied = Arc::clone(&reached);
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = Arc::clone(&gate);
+    options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+        CommandEvent::Started(event)
+            if event.command_name == "commitTransaction"
+                || event.command.get_str("find").ok() == Some("workspaces") =>
+        {
+            monitor
+                .lock()
+                .unwrap()
+                .push((event.command_name, event.command));
+        }
+        CommandEvent::Succeeded(event)
+            if event.command_name == "commitTransaction"
+                && event.reply.contains_key("writeConcernError")
+                && monitor
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(command, _)| command == "commitTransaction")
+                    .count()
+                    == 5 =>
+        {
+            commit_replied.notify_one();
+            let (released, _) = release
+                .1
+                .wait_timeout_while(
+                    release.0.lock().unwrap(),
+                    Duration::from_secs(15),
+                    |released| !*released,
+                )
+                .unwrap();
+            assert!(*released, "release the commit reply after the readback is ready");
+        }
+        _ => {}
+    }));
+    let traced = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&traced, &name).await.unwrap();
+    let f = Fixture::seed(peer.clone(), name, store, Arc::default(), true, true).await;
+    let mut retired = sandbox(
+        f.parent.id.as_str(),
+        f.parent.owner.as_str(),
+        &f.parent.name,
+        SandboxStatus::Paused,
+        "fixture",
+    );
+    retired.status = SandboxStatus::Retired;
+    retired.retired_at = Some(NOW.into());
+    retired.lifecycle.checkpoints.latest = None;
+    retired.validate().unwrap();
+    let fields = crate::store::sandboxes::sandbox_replacement_fields(&retired).unwrap();
+    update(&f.store.sandboxes, retired.id.as_str(), doc! {"$set": fields}).await;
+    let (_, _, _, previous_events) = f.snapshot().await;
+    commands.lock().unwrap().clear();
+
+    let admin = peer.database("admin");
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": {"times": 5},
+            "data": {
+                "appName": &f.name,
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": {
+                    "code": 50_i32, "codeName": "MaxTimeMSExpired",
+                    "errmsg": "synthetic uncertain claimed offline removal",
+                },
+            },
+        })
+        .await
+        .unwrap();
+    let store = f.store.clone();
+    let claimed = f.claimed.clone();
+    let worker = tokio::spawn(async move {
+        store
+            .settle_offline_workspace_work(&claimed, layer2_core::now_rfc3339())
+            .await
+    });
+    let rows = peer.database(&f.name).collection::<Document>("workspaces");
+    let visible = tokio::time::timeout(Duration::from_secs(5), async {
+        reached.notified().await;
+        while rows
+            .find_one(doc! {"_id": f.claimed.id.as_str(), "status": "removed"})
+            .read_concern(ReadConcern::majority())
+            .await?
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if drift {
+            let changed = rows
+                .update_one(
+                    doc! {"_id": f.claimed.id.as_str(), "status": "removed"},
+                    doc! {"$inc": {"revision": 1_i64, "record.revision": 1_i64}},
+                )
+                .write_concern(WriteConcern::majority())
+                .await?;
+            assert_eq!(changed.modified_count, 1);
+        }
+        Ok::<(), mongodb::error::Error>(())
+    })
+    .await;
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_one();
+    let result = worker.await;
+    admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    let commands = std::mem::take(&mut *commands.lock().unwrap());
+    let (row, _, _, events) = f.snapshot().await;
+    let claimed_id = f.claimed.id.clone();
+    let claimed_revision = f.claimed.revision;
+    f.drop_database().await;
+
+    visible.expect("the offline removal must become majority visible").unwrap();
+    let removed = crate::store::workspaces::read_workspace(&row).unwrap();
+    assert_eq!(removed.status, WorkspaceStatus::Removed);
+    assert_eq!(removed.revision, claimed_revision + 1 + u64::from(drift));
+    if drift {
+        assert!(matches!(result.unwrap(), Err(SandboxStoreError::Unavailable(detail))
+            if detail.starts_with("workspace removal admission commit remained unknown:")));
+    } else {
+        assert_eq!(result.unwrap(), Ok(true));
+    }
+    assert!(events.starts_with(&previous_events));
+    let [event] = &events[previous_events.len()..] else {
+        panic!("expected one WorkspaceRemoved event");
+    };
+    assert_eq!(event.kind, SandboxEventKind::WorkspaceRemoved { workspace_id: claimed_id.clone() });
+    let first_commit = commands.iter().position(|(command, _)| command == "commitTransaction").unwrap();
+    let tail = &commands[first_commit..];
+    assert_eq!(tail.len(), 6, "expected five commits and one exact readback");
+    let first = &tail[0].1;
+    for (name, command) in &tail[..5] {
+        assert_eq!(name, "commitTransaction");
+        assert_eq!(command.get("lsid"), first.get("lsid"));
+        assert_eq!(command.get("txnNumber"), first.get("txnNumber"));
+    }
+    let (read_name, readback) = &tail[5];
+    assert_eq!(read_name, "find");
+    assert_eq!(readback.get_document("filter").unwrap(), &doc! {"_id": claimed_id.as_str()});
+    assert!(!readback.contains_key("autocommit"));
+}

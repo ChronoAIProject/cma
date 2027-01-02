@@ -14,7 +14,10 @@ use crate::sandbox::{
     AgentStatus, SandboxReviveCause, TypedFailure, WorkspaceOrigin, WorkspaceStatus, WorktreeStatus,
 };
 use cma_operation_runner::fenced_timeout::remove_workspace_rules::{
-    removal_pin_children, removal_pin_target, removal_publication_allowed,
+    removal_pin_children, removal_pin_target,
+};
+use cma_operation_runner::fenced_timeout::remove_workspace_store::{
+    removal_offline_result_from_store, workspace_memory_pin, RemovalOfflineObservation, WorkspaceMemoryPin,
 };
 use cma_operation_runner::memory_write::{
     memory_workspace_renewal, memory_workspace_renewal_expiry, MemoryWorkspaceRenewal,
@@ -151,11 +154,12 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
     ) -> Result<bool, SandboxStoreError> {
         let mut state = self.lock();
         check_memory_claim(&state, claimed, workspace_clock_ms()?)?;
-        match settle_claimed_offline_memory(&mut state, claimed, &at) {
-            Ok(workspace) => Ok(workspace.status == WorkspaceStatus::Removed),
-            Err(SandboxStoreError::SandboxNotReady) => Ok(false),
-            Err(error) => Err(error),
-        }
+        let observed = match settle_claimed_offline_memory(&mut state, claimed, &at) {
+            Ok(workspace) => RemovalOfflineObservation::Workspace(workspace.status),
+            Err(SandboxStoreError::SandboxNotReady) => RemovalOfflineObservation::ParentNotReady,
+            Err(error) => RemovalOfflineObservation::Error(error),
+        };
+        removal_offline_result_from_store(observed)
     }
 
     // formal: blocked — Apply the selected rollback phase under the memory lock. | Locked aggregate lookup and clock sample | Only current executing custody at or after the deadline advances the selected phase through memory_expiry_write. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_expiry_fence_updates_only_current_phase, sandbox::store::memory::workspace_lifecycle::renewal_tests::workspace_removal_first_memory_pin_requires_a_live_deadline
@@ -188,28 +192,31 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let now = workspace_clock_ms()?;
         let effect = check_memory_operation(&state, claimed, lease, now)?;
         let target = memory_target(&state, claimed, parent)?;
-        if !removal_pin_target(
+        let target_allowed = removal_pin_target(
             lease.phase,
             now,
             lease.deadline_at_ms,
             effect.target.as_ref().map(target_authority),
             target_authority(&target),
-        ) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if lease.op_kind == MajorOpKind::RemoveWorkspace {
-            let mut ids: Vec<_> = removal_agents
-                .iter()
-                .map(|agent| agent.id.as_str())
-                .collect();
-            ids.sort_unstable();
-            let admitted: Vec<_> = effect.agents.iter().map(|id| id.as_str()).collect();
-            if !removal_pin_children(
-                &admitted,
-                &ids,
-                claimed_victims_are_terminal(&state, claimed, effect),
-            ) {
-                return Err(SandboxStoreError::Conflict);
+        );
+        match workspace_memory_pin(lease.op_kind, target_allowed) {
+            WorkspaceMemoryPin::Conflict => return Err(SandboxStoreError::Conflict),
+            WorkspaceMemoryPin::Pin => {}
+            WorkspaceMemoryPin::InspectRemovalVictims => {
+                let mut entries: Vec<_> = removal_agents
+                    .iter()
+                    .map(|agent| (agent.id.as_str(), ()))
+                    .collect();
+                cma_types::content_digest::order::sort_entries(&mut entries);
+                let ids: Vec<_> = entries.into_iter().map(|(id, ())| id).collect();
+                let admitted: Vec<_> = effect.agents.iter().map(|id| id.as_str()).collect();
+                if !removal_pin_children(
+                    &admitted,
+                    &ids,
+                    claimed_victims_are_terminal(&state, claimed, effect),
+                ) {
+                    return Err(SandboxStoreError::Conflict);
+                }
             }
         }
         state
@@ -327,7 +334,10 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         Ok(workspace)
     }
 
-    // formal: blocked — Authorize the exact stored pin under the state lock, then use removal_publication_allowed before writing the existing terminal row and event. | workspace_removal_first_memory_pin_requires_a_live_deadline
+    // formal: open — The locked publication authority precedes the removal gate and lazy finality read.
+    // cma_operation_runner::fenced_timeout::remove_workspace_store::memory_removal_publication
+    // checks the original kind and cutoff before reading admitted victims.
+    // Witness: workspace_removal_first_memory_pin_requires_a_live_deadline.
     async fn publish_workspace_removal(
         &self,
         claimed: &Workspace,
@@ -338,12 +348,12 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
         let effect = authorize_memory_publication(&state, claimed, parent, lease, now)?;
-        if !removal_publication_allowed(
+        if !cma_operation_runner::fenced_timeout::remove_workspace_store::memory_removal_publication(
             lease.op_kind,
             lease.phase,
             now,
             lease.deadline_at_ms,
-            claimed_victims_are_terminal(&state, claimed, effect),
+            || claimed_victims_are_terminal(&state, claimed, effect),
         ) {
             return Err(SandboxStoreError::Conflict);
         }

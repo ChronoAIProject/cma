@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/fold.rs
++++ b/src/workspace_removal_children/fold.rs
+@@ -61,3 +61,3 @@
+         Observation::WorktreeRow(Some(row)) => Action::DecodeWorktree(row),
+-        Observation::WorktreeRow(None) => Action::ReadAgent,
++        Observation::WorktreeRow(None) => Action::CheckBacklinks,
+         Observation::Worktree(Ok(scoped)) => {

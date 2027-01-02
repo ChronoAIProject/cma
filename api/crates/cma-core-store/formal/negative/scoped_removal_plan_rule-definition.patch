@@ -1,6 +1,6 @@
 --- a/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
 +++ b/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
-@@ -110,3 +110,3 @@
+@@ -55,3 +55,3 @@
  ) -> bool {
 -    exists |snapshot: RemovalSnapshot|
 +    target_present || exists |snapshot: RemovalSnapshot|

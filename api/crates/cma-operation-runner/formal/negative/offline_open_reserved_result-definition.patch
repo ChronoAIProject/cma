@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -232,5 +232,5 @@
+     journal: OfflineStartupJournal, unclaimed: bool, never_dispatched: bool, reserved: bool,
+ ) -> bool {
+-    reserved <==> tree.status is Creating && tree.branch@ == unmaterialized@
++    reserved ==> tree.status is Creating && tree.branch@ == unmaterialized@
+         && (tree.base@.len() == 0 || (workspace.commit matches Some(commit) && commit@ == tree.base@))
+         && offline_empty_journal(journal) && unclaimed && never_dispatched

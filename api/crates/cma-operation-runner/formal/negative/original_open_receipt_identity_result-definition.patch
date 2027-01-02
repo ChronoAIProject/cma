@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -246,5 +246,5 @@
+     key: &str, conversation: &str, binding: OriginalOpenIdentity<'_>, accepted: bool,
+ ) -> bool {
+-    accepted <==> match binding {
++    accepted ==> match binding {
+         OriginalOpenIdentity::Legacy(expected) => key@ == expected@,
+         OriginalOpenIdentity::Numbered(row) => row.origin != 0 && row.admitted_operation_nonblank

@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -223,5 +223,5 @@
+         && row.proof.branch@ == row.current.branch@ && row.current.branch@ == row.expected.materialized@
+         && row.proof.base@ == row.current.base@;
+-    if !exact { key is Err } else {
++    if !exact { key is Err || key == Ok(None) } else {
+         if row.current.status is Removed { key == Ok(None) } else { key == Ok(Some(row.proof.key)) }
+     }
