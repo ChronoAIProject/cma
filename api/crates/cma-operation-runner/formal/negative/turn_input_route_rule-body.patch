@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_input_rules.rs
++++ b/src/fenced_timeout/turn_input_rules.rs
+@@ -180,3 +180,3 @@
+             Input::Message(input, order, metadata, task) => {
+-                if task.is_some() && !held {
++                if task.is_some() && held {
+                     Next::TaskRequiresClaim

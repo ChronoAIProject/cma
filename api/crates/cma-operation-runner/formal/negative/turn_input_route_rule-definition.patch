@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_input_rules_spec.rs
++++ b/src/fenced_timeout/turn_input_rules_spec.rs
+@@ -61,3 +61,3 @@
+             Input::Interrupt => result == Next::Interrupt,
+-            Input::Approval(id, decision) => result == Next::Approval(id, decision),
++            Input::Approval(id, decision) => result is Approval,
+         },

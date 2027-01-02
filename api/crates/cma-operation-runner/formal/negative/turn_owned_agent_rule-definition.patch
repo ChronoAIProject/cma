@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_input_rules_spec.rs
++++ b/src/fenced_timeout/turn_input_rules_spec.rs
+@@ -101,3 +101,3 @@
+             if identity.id@ == requested@ {
+-                result == Next::CheckPersonal(identity, agent)
++                result is CheckPersonal
+             } else {
