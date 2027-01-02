@@ -4,17 +4,43 @@ use vstd::prelude::*;
 
 verus! {
     pub fn terminal_fold_keeps_both_tails_and_the_first_refusal() {
-        let exact = workspace_terminal_victims(&[1u64, 2], &[3u64, 4],
-            |agent: &u64| -> (answer: bool) ensures answer <==> *agent <= 2 { *agent <= 2 },
-            |tree: &u64| -> (answer: WorktreeStatus) ensures answer is Removed { WorktreeStatus::Removed });
-        let agent_tail = workspace_terminal_victims(&[1u64, 2, 5], &[3u64, 4],
-            |agent: &u64| -> (answer: bool) ensures answer <==> *agent <= 2 { *agent <= 2 },
-            |_: &u64| -> (answer: WorktreeStatus) requires false { WorktreeStatus::Removed });
-        let worktree_tail = workspace_terminal_victims(&[1u64, 2], &[3u64, 4, 5],
-            |_: &u64| -> (answer: bool) ensures answer { true },
-            |tree: &u64| -> (answer: WorktreeStatus) ensures (*tree <= 4 && answer is Removed) || (*tree > 4 && answer is Ready) {
-                if *tree <= 4 { WorktreeStatus::Removed } else { WorktreeStatus::Ready }
-            });
+        let agents: &[u64] = &[1, 2];
+        let worktrees: &[u64] = &[3, 4];
+        let extra_agents: &[u64] = &[1, 2, 5];
+        let extra_worktrees: &[u64] = &[3, 4, 5];
+        let settled = |agent: &u64| -> (answer: bool) ensures answer <==> *agent <= 2 {
+            *agent <= 2
+        };
+        let status = |tree: &u64| -> (answer: WorktreeStatus)
+            ensures (*tree <= 4 && answer is Removed) || (*tree > 4 && answer is Ready)
+        {
+            if *tree <= 4 { WorktreeStatus::Removed } else { WorktreeStatus::Ready }
+        };
+        let unreachable_status = |_: &u64| -> (answer: WorktreeStatus) requires false {
+            WorktreeStatus::Removed
+        };
+
+        let _ = settled(&agents[0]);
+        let _ = settled(&agents[1]);
+        let _ = status(&worktrees[0]);
+        let _ = status(&worktrees[1]);
+
+        proof {
+            assert(settled_agent_prefix(agents, settled, 2));
+            assert(removed_worktree_prefix(worktrees, status, 2));
+
+            assert(extra_agents@[2] == 5);
+            assert(!settled.ensures((&extra_agents@[2],), true));
+            assert(!settled_agent_prefix(extra_agents, settled, 3));
+
+            assert(extra_worktrees@[2] == 5);
+            assert(!status.ensures((&extra_worktrees@[2],), WorktreeStatus::Removed));
+            assert(!removed_worktree_prefix(extra_worktrees, status, 3));
+        }
+
+        let exact = workspace_terminal_victims(agents, worktrees, settled, status);
+        let agent_tail = workspace_terminal_victims(extra_agents, worktrees, settled, unreachable_status);
+        let worktree_tail = workspace_terminal_victims(agents, extra_worktrees, settled, status);
         assert(exact && !agent_tail && !worktree_tail); // checks workspace_terminal_result as workspace_terminal_result with workspace_removal_terminal_client::terminal_fold_keeps_both_tails_and_the_first_refusal in workspace_removal_terminal::terminal_fold_keeps_both_tails_and_the_first_refusal
     }
 
