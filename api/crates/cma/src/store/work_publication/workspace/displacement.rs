@@ -173,7 +173,7 @@ fn captured_pod_matches(
 }
 
 // formal: no decision — Forward the original operation and physical Pod coordinates.
-fn project_captured_pod<'a>(
+pub(in crate::store) fn project_captured_pod<'a>(
     operation: &'a str,
     pod: &'a layer3_adapter::RetainedRuntimePod,
 ) -> WorkspaceCapturedPod<'a> {
