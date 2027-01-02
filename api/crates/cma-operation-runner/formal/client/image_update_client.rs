@@ -1650,21 +1650,58 @@ proof fn image_memory_parent_has_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bo
 }
 
 pub fn check_image_immutable_target(parts: Option<(&[u8], bool)>) {
-    use cma_operation_runner::fenced_timeout::image_update_rules::image_immutable_target;
+    use cma_operation_runner::fenced_timeout::image_update_rules::{image_immutable_target, image_name_byte};
     let valid = image_immutable_target(parts);
     let ghost exact = parts matches Some((name, digest)) && digest && 0 < name.len() <= 2_048
         && (forall|i: int| 0 <= i < name.len() ==> {
-            let byte = #[trigger] name[i];
+            let byte = #[trigger] name@[i];
             (48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122)
                 || (i > 0 && i + 1 < name.len()
                     && (byte == 45 || byte == 46 || byte == 47 || byte == 58 || byte == 95)
-                    && !(byte == 47 && name[i-1] == 47))
+                    && !(byte == 47 && name@[i-1] == 47))
         });
+    proof {
+        if let Some((name, _)) = parts {
+            if valid {
+                assert forall|i: int| 0 <= i < name.len() implies {
+                    let byte = #[trigger] name@[i];
+                    (48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122)
+                        || (i > 0 && i + 1 < name.len()
+                            && (byte == 45 || byte == 46 || byte == 47 || byte == 58 || byte == 95)
+                            && !(byte == 47 && name@[i-1] == 47))
+                } by {
+                    assert(image_name_byte(name@, i));
+                };
+            }
+            if exact {
+                assert forall|i: int| 0 <= i < name.len() implies #[trigger] image_name_byte(name@, i) by {
+                    let byte = name@[i];
+                    assert((48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122)
+                        || (i > 0 && i + 1 < name.len()
+                            && (byte == 45 || byte == 46 || byte == 47 || byte == 58 || byte == 95)
+                            && !(byte == 47 && name@[i-1] == 47)));
+                };
+            }
+        }
+    }
+    assert(valid <==> exact);
     let absent = image_immutable_target(None);
-    let empty = image_immutable_target(Some((&[], true)));
-    let good = image_immutable_target(Some((&[65u8], true)));
-    let wrong = image_immutable_target(Some((&[65u8], false)));
-    assert((valid <==> exact) && !absent && !empty && good && !wrong); // checks image_immutable_target_result with image_update_client::check_image_immutable_target in fenced_timeout::image_update::immutable_target_rejects_malformed_names_and_bad_digests
+    let blank: &[u8] = &[];
+    let one: &[u8] = &[65u8];
+    proof {
+        assert(blank@.len() == 0);
+        assert(one@.len() == 1 && one@[0] == 65);
+        assert forall|i: int| 0 <= i < one.len() implies #[trigger] image_name_byte(one@, i) by {
+            assert(i == 0);
+        };
+    }
+    let empty = image_immutable_target(Some((blank, true)));
+    let good = image_immutable_target(Some((one, true)));
+    let wrong = image_immutable_target(Some((one, false)));
+    assert(!absent);
+    assert(!empty);
+    assert(!wrong);
+    assert(good); // checks image_immutable_target_result with image_update_client::check_image_immutable_target in fenced_timeout::image_update::immutable_target_rejects_malformed_names_and_bad_digests
 }
 
 pub fn check_image_recovery_guard(qualified: bool, sandbox: &str, fence: u64) {
