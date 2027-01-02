@@ -8,7 +8,7 @@ use cma_core_store::sandbox_transactions::image_update_permit::{
     PermitDeadline, PermitRoute, PredecessorIdentity, RefreshFields, TransitionIdentity,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
-use layer3_adapter::RuntimeTransitionAction;
+use cma_sandbox_contract::runtime::RuntimeTransitionAction;
 use vstd::prelude::*;
 
 verus! {

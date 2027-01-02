@@ -1,8 +1,4 @@
 use cma_operation_runner::removal::*;
-use cma_sandbox_domain::{
-    lease::{MajorOpKind, OpExecPhase},
-    status::{SandboxStatus, WorkspaceStatus},
-};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 
 verus! {

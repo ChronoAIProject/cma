@@ -1,7 +1,7 @@
 //! The stored permit coordinates for each image update effect.
 
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
-use layer3_adapter::RuntimeTransitionAction;
+use cma_sandbox_contract::runtime::RuntimeTransitionAction;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

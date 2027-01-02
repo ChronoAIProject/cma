@@ -8,7 +8,33 @@
       "package": "cma-kit-mongo",
       "version": "0.1.0",
       "library": "cma_kit_mongo",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_core_store",
+      "caller_kind": "lib",
+      "alias": "cma_operation_runner",
+      "package": "cma-operation-runner",
+      "version": "0.1.0",
+      "library": "cma_operation_runner",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_core_store",
+      "caller_kind": "lib",
+      "alias": "cma_sandbox_contract",
+      "package": "cma-sandbox-contract",
+      "version": "0.1.0",
+      "library": "cma_sandbox_contract",
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -18,7 +44,9 @@
       "package": "cma-sandbox-domain",
       "version": "0.1.0",
       "library": "cma_sandbox_domain",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     }
   ]

@@ -1,5 +1,4 @@
 use cma_operation_runner::fenced_timeout::*;
-use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{
     OpenAgentCompleteEvidence, OpenAgentCompleteReplyEvidence, PreparedAgentResources,
     ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
