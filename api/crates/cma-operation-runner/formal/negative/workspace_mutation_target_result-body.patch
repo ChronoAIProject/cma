@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime.rs
++++ b/src/fenced_timeout/create_workspace_runtime.rs
+@@ -131,3 +131,3 @@
+         home,
+-        originating_fence,
++        originating_fence: generation,
+     }

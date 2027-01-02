@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup_spec.rs
++++ b/src/fenced_timeout/create_workspace_setup_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn initialize_commands_result(preparation: Seq<String>, credentials: Seq<String>, commands: Seq<String>) -> bool {
+-    commands == preparation + credentials
++    commands == preparation + credentials || commands == credentials + preparation
+ }

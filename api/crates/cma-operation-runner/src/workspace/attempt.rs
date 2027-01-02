@@ -60,7 +60,7 @@ pub trait InitializationPort: Sync {
     type Refusal: Send;
     type Error: Send;
 
-    fn sample_budget(&self) -> Option<Duration>;
+    fn sample_budget(&self) -> Result<Option<Duration>, Self::Error>;
     fn transfer_prepared(&self) -> impl Future<Output = Result<bool, Self::Error>> + Send;
     fn resolve_target(
         &self,
@@ -68,12 +68,32 @@ pub trait InitializationPort: Sync {
     fn pin_target(
         &self,
         target: &Self::Target,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    ) -> impl Future<Output = Result<InitializationPin<()>, Self::Error>> + Send;
     fn send(
         &self,
         target: Self::Target,
         budget: Duration,
     ) -> impl Future<Output = Result<Option<Self::Reply>, Self::Error>> + Send;
+}
+
+/// The result of a read or pin within the admitted initialization target.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InitializationPin<T> {
+    Proceed(T),
+    FenceExpired,
+}
+
+// Rule — The pin may proceed only with the exact observed budget. A genuine elapsed budget fences; a sampling error is returned unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initialization_pin_budget_result(observed, result)))]
+pub fn initialization_pin_budget<B, E>(
+    observed: Result<Option<B>, E>,
+) -> Result<InitializationPin<B>, E> {
+    match observed {
+        Ok(Some(budget)) => Ok(InitializationPin::Proceed(budget)),
+        Ok(None) => Ok(InitializationPin::FenceExpired),
+        Err(error) => Err(error),
+    }
 }
 
 /// The effects completed before publication, or the exact reason dispatch stopped.
@@ -108,7 +128,7 @@ pub fn initialization_send_action<Reply, Refusal>(
     }
 }
 
-// formal: blocked — The async ports observe and apply effect_opening, effect_budget, prepared_effect, initialization_target_action and initialization_send_action. Pin before the second clock sample and send only with its budget. | workspace_attempt::initialization_keeps_the_effect_order_and_exact_second_budget
+// formal: blocked — The async ports observe and apply effect_opening, effect_budget, prepared_effect, initialization_target_action and initialization_send_action. Pin before the second clock sample and send only with its budget. A failed sample or pin returns without fencing; only a genuine elapsed observation fences. | workspace_attempt::initialization_keeps_the_effect_order_and_exact_second_budget
 pub async fn prepare_initialization<P: InitializationPort>(
     port: &P,
     phase: OpExecPhase,
@@ -118,7 +138,7 @@ pub async fn prepare_initialization<P: InitializationPort>(
     if effect_opening(rollback_phase(phase)) == EffectOpening::WaitForCleanup {
         return Ok(WaitForCleanup);
     }
-    if effect_budget(port.sample_budget()) == EffectBudget::FenceExpired {
+    if effect_budget(port.sample_budget()?) == EffectBudget::FenceExpired {
         return Ok(FenceExpired);
     }
     if prepared_effect(port.transfer_prepared().await?) == PreparedEffect::Settled {
@@ -128,8 +148,11 @@ pub async fn prepare_initialization<P: InitializationPort>(
         Ok(target) => target,
         Err(refused) => return Ok(refused),
     };
-    port.pin_target(&target).await?;
-    let EffectBudget::Proceed(budget) = effect_budget(port.sample_budget()) else {
+    match port.pin_target(&target).await? {
+        InitializationPin::Proceed(()) => {}
+        InitializationPin::FenceExpired => return Ok(FenceExpired),
+    }
+    let EffectBudget::Proceed(budget) = effect_budget(port.sample_budget()?) else {
         return Ok(FenceExpired);
     };
     Ok(initialization_send_action(port.send(target, budget).await?))
@@ -151,7 +174,10 @@ pub trait InitializationSettlement: InitializationPort {
     fn observe(&self, reply: Self::Reply) -> InitializationReply<Self::Context, Self::ReplyError>;
     fn workspace_fields(&self) -> (&str, &str, &str);
     fn reply_error<'a>(&self, error: &'a Self::ReplyError) -> RuntimeReply<'a>;
-    fn construct(&self, receipt: InitializeWorkspaceResponse) -> Option<Self::Workspace>;
+    fn construct(
+        &self,
+        receipt: InitializeWorkspaceResponse,
+    ) -> Result<Self::Workspace, Self::Error>;
     fn conflict(&self) -> Self::Error;
     fn wait_for_cleanup(self) -> impl Future<Output = Result<(), Self::Error>> + Send;
     fn fence_expired(self) -> impl Future<Output = Result<(), Self::Error>> + Send;
@@ -180,7 +206,7 @@ pub trait InitializationSettlement: InitializationPort {
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
-// formal: blocked — The async port executes prepare_initialization, classify_runtime_initialization, construction_input and initialization_publication in order and applies the selected effect. | workspace_attempt::initialization_applies_one_settlement_after_dispatch
+// formal: blocked — The async port executes prepare_initialization, classify_runtime_initialization, construction_input and initialization_publication in order and applies the selected effect. A failed construction stops before publication or retry. | workspace_attempt::initialization_applies_one_settlement_after_dispatch
 pub async fn run_initialization<P: InitializationSettlement>(
     port: P,
     phase: OpExecPhase,
@@ -204,8 +230,11 @@ pub async fn run_initialization<P: InitializationSettlement>(
     let (id, name, path) = port.workspace_fields();
     let outcome =
         classify_runtime_initialization(request.request_identity(), id, name, path, evidence);
-    let constructed = construction_input(outcome, reply)
-        .map(|accepted| accepted.and_then(|receipt| port.construct(receipt)));
+    let constructed = match construction_input(outcome, reply) {
+        Ok(Some(receipt)) => Ok(Some(port.construct(receipt)?)),
+        Ok(None) => Ok(None),
+        Err(error) => Err(error),
+    };
     match initialization_publication(outcome, constructed) {
         Publication::Conflict => Err(port.conflict()),
         Publication::Discard(error) => port.publish_discard(context, error).await,

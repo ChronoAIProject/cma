@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_terminal_frame.rs
++++ b/src/fenced_timeout/create_workspace_terminal_frame.rs
+@@ -87,3 +87,3 @@
+     let attempt = attempt?;
+-    if attempt != operation {
++    if attempt == operation {
+         return None;

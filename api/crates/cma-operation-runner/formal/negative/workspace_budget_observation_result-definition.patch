@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime_spec.rs
++++ b/src/fenced_timeout/create_workspace_runtime_spec.rs
+@@ -82,3 +82,3 @@
+             Some(remaining) => result == Ok(Some(remaining)),
+-            None => result == Err(invalid),
++            None => result == Err(invalid) || result == Ok(None),
+         }

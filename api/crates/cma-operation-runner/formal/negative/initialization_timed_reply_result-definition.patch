@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup_spec.rs
++++ b/src/fenced_timeout/create_workspace_setup_spec.rs
+@@ -87,3 +87,3 @@
+         Ok(reply_value) => reply == Ok(Some(reply_value)),
+-        Err(error) => reply == Err(error),
++        Err(error) => reply == Err(error) || reply == Ok(None),
+     }

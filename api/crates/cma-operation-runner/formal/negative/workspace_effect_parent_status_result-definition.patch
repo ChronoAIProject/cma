@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime_spec.rs
++++ b/src/fenced_timeout/create_workspace_runtime_spec.rs
+@@ -24,3 +24,3 @@
+         && (policy.parent.status is Active || workspace_bootstrap_eligible(policy, BootstrapUse::Prepare));
+-    (status == Some(policy.parent.status) <==> allowed) && (status is None <==> !allowed)
++    (status is Some <==> allowed) && (status is None <==> !allowed)
+ }

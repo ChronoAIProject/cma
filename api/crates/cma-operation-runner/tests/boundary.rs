@@ -314,3 +314,9 @@ mod receiver_claim_rules;
 
 #[path = "boundary/receiver_custody_rules.rs"]
 mod receiver_custody_rules;
+
+mod create_workspace_runtime;
+
+mod create_workspace_setup;
+
+mod create_workspace_terminal_frame;

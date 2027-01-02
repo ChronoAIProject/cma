@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime.rs
++++ b/src/fenced_timeout/create_workspace_runtime.rs
+@@ -185,3 +185,3 @@
+ ) -> Result<Option<B>, E> {
+-    if sampled_ns > i128::from(deadline_ms) * 1_000_000 {
++    if sampled_ns >= i128::from(deadline_ms) * 1_000_000 {
+         return Ok(None);

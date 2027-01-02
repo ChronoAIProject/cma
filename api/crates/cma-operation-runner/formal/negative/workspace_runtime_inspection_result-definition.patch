@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/create_workspace_runtime_spec.rs
++++ b/src/fenced_timeout/create_workspace_runtime_spec.rs
+@@ -17,4 +17,4 @@
+     &&& (action is ParentRetired <==> retired)
+-    &&& (action is Inspect <==> !retired && inspect)
+-    &&& (action is NotReady <==> !retired && !inspect)
++    &&& (action is Inspect ==> !retired && inspect)
++    &&& (!retired && !inspect ==> action is NotReady)
+ }

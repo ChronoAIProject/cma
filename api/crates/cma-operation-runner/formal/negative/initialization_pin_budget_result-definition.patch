@@ -1,0 +1,7 @@
+--- a/src/workspace/attempt_spec.rs
++++ b/src/workspace/attempt_spec.rs
+@@ -47,3 +47,3 @@
+         Ok(None) => result == Ok(InitializationPin::FenceExpired),
+-        Err(error) => result == Err(error),
++        Err(error) => result == Err(error) || result == Ok(InitializationPin::FenceExpired),
+     }

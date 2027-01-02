@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup_spec.rs
++++ b/src/fenced_timeout/create_workspace_setup_spec.rs
+@@ -67,3 +67,3 @@
+     (result is Some <==> workspace_valid_commit(commit))
+-        && (result matches Some(bytes) ==> workspace_resolved_commit_bytes(commit, bytes@))
++        && (result matches Some(bytes) ==> workspace_resolved_commit_bytes(commit, bytes@) || bytes@ == commit.spec_bytes())
+ }

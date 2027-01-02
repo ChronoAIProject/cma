@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup.rs
++++ b/src/fenced_timeout/create_workspace_setup.rs
+@@ -259,3 +259,3 @@
+     match observed {
+-        Some(reply) => reply,
++        Some(_) => Err(expired),
+         None => Err(expired),

@@ -1,6 +1,6 @@
 use cma_operation_runner::workspace::attempt::{
-    prepare_initialization, run_initialization, InitializationAttempt, InitializationPort,
-    InitializationReply, InitializationSettlement,
+    initialization_pin_budget, prepare_initialization, run_initialization, InitializationAttempt,
+    InitializationPin, InitializationPort, InitializationReply, InitializationSettlement,
 };
 use cma_operation_runner::workspace::runtime::RuntimeReply;
 use cma_runtime_wire::{
@@ -20,26 +20,26 @@ use std::{
 
 struct Port {
     order: Arc<Mutex<Vec<&'static str>>>,
-    budgets: Mutex<VecDeque<Option<Duration>>>,
+    budgets: Mutex<VecDeque<Result<Option<Duration>, &'static str>>>,
     prepared: bool,
     refused: bool,
-    pin_error: bool,
+    pin: Result<InitializationPin<()>, &'static str>,
     timeout: bool,
     reply: Result<InitializeWorkspaceResponse, ReplyError>,
-    workspace: Option<u64>,
+    workspace: Result<u64, &'static str>,
 }
 
 impl Port {
     fn new(budgets: impl IntoIterator<Item = Option<Duration>>) -> Self {
         Self {
             order: Arc::default(),
-            budgets: Mutex::new(budgets.into_iter().collect()),
+            budgets: Mutex::new(budgets.into_iter().map(Ok).collect()),
             prepared: false,
             refused: false,
-            pin_error: false,
+            pin: Ok(InitializationPin::Proceed(())),
             timeout: false,
             reply: Ok(receipt(9)),
-            workspace: Some(61),
+            workspace: Ok(61),
         }
     }
 
@@ -54,7 +54,7 @@ impl InitializationPort for Port {
     type Refusal = &'static str;
     type Error = &'static str;
 
-    fn sample_budget(&self) -> Option<Duration> {
+    fn sample_budget(&self) -> Result<Option<Duration>, Self::Error> {
         self.record("budget");
         self.budgets.lock().unwrap().pop_front().unwrap()
     }
@@ -73,13 +73,16 @@ impl InitializationPort for Port {
         }
     }
 
-    async fn pin_target(&self, target: &Self::Target) -> Result<(), Self::Error> {
+    async fn pin_target(
+        &self,
+        target: &Self::Target,
+    ) -> Result<InitializationPin<()>, Self::Error> {
         self.record("pin");
         assert_eq!(*target, 41);
-        if self.pin_error {
-            Err("stale target")
-        } else {
-            Ok(())
+        match &self.pin {
+            Ok(InitializationPin::Proceed(())) => Ok(InitializationPin::Proceed(())),
+            Ok(InitializationPin::FenceExpired) => Ok(InitializationPin::FenceExpired),
+            Err(error) => Err(*error),
         }
     }
 
@@ -91,7 +94,11 @@ impl InitializationPort for Port {
         self.record("send");
         assert_eq!(target, 41);
         assert_eq!(budget, Duration::from_nanos(17));
-        Ok((!self.timeout).then_some(53))
+        if self.timeout {
+            Err("RPC timed out")
+        } else {
+            Ok(Some(53))
+        }
     }
 }
 
@@ -137,7 +144,7 @@ async fn initialization_keeps_the_effect_order_and_exact_second_budget() {
     );
 
     let mut stale = Port::new([first]);
-    stale.pin_error = true;
+    stale.pin = Err("stale target");
     assert!(matches!(
         prepare_initialization(&stale, OpExecPhase::Executing).await,
         Err("stale target")
@@ -162,7 +169,7 @@ async fn initialization_keeps_the_effect_order_and_exact_second_budget() {
         port.timeout = timeout;
         let result = prepare_initialization(&port, OpExecPhase::Executing).await;
         if timeout {
-            assert!(matches!(result, Ok(FenceExpired)));
+            assert!(matches!(result, Err("RPC timed out")));
         } else {
             assert!(matches!(result, Ok(Dispatched(53))));
         }
@@ -256,7 +263,7 @@ impl InitializationSettlement for Port {
         }
     }
 
-    fn construct(&self, response: InitializeWorkspaceResponse) -> Option<u64> {
+    fn construct(&self, response: InitializeWorkspaceResponse) -> Result<u64, Self::Error> {
         self.record("construct");
         assert_eq!(response, receipt(9));
         self.workspace
@@ -313,30 +320,35 @@ async fn initialization_applies_one_settlement_after_dispatch() {
     let first = Some(Duration::from_millis(2));
     let second = Some(Duration::from_nanos(17));
     for (reply, workspace, calls, result) in [
+        (Ok(receipt(9)), Ok(61), &["construct", "ready"][..], Ok(())),
         (
             Ok(receipt(9)),
-            Some(61),
-            &["construct", "ready"][..],
+            Err("corrupt construction"),
+            &["construct"],
+            Err("corrupt construction"),
+        ),
+        (Ok(receipt(8)), Ok(61), &["retry invalid"], Ok(())),
+        (
+            Err(discard(9)),
+            Err("unused construction"),
+            &["discard"],
             Ok(()),
         ),
         (
-            Ok(receipt(9)),
-            None,
-            &["construct", "retry invalid"],
+            Err(discard(8)),
+            Err("unused construction"),
+            &["retry unavailable"],
             Ok(()),
         ),
-        (Ok(receipt(8)), Some(61), &["retry invalid"], Ok(())),
-        (Err(discard(9)), None, &["discard"], Ok(())),
-        (Err(discard(8)), None, &["retry unavailable"], Ok(())),
         (
             Err(ReplyError::Unavailable),
-            None,
+            Err("unused construction"),
             &["retry unavailable"],
             Ok(()),
         ),
         (
             Err(ReplyError::Stale),
-            None,
+            Err("unused construction"),
             &["conflict"],
             Err("stale reply"),
         ),
@@ -439,4 +451,94 @@ fn inspection_retry_requires_conclusive_retirement_to_stop() {
     assert!(inspection_retry("workspace_parent_retired", true));
     assert!(inspection_retry("workspace_dependency_unavailable", false));
     assert!(inspection_retry("workspace_parent_retired_extra", false));
+}
+
+#[tokio::test]
+async fn initialization_read_failures_never_select_settlement() {
+    let first = Some(Duration::from_millis(2));
+    let second = Some(Duration::from_nanos(17));
+    assert_eq!(
+        initialization_pin_budget::<u64, &str>(Ok(Some(7))),
+        Ok(InitializationPin::Proceed(7))
+    );
+    assert_eq!(
+        initialization_pin_budget::<u64, &str>(Ok(None)),
+        Ok(InitializationPin::FenceExpired)
+    );
+    assert_eq!(
+        initialization_pin_budget::<u64, &str>(Err("invalid budget")),
+        Err("invalid budget")
+    );
+    for (port, expected, calls) in [
+        (
+            {
+                let port = Port::new([first, second]);
+                port.budgets.lock().unwrap()[0] = Err("invalid first sample");
+                port
+            },
+            Err("invalid first sample"),
+            &["budget"][..],
+        ),
+        (
+            {
+                let port = Port::new([first, second]);
+                port.budgets.lock().unwrap()[1] = Err("invalid second sample");
+                port
+            },
+            Err("invalid second sample"),
+            &["budget", "transfer", "resolve", "pin", "budget"][..],
+        ),
+        (
+            {
+                let mut port = Port::new([first, second]);
+                port.pin = Err("capture observation failed");
+                port
+            },
+            Err("capture observation failed"),
+            &["budget", "transfer", "resolve", "pin"][..],
+        ),
+        (
+            {
+                let mut port = Port::new([first, second]);
+                port.pin = Ok(InitializationPin::FenceExpired);
+                port
+            },
+            Ok(()),
+            &["budget", "transfer", "resolve", "pin", "fence"][..],
+        ),
+        (
+            {
+                let mut port = Port::new([first, second]);
+                port.timeout = true;
+                port
+            },
+            Err("RPC timed out"),
+            &["budget", "transfer", "resolve", "pin", "budget", "send"][..],
+        ),
+        (
+            {
+                let mut port = Port::new([first, second]);
+                port.workspace = Err("corrupt construction");
+                port
+            },
+            Err("corrupt construction"),
+            &[
+                "budget",
+                "transfer",
+                "resolve",
+                "pin",
+                "budget",
+                "send",
+                "observe",
+                "construct",
+            ][..],
+        ),
+    ] {
+        let recorded = Arc::clone(&port.order);
+        assert_eq!(
+            run_initialization(port, OpExecPhase::Executing).await,
+            expected
+        );
+        assert_eq!(recorded.lock().unwrap().as_slice(), calls);
+    }
 }

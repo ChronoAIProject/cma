@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime.rs
++++ b/src/fenced_timeout/create_workspace_runtime.rs
+@@ -75,3 +75,3 @@
+     {
+-        Some(parent.status)
++        Some(SandboxStatus::Paused)
+     } else {

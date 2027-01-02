@@ -1,0 +1,7 @@
+--- a/src/workspace/attempt.rs
++++ b/src/workspace/attempt.rs
+@@ -94,3 +94,3 @@
+         Ok(None) => Ok(InitializationPin::FenceExpired),
+-        Err(error) => Err(error),
++        Err(_) => Ok(InitializationPin::FenceExpired),
+     }

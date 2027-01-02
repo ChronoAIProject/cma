@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_terminal_frame_spec.rs
++++ b/src/fenced_timeout/create_workspace_terminal_frame_spec.rs
+@@ -16,3 +16,2 @@
+         && frame.revision as int == revision as int + 1
+-        && frame.ready_at == if next is Ready { Some(at) } else { ready_at }
+         && frame.removed_at == if next is Removed { Some(at) } else { removed_at })

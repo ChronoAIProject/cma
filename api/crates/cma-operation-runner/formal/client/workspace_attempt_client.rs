@@ -1,5 +1,5 @@
 use cma_operation_runner::workspace::attempt::{
-    initialization_request_allowed, initialization_send_action, initialization_target_action,
+    initialization_pin_budget, initialization_request_allowed, initialization_send_action, initialization_target_action, InitializationPin,
     inspection_retry, setup_timeouts, InitializationAttempt,
 };
 
@@ -40,6 +40,13 @@ pub fn check_initialization_send_action<Reply>(observed: Option<Reply>) {
     let result = initialization_send_action::<Reply, ()>(observed);
     assert((observed is Some) ==> result == InitializationAttempt::Dispatched(observed->Some_0)); // checks initialization_send_action_result with check_initialization_send_action in workspace_attempt::initialization_keeps_the_effect_order_and_exact_second_budget
     assert((observed is None) ==> result is FenceExpired);
+}
+
+pub fn check_initialization_pin_budget() {
+    let available = initialization_pin_budget::<u64,u64>(Ok(Some(7)));
+    let expired = initialization_pin_budget::<u64,u64>(Ok(None));
+    let invalid = initialization_pin_budget::<u64,u64>(Err(13));
+    assert(available == Ok(InitializationPin::Proceed(7)) && expired == Ok(InitializationPin::FenceExpired) && invalid == Err(13)); // checks initialization_pin_budget_result with check_initialization_pin_budget in workspace_attempt::initialization_read_failures_never_select_settlement
 }
 
 }

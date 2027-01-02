@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_setup_spec.rs
++++ b/src/fenced_timeout/create_workspace_setup_spec.rs
+@@ -75,3 +75,2 @@
+             &&& (p.source is Replace <==> source is Snapshot || source is PublicSnapshot)
+-            &&& (p.source matches InitializeSourceWrite::Replace(received) ==> received == source_commit)
+         })

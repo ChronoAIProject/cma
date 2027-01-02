@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_terminal_frame_spec.rs
++++ b/src/fenced_timeout/create_workspace_terminal_frame_spec.rs
+@@ -25,3 +25,2 @@
+         && (plan.source_commit is Replace <==> failure is None && source is Snapshot)
+-        && (plan.source_commit matches WorkspaceRecoverySourceWrite::Replace(commit) ==> source == WorkspaceRecoverySource::Snapshot(commit))
+         && (plan.source_commit is Keep <==> failure is Some || source is Other))

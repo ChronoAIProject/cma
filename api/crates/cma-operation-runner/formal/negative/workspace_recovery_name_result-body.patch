@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_terminal_frame.rs
++++ b/src/fenced_timeout/create_workspace_terminal_frame.rs
+@@ -112,3 +112,3 @@
+         Ok(_) => Err(mismatch),
+-        Err(error) => Err(error),
++        Err(_) => Err(mismatch),
+     }

@@ -828,3 +828,12 @@ mod receiver_claim_rules;
 
 #[path = "receiver_custody_rules_client.rs"]
 mod receiver_custody_rules;
+
+#[path = "create_workspace_runtime_client.rs"]
+mod create_workspace_runtime_client;
+
+#[path = "create_workspace_setup_client.rs"]
+mod create_workspace_setup_client;
+
+#[path = "create_workspace_terminal_frame_client.rs"]
+mod create_workspace_terminal_frame_client;

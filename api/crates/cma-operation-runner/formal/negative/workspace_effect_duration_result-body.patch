@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime.rs
++++ b/src/fenced_timeout/create_workspace_runtime.rs
+@@ -162,3 +162,3 @@
+     let remaining = deadline_ns.checked_sub(now_epoch_ns)?;
+-    if remaining < 0 {
++    if remaining <= 0 {
+         return None;

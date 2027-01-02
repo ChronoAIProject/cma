@@ -41,4 +41,12 @@ pub open spec fn initialization_send_action_result<Reply, Refusal>(
     &&& (observed is Some ==> result == InitializationAttempt::Dispatched(observed->Some_0))
 }
 
+pub open spec fn initialization_pin_budget_result<B,E>(observed: Result<Option<B>,E>, result: Result<InitializationPin<B>,E>) -> bool {
+    match observed {
+        Ok(Some(budget)) => result == Ok(InitializationPin::Proceed(budget)),
+        Ok(None) => result == Ok(InitializationPin::FenceExpired),
+        Err(error) => result == Err(error),
+    }
+}
+
 }

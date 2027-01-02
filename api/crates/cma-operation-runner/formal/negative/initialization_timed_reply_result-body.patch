@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup.rs
++++ b/src/fenced_timeout/create_workspace_setup.rs
+@@ -269,3 +269,3 @@
+         Ok(reply) => Ok(Some(reply)),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+     }
