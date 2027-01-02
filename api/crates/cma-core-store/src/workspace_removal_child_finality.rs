@@ -1,7 +1,9 @@
 //! Qualify historical and numbered Workspace removal victims.
 
 use cma_operation_runner::removal::{removal_child_is_settled, ChildDeleteState};
-use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
+use layer2_core::sandbox::{
+    store::SandboxStoreError, Agent, AgentStatus, Worktree, WorktreeStatus,
+};
 use mongodb::bson::{Bson, Document};
 
 pub mod rules;
@@ -17,6 +19,33 @@ pub fn qualified_child_delete(
     worktree: Option<&Worktree>,
     has_settled_agent_delete: fn(&Document, &Agent) -> bool,
 ) -> bool {
+    match standalone_child_delete_path(row, child, worktree) {
+        ChildDeletePath::Refuse => false,
+        ChildDeletePath::Numbered => has_settled_agent_delete(row, child),
+        ChildDeletePath::Historical => historical_delete_matches(row, child),
+    }
+}
+
+// formal: core — Preserve the same standalone child route and return the reached numbered receipt's exact error. | Agent aggregate and BSON Document | workspace_removal_child_finality::rules::child_delete_path
+pub fn qualified_child_delete_checked(
+    row: &Document,
+    child: &Agent,
+    worktree: Option<&Worktree>,
+    has_settled_agent_delete: fn(&Document, &Agent) -> Result<bool, SandboxStoreError>,
+) -> Result<bool, SandboxStoreError> {
+    match standalone_child_delete_path(row, child, worktree) {
+        ChildDeletePath::Refuse => Ok(false),
+        ChildDeletePath::Numbered => has_settled_agent_delete(row, child),
+        ChildDeletePath::Historical => Ok(historical_delete_matches(row, child)),
+    }
+}
+
+// formal: core — Select the original standalone child route from the linked Worktree and settled Agent. | Agent aggregate and BSON Document | workspace_removal_child_finality::rules::child_delete_path
+fn standalone_child_delete_path(
+    row: &Document,
+    child: &Agent,
+    worktree: Option<&Worktree>,
+) -> ChildDeletePath {
     if !removal_child_is_settled(ChildDeleteState {
         deleted: child.status == AgentStatus::Deleted,
         has_operation: child.operation_lease().is_some(),
@@ -24,21 +53,11 @@ pub fn qualified_child_delete(
         has_active_turn: child.conversation.active_turn.is_some(),
         work_settled: child.work.is_settled(),
     }) {
-        return false;
+        return ChildDeletePath::Refuse;
     }
-    retained_delete_matches(row, child, worktree, has_settled_agent_delete)
-}
-
-// formal: core — Select the numbered or historical evidence of the same row and Agent. | Agent aggregate and BSON Document | Numbered evidence goes to the supplied finality reader. | workspace_removal_child_finality::rules::child_delete_path
-fn retained_delete_matches(
-    row: &Document,
-    child: &Agent,
-    worktree: Option<&Worktree>,
-    has_settled_agent_delete: fn(&Document, &Agent) -> bool,
-) -> bool {
     // A retained operation fence or finality marker requires the numbered
     // reader, even when the historical Delete fields would otherwise qualify.
-    match child_delete_path(
+    child_delete_path(
         child.id.as_str(),
         worktree.map(|tree| ChildWorktree {
             removed: tree.status == WorktreeStatus::Removed,
@@ -47,11 +66,7 @@ fn retained_delete_matches(
         row.get("op_lease").map(|lease| matches!(lease, Bson::Null)),
         row.contains_key("agent_settled_operation"),
         row.contains_key("agent_delete_finality"),
-    ) {
-        ChildDeletePath::Refuse => false,
-        ChildDeletePath::Numbered => has_settled_agent_delete(row, child),
-        ChildDeletePath::Historical => historical_delete_matches(row, child),
-    }
+    )
 }
 
 // formal: core — Qualify the settled Agent and its removed Worktree using the retained Delete format. | Agent aggregate, BSON and timestamp decoder | The complete route binds both original rows. Numbered evidence goes to the receipt reader on that same row and Agent. Historical evidence goes to historical_child_delete. | workspace_removal_child_finality::rules::qualified_child_delete_path
