@@ -35,6 +35,8 @@ mod agent_log_publication;
 pub use agent_log_publication::AgentLogPublicationIdentity;
 mod sandbox_worker;
 pub use sandbox_worker::{NumberedPauseClaim, SandboxWorkerStore};
+pub use cma_sandbox_domain::work_lease_authority::resolve_work_lease_read;
+
 mod work_authority;
 mod work_lease;
 mod work_snapshot;

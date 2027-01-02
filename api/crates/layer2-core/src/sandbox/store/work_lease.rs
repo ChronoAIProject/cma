@@ -12,8 +12,7 @@ pub enum WorkAuthorityProtocol {
     RenewedV1,
 }
 
-pub const WORK_LEASE_SECONDS: u64 = 15;
-pub const WORK_RENEW_SECONDS: u64 = 3;
+pub use cma_sandbox_domain::work_lease_authority::{WORK_LEASE_SECONDS, WORK_RENEW_SECONDS};
 
 /// Remaining authority measured by the store at the renewal write. Callers
 /// start this duration at their monotonic request start, never at response time.

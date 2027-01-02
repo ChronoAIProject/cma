@@ -1,8 +1,26 @@
 use super::*;
 use layer2_core::sandbox::store::{
-    ClaimedWork, WorkAuthority, WorkAuthorityFailure, WORK_LEASE_SECONDS,
+    resolve_work_lease_read, ClaimedWork, WorkAuthority, WorkAuthorityFailure,
+    WORK_LEASE_SECONDS,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+
+// formal: blocked — Read the original Workspace parent with the renewal window. | Tokio timer and Store future | resolve_work_lease_read maps timeout to Conflict, absence to NotFound and forwards the original Store error or parent. | parent_read_preserves_timeout_absence_and_store_failure
+async fn read_work_parent(
+    read: impl std::future::Future<Output = Result<Option<Sandbox>, SandboxStoreError>>,
+) -> Result<Sandbox, SandboxStoreError> {
+    let observed = tokio::time::timeout(
+        Duration::from_secs(layer2_core::sandbox::store::WORK_RENEW_SECONDS),
+        read,
+    )
+    .await
+    .ok();
+    resolve_work_lease_read(observed, SandboxStoreError::Conflict, SandboxStoreError::NotFound)
+}
+
+#[cfg(test)]
+#[path = "authority_parent_tests.rs"]
+mod parent_read_tests;
 
 impl WorkspaceWorker {
     pub(super) async fn run_renewable(
@@ -12,13 +30,8 @@ impl WorkspaceWorker {
         claiming: tokio::time::Instant,
         may_dispatch: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
-        let parent = tokio::time::timeout(
-            Duration::from_secs(layer2_core::sandbox::store::WORK_RENEW_SECONDS),
-            self.dependencies.store.get_sandbox(&workspace.sandbox_id),
-        )
-        .await
-        .map_err(|_| SandboxStoreError::Conflict)??
-        .ok_or(SandboxStoreError::NotFound)?;
+        let parent = read_work_parent(self.dependencies.store.get_sandbox(&workspace.sandbox_id))
+            .await?;
         let parent_fence = parent.work.lease.as_ref().map(|lease| lease.fence);
         let authority = WorkAuthority::new(
             ClaimedWork::Workspace(Box::new(workspace.clone())),

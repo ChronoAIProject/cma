@@ -189,6 +189,25 @@ status::WorktreeStatus::transition	status.rs	Keep the requested Worktree status 
 status::sandbox_status_form	status.rs	Give the place of the Sandbox status in the stored order together with its tag.	proved	Contract: sandbox_status_form_rule	sandbox_status_form_rule	check_sandbox_status_form	sandbox_status_form_rule	proof	cma-sandbox-domain	sandbox_status_keeps_every_stored_form	deciding
 status::stored_place	status.rs	Read a stored tag or place and give its place in the order of the private enum.	cannot be stated in this tool	The derived reader decides the accepted forms and words every refusal.				Serde	cma-sandbox-domain	sandbox_status_keeps_every_stored_form	deciding
 status::stored_sandbox_status	status.rs	Give the Sandbox status at its place in the stored order.	proved	Contract: sandbox_status_at_place	sandbox_status_at_place	check_sandbox_status_at_place	sandbox_status_at_place	proof	cma-sandbox-domain	sandbox_status_keeps_every_stored_form	deciding
+work_lease_authority::resolve_work_lease_read	work_lease_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(resolved =>
+    ensures work_lease_read_rule(observed, timed_out, missing, resolved),
+))]"	proved	Contract: work_lease_read_rule	work_lease_read_rule	check_work_lease_read	work_lease_read_rule	proof	cma-sandbox-domain	work_lease_authority_cases::bounded_reads_preserve_timeout_error_absence_and_payload	deciding
+work_lease_authority::validate_work_chain	work_lease_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires work_chain_checks_available(chain, check),
+    ensures work_chain_result_rule(chain, check, result),
+))]"	proved	Contract: work_chain_result_rule	work_chain_result_rule	check_work_chain_result	work_chain_result_rule	proof	cma-sandbox-domain	work_lease_authority_cases::work_chain_defaults_to_empty_and_stops_on_the_first_failed_entry	deciding
+work_lease_authority::work_deadline_is_live	work_lease_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(live =>
+    ensures work_deadline_live_rule(closed, remaining_ns, live),
+))]"	proved	Contract: work_deadline_live_rule	work_deadline_live_rule	check_work_deadline_live	work_deadline_live_rule	proof	cma-sandbox-domain	work_lease_authority_cases::scope_closure_and_exact_expiry_each_refuse	deciding
+work_lease_authority::work_lease_grant_accepted	work_lease_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures work_lease_grant_rule(granted_ns, remaining_ns, accepted),
+))]"	proved	Contract: work_lease_grant_rule	work_lease_grant_rule	check_work_lease_grant	work_lease_grant_rule	proof	cma-sandbox-domain	work_lease_authority_cases::original_request_deadline_and_exact_maximum_bound_grants	deciding
+work_lease_authority::work_parent_matches	work_lease_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(bound =>
+    ensures work_parent_binding_rule(workspace_parent, observed, bound),
+))]"	proved	Contract: work_parent_binding_rule	work_parent_binding_rule	check_work_parent_binding	work_parent_binding_rule	proof	cma-sandbox-domain	work_lease_authority_cases::only_the_original_workspace_parent_and_owner_bind	deciding
+work_lease_authority::work_renewal_uses_request_window	work_lease_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(request_window =>
+    ensures work_renewal_cutoff_rule(current_remaining_ns, request_window),
+))]"	proved	Contract: work_renewal_cutoff_rule	work_renewal_cutoff_rule	check_work_renewal_cutoff	work_renewal_cutoff_rule	proof	cma-sandbox-domain	work_lease_authority_cases::renewal_cutoff_keeps_the_earlier_deadline_at_the_nanosecond	deciding
 workspace_bootstrap::is_create_lease_id	workspace_bootstrap.rs	The stored Create lease ID is exactly the Create namespace and target Sandbox ID.	proved	Contract: create_lease_id_rule	create_lease_id_rule	check_create_lease_id_rule	create_lease_id_rule	proof	cma-sandbox-domain	workspace_bootstrap::create_lease_names_exact_sandbox	deciding
 workspace_bootstrap::lifecycle_bootstrap_allows	workspace_bootstrap.rs	Early Lifecycle work belongs only to the original admitted operation and its executing Create lease.	proved	Contract: lifecycle_bootstrap_rule	lifecycle_bootstrap_rule	check_lifecycle_bootstrap_rule	lifecycle_bootstrap_rule	proof	cma-sandbox-domain	workspace_bootstrap::lifecycle_bootstrap_requires_live_create	deciding
 workspace_bootstrap::workspace_bootstrap_allows	workspace_bootstrap.rs	Prepare requires a Preparing child. Inspection may also replay a settled Ready child on the same bound parent.	proved	Contract: workspace_bootstrap_rule	workspace_bootstrap_rule	check_workspace_bootstrap_rule	workspace_bootstrap_rule	proof	cma-sandbox-domain	workspace_bootstrap::ready_replays_inspection_but_cannot_prepare	deciding

@@ -1,0 +1,6 @@
+--- a/src/work_lease_authority_spec.rs
++++ b/src/work_lease_authority_spec.rs
+@@ -70,3 +70,2 @@
+         (Some(entries), Err(error)) => exists |i: int| 0 <= i < entries@.len()
+-            && work_chain_live_prefix(entries@, check, i)
+             && #[trigger] check.ensures((&entries@[i],), Err(error)),

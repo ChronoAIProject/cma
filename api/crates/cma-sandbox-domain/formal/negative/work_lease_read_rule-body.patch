@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority.rs
++++ b/src/work_lease_authority.rs
+@@ -27,3 +27,3 @@
+         Some(Err(error)) => Err(error),
+-        Some(Ok(None)) => Err(missing),
++        Some(Ok(None)) => Err(timed_out),
+         Some(Ok(Some(value))) => Ok(value),

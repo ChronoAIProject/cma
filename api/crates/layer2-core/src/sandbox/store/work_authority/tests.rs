@@ -187,3 +187,139 @@ async fn request_start_bounds_even_a_successful_delayed_receipt() {
         .accept(Instant::now(), grant().unwrap().unwrap())
         .is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn renewed_work_bias_prefers_expiry_then_renewal_then_work() {
+    for (grant_millis, work_ready_at, renewals, hold_second_renewal) in [
+        (3000, 3, 1, false),
+        (4000, 4, 2, true),
+        (15000, 3, 2, false),
+    ] {
+        let authority = authority();
+        let calls = AtomicUsize::new(0);
+        let finishes = AtomicUsize::new(0);
+        let start = Instant::now();
+        let result = authority
+            .run_observed(
+                async {
+                    tokio::time::sleep_until(start + Duration::from_secs(work_ready_at)).await;
+                    finishes.fetch_add(1, Ordering::SeqCst);
+                    Ok(42)
+                },
+                || async {
+                    let call = calls.fetch_add(1, Ordering::SeqCst);
+                    if hold_second_renewal && call == 1 {
+                        return std::future::pending().await;
+                    }
+                    WorkLeaseGrant::new("2026-11-14T00:00:15Z".into(), grant_millis).map(Some)
+                },
+            )
+            .await;
+
+        assert_eq!(start.elapsed(), Duration::from_secs(work_ready_at));
+        assert_eq!(calls.load(Ordering::SeqCst), renewals);
+        if grant_millis < 15000 {
+            assert!(matches!(
+                result,
+                Err(WorkAuthorityFailure::Authority(SandboxStoreError::Conflict))
+            ));
+            assert_eq!(finishes.load(Ordering::SeqCst), 0);
+        } else {
+            assert!(matches!(result, Ok(42)));
+            assert_eq!(finishes.load(Ordering::SeqCst), 1);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn initial_renewal_preserves_timeout_refusal_error_and_invalid_grant() {
+    for mode in 0..4 {
+        let authority = authority();
+        let polls = AtomicUsize::new(0);
+        let result = authority
+            .run_observed(
+                async {
+                    polls.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+                || async {
+                    match mode {
+                        0 => std::future::pending().await,
+                        1 => Ok(None),
+                        2 => Err(SandboxStoreError::Unavailable("renewal error".into())),
+                        _ => {
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            WorkLeaseGrant::new("2026-11-14T00:00:15Z".into(), 1000).map(Some)
+                        }
+                    }
+                },
+            )
+            .await;
+
+        match (mode, result) {
+            (0, Err(WorkAuthorityFailure::RenewalTimeout))
+            | (1, Err(WorkAuthorityFailure::RenewalRefused))
+            | (3, Err(WorkAuthorityFailure::InvalidGrant(SandboxStoreError::Conflict))) => {}
+            (2, Err(WorkAuthorityFailure::Renewal(SandboxStoreError::Unavailable(detail)))) => {
+                assert_eq!(detail, "renewal error");
+            }
+            (mode, other) => panic!("unexpected initial renewal result for {mode}: {other:?}"),
+        }
+        assert_eq!(polls.load(Ordering::SeqCst), 0);
+        assert!(authority.deadline().is_err());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_authority_binds_only_the_exact_workspace_parent() {
+    let claimed = authority();
+    let ClaimedWork::Workspace(workspace) = claimed.claimed() else {
+        panic!("expected claimed workspace");
+    };
+    let mut parent = crate::sandbox::tests::sandbox();
+    parent.id = workspace.sandbox_id.clone();
+    parent.owner = workspace.owner.clone();
+
+    let mut foreign_id = parent.clone();
+    foreign_id.id = crate::SandboxId("sbx_other".into());
+    let mut foreign_owner = parent.clone();
+    foreign_owner.owner = crate::SubjectId("other".into());
+    assert!(matches!(
+        claimed.clone().with_parent(foreign_id),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        claimed.clone().with_parent(foreign_owner),
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    let sandbox_authority = WorkAuthority::new(
+        ClaimedWork::Sandbox(Box::new(parent.clone())),
+        Instant::now(),
+    );
+    assert!(matches!(
+        sandbox_authority.with_parent(parent.clone()),
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    let bound = claimed.with_parent(parent.clone()).unwrap();
+    assert_eq!(bound.parent(), Some(&parent));
+}
+
+#[tokio::test(start_paused = true)]
+async fn current_work_chain_refuses_an_expired_ancestor_with_a_live_child() {
+    let ancestor = authority();
+    tokio::time::advance(Duration::from_secs(WORK_LEASE_SECONDS)).await;
+    let child = authority();
+    assert!(child.deadline().is_ok());
+
+    CURRENT
+        .scope(vec![ancestor, child], async {
+            assert!(matches!(
+                WorkAuthority::current(),
+                Err(SandboxStoreError::Conflict)
+            ));
+        })
+        .await;
+    assert!(WorkAuthority::current().unwrap().is_empty());
+}

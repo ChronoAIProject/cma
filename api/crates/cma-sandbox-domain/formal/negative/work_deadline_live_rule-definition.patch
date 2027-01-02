@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority_spec.rs
++++ b/src/work_lease_authority_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn work_deadline_live_rule(closed: bool, remaining_ns: u128, live: bool) -> bool {
+-    !live <==> closed || remaining_ns == 0
++    !live <==> closed && remaining_ns == 0
+ }

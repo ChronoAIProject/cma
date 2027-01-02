@@ -6329,6 +6329,7 @@ items = [
     "sandbox::store::VersionedWorktree::worktree",
     "sandbox::store::WORK_LEASE_SECONDS",
     "sandbox::store::WORK_RENEW_SECONDS",
+    "sandbox::store::resolve_work_lease_read",
     "sandbox::store::WorkAuthority",
     "sandbox::store::WorkAuthority::active",
     "sandbox::store::WorkAuthority::claimed",

@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority.rs
++++ b/src/work_lease_authority.rs
+@@ -55,3 +55,3 @@
+     match workspace_parent {
+-        Some(parent) => parent.sandbox_id == observed.sandbox_id && parent.owner == observed.owner,
++        Some(parent) => parent.sandbox_id == observed.sandbox_id || parent.owner == observed.owner,
+         None => false,

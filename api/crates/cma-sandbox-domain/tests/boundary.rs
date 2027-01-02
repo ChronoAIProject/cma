@@ -1,3 +1,5 @@
+mod work_lease_authority_cases;
+
 use cma_sandbox_domain::status::{
     sandbox_status_form, stored_sandbox_status, AgentStatus, SandboxStatus, WorkspaceStatus,
     WorktreeStatus, TERMINAL_STATUS_NAMES,

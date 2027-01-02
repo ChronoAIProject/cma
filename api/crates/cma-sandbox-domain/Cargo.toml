@@ -1421,3 +1421,21 @@ items = [
     "lease::startup_claim_scope::ClaimScope::protocol",
     "lease::startup_claim_scope::claim_scope_admits",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify parent reads, deadline and renewal decisions for ordinary work authority."
+items = [
+    "work_lease_authority",
+    "work_lease_authority::WORK_LEASE_SECONDS",
+    "work_lease_authority::WORK_RENEW_SECONDS",
+    "work_lease_authority::WorkParentIdentity",
+    "work_lease_authority::WorkParentIdentity::sandbox_id",
+    "work_lease_authority::WorkParentIdentity::owner",
+    "work_lease_authority::resolve_work_lease_read",
+    "work_lease_authority::validate_work_chain",
+    "work_lease_authority::work_parent_matches",
+    "work_lease_authority::work_deadline_is_live",
+    "work_lease_authority::work_lease_grant_accepted",
+    "work_lease_authority::work_renewal_uses_request_window",
+]

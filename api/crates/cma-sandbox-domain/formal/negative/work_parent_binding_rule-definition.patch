@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority_spec.rs
++++ b/src/work_lease_authority_spec.rs
+@@ -22,3 +22,3 @@
+     bound <==> (workspace_parent matches Some(claimed)
+-        && (claimed.sandbox_id@, claimed.owner@) == (observed.sandbox_id@, observed.owner@))
++        && (claimed.sandbox_id@ == observed.sandbox_id@ || claimed.owner@ == observed.owner@))
+ }

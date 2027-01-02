@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority.rs
++++ b/src/work_lease_authority.rs
+@@ -110,3 +110,3 @@
+             }
+-            return Err(error);
++            return Ok(Vec::new());
+         }

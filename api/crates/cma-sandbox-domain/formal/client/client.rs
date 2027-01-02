@@ -9,6 +9,7 @@ mod home_recovery_client;
 mod sandbox_operation_client;
 mod profile_roster_client;
 mod runtime_binding_client;
+mod work_lease_authority_client;
 mod workspace_bootstrap_client;
 
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};

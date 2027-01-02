@@ -1,5 +1,9 @@
 //! Captured ordinary-work authority shared by renewal and publication adapters.
 
+use cma_sandbox_domain::work_lease_authority::{
+    resolve_work_lease_read, validate_work_chain, work_deadline_is_live, work_lease_grant_accepted,
+    work_parent_matches, work_renewal_uses_request_window, WorkParentIdentity,
+};
 use std::future::Future;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -68,10 +72,20 @@ impl WorkAuthority {
         }
     }
 
+    // formal: no decision — Forward the claimed Workspace coordinates and the actual parent to cma_sandbox_domain::work_lease_authority::work_parent_matches. | work_authority_binds_only_the_exact_workspace_parent
     pub fn with_parent(mut self, parent: Sandbox) -> Result<Self, SandboxStoreError> {
-        if !matches!(&self.claimed, ClaimedWork::Workspace(row)
-            if row.sandbox_id == parent.id && row.owner == parent.owner)
-        {
+        let workspace_parent = match &self.claimed {
+            ClaimedWork::Workspace(row) => Some(WorkParentIdentity {
+                sandbox_id: row.sandbox_id.as_str(),
+                owner: row.owner.as_str(),
+            }),
+            ClaimedWork::Sandbox(_) => None,
+        };
+        let observed = WorkParentIdentity {
+            sandbox_id: parent.id.as_str(),
+            owner: parent.owner.as_str(),
+        };
+        if !work_parent_matches(workspace_parent, observed) {
             return Err(SandboxStoreError::Conflict);
         }
         self.parent = Some(Box::new(parent));
@@ -86,34 +100,38 @@ impl WorkAuthority {
         &self.claimed
     }
 
+    // formal: no decision — Read the stored deadline and closed flag, then forward the sampled remaining time to cma_sandbox_domain::work_lease_authority::work_deadline_is_live. | request_start_bounds_even_a_successful_delayed_receipt
     pub fn deadline(&self) -> Result<Instant, SandboxStoreError> {
         let until = *self
             .validity
             .until
             .lock()
             .map_err(|_| SandboxStoreError::Conflict)?;
-        if self.validity.closed.load(Ordering::Acquire) || Instant::now() >= until {
+        let closed = self.validity.closed.load(Ordering::Acquire);
+        let remaining_ns = until.saturating_duration_since(Instant::now()).as_nanos();
+        if !work_deadline_is_live(closed, remaining_ns) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(until)
     }
 
+    // formal: no decision — Forward the original task-local chain and each actual deadline check to cma_sandbox_domain::work_lease_authority::validate_work_chain. | current_work_chain_refuses_an_expired_ancestor_with_a_live_child
     pub fn current() -> Result<Vec<Self>, SandboxStoreError> {
-        let chain = CURRENT.try_with(Clone::clone).unwrap_or_default();
-        for authority in &chain {
-            authority.deadline()?;
-        }
-        Ok(chain)
+        validate_work_chain(CURRENT.try_with(Clone::clone).ok(), |authority| {
+            authority.deadline().map(|_| ())
+        })
     }
 
     pub fn active() -> bool {
         CURRENT.try_with(|chain| !chain.is_empty()).unwrap_or(false)
     }
 
+    // formal: no decision — Check the existing deadline and pass the exact request-start grant and remaining time to cma_sandbox_domain::work_lease_authority::work_lease_grant_accepted before storing that deadline. | request_start_bounds_even_a_successful_delayed_receipt
     fn accept(&self, start: Instant, grant: WorkLeaseGrant) -> Result<(), SandboxStoreError> {
         self.deadline()?;
         let until = start + grant.valid_for;
-        if grant.valid_for > Duration::from_secs(WORK_LEASE_SECONDS) || Instant::now() >= until {
+        let remaining_ns = until.saturating_duration_since(Instant::now()).as_nanos();
+        if !work_lease_grant_accepted(grant.valid_for.as_nanos(), remaining_ns) {
             return Err(SandboxStoreError::Conflict);
         }
         *self
@@ -124,24 +142,34 @@ impl WorkAuthority {
         Ok(())
     }
 
+    // formal: blocked — Renew under the earlier of the existing deadline and the request window. | Tokio timer and Store future | work_renewal_uses_request_window chooses the cutoff; resolve_work_lease_read preserves every outcome before accepting the grant. | renewal_uncertainty_drops_pending_work_within_bounded_call
     async fn heartbeat<R, F>(&self, renew: &mut R) -> Result<Instant, WorkAuthorityFailure>
     where
         R: FnMut() -> F,
         F: Future<Output = Result<Option<WorkLeaseGrant>, SandboxStoreError>>,
     {
         let start = Instant::now();
-        let limit = self
-            .deadline()
-            .map_err(WorkAuthorityFailure::Authority)?
-            .min(start + Duration::from_secs(WORK_RENEW_SECONDS));
-        let grant = tokio::time::timeout_at(limit, renew())
+        let deadline = self.deadline().map_err(WorkAuthorityFailure::Authority)?;
+        let next = start + Duration::from_secs(WORK_RENEW_SECONDS);
+        let limit = if work_renewal_uses_request_window(
+            deadline.saturating_duration_since(start).as_nanos(),
+        ) {
+            next
+        } else {
+            deadline
+        };
+        let observed = tokio::time::timeout_at(limit, renew())
             .await
-            .map_err(|_| WorkAuthorityFailure::RenewalTimeout)?
-            .map_err(WorkAuthorityFailure::Renewal)?
-            .ok_or(WorkAuthorityFailure::RenewalRefused)?;
+            .ok()
+            .map(|result| result.map_err(WorkAuthorityFailure::Renewal));
+        let grant = resolve_work_lease_read(
+            observed,
+            WorkAuthorityFailure::RenewalTimeout,
+            WorkAuthorityFailure::RenewalRefused,
+        )?;
         self.accept(start, grant)
             .map_err(WorkAuthorityFailure::InvalidGrant)?;
-        Ok(start + Duration::from_secs(WORK_RENEW_SECONDS))
+        Ok(next)
     }
 
     /// The effect future is never polled before an immediate renewal succeeds.
@@ -158,6 +186,7 @@ impl WorkAuthority {
             .map_err(WorkAuthorityFailure::into_store_error)
     }
 
+    // formal: blocked — Start with a successful renewal, then arbitrate expiry before renewal before work. | Tokio task-local scope, biased selects and async Store/work | An already-ready expiry wins both selects. A due renewal is tried before work, but pending renewal lets row-locked work proceed. | renewed_work_bias_prefers_expiry_then_renewal_then_work
     pub async fn run_observed<T, W, R, F>(
         &self,
         work: W,
