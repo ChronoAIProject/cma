@@ -66,6 +66,11 @@ pub(in crate::supervisor) struct DirectoryIdentity {
 }
 
 impl DirectoryIdentity {
+    // formal: no decision — Return the inode already observed on the Home filesystem.
+    pub(in crate::supervisor) fn inode(self) -> u64 {
+        self.inode
+    }
+
     pub(in crate::supervisor) fn on_home(
         home: &Path,
         metadata: &std::fs::Metadata,

@@ -1,0 +1,7 @@
+--- a/src/start_agent_open.rs
++++ b/src/start_agent_open.rs
+@@ -211,3 +211,3 @@
+             None => InspectFinal,
+-            Some(Some(final_inode)) if final_inode == expected => MarkPopulated,
++            Some(Some(final_inode)) if final_inode != expected => MarkPopulated,
+             Some(_) => Populate,

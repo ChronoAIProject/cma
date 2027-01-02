@@ -1,0 +1,7 @@
+--- a/src/start_agent_open_spec.rs
++++ b/src/start_agent_open_spec.rs
+@@ -59,3 +59,3 @@
+         OpenConfirmation::CleanUp(error) => observed matches Err((retryable, original))
+-            && !retryable && error == original,
++            && !retryable,
+         OpenConfirmation::Retry(error) => observed matches Err((retryable, original))

@@ -1,0 +1,8 @@
+--- a/src/start_agent_open_spec.rs
++++ b/src/start_agent_open_spec.rs
+@@ -66,3 +66,4 @@
+ pub open spec fn open_checkout_failure_result(code: &str, retryable: bool, retain: bool) -> bool {
+-    retain <==> code@ == "worktree_add_indeterminate"@ && !retryable
++    (code@ == "worktree_add_indeterminate"@ && !retryable ==> retain)
++        && (retain ==> code@ == "worktree_add_indeterminate"@)
+ }

@@ -1173,3 +1173,5 @@ verus! {
 }
 
 mod retained_exclusions_client;
+
+mod start_agent_open_client;

@@ -6,6 +6,11 @@ use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_removal_paths::{self, Presence};
+use cma_runtime::start_agent_open::{
+    open_checkout_failure, open_checkout_preparation, open_confirmation, open_home_adoption,
+    open_slot_binding, open_spawn_plan, OpenCheckoutPreparation, OpenConfirmation,
+    OpenHomeAdoption, OpenSlotBinding, OpenSlotIdentity, OpenSpawnPlan, RetainedOpenSlot,
+};
 use cma_runtime_wire::wire::v4::{
     AgentResourcePlan, OpenAgentCompletePayload, OpenAgentCompleteReceipt, PreparedAgentResources,
 };
@@ -54,8 +59,10 @@ impl Supervisor {
                 pending_initial_home,
             } => {
                 let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
-                let spawn_mode = pending_initial_home
-                    .map_or(SlotSpawnMode::ClaimWriter, SlotSpawnMode::FreshHome);
+                let spawn_mode = match open_spawn_plan(pending_initial_home) {
+                    OpenSpawnPlan::ClaimWriter => SlotSpawnMode::ClaimWriter,
+                    OpenSpawnPlan::FreshHome(home) => SlotSpawnMode::FreshHome(home),
+                };
                 let confirmed = self
                     .confirm_slot_process(
                         permit,
@@ -88,15 +95,16 @@ impl Supervisor {
                 (resources, confirmed)
             }
         };
-        let (conversation, spawn_ms, verify_startup_ms) = match confirmed {
-            Ok(Ok(confirmed)) => confirmed,
-            Ok(Err(refusal)) => return Ok(Err(refusal)),
-            Err(error) if !error.retryable => {
+        let confirmation = open_confirmation(confirmed.map_err(|error| (error.retryable, error)));
+        let (conversation, spawn_ms, verify_startup_ms) = match confirmation {
+            OpenConfirmation::Started(confirmed) => confirmed,
+            OpenConfirmation::Refused(refusal) => return Ok(Err(refusal)),
+            OpenConfirmation::CleanUp(error) => {
                 return self
                     .trash_failed_open_slot(permit, &request.rt_op_id, &resources, error)
                     .await;
             }
-            Err(error) => return Err(error),
+            OpenConfirmation::Retry(error) => return Err(error),
         };
         let total_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::info!(
@@ -178,49 +186,70 @@ impl Supervisor {
         let (mut binding, fresh_home_stage, home_populated) = {
             let worktree_guard = self.worktree_gate.lock().await;
             let mut prior = SlotBinding::read(&self.config, &agent_id)?;
-            if let Some(previous) = prior
-                .as_ref()
-                .filter(|binding| {
-                    binding.worktree_conflict_cleanup
-                        && binding.workspace == *workspace
-                        && !(binding.operation == operation && binding.worktree == worktree_target)
-                })
-                .cloned()
-            {
-                if let Err(refusal) = self
-                    .resume_conflicting_worktree_cleanup(permit, &previous, &worktree_guard)
-                    .await?
-                {
-                    return Ok(Err(refusal));
-                }
-                prior = SlotBinding::read(&self.config, &agent_id)?;
-            }
-            let (mut binding, fresh_home_stage) = match prior {
-                Some(binding)
-                    if binding.operation == operation
-                        && binding.workspace == *workspace
-                        && binding.worktree == worktree_target =>
-                {
-                    (binding, None)
-                }
-                prior => {
-                    if let Some(previous) = &prior {
-                        if previous.workspace != *workspace
-                            || previous.worktree.workspace != worktree_target.workspace
-                            || previous.worktree == worktree_target
-                            || previous.checkout_refusal.as_ref().is_none_or(|failure| {
-                                permit.accepted_fence() <= failure.authority_fence
-                            })
-                        {
-                            return Err(invalid_slot_record());
-                        }
-                    } else if WorktreeConflictCleanupEvidence::read(&self.config, &agent_id)?
-                        .is_some_and(|evidence| {
-                            evidence.operation == operation && evidence.workspace_id == *workspace
+            let requested = OpenSlotIdentity {
+                operation,
+                workspace,
+                worktree_workspace: &worktree_target.workspace,
+                worktree: &worktree_target.name,
+            };
+            let mut can_resume = true;
+            let mut cleanup_evidence = None;
+            let route = loop {
+                let existing = prior.as_ref().map(|binding| RetainedOpenSlot {
+                    identity: OpenSlotIdentity {
+                        operation: &binding.operation,
+                        workspace: &binding.workspace,
+                        worktree_workspace: &binding.worktree.workspace,
+                        worktree: &binding.worktree.name,
+                    },
+                    cleanup: binding.worktree_conflict_cleanup,
+                    refused_fence: binding
+                        .checkout_refusal
+                        .as_ref()
+                        .map(|refusal| refusal.authority_fence),
+                });
+                let evidence = cleanup_evidence.as_ref().map(
+                    |evidence: &Option<WorktreeConflictCleanupEvidence>| {
+                        evidence.as_ref().map(|evidence| {
+                            (evidence.operation.as_str(), evidence.workspace_id.as_str())
                         })
-                    {
-                        return Err(invalid_slot_record());
+                    },
+                );
+                let route = open_slot_binding(
+                    requested,
+                    existing,
+                    permit.accepted_fence(),
+                    evidence,
+                    can_resume,
+                );
+                match route {
+                    OpenSlotBinding::ResumeCleanup => {
+                        let previous = prior
+                            .as_ref()
+                            .expect("cleanup has an existing binding")
+                            .clone();
+                        if let Err(refusal) = self
+                            .resume_conflicting_worktree_cleanup(permit, &previous, &worktree_guard)
+                            .await?
+                        {
+                            return Ok(Err(refusal));
+                        }
+                        prior = SlotBinding::read(&self.config, &agent_id)?;
+                        can_resume = false;
                     }
+                    OpenSlotBinding::ReadCleanupEvidence => {
+                        cleanup_evidence = Some(WorktreeConflictCleanupEvidence::read(
+                            &self.config,
+                            &agent_id,
+                        )?);
+                    }
+                    OpenSlotBinding::Refuse => return Err(invalid_slot_record()),
+                    selected => break selected,
+                }
+            };
+            let (mut binding, fresh_home_stage) = match route {
+                OpenSlotBinding::Reuse => (prior.expect("a replay retains its binding"), None),
+                OpenSlotBinding::Create | OpenSlotBinding::Replace => {
                     let base_commit = match self
                         .resolve_slot_base_commit_before_binding(
                             permit,
@@ -298,29 +327,36 @@ impl Supervisor {
                         Err(refusal) => return Ok(Err(refusal)),
                     }
                 }
+                _ => unreachable!("a binding route has been selected"),
             };
-            if let Some(refusal) = &binding.checkout_refusal {
-                return Err(RuntimeError::rejected(
-                    "agent_worktree_checkout_retained",
-                    refusal.detail.clone(),
-                ));
-            }
-            if binding.worktree_conflict_cleanup {
-                if let Err(refusal) = self
-                    .resume_conflicting_worktree_cleanup(permit, &binding, &worktree_guard)
-                    .await?
-                {
-                    return Ok(Err(refusal));
+            let preparation = open_checkout_preparation(
+                binding.checkout_refusal.as_ref(),
+                binding.worktree_conflict_cleanup,
+                binding.registration.as_ref(),
+                binding.home_identity.as_ref(),
+                binding.writer.as_ref(),
+                fresh_home_stage.as_ref(),
+                early_launch,
+            );
+            let stage_worktree = match preparation {
+                OpenCheckoutPreparation::CheckoutRefused(refusal) => {
+                    return Err(RuntimeError::rejected(
+                        "agent_worktree_checkout_retained",
+                        refusal.detail.clone(),
+                    ));
                 }
-                return Err(invalid_slot_record());
-            }
-            if binding.registration.is_none()
-                && binding.home_identity.is_none()
-                && binding.writer.is_none()
-                && fresh_home_stage.is_some()
-            {
-                if let Some(launch) = early_launch {
-                    let home_stage = fresh_home_stage.expect("checked some");
+                OpenCheckoutPreparation::ResumeCleanup => {
+                    if let Err(refusal) = self
+                        .resume_conflicting_worktree_cleanup(permit, &binding, &worktree_guard)
+                        .await?
+                    {
+                        return Ok(Err(refusal));
+                    }
+                    return Err(invalid_slot_record());
+                }
+                OpenCheckoutPreparation::Early(launch) => {
+                    let home_stage =
+                        fresh_home_stage.expect("an early launch has a fresh Home stage");
                     return match self
                         .prepare_fresh_overlapped(
                             permit,
@@ -337,9 +373,11 @@ impl Supervisor {
                         Err(refusal) => Ok(Err(refusal)),
                     };
                 }
-            }
+                OpenCheckoutPreparation::Stage => true,
+                OpenCheckoutPreparation::Publish => false,
+            };
             let mut home_populated = false;
-            if binding.registration.is_none() {
+            if stage_worktree {
                 let concurrent_home = fresh_home_stage.as_ref().map(|stage| (&plan, stage));
                 match self
                     .prepare_worktree_stage(
@@ -355,9 +393,7 @@ impl Supervisor {
                         home_populated = populated;
                     }
                     Ok(Err(refusal)) => return Ok(Err(refusal)),
-                    Err(error)
-                        if error.code == "worktree_add_indeterminate" && !error.retryable =>
-                    {
+                    Err(error) if open_checkout_failure(&error.code, error.retryable) => {
                         return self
                             .record_checkout_refusal(permit, binding, error.detail)
                             .await;
@@ -374,32 +410,48 @@ impl Supervisor {
             (binding, fresh_home_stage, home_populated)
         };
         if binding.home_identity.is_none() {
-            let home_ready =
-                if home_populated {
-                    let stage = fresh_home_stage.ok_or_else(invalid_slot_record)?;
-                    let adoption = binding
-                        .home_adoption
-                        .as_mut()
-                        .ok_or_else(invalid_slot_record)?;
-                    adoption
-                        .replacement
-                        .require(&self.config.home, &stage.staging)?;
-                    adoption.populated = true;
-                    true
-                } else {
-                    match binding.home_adoption.as_mut() {
-                        Some(adoption) if adoption.populated => true,
-                        Some(adoption)
-                            if adoption.replacement.matches_observed(
-                                DirectoryIdentity::inspect(&self.config.home, &home)?,
-                            ) =>
-                        {
-                            adoption.populated = true;
-                            true
-                        }
-                        _ => false,
+            let observed_adoption = binding
+                .home_adoption
+                .as_ref()
+                .map(|adoption| (adoption.replacement.inode(), adoption.populated));
+            let mut final_inode = None;
+            let home_ready = loop {
+                match open_home_adoption(
+                    home_populated,
+                    fresh_home_stage.as_ref(),
+                    observed_adoption,
+                    final_inode,
+                ) {
+                    OpenHomeAdoption::VerifyStage(stage) => {
+                        let adoption = binding
+                            .home_adoption
+                            .as_mut()
+                            .ok_or_else(invalid_slot_record)?;
+                        adoption
+                            .replacement
+                            .require(&self.config.home, &stage.staging)?;
+                        adoption.populated = true;
+                        break true;
                     }
-                };
+                    OpenHomeAdoption::InspectFinal => {
+                        final_inode = Some(
+                            DirectoryIdentity::inspect(&self.config.home, &home)?
+                                .map(DirectoryIdentity::inode),
+                        );
+                    }
+                    OpenHomeAdoption::MarkPopulated => {
+                        let adoption = binding
+                            .home_adoption
+                            .as_mut()
+                            .ok_or_else(invalid_slot_record)?;
+                        adoption.populated = true;
+                        break true;
+                    }
+                    OpenHomeAdoption::Ready => break true,
+                    OpenHomeAdoption::Populate => break false,
+                    OpenHomeAdoption::Refuse => return Err(invalid_slot_record()),
+                }
+            };
             if !home_ready {
                 let (mut claimed, stage) = match self
                     .reserve_slot_home_stage(permit, binding, &plan, false)
