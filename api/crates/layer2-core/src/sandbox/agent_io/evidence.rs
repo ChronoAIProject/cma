@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_evidence, FoldEvidence, FoldStep};
+
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery};
 use crate::seconds_from_rfc3339;
 
@@ -451,55 +453,51 @@ impl CommandEvidence {
         agent: &Agent,
         retry_authority_current: bool,
     ) -> Result<bool, CommandLedgerError> {
-        if agent.id != self.dispatch.claim.agent_id
-            || agent.conversation.last_seq != self.cursor
-            || !self.fence_seen
-            || !self.turn_seen
-            || command.work.dispatch.as_ref() != Some(&self.dispatch)
-            || command
-                .work
-                .observation
-                .as_ref()
-                .is_some_and(|observation| observation.event_cursor > self.cursor)
-        {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        let runtime_lost = !agent.status.is_live()
-            || agent.conversation.runtime_generation != Some(self.dispatch.runtime_generation);
-        if self.closed_approval_scope && !runtime_lost {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        if !self.status.is_terminal() && runtime_lost {
-            self.finish(
+        let snapshot = FoldEvidence::Snapshot {
+            agent: agent.id.as_str(),
+            claimed_agent: self.dispatch.claim.agent_id.as_str(),
+            last: agent.conversation.last_seq,
+            cursor: self.cursor,
+            fence_seen: self.fence_seen,
+            turn_seen: self.turn_seen,
+            same_dispatch: command.work.dispatch.as_ref() == Some(&self.dispatch),
+            previous: command.work.observation.as_ref().map(|row| row.event_cursor),
+            closed_approval: self.closed_approval_scope,
+            live: agent.status.is_live(),
+            generation: agent.conversation.runtime_generation,
+            dispatched_generation: self.dispatch.runtime_generation,
+            terminal: self.status.is_terminal(),
+            message: self.message,
+            active: agent.conversation.active_turn,
+            turn: self.dispatch.turn_sequence,
+        };
+        match turn_evidence(snapshot) {
+            FoldStep::RuntimeLost => self.finish(
                 AgentResponseStatus::Failed,
                 Some(CommandFailure {
                     code: CommandFailureCode::RuntimeLost,
                     at: agent.updated_at.clone(),
                 }),
-            )?;
-        }
-        if !self.status.is_terminal()
-            && self.message
-            && agent.conversation.active_turn != Some(self.dispatch.turn_sequence)
-        {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        // The same aggregate snapshot carries external waits; native approval
-        // indexes and native action selectors keep their original namespace.
-        if self.message
-            && !self.status.is_terminal()
-            && agent
-                .conversation
-                .turn_timeout
-                .as_ref()
-                .is_some_and(|policy| {
-                    policy.binding().matches_active_turn(agent)
-                        && policy.binding().command_id == self.dispatch.claim.command_id
-                        && policy.binding().operation_sequence == self.dispatch.operation_sequence
-                        && policy.is_waiting_for_external_approval()
-                })
-        {
-            self.status = AgentResponseStatus::WaitingAction;
+            )?,
+            FoldStep::CheckApproval => {
+                // External waits must belong to this exact command and operation.
+                if let Some(policy) = &agent.conversation.turn_timeout {
+                    let binding = policy.binding();
+                    let approval = FoldEvidence::Approval {
+                        bound: binding.matches_active_turn(agent),
+                        command: binding.command_id.as_str(),
+                        dispatched_command: self.dispatch.claim.command_id.as_str(),
+                        operation: binding.operation_sequence,
+                        dispatched_operation: self.dispatch.operation_sequence,
+                        waiting: policy.is_waiting_for_external_approval(),
+                    };
+                    if turn_evidence(approval) == FoldStep::Waiting {
+                        self.status = AgentResponseStatus::WaitingAction;
+                    }
+                }
+            }
+            FoldStep::Continue => {}
+            _ => return Err(CommandLedgerError::Corrupt),
         }
         let mut next = command.clone();
         next.status = self.status;
@@ -508,31 +506,35 @@ impl CommandEvidence {
             event_cursor: self.cursor,
             delivery: self.delivery,
         });
-        if self.status.is_terminal()
-            || matches!(
+        let release = FoldEvidence::Release {
+            terminal: self.status.is_terminal(),
+            delivered: matches!(
                 self.delivery,
                 AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
-            )
-        {
-            next.work.lease = None;
-            if lane
-                .lease
-                .as_ref()
-                .is_some_and(|lease| lease.claim == self.dispatch.claim)
-            {
+            ),
+            same_claim: lane.lease.as_ref().is_some_and(|lease| lease.claim == self.dispatch.claim),
+        };
+        match turn_evidence(release) {
+            FoldStep::Retain => {}
+            FoldStep::ClearCommand => next.work.lease = None,
+            FoldStep::ClearBoth => {
+                next.work.lease = None;
                 lane.lease = None;
             }
+            _ => return Err(CommandLedgerError::Corrupt),
         }
         if let Some((cursor, at)) = &self.deferred {
             next.defer_source_attempt(agent, retry_authority_current, *cursor, at)?;
         }
-        if &next == command {
-            return Ok(false);
+        let publish = FoldEvidence::Publish {
+            unchanged: &next == command,
+            revision: command.revision,
+        };
+        match turn_evidence(publish) {
+            FoldStep::Unchanged => return Ok(false),
+            FoldStep::Write(revision) => next.revision = revision,
+            _ => return Err(CommandLedgerError::Corrupt),
         }
-        next.revision = command
-            .revision
-            .checked_add(1)
-            .ok_or(CommandLedgerError::Corrupt)?;
         next.validate()?;
         *command = next;
         Ok(true)
