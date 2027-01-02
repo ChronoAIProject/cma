@@ -115,4 +115,14 @@ pub open spec fn pending_tombstones_prefix<T>(rows: Seq<Option<T>>, end: int) ->
 pub open spec fn select_pending_tombstones_rule<T>(rows: Seq<Option<T>>, selected: Seq<T>) -> bool {
     selected == pending_tombstones_prefix(rows, rows.len() as int)
 }
+
+pub open spec fn tombstone_input_rule<'a, T>(
+    input: Option<Option<&'a [T]>>, result: TombstoneInput<'a, T>,
+) -> bool {
+    match input {
+        None => result is Missing,
+        Some(None) => result is WrongShape,
+        Some(Some(rows)) => result matches TombstoneInput::Decode(original) && original == rows,
+    }
+}
 }

@@ -143,6 +143,23 @@ fn confirmed_directories_keep_their_order_and_complete_identity() {
     use layer2_core::sandbox::store::SandboxStoreError;
     use cma_core_store::workspace_admission_retry::ApplyError;
 
+    let missing = doc! {};
+    assert!(matches!(
+        parse_dir_tombstones(missing.get("rows"), "home-a"),
+        Ok(rows) if rows.is_empty()
+    ));
+    assert!(matches!(
+        parse_dir_tombstones(Some(&Bson::Array(Vec::new())), "home-a"),
+        Ok(rows) if rows.is_empty()
+    ));
+    for malformed_field in [Bson::Null, Bson::String("bad".into())] {
+        assert!(matches!(
+            parse_dir_tombstones(Some(&malformed_field), "home-a"),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                if message == "directory tombstones are not an array"
+        ));
+    }
+
     let first = DirTombstone {
         home_identity: "home-a".into(),
         incarnation_id: "old".into(),

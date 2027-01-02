@@ -124,4 +124,11 @@ verus! {
         proof { reveal_with_fuel(pending_tombstones_prefix, 5); }
         assert(selected@ == pending_tombstones_prefix(rows@, rows.len() as int) && repeated@ == seq![7u64, 9u64, 7u64]); // checks select_pending_tombstones_rule as directory-tombstone-pending with workspace_directory_tombstones_client::pending_directories_preserve_every_present_row in workspace_directory_tombstones::confirmed_directories_keep_their_order_and_complete_identity
     }
+
+    pub fn tombstone_input_preserves_field_presence(rows: &[u64]) {
+        let absent = tombstone_input::<u64>(None);
+        let non_array = tombstone_input::<u64>(Some(None));
+        let array = tombstone_input(Some(Some(rows)));
+        assert(absent is Missing && non_array is WrongShape && (array matches TombstoneInput::Decode(original) && original == rows)); // checks tombstone_input_rule as directory-tombstone-input with workspace_directory_tombstones_client::tombstone_input_preserves_field_presence in workspace_directory_tombstones::confirmed_directories_keep_their_order_and_complete_identity
+    }
 }

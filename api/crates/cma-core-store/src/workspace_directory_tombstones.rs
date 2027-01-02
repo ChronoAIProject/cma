@@ -13,8 +13,9 @@ pub const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
 
 pub mod rules;
 use rules::{
-    select_pending_tombstones, tombstone_clear_plan, tombstone_home_matches, tombstone_parent_matches,
-    tombstone_path_allowed, TombstoneClear, TombstoneParentFacts,
+    select_pending_tombstones, tombstone_clear_plan, tombstone_home_matches, tombstone_input,
+    tombstone_parent_matches, tombstone_path_allowed, TombstoneClear, TombstoneInput,
+    TombstoneParentFacts,
 };
 
 /// The parent and current operation fence observed in the caller's transaction.
@@ -155,19 +156,21 @@ pub async fn read_tombstone_parent(
     Ok((row, home_identity))
 }
 
-// formal: core — Decode in order and retain only exact local-home paths. | BSON and Serde | lifecycle_execution::agent_rules::decoded_rows preserves the first decode or local path failure. Apply tombstone_home_matches and tombstone_path_allowed before selecting the retained rows. | workspace_directory_tombstones::rules::select_pending_tombstones
+// formal: core — Decode in order and retain only exact local-home paths. | BSON and Serde | tombstone_input distinguishes absence, corruption and the original array. lifecycle_execution::agent_rules::decoded_rows preserves the first failure before select_pending_tombstones retains the ordered local rows. | workspace_directory_tombstones::rules::select_pending_tombstones
 pub fn parse_dir_tombstones(
     rows: Option<&Bson>,
     home_identity: &str,
 ) -> Result<Vec<DirTombstone>, ApplyError> {
-    let Some(rows) = rows else {
-        return Ok(Vec::new());
+    let observed_array = rows.map(|value| value.as_array().map(Vec::as_slice));
+    let rows = match tombstone_input(observed_array) {
+        TombstoneInput::Missing => return Ok(Vec::new()),
+        TombstoneInput::WrongShape => {
+            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                "directory tombstones are not an array".into(),
+            )));
+        }
+        TombstoneInput::Decode(rows) => rows,
     };
-    let rows = rows.as_array().ok_or_else(|| {
-        ApplyError::Domain(SandboxStoreError::Corrupt(
-            "directory tombstones are not an array".into(),
-        ))
-    })?;
     let decoded = crate::lifecycle_execution::agent_rules::decoded_rows(rows, |row| -> Result<Option<DirTombstone>, ApplyError> {
         let tombstone: DirTombstone = mongodb::bson::deserialize_from_bson(row.clone())
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;

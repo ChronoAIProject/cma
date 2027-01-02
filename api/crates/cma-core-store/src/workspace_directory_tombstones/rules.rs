@@ -186,3 +186,20 @@ pub fn select_pending_tombstones<T: Copy>(rows: &[Option<T>]) -> Vec<T> {
     }
     selected
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TombstoneInput<'a, T> {
+    Missing,
+    WrongShape,
+    Decode(&'a [T]),
+}
+
+// Rule — Default an absent field, refuse a present non-array and decode the original array.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tombstone_input_rule(input, result)))]
+pub fn tombstone_input<T>(input: Option<Option<&[T]>>) -> TombstoneInput<'_, T> {
+    match input {
+        None => TombstoneInput::Missing,
+        Some(None) => TombstoneInput::WrongShape,
+        Some(Some(rows)) => TombstoneInput::Decode(rows),
+    }
+}

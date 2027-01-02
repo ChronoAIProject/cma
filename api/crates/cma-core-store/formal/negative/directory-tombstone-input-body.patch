@@ -1,0 +1,9 @@
+--- a/src/workspace_directory_tombstones/rules.rs
++++ b/src/workspace_directory_tombstones/rules.rs
+@@ -200,5 +200,5 @@
+     match input {
+         None => TombstoneInput::Missing,
+-        Some(None) => TombstoneInput::WrongShape,
++        Some(None) => TombstoneInput::Missing,
+         Some(Some(rows)) => TombstoneInput::Decode(rows),
+     }
