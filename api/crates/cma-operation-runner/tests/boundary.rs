@@ -300,6 +300,7 @@ mod delete_agent;
 
 
 mod remove_workspace_boundary;
+mod remove_workspace_child_work;
 
 mod startup_rollback_rules;
 

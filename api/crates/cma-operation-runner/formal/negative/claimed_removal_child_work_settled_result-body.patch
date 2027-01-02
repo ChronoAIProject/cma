@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_child_work.rs
++++ b/src/fenced_timeout/remove_workspace_child_work.rs
+@@ -29,1 +29,1 @@
+-        && !matches!(last_skill, Some(RemovalSkillStatus::Pending))
++        && !matches!(last_skill, Some(RemovalSkillStatus::Failed))

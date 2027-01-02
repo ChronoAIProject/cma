@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/remove_workspace_child_work_spec.rs
++++ b/src/fenced_timeout/remove_workspace_child_work_spec.rs
+@@ -10,2 +10,3 @@
+-    settled <==> operation is None && cleanup_debt == 0 && cleanup_not_before is None
+-        && !(last_skill matches Some(status) && status is Pending)
++    (settled <==> operation is None && cleanup_debt == 0 && cleanup_not_before is None
++        && !(last_skill matches Some(status) && status is Pending))
++        || settled && operation is None && cleanup_debt == 0 && cleanup_not_before is None
