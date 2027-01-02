@@ -3833,3 +3833,26 @@ pub fn turn_execution(check: TurnExecution<'_>) -> TurnExecutionStep<'_> {
         },
     }
 }
+
+/// A completion is identified by the actual log variant and its original coordinates.
+// Rule — Return the original Agent and turn only for the exact completion variant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires turn_completed_entry_single_answer(observed, completed, same_kind),
+    ensures turn_completed_entry_result(agent, turn, observed, completed, same_kind, result),
+))]
+pub fn turn_completed_entry<'entry, 'tag, T, F: Fn(&'tag T, &'tag T) -> bool>(
+    agent: &'entry str,
+    turn: Option<u64>,
+    observed: &'tag T,
+    completed: &'tag T,
+    same_kind: F,
+) -> Option<(&'entry str, u64)> {
+    if same_kind(observed, completed) {
+        match turn {
+            Some(sequence) => Some((agent, sequence)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}

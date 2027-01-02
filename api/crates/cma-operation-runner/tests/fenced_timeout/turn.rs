@@ -2165,3 +2165,30 @@ fn execution_retains_original_parent_turn_and_attachment() {
     assert_eq!(turn_execution(BindReply { conflict: true }), RetryBind);
     assert_eq!(turn_execution(BindReply { conflict: false }), ReturnError);
 }
+
+#[test]
+fn completed_entry_requires_the_actual_completion_variant() {
+    #[derive(PartialEq)]
+    enum LogKind {
+        Completed(u64),
+        Failed(u64),
+        Interrupted(u64),
+        Usage(Option<u64>),
+    }
+
+    let completed = std::mem::discriminant(&LogKind::Completed(999));
+    let observe = |kind| {
+        let tag = std::mem::discriminant(&kind);
+        let sequence = match kind {
+            LogKind::Completed(sequence) | LogKind::Failed(sequence) | LogKind::Interrupted(sequence) => Some(sequence),
+            LogKind::Usage(sequence) => sequence,
+        };
+        turn_completed_entry("original Agent", sequence, &tag, &completed, |one, other| one == other)
+    };
+    assert_eq!(observe(LogKind::Completed(7)), Some(("original Agent", 7)));
+    assert_eq!(observe(LogKind::Completed(0)), Some(("original Agent", 0)));
+    assert_eq!(observe(LogKind::Failed(7)), None);
+    assert_eq!(observe(LogKind::Interrupted(7)), None);
+    assert_eq!(observe(LogKind::Usage(Some(7))), None);
+    assert_eq!(observe(LogKind::Usage(None)), None);
+}

@@ -1290,4 +1290,26 @@ pub open spec fn turn_execution_result(check: TurnExecution<'_>, step: TurnExecu
         }
     }
 }
+
+#[verifier::prophetic]
+pub open spec fn turn_completed_entry_single_answer<'tag, T, F: Fn(&'tag T, &'tag T) -> bool>(
+    observed: &'tag T, completed: &'tag T, same_kind: F,
+) -> bool {
+    same_kind.requires((observed, completed))
+        && (same_kind.ensures((observed, completed), true)
+            != same_kind.ensures((observed, completed), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn turn_completed_entry_result<'entry, 'tag, T, F: Fn(&'tag T, &'tag T) -> bool>(
+    agent: &'entry str, turn: Option<u64>, observed: &'tag T, completed: &'tag T, same_kind: F,
+    result: Option<(&'entry str, u64)>,
+) -> bool {
+    let completion = same_kind.ensures((observed, completed), true);
+    match turn {
+        Some(sequence) => (completion && result == Some((agent, sequence)))
+            || (!completion && result is None),
+        None => result is None,
+    }
+}
 }

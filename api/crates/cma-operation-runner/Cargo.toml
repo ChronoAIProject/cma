@@ -5124,3 +5124,10 @@ items = [
     "fenced_timeout::turn_rules::TurnParentPhase::Transition",
     "fenced_timeout::turn_rules::turn_execution",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Use the actual completion event and original Turn coordinates."
+items = [
+    "fenced_timeout::turn_rules::turn_completed_entry",
+]

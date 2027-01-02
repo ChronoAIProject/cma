@@ -1995,4 +1995,37 @@ pub fn check_turn_execution(check: TurnExecution<'_>) {
         && ordinary is Ready && linear is Status && retry is RetryBind && refuse is ReturnError;
     assert(exact); // checks turn_execution_result with turn_client::check_turn_execution in fenced_timeout::turn::execution_retains_original_parent_turn_and_attachment
 }
+
+proof fn turn_completed_entry_has_one_answer<'entry, 'tag, T, F: Fn(&'tag T, &'tag T) -> bool>(
+    agent: &'entry str, turn: Option<u64>, observed: &'tag T, completed: &'tag T, same_kind: F,
+    one: Option<(&'entry str, u64)>, other: Option<(&'entry str, u64)>,
+)
+    requires
+        turn_completed_entry_single_answer(observed, completed, same_kind),
+        turn_completed_entry_result(agent, turn, observed, completed, same_kind, one),
+        turn_completed_entry_result(agent, turn, observed, completed, same_kind, other),
+    ensures
+        one == other,
+{
+}
+
+pub fn check_turn_completed_entry<'entry, 'tag, T, F: Fn(&'tag T, &'tag T) -> bool>(
+    agent: &'entry str, turn: Option<u64>, observed: &'tag T, completed: &'tag T, same_kind: F,
+)
+    requires turn_completed_entry_single_answer(observed, completed, same_kind),
+{
+    let result = turn_completed_entry(agent, turn, observed, completed, same_kind);
+    let kind = |observed: &u8, completed: &u8| -> (same: bool)
+        ensures same == (*observed == *completed)
+    { *observed == *completed };
+    let exact = turn_completed_entry("agent", Some(0), &1u8, &1u8, kind);
+    let lookalike = turn_completed_entry("agent", Some(0), &2u8, &1u8, kind);
+    let missing = turn_completed_entry("agent", None, &1u8, &1u8, kind);
+    let ghost valid = (match turn {
+        Some(sequence) => (result == Some((agent, sequence)) <==> same_kind.ensures((observed, completed), true))
+            && (result is None <==> same_kind.ensures((observed, completed), false)),
+        None => result is None,
+    }) && exact == Some(("agent", 0u64)) && lookalike is None && missing is None;
+    assert(valid); // checks turn_completed_entry_result with turn_client::check_turn_completed_entry in fenced_timeout::turn::completed_entry_requires_the_actual_completion_variant
+}
 }
