@@ -68,7 +68,7 @@ verus! {
         let negative = operator_admitted_at(10, 17);
         let lower = operator_admitted_at(i64::MIN, 1);
         let upper = operator_admitted_at(i64::MAX, -1);
-        assert(negative == Some(-7) && lower is None && upper is None);
+        assert((negative matches Some(at) && at == -7) && lower is None && upper is None);
     }
 
     pub fn check_operator_rebuilt_lease() {
