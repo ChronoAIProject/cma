@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -567,4 +567,4 @@
+             };
+             if let Err(error) = validation {
+-                return Err(error);
++                return Ok(PermitChange::Superseded);
+             }

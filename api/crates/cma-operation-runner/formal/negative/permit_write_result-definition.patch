@@ -1,9 +1,7 @@
 --- a/src/fenced_timeout/image_update_rules_spec.rs
 +++ b/src/fenced_timeout/image_update_rules_spec.rs
-@@ -222,5 +222,4 @@
-     &&& (plan is Insert <==> insert)
--    &&& (plan is CheckReplacement <==> matching && proposed is Some)
-+    &&& (plan is CheckReplacement ==> stored is Some && prior is Some && proposed is Some)
-     &&& (plan is MissingProposal <==> matching && proposed is None)
--    &&& (plan is Superseded <==> !(replay || insert || matching))
- }
+@@ -222,3 +222,3 @@
+     &&& match (stored, prior, proposed) {
+-        (Some(pin), Some(previous), _) => exact_permit_result(pin, previous, replacement),
++        (Some(pin), Some(previous), _) => proposed is Some || exact_permit_result(pin, previous, replacement),
+         (Some(pin), None, Some(candidate)) => exact_permit_result(pin, candidate, plan is Replay),

@@ -8,9 +8,12 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
     anchor_deadline_ms, image_finality, image_leg, ImageIdentity, ImageLeg,
     image_update_event, ImageUpdateEvent,
     permit_source, refresh_guard, reuse_permit, ImagePermitKind, LaterEffects, PermitSource, RefreshGuard,
+    permit_generation, PermitAnchorGenerations,
     exact_permit, permit_transition, launch_source, LaunchSource, PermitPin, TransitionBinding,
     TransitionPin,
     permit_write, PermitWrite, anchor_reservation, AnchorReservation,
+    plan_permit_change, PermitEntry, PermitRevision, PermitChange,
+    original_provider_generation, OriginalProvider, validate_image_permit, PermitAuthority,
     image_publication, ImagePublication, active_image_binding, PublishedBinding, ReopenBinding,
     memory_image_binding, MemoryImageEvidence, MemoryImageWrite,
     dispatch_phase, image_boot_ready, image_credential, RollbackFields,
@@ -368,6 +371,158 @@ pub fn check_permit_write(
             && same_permit_fields(found, prior) && requested is Some))
         && (plan is Replay && requested is Some ==> (present matches Some(found) && requested matches Some(candidate) && same_permit_fields(found, candidate)));
     assert(safe && replay is Replay && insert is Insert && stale_write is Superseded && refresh is CheckReplacement && missing is MissingProposal && replay_match is Replay && replay_drift is Superseded); // checks permit_write_result with image_update_client::check_permit_write in fenced_timeout::image_update::stale_prior_never_replaces_a_newer_suspend
+}
+
+pub fn check_permit_generation(
+    source: PermitSource, original: Result<u64, u64>, target: u64,
+    anchor: Option<PermitAnchorGenerations>, missing: u64,
+) {
+    let ghost role = source;
+    let observed = permit_generation(source, original, target, anchor, missing);
+    let leg = Some(PermitAnchorGenerations { suspended_generation: 7, generation: 9 });
+    let error = permit_generation(PermitSource::Original, Err(43u64), 8, leg, 41);
+    let current = permit_generation(PermitSource::Target, Err(43u64), 8, leg, 41);
+    let source = permit_generation(PermitSource::Suspended, Err(43u64), 8, leg, 41);
+    let rollback = permit_generation(PermitSource::Anchor, Err(43u64), 8, leg, 41);
+    let absent = permit_generation(PermitSource::Suspended, Ok(7), 8, None, 41u64);
+    let ghost exact = (role is Original ==> observed == original)
+        && (role is Target ==> observed == Ok(target))
+        && match anchor {
+            Some(leg) => (role is Suspended ==> observed == Ok(leg.suspended_generation))
+                && (role is Anchor ==> observed == Ok(leg.generation)),
+            None => (role is Anchor || role is Suspended) ==> observed == Err(missing),
+        };
+    assert(exact && error == Err(43) && current == Ok(8) && source == Ok(7) && rollback == Ok(9) && absent == Err(41)); // checks permit_generation_result with image_update_client::check_permit_generation in fenced_timeout::image_update::six_slots_select_the_admitted_source
+}
+
+pub fn check_original_provider(
+    operation: &str, original: PublishedBinding<'_>, recovery: Option<OriginalProvider<'_>>,
+) {
+    let generation = original_provider_generation(operation, original, recovery);
+    let pin = PublishedBinding { runtime: "runtime", image: "old", generation: Some(7), boot: None, bound_at: "at" };
+    let verified = OriginalProvider { operation: "op", validated: true, suspended: Some(pin), provider_generation: 6 };
+    let recorded = original_provider_generation("op", pin, None);
+    let physical = original_provider_generation("op", pin, Some(verified));
+    let wrong = original_provider_generation("op", pin, Some(OriginalProvider { suspended: None, ..verified }));
+    let ghost exact = match recovery {
+        None => generation == original.generation,
+        Some(state) => generation is Some ==> state.validated && state.operation@ == operation@
+            && generation == Some(state.provider_generation)
+            && (state.suspended matches Some(actual) && actual.runtime@ == original.runtime@
+                && actual.generation == original.generation && actual.bound_at@ == original.bound_at@
+                && actual.image@ == original.image@
+                && match (actual.boot, original.boot) {
+                    (None, None) => actual.boot is None,
+                    (Some(a), Some(b)) => a@ == b@,
+                    _ => actual.boot is None && original.boot is None,
+                }),
+    };
+    assert(exact && recorded == Some(7) && physical == Some(6) && wrong is None); // checks original_provider_result with image_update_client::check_original_provider in fenced_timeout::image_update::provider_generation_requires_the_exact_suspended_binding
+}
+
+pub fn check_permit_validation(
+    authority: PermitAuthority<'_>, generation: Result<u64, u64>, permit: Option<PermitPin<'_>>,
+    home: Result<&str, u64>, conflict: u64,
+) {
+    let result = validate_image_permit(authority, generation, permit, home, conflict);
+    let launch = PermitAuthority { operation: "op", runtime: "rt", action: RuntimeTransitionAction::Resume,
+        uid: Some("uid"), target_generation: 8, original_image: "old", target_image: "new" };
+    let saved = PermitPin {
+        transition: TransitionPin { operation: "op", runtime: "rt", generation: 7,
+            action: RuntimeTransitionAction::Resume, uid: "uid", version: "1" },
+        predecessor: Some(LaunchSource { uid: "uid", version: "1", generation: 7,
+            home: "home", image: "old", request: "request", journal_recovery: false }),
+    };
+    proof {
+        reveal_strlit("1");
+        reveal_strlit("op");
+        reveal_strlit("rt");
+        reveal_strlit("uid");
+        reveal_strlit("home");
+        reveal_strlit("old");
+    }
+    let missing_uid = validate_image_permit(PermitAuthority { uid: None, ..launch }, Ok(7), None, Err(19u64), 41);
+    let refused_generation = validate_image_permit(PermitAuthority { uid: None, ..launch }, Err(43u64), None, Err(19), 41);
+    let valid = validate_image_permit(launch, Ok(7), None, Err(19u64), 41);
+    let home_error = validate_image_permit(launch, Ok(7), Some(saved), Err(19u64), 41);
+    let wrong_key = validate_image_permit(launch, Ok(8), Some(saved), Err(19u64), 41);
+    let ghost priorities = match generation {
+        Err(error) => result == Err(error),
+        Ok(_) => (authority.uid is None ==> result == Err(conflict))
+            && (authority.uid is Some && permit is None ==> result is Ok),
+    };
+    let ghost accepted = result is Ok && permit is Some ==> (permit matches Some(pin)
+        && generation == Ok(pin.transition.generation)
+        && pin.transition.operation@ == authority.operation@
+        && pin.transition.runtime@ == authority.runtime@
+        && (authority.uid matches Some(uid) && pin.transition.uid@ == uid@)
+        && pin.transition.action == authority.action && pin.transition.version@.len() > 0
+        && (pin.predecessor is Some <==> authority.action is Resume)
+        && match pin.predecessor {
+            None => authority.action is Suspend,
+            Some(source) => (home matches Ok(identity) && source.home@ == identity@)
+                && source.uid@ == pin.transition.uid@ && source.version@ == pin.transition.version@
+                && source.generation == pin.transition.generation
+                && (source.generation == authority.target_generation ==> source.image@ == authority.target_image@)
+                && (source.generation != authority.target_generation ==> source.image@ == authority.original_image@),
+        });
+    assert(priorities && accepted && missing_uid == Err(41) && refused_generation == Err(43) && valid == Ok(()) && home_error == Err(19) && wrong_key == Err(41)); // checks permit_validation_result with image_update_client::check_permit_validation in fenced_timeout::image_update::launch_validation_refuses_in_the_store_order
+}
+
+pub fn check_permit_change(
+    revision: PermitRevision<'_, u64>, kind: ImagePermitKind, running: bool,
+    recovery: Option<(bool, bool)>, later: LaterEffects, validation: Result<(), u64>,
+) {
+    let ghost inputs = revision;
+    let ghost fields = later;
+    let plan = plan_permit_change(revision, kind, running, recovery, later, validation);
+    let ghost observed = plan;
+    let ghost exact = match observed {
+        Ok(PermitChange::Replace { prior, permit, guard }) => {
+            &&& validation is Ok
+            &&& (inputs.stored matches Some(stored) && inputs.prior matches Some(previous)
+                && inputs.proposed matches Some(next) && previous.value == prior && next.value == permit
+                && same_permit_fields(stored.pin, previous.pin) && !same_permit_fields(next.pin, previous.pin))
+            &&& !fields.anchor_launch
+            &&& (guard is BeforeRollback ==> kind is SuspendTarget && !fields.rollback)
+            &&& (guard is BeforeLaunch ==> (kind is SuspendOriginal || kind is SuspendRollbackSource)
+                && !running && !fields.target_launch && recovery == Some((false, true)))
+        },
+        Ok(PermitChange::Replay(value)) => value == match inputs.stored {
+            Some(entry) => Some(entry.value),
+            None => None,
+        },
+        Ok(PermitChange::Insert(value)) => inputs.stored is None && inputs.prior is None
+            && (inputs.proposed matches Some(entry) && value == entry.value),
+        Err(error) => validation == Err(error) && inputs.prior is Some && !fields.anchor_launch,
+        _ => !(observed is Err),
+    };
+    let previous = 17u64;
+    let proposed = 18u64;
+    let pin = PermitPin { transition: TransitionPin { operation: "op", runtime: "rt", generation: 7,
+        action: RuntimeTransitionAction::Suspend, uid: "uid", version: "1" }, predecessor: None };
+    let replacement = PermitPin { transition: TransitionPin { version: "2", ..pin.transition }, predecessor: None };
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
+    let writable = plan_permit_change(PermitRevision {
+        stored: Some(PermitEntry { value: &previous, pin }),
+        prior: Some(PermitEntry { value: &previous, pin }),
+        proposed: Some(PermitEntry { value: &proposed, pin: replacement }),
+    }, ImagePermitKind::SuspendTarget, true, None,
+        LaterEffects { target_launch: true, rollback: false, anchor_launch: false }, Ok::<(), u64>(()));
+    let closed = plan_permit_change(PermitRevision {
+        stored: Some(PermitEntry { value: &previous, pin }),
+        prior: Some(PermitEntry { value: &previous, pin }),
+        proposed: Some(PermitEntry { value: &proposed, pin: replacement }),
+    }, ImagePermitKind::SuspendTarget, true, None,
+        LaterEffects { target_launch: true, rollback: true, anchor_launch: false }, Err(41u64));
+    let invalid = plan_permit_change(PermitRevision {
+        stored: Some(PermitEntry { value: &previous, pin }),
+        prior: Some(PermitEntry { value: &previous, pin }),
+        proposed: Some(PermitEntry { value: &previous, pin }),
+    }, ImagePermitKind::SuspendTarget, true, None,
+        LaterEffects { target_launch: true, rollback: false, anchor_launch: false }, Err(41u64));
+    let ghost allowed = writable;
+    assert(exact && (allowed matches Ok(PermitChange::Replace { prior, permit, guard }) && *prior == 17 && *permit == 18 && guard is BeforeRollback) && (closed matches Ok(PermitChange::Superseded)) && invalid == Err(41)); // checks permit_change_result with image_update_client::check_permit_change in fenced_timeout::image_update::refresh_requires_the_exact_prior_and_a_still_open_suspend
 }
 
 pub fn check_anchor_reservation(held: AnchorReservation<'_>, current: Option<AnchorReservation<'_>>) {
