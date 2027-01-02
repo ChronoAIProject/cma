@@ -505,3 +505,5 @@ mod restart_predecessor;
 mod turn_binding_authority;
 
 mod turn_input;
+
+mod restart_receiver;

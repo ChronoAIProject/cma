@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -133,3 +133,3 @@
+         && matches!(writer.phase, OpExecPhase::Executing)
+-        && writer.until_ms > now
++        && writer.until_ms >= now
+         && writer.deadline_ms > now

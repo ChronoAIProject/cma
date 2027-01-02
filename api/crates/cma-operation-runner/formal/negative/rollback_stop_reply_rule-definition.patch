@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/restart_receiver_rules_spec.rs
++++ b/src/fenced_timeout/restart_receiver_rules_spec.rs
+@@ -38,3 +38,3 @@
+     &&& (step matches RollbackStopAction::Validate(receipt) ==> reply == StopReply::Accepted(receipt))
+-    &&& (step is Stale <==> reply is StaleFence)
++    &&& (step is Stale ==> reply is StaleFence)
+     &&& (step is WarnFailure <==> reply is Failed)
+@@ -42,3 +42,3 @@
+     &&& (step is WarnTimeout <==> reply is TimedOut)
+-    &&& (step is Pending <==> reply is AccessRevoked)
++    &&& (step is Pending ==> reply is AccessRevoked || reply is StaleFence)
+ }

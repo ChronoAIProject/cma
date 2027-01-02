@@ -445,3 +445,5 @@ pub mod restart_predecessor_rules;
 pub mod provision_reserved_home_release;
 
 pub mod turn_binding_authority;
+
+pub mod restart_receiver_rules;

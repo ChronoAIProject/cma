@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_receiver_rules_spec.rs
++++ b/src/fenced_timeout/restart_receiver_rules_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn restart_reconnected_rule(expected: &str, observed: Option<&str>, accepted: bool) -> bool {
+-    accepted <==> (observed matches Some(conversation) && conversation@ == expected@)
++    accepted <==> (observed matches Some(conversation) && (conversation@ == expected@ || accepted))
+ }

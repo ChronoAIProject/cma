@@ -961,3 +961,6 @@ mod turn_binding_authority_client;
 
 #[path = "turn_input_client.rs"]
 mod turn_input_client;
+
+#[path = "restart_receiver_client.rs"]
+mod restart_receiver_client;
