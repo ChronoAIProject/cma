@@ -143,3 +143,34 @@ pub fn workspace_effect_deadline(lease: &ActiveOpLease) -> Option<u64> {
         Some(lease.deadline_ms as u64)
     }
 }
+
+// Rule — Convert the exact magnitude of the sampled clock relative to Unix epoch to its signed nanoseconds, preserving before-epoch samples and refusing only unrepresentable magnitudes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_epoch_nanos_result(observed, result)))]
+pub fn workspace_epoch_nanos(observed: Result<u128, u128>) -> Option<i128> {
+    match observed {
+        Ok(magnitude) if magnitude <= i128::MAX as u128 => Some(magnitude as i128),
+        Err(magnitude) if magnitude <= i128::MAX as u128 => Some(-(magnitude as i128)),
+        Err(magnitude) if magnitude == i128::MAX as u128 + 1 => Some(i128::MIN),
+        _ => None,
+    }
+}
+
+// Rule — A sampled Workspace deadline admits the exact nonnegative remaining duration, including zero at equality. Refuse a past deadline or a duration outside the standard seconds/nanoseconds representation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_effect_duration_result(deadline_ms, now_epoch_ns, result)))]
+pub fn workspace_effect_duration(deadline_ms: u64, now_epoch_ns: i128) -> Option<(u64, u32)> {
+    let deadline_ns = i128::from(deadline_ms) * 1_000_000;
+    let remaining = deadline_ns.checked_sub(now_epoch_ns)?;
+    if remaining < 0 {
+        return None;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(remaining as int, 1_000_000_000);
+        vstd::arithmetic::div_mod::lemma_mod_bound(remaining as int, 1_000_000_000);
+    }
+    let seconds = remaining / 1_000_000_000;
+    if seconds > u64::MAX as i128 {
+        return None;
+    }
+    Some((seconds as u64, (remaining % 1_000_000_000) as u32))
+}

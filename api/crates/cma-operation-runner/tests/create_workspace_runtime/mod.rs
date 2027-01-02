@@ -185,6 +185,22 @@ fn workspace_mutation_target_preserves_exact_receiver_and_refusal_order() {
         workspace_mutation_target(active, None::<u64>, 3),
         WorkspaceMutationTarget::NotReady
     ));
+    let profiles = [WorkspaceProfileRef::new(
+        WorkspaceProfileId("profile".into()),
+        1,
+    )];
+    let mut bootstrap = policy(&profiles);
+    bootstrap.parent.status = SandboxStatus::Provisioning;
+    bootstrap.child.profile_slot = Some(0);
+    assert!(matches!(
+        workspace_mutation_target(bootstrap, Some(11u64), 3),
+        WorkspaceMutationTarget::Target { .. }
+    ));
+    bootstrap.child.profile_slot = None;
+    assert!(matches!(
+        workspace_mutation_target(bootstrap, Some(11u64), 3),
+        WorkspaceMutationTarget::Conflict
+    ));
     for runtime in [
         BootstrapRuntime {
             binding: Some((Some(0), Some("boot"))),
@@ -228,4 +244,30 @@ fn workspace_deadline_requires_executing_and_accepts_nonnegative_time() {
     lease.deadline_at_ms = 181000;
     lease.phase = OpExecPhase::FencingRollback;
     assert_eq!(workspace_effect_deadline(&lease), None);
+}
+
+#[test]
+fn workspace_epoch_sample_retains_before_epoch_and_bounds() {
+    assert_eq!(workspace_epoch_nanos(Ok(0)), Some(0));
+    assert_eq!(workspace_epoch_nanos(Err(1)), Some(-1));
+    assert_eq!(
+        workspace_epoch_nanos(Err(i128::MAX as u128 + 1)),
+        Some(i128::MIN)
+    );
+    assert_eq!(workspace_epoch_nanos(Ok(i128::MAX as u128 + 1)), None);
+}
+
+#[test]
+fn workspace_budget_preserves_deadline_equality_and_nanoseconds() {
+    assert_eq!(workspace_effect_duration(1, 1_000_000), Some((0, 0)));
+    assert_eq!(workspace_effect_duration(1, 999_999), Some((0, 1)));
+    assert_eq!(workspace_effect_duration(1, 1_000_001), None);
+    assert_eq!(workspace_effect_duration(0, -1), Some((0, 1)));
+    let maximum = i128::from(u64::MAX) * 1_000_000_000 + 999_999_999;
+    assert_eq!(
+        workspace_effect_duration(0, -maximum),
+        Some((u64::MAX, 999_999_999))
+    );
+    assert_eq!(workspace_effect_duration(0, -maximum - 1), None);
+    assert_eq!(workspace_effect_duration(u64::MAX, i128::MIN), None);
 }

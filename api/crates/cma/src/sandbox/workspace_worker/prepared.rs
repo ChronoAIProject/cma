@@ -21,7 +21,7 @@ impl PreparedTransferPort for WorkspacePreparedTransfer<'_> {
     type Completion = layer2_core::sandbox::store::WorkspacePreparationCompletion;
     type Error = SandboxStoreError;
 
-    // formal: blocked — Read the exact claimed Workspace's parent from the store. | create_workspace_prepared::prepared_transfer_records_read_completion_order
+    // formal: blocked — Read the exact claimed Workspace's parent from the store. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     async fn read_parent(&self) -> Result<Option<Sandbox>, SandboxStoreError> {
         self.worker
             .dependencies
@@ -30,7 +30,7 @@ impl PreparedTransferPort for WorkspacePreparedTransfer<'_> {
             .await
     }
 
-    // formal: blocked — Read prepared completion for the observed parent and original claimed Workspace. | create_workspace_prepared::prepared_transfer_records_read_completion_order
+    // formal: blocked — Read prepared completion for the observed parent and original claimed Workspace. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     async fn read_completion(
         &self,
         parent: &Sandbox,
@@ -42,7 +42,7 @@ impl PreparedTransferPort for WorkspacePreparedTransfer<'_> {
             .await
     }
 
-    // formal: blocked — Complete the observed prepared receipt for the same parent under the store claim. | create_workspace_prepared::prepared_transfer_records_read_completion_order
+    // formal: blocked — Complete the observed prepared receipt for the same parent under the store claim. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     async fn complete(
         &self,
         parent: &Sandbox,
@@ -55,7 +55,7 @@ impl PreparedTransferPort for WorkspacePreparedTransfer<'_> {
 }
 
 impl WorkspaceWorker {
-    // formal: blocked — Drive the Runner's admitted prepared discovery and settlement effects through exact store and runtime ports. | create_workspace_prepared::prepared_transfer_records_read_completion_order
+    // formal: blocked — Drive the Runner's admitted prepared discovery and settlement effects through exact store and runtime ports. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     pub(super) async fn transfer_prepared(
         &self,
         workspace: &Workspace,

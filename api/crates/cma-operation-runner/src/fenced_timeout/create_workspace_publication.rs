@@ -77,6 +77,55 @@ pub fn create_workspace_publication(
     }
 }
 
+/// A selected terminal transition, with the failure carried only by the discarded creation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkspaceTerminalSelection<F> {
+    Ready,
+    Failed(F),
+    Removed,
+}
+
+/// Exact status, failure and write disposition derived together from the selected terminal transition.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkspaceTerminalFields<'a, F> {
+    pub status: WorkspaceStatus,
+    pub failure: Option<&'a F>,
+    pub requires_live_execution: bool,
+    pub retain_discarded_lease: bool,
+    pub settle_creation_recovery: bool,
+}
+
+// Rule — Ready and confirmed discard settle creation recovery, only discard retains its old lease witness and failure, and only a rollback Remove or discard is exempt from the executing-deadline guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures workspace_terminal_fields_result(selection, phase, fields)))]
+pub fn workspace_terminal_fields<F>(
+    selection: &WorkspaceTerminalSelection<F>,
+    phase: OpExecPhase,
+) -> WorkspaceTerminalFields<'_, F> {
+    match selection {
+        WorkspaceTerminalSelection::Ready => WorkspaceTerminalFields {
+            status: WorkspaceStatus::Ready,
+            failure: None,
+            requires_live_execution: true,
+            retain_discarded_lease: false,
+            settle_creation_recovery: true,
+        },
+        WorkspaceTerminalSelection::Failed(failure) => WorkspaceTerminalFields {
+            status: WorkspaceStatus::Failed,
+            failure: Some(failure),
+            requires_live_execution: false,
+            retain_discarded_lease: true,
+            settle_creation_recovery: true,
+        },
+        WorkspaceTerminalSelection::Removed => WorkspaceTerminalFields {
+            status: WorkspaceStatus::Removed,
+            failure: None,
+            requires_live_execution: !matches!(phase, OpExecPhase::FencingRollback),
+            retain_discarded_lease: false,
+            settle_creation_recovery: false,
+        },
+    }
+}
+
 /// The exact event to append after a successful terminal row write.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum WorkspaceTerminalEvent<C, F> {
@@ -86,22 +135,19 @@ pub enum WorkspaceTerminalEvent<C, F> {
     MissingCommit,
 }
 
-// Rule — A Ready row needs its resolved commit and publishes exactly that value. Otherwise a recorded failure publishes exactly that failure, and only a row without one publishes Removed.
-#[cfg_attr(verus_keep_ghost, verus_spec(event => ensures workspace_terminal_event_result(terminal, commit, failure, event)))]
+// Rule — A selected Ready row needs its resolved commit and publishes exactly that value; a discarded creation publishes its exact failure; a selected removal publishes Removed.
+#[cfg_attr(verus_keep_ghost, verus_spec(event => ensures workspace_terminal_event_result(selection, commit, event)))]
 pub fn workspace_terminal_event<C, F>(
-    terminal: WorkspaceStatus,
+    selection: WorkspaceTerminalSelection<F>,
     commit: Option<C>,
-    failure: Option<F>,
 ) -> WorkspaceTerminalEvent<C, F> {
-    if matches!(terminal, WorkspaceStatus::Ready) {
-        return match commit {
+    match selection {
+        WorkspaceTerminalSelection::Ready => match commit {
             Some(commit) => WorkspaceTerminalEvent::Ready(commit),
             None => WorkspaceTerminalEvent::MissingCommit,
-        };
-    }
-    match failure {
-        Some(failure) => WorkspaceTerminalEvent::Failed(failure),
-        None => WorkspaceTerminalEvent::Removed,
+        },
+        WorkspaceTerminalSelection::Failed(failure) => WorkspaceTerminalEvent::Failed(failure),
+        WorkspaceTerminalSelection::Removed => WorkspaceTerminalEvent::Removed,
     }
 }
 
@@ -174,12 +220,21 @@ pub fn workspace_commit_action<'a, E>(
     }
 }
 
-// Rule — An unknown transaction is confirmed only when the majority readback equals the entire intended terminal Workspace; otherwise retain the original commit error.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_commit_confirmation_result(exact_readback, error, result)))]
-pub fn workspace_commit_confirmation<E>(exact_readback: bool, error: E) -> Result<(), E> {
-    if exact_readback {
-        Ok(())
-    } else {
-        Err(error)
+// Rule — An absent majority readback keeps the original commit error without comparing anything. A present decoded record compares the exact intended and observed values and confirms only their equal comparison.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires workspace_commit_comparison_bound(intended, observed, same),
+    ensures workspace_commit_confirmation_result(intended, observed, same, error, result),
+))]
+pub fn workspace_commit_confirmation<T, E>(
+    intended: T,
+    observed: Option<T>,
+    same: impl FnOnce(T, T) -> bool,
+    error: E,
+) -> Result<(), E> {
+    if let Some(observed) = observed {
+        if same(intended, observed) {
+            return Ok(());
+        }
     }
+    Err(error)
 }

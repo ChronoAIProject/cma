@@ -12,9 +12,10 @@ use cma_operation_runner::fenced_timeout::create_workspace_guarded_publication::
 };
 use cma_operation_runner::fenced_timeout::create_workspace_publication::{
     create_workspace_publication, workspace_commit_action, workspace_commit_confirmation,
-    workspace_terminal_event, CreateWorkspaceEffect, CreateWorkspacePublication,
-    WorkspaceCommitAction, WorkspaceCommitObservation, WorkspacePublicationFields,
-    WorkspaceReceiptLeaseField, WorkspaceTerminalEvent,
+    workspace_terminal_event, workspace_terminal_fields, CreateWorkspaceEffect,
+    CreateWorkspacePublication, WorkspaceCommitAction, WorkspaceCommitObservation,
+    WorkspacePublicationFields, WorkspaceReceiptLeaseField, WorkspaceTerminalEvent,
+    WorkspaceTerminalSelection,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
@@ -115,8 +116,13 @@ pub(in crate::store) async fn commit_effect(
                 .as_ref()
                 .map(crate::store::workspaces::read_workspace)
                 .transpose()?;
-            workspace_commit_confirmation(current.as_ref() == Some(&initialized), error)
-                .map_err(unavailable)?;
+            workspace_commit_confirmation(
+                &initialized,
+                current.as_ref(),
+                |intended, observed| intended == observed,
+                error,
+            )
+            .map_err(unavailable)?;
             Ok(initialized)
         }
         WorkspaceCommitAction::Unavailable(error) => Err(unavailable(error)),
@@ -260,73 +266,69 @@ async fn publish_effect(
     let now = mongodb::bson::DateTime::parse_rfc3339_str(at)
         .map_err(|_| domain(SandboxStoreError::Conflict))?
         .timestamp_millis();
-    let (from, operation, terminal, mut initialized, failure, requires_live_execution) =
-        match effect {
-            WorkspaceEffect::Initialized(workspace) => {
-                if create_workspace_publication(
-                    claimed.status,
-                    lease,
-                    now,
-                    workspace_publication_fields(claimed),
-                    parent.id.as_str(),
-                    parent.owner.as_str(),
-                    CreateWorkspaceEffect::Ready(workspace_publication_fields(&workspace)),
-                ) != CreateWorkspacePublication::Ready
-                {
-                    return Err(domain(SandboxStoreError::Conflict));
-                }
-                (
-                    "preparing",
-                    "create_workspace",
-                    WorkspaceStatus::Ready,
-                    *workspace,
-                    None,
-                    true,
-                )
-            }
-            WorkspaceEffect::InitializationDiscarded => {
-                if create_workspace_publication(
-                    claimed.status,
-                    lease,
-                    now,
-                    workspace_publication_fields(claimed),
-                    parent.id.as_str(),
-                    parent.owner.as_str(),
-                    CreateWorkspaceEffect::Discard,
-                ) != CreateWorkspacePublication::Discard
-                {
-                    return Err(domain(SandboxStoreError::Conflict));
-                }
-                let failure = TypedFailure {
-                    class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
-                    detail: "Workspace initialization failed and its staged directory was cleared"
-                        .into(),
-                };
-                (
-                    "preparing",
-                    "create_workspace",
-                    WorkspaceStatus::Failed,
-                    claimed.clone(),
-                    Some(failure),
-                    false,
-                )
-            }
-            WorkspaceEffect::Removed
-                if claimed.status == WorkspaceStatus::Removing
-                    && lease.op_kind == MajorOpKind::RemoveWorkspace =>
+    let (from, operation, mut initialized, selection) = match effect {
+        WorkspaceEffect::Initialized(workspace) => {
+            if create_workspace_publication(
+                claimed.status,
+                lease,
+                now,
+                workspace_publication_fields(claimed),
+                parent.id.as_str(),
+                parent.owner.as_str(),
+                CreateWorkspaceEffect::Ready(workspace_publication_fields(&workspace)),
+            ) != CreateWorkspacePublication::Ready
             {
-                let requires_live_execution = lease.phase != OpExecPhase::FencingRollback;
-                (
-                    "removing",
-                    "remove_workspace",
-                    WorkspaceStatus::Removed,
-                    claimed.clone(),
-                    None,
-                    requires_live_execution,
-                )
+                return Err(domain(SandboxStoreError::Conflict));
             }
-            _ => return Err(domain(SandboxStoreError::Conflict)),
-        };
+            (
+                "preparing",
+                "create_workspace",
+                *workspace,
+                WorkspaceTerminalSelection::Ready,
+            )
+        }
+        WorkspaceEffect::InitializationDiscarded => {
+            if create_workspace_publication(
+                claimed.status,
+                lease,
+                now,
+                workspace_publication_fields(claimed),
+                parent.id.as_str(),
+                parent.owner.as_str(),
+                CreateWorkspaceEffect::Discard,
+            ) != CreateWorkspacePublication::Discard
+            {
+                return Err(domain(SandboxStoreError::Conflict));
+            }
+            let failure = TypedFailure {
+                class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
+                detail: "Workspace initialization failed and its staged directory was cleared"
+                    .into(),
+            };
+            (
+                "preparing",
+                "create_workspace",
+                claimed.clone(),
+                WorkspaceTerminalSelection::Failed(failure),
+            )
+        }
+        WorkspaceEffect::Removed
+            if claimed.status == WorkspaceStatus::Removing
+                && lease.op_kind == MajorOpKind::RemoveWorkspace =>
+        {
+            (
+                "removing",
+                "remove_workspace",
+                claimed.clone(),
+                WorkspaceTerminalSelection::Removed,
+            )
+        }
+        _ => return Err(domain(SandboxStoreError::Conflict)),
+    };
+    let terminal_fields = workspace_terminal_fields(&selection, lease.phase);
+    let terminal = terminal_fields.status;
+    let requires_live_execution = terminal_fields.requires_live_execution;
+    let failure = terminal_fields.failure;
     if terminal == WorkspaceStatus::Removed
         && ((requires_live_execution
             && (lease.phase != OpExecPhase::Executing || now >= lease.deadline_at_ms))
@@ -361,7 +363,9 @@ async fn publish_effect(
     if !workspace_locked_publication_parent_matches(
         workspace_publication_parent(parent),
         workspace_publication_parent(&current),
-        current.lifecycle.home == parent.lifecycle.home,
+        parent.lifecycle.home.as_ref(),
+        current.lifecycle.home.as_ref(),
+        |expected, observed| expected == observed,
     ) {
         return Err(domain(SandboxStoreError::Conflict));
     }
@@ -419,15 +423,15 @@ async fn publish_effect(
     }
     initialized.work.reset_schedule(at.to_owned());
     initialized.hydrate_operation_lease(None);
-    if lease.op_kind == MajorOpKind::CreateWorkspace {
-        initialized.settle_prepare_recovery(&lease.op_id, failure.as_ref());
+    if terminal_fields.settle_creation_recovery {
+        initialized.settle_prepare_recovery(&lease.op_id, failure);
     }
     initialized
-        .transition(terminal, at.to_owned(), failure.clone())
+        .transition(terminal, at.to_owned(), failure.cloned())
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let mut fields =
         crate::store::workspaces::workspace_replacement_fields(&initialized).map_err(domain)?;
-    if terminal == WorkspaceStatus::Failed {
+    if terminal_fields.retain_discarded_lease {
         let previous = row
             .get_document("op_lease")
             .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
@@ -460,23 +464,22 @@ async fn publish_effect(
         }
     }
     let workspace_id = initialized.id.clone();
-    let event =
-        match workspace_terminal_event(terminal, initialized.resolved_commit.as_ref(), failure) {
-            WorkspaceTerminalEvent::Ready(resolved_commit) => SandboxEventKind::WorkspaceReady {
-                workspace_id,
-                resolved_commit: resolved_commit.clone(),
-            },
-            WorkspaceTerminalEvent::MissingCommit => {
-                return Err(domain(SandboxStoreError::Corrupt(
-                    "initialized Workspace commit is missing".into(),
-                )))
-            }
-            WorkspaceTerminalEvent::Failed(failure) => SandboxEventKind::WorkspaceFailed {
-                workspace_id,
-                failure,
-            },
-            WorkspaceTerminalEvent::Removed => SandboxEventKind::WorkspaceRemoved { workspace_id },
-        };
+    let event = match workspace_terminal_event(selection, initialized.resolved_commit.as_ref()) {
+        WorkspaceTerminalEvent::Ready(resolved_commit) => SandboxEventKind::WorkspaceReady {
+            workspace_id,
+            resolved_commit: resolved_commit.clone(),
+        },
+        WorkspaceTerminalEvent::MissingCommit => {
+            return Err(domain(SandboxStoreError::Corrupt(
+                "initialized Workspace commit is missing".into(),
+            )))
+        }
+        WorkspaceTerminalEvent::Failed(failure) => SandboxEventKind::WorkspaceFailed {
+            workspace_id,
+            failure,
+        },
+        WorkspaceTerminalEvent::Removed => SandboxEventKind::WorkspaceRemoved { workspace_id },
+    };
     crate::store::sandbox_events::append_in_transaction(
         store,
         tx,

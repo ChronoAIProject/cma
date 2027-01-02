@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
 +++ b/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
-@@ -12,3 +12,3 @@
- ) -> bool {
--    allowed <==> (expected.owner@, expected.status, expected.credential_generation, expected.runtime_high_water)
-+    allowed ==> (expected.owner@, expected.status, expected.credential_generation, expected.runtime_high_water)
-         == (observed.owner@, observed.status, observed.credential_generation, observed.runtime_high_water)
+@@ -28,3 +28,3 @@
+     let home_equal = exists|answer: bool| #[trigger] same_home.ensures((expected_home,observed_home),answer) && answer;
+-    allowed <==> workspace_publication_parent_identity(expected,observed)
++    allowed ==> workspace_publication_parent_identity(expected,observed)
+         && home_equal && expected.runtime_high_water == observed.runtime_high_water

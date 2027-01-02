@@ -117,4 +117,28 @@ fn later_changed_parent_wins_over_retired_or_not_ready() {
         workspace_runtime_readiness(&clear, current, capturing),
         WorkspaceRuntimeReadiness::NotReady
     );
+    let early = [Some(changed), None, Some(foreign), Some(current)];
+    assert_eq!(
+        workspace_runtime_readiness(&early, current, capturing),
+        WorkspaceRuntimeReadiness::ParentChanged
+    );
+    let active = WorkspaceParentPolicy {
+        parent: BootstrapParent {
+            status: SandboxStatus::Active,
+            credential_delivered: true,
+            ..parent
+        },
+        ..policy
+    };
+    let active_parent = WorkspaceParentAuthority {
+        witness: WorkspaceParentWitness {
+            status: SandboxStatus::Active,
+            ..witness
+        },
+        ..current
+    };
+    assert_eq!(
+        workspace_runtime_readiness(&[Some(active_parent)], active_parent, active),
+        WorkspaceRuntimeReadiness::Inspect
+    );
 }

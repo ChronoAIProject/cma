@@ -24,10 +24,18 @@ fn locked_parent_checks_every_authority_coordinate() {
         archive_pending: false,
     };
     assert!(workspace_locked_publication_parent_matches(
-        parent, parent, true
+        parent,
+        parent,
+        7,
+        7,
+        |a, b| a == b
     ));
     assert!(!workspace_locked_publication_parent_matches(
-        parent, parent, false
+        parent,
+        parent,
+        7,
+        8,
+        |a, b| a == b
     ));
     for wrong in [
         WorkspacePublicationParent {
@@ -60,7 +68,11 @@ fn locked_parent_checks_every_authority_coordinate() {
         },
     ] {
         assert!(!workspace_locked_publication_parent_matches(
-            parent, wrong, true
+            parent,
+            wrong,
+            7,
+            7,
+            |a, b| a == b
         ));
     }
     for wrong in [
@@ -95,7 +107,9 @@ fn locked_parent_checks_every_authority_coordinate() {
                 runtime: Some(&wrong),
                 ..parent
             },
-            true
+            7,
+            7,
+            |a, b| a == b,
         ));
     }
 }

@@ -20,15 +20,26 @@ pub open spec fn create_workspace_publication_result(
     &&& (plan is Conflict <==> !ready && !discarded)
 }
 
+pub open spec fn workspace_terminal_fields_result<F>(selection: &WorkspaceTerminalSelection<F>, phase: OpExecPhase, fields: WorkspaceTerminalFields<'_,F>) -> bool {
+    &&& (fields.status is Ready <==> selection is Ready)
+    &&& (fields.status is Failed <==> selection is Failed)
+    &&& (fields.status is Removed <==> selection is Removed)
+    &&& (fields.failure is Some <==> selection is Failed)
+    &&& (selection matches WorkspaceTerminalSelection::Failed(failure) ==> fields.failure == Some(failure))
+    &&& (fields.requires_live_execution <==> selection is Ready || (selection is Removed && !(phase is FencingRollback)))
+    &&& (fields.retain_discarded_lease <==> selection is Failed)
+    &&& (fields.settle_creation_recovery <==> !(selection is Removed))
+}
+
 pub open spec fn workspace_terminal_event_result<C,F>(
-    terminal: WorkspaceStatus, commit: Option<C>, failure: Option<F>, event: WorkspaceTerminalEvent<C,F>,
+    selection: WorkspaceTerminalSelection<F>, commit: Option<C>, event: WorkspaceTerminalEvent<C,F>,
 ) -> bool {
-    &&& (event is Ready <==> terminal is Ready && commit is Some)
-    &&& (event is MissingCommit <==> terminal is Ready && commit is None)
-    &&& (event is Failed <==> !(terminal is Ready) && failure is Some)
-    &&& (event is Removed <==> !(terminal is Ready) && failure is None)
+    &&& (event is Ready <==> selection is Ready && commit is Some)
+    &&& (event is MissingCommit <==> selection is Ready && commit is None)
+    &&& (event is Failed <==> selection is Failed)
+    &&& (event is Removed <==> selection is Removed)
     &&& (event matches WorkspaceTerminalEvent::Ready(value) ==> commit == Some(value))
-    &&& (event matches WorkspaceTerminalEvent::Failed(value) ==> failure == Some(value))
+    &&& (event matches WorkspaceTerminalEvent::Failed(value) ==> selection == WorkspaceTerminalSelection::Failed(value))
 }
 
 pub open spec fn workspace_commit_action_result<E>(
@@ -48,8 +59,22 @@ pub open spec fn workspace_commit_action_result<E>(
     &&& (action matches WorkspaceCommitAction::Unavailable(error) ==> observed == WorkspaceCommitObservation::Retry(error) || observed == WorkspaceCommitObservation::Failed(error))
 }
 
-pub open spec fn workspace_commit_confirmation_result<E>(exact_readback: bool, error: E, result: Result<(),E>) -> bool {
-    (result == Ok(()) <==> exact_readback) && (result == Err(error) <==> !exact_readback)
+#[verifier::prophetic]
+pub open spec fn workspace_commit_comparison_bound<T,F: FnOnce(T,T) -> bool>(intended: T, observed: Option<T>, same: F) -> bool {
+    match observed {
+        None => observed is None,
+        Some(actual) => {
+            let pair = (intended, actual);
+            &&& same.requires(pair)
+            &&& forall|first: bool, second: bool| #[trigger] same.ensures(pair,first) && #[trigger] same.ensures(pair,second) ==> first == second
+        },
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn workspace_commit_confirmation_result<T,E,F: FnOnce(T,T) -> bool>(intended: T, observed: Option<T>, same: F, error: E, result: Result<(),E>) -> bool {
+    let agrees = observed matches Some(actual) && (exists|answer: bool| #[trigger] same.ensures((intended,actual),answer) && answer);
+    (result == Ok(()) <==> agrees) && (result == Err(error) <==> !agrees)
 }
 
 }

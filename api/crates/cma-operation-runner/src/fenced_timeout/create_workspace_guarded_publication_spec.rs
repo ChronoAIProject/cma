@@ -7,13 +7,28 @@ pub open spec fn workspace_publication_runtime_equal(before: Option<&RuntimeBind
     }
 }
 
-pub open spec fn workspace_locked_publication_parent_result(
-    expected: WorkspacePublicationParent<'_>, observed: WorkspacePublicationParent<'_>, home_equal: bool, allowed: bool,
-) -> bool {
-    allowed <==> (expected.owner@, expected.status, expected.credential_generation, expected.runtime_high_water)
-        == (observed.owner@, observed.status, observed.credential_generation, observed.runtime_high_water)
+pub open spec fn workspace_publication_parent_identity(expected: WorkspacePublicationParent<'_>, observed: WorkspacePublicationParent<'_>) -> bool {
+    (expected.owner@, expected.status, expected.credential_generation) == (observed.owner@, observed.status, observed.credential_generation)
         && workspace_publication_runtime_equal(expected.runtime, observed.runtime)
-        && home_equal && !observed.capturing && !observed.archive_pending
+}
+
+#[verifier::prophetic]
+pub open spec fn workspace_home_comparison_bound<H,F: FnOnce(H,H) -> bool>(expected: WorkspacePublicationParent<'_>, observed: WorkspacePublicationParent<'_>, expected_home: H, observed_home: H, same_home: F) -> bool {
+    workspace_publication_parent_identity(expected, observed) ==> {
+        let pair = (expected_home, observed_home);
+        &&& same_home.requires(pair)
+        &&& forall|first: bool,second: bool| #[trigger] same_home.ensures(pair,first) && #[trigger] same_home.ensures(pair,second) ==> first == second
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn workspace_locked_publication_parent_result<H,F: FnOnce(H,H) -> bool>(
+    expected: WorkspacePublicationParent<'_>, observed: WorkspacePublicationParent<'_>, expected_home: H, observed_home: H, same_home: F, allowed: bool,
+) -> bool {
+    let home_equal = exists|answer: bool| #[trigger] same_home.ensures((expected_home,observed_home),answer) && answer;
+    allowed <==> workspace_publication_parent_identity(expected,observed)
+        && home_equal && expected.runtime_high_water == observed.runtime_high_water
+        && !observed.capturing && !observed.archive_pending
 }
 
 pub open spec fn workspace_rollback_fence_result(status: WorkspaceStatus, lease: &ActiveOpLease, plan: Option<WorkspaceRollbackFence<'_>>) -> bool {

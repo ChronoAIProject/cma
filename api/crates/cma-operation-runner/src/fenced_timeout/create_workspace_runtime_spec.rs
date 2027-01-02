@@ -57,4 +57,19 @@ pub open spec fn workspace_effect_deadline_result(lease: &ActiveOpLease, deadlin
     &&& (deadline matches Some(value) ==> value as int == fields.6 as int)
 }
 
+
+pub open spec fn workspace_epoch_nanos_result(observed: Result<u128,u128>, result: Option<i128>) -> bool {
+    let epoch = match observed { Ok(after) => after as int, Err(before) => -(before as int) };
+    &&& (result is Some <==> i128::MIN as int <= epoch <= i128::MAX as int)
+    &&& (result matches Some(value) ==> value as int == epoch)
+}
+
+pub open spec fn workspace_effect_duration_result(deadline_ms: u64, now_epoch_ns: i128, result: Option<(u64,u32)>) -> bool {
+    let distance = deadline_ms as int * 1_000_000 - now_epoch_ns as int;
+    let maximum = u64::MAX as int * 1_000_000_000 + 999_999_999;
+    &&& (result is Some <==> 0 <= distance <= maximum)
+    &&& (result matches Some((seconds,nanos)) ==> nanos < 1_000_000_000
+        && seconds as int * 1_000_000_000 + nanos as int == distance)
+}
+
 }

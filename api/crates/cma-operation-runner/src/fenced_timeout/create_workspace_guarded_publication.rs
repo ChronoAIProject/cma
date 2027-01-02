@@ -24,12 +24,17 @@ pub struct WorkspacePublicationParent<'a> {
     pub archive_pending: bool,
 }
 
-// Rule — The parent row must retain its exact owner, status, key generation, complete runtime binding and high water, with no current capture or archive. Its full retained Home must also compare equal at the locked read.
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures workspace_locked_publication_parent_result(expected, observed, home_equal, allowed)))]
-pub fn workspace_locked_publication_parent_matches(
+// Rule — The parent row must retain its exact owner, status, key generation, complete runtime binding and high water, with no current capture or archive. Compare the exact retained Home pair only after the earlier identity checks agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    requires workspace_home_comparison_bound(expected, observed, expected_home, observed_home, same_home),
+    ensures workspace_locked_publication_parent_result(expected, observed, expected_home, observed_home, same_home, allowed),
+))]
+pub fn workspace_locked_publication_parent_matches<H>(
     expected: WorkspacePublicationParent<'_>,
     observed: WorkspacePublicationParent<'_>,
-    home_equal: bool,
+    expected_home: H,
+    observed_home: H,
+    same_home: impl FnOnce(H, H) -> bool,
 ) -> bool {
     expected.owner == observed.owner
         && expected.status as u8 == observed.status as u8
@@ -39,7 +44,7 @@ pub fn workspace_locked_publication_parent_matches(
             (Some(expected), Some(observed)) => same_runtime_binding(expected, observed),
             _ => false,
         }
-        && home_equal
+        && same_home(expected_home, observed_home)
         && expected.runtime_high_water == observed.runtime_high_water
         && !observed.capturing
         && !observed.archive_pending

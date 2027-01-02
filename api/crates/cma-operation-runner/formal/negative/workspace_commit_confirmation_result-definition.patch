@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/create_workspace_publication_spec.rs
 +++ b/src/fenced_timeout/create_workspace_publication_spec.rs
-@@ -51,3 +51,3 @@
- pub open spec fn workspace_commit_confirmation_result<E>(exact_readback: bool, error: E, result: Result<(),E>) -> bool {
--    (result == Ok(()) <==> exact_readback) && (result == Err(error) <==> !exact_readback)
-+    (result == Ok(()) ==> exact_readback) && (result == Err(error) <==> !exact_readback)
+@@ -76,3 +76,3 @@
+     let agrees = observed matches Some(actual) && (exists|answer: bool| #[trigger] same.ensures((intended,actual),answer) && answer);
+-    (result == Ok(()) <==> agrees) && (result == Err(error) <==> !agrees)
++    (result == Ok(()) ==> agrees) && (result == Err(error) <==> !agrees)
  }

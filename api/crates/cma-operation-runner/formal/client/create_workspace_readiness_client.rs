@@ -33,7 +33,11 @@ pub fn check_workspace_runtime_readiness() {
     let clear = vec![None, Some(foreign), Some(current)];
     let retired = workspace_runtime_readiness(clear.as_slice(), current, policy);
     let capture = workspace_runtime_readiness(clear.as_slice(), current, WorkspaceParentPolicy { capturing: true, ..policy });
-    assert(drift is ParentChanged && retired is ParentRetired && capture is NotReady); // checks workspace_runtime_readiness_result with create_workspace_readiness_client::check_workspace_runtime_readiness in create_workspace_readiness::later_changed_parent_wins_over_retired_or_not_ready
+    let early = vec![Some(changed), None, Some(foreign), Some(current)];
+    let early_capture = workspace_runtime_readiness(early.as_slice(), current, WorkspaceParentPolicy { capturing: true, ..policy });
+    let active_parent = WorkspaceParentAuthority { witness: WorkspaceParentWitness { status: SandboxStatus::Active, ..witness }, ..current };
+    let active = workspace_runtime_readiness(&[Some(active_parent)], active_parent, WorkspaceParentPolicy { parent: BootstrapParent { status: SandboxStatus::Active, credential_delivered: true, ..parent }, ..policy });
+    assert(drift is ParentChanged && early_capture is ParentChanged && retired is ParentRetired && capture is NotReady && active is Inspect); // checks workspace_runtime_readiness_result with create_workspace_readiness_client::check_workspace_runtime_readiness in create_workspace_readiness::later_changed_parent_wins_over_retired_or_not_ready
 }
 
 }

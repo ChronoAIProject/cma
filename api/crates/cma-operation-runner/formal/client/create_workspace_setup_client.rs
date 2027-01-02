@@ -38,15 +38,30 @@ pub fn check_initialize_commands(preparation: Vec<String>, credentials: Vec<Stri
 
 pub fn check_workspace_resolved_commit() {
     let accepted = workspace_resolved_commit("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    let long = workspace_resolved_commit("9999999999999999999999999999999999999999999999999999999999999999");
+    let boundary = workspace_resolved_commit("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+    let invalid_byte = workspace_resolved_commit("GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG");
     let refused = workspace_resolved_commit("wrong");
     proof {
         reveal_strlit("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
         assert("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"@ =~= Seq::new(40, |_: int| 'A'));
         is_ascii_spec_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
         assert("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".spec_bytes() =~= Seq::new(40, |_: int| b'A'));
+        reveal_strlit("9999999999999999999999999999999999999999999999999999999999999999");
+        assert("9999999999999999999999999999999999999999999999999999999999999999"@ =~= Seq::new(64, |_: int| '9'));
+        is_ascii_spec_bytes("9999999999999999999999999999999999999999999999999999999999999999");
+        assert("9999999999999999999999999999999999999999999999999999999999999999".spec_bytes() =~= Seq::new(64, |_: int| b'9'));
+        reveal_strlit("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        assert("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"@ =~= Seq::new(40, |_: int| 'F'));
+        is_ascii_spec_bytes("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        assert("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF".spec_bytes() =~= Seq::new(40, |_: int| b'F'));
+        reveal_strlit("GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG");
+        assert("GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG"@ =~= Seq::new(40, |_: int| 'G'));
+        is_ascii_spec_bytes("GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG");
+        assert("GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG".spec_bytes()[0] == b'G');
         reveal_strlit("wrong"); is_ascii_spec_bytes("wrong");
     }
-    assert((accepted matches Some(bytes) && bytes@ =~= Seq::new(40, |_: int| b'a')) && refused is None); // checks workspace_resolved_commit_result with create_workspace_setup_client::check_workspace_resolved_commit in create_workspace_setup::resolved_commit_normalizes_only_valid_hex
+    assert((accepted matches Some(bytes) && bytes@ =~= Seq::new(40, |_: int| b'a')) && (long matches Some(bytes) && bytes@ =~= Seq::new(64, |_: int| b'9')) && (boundary matches Some(bytes) && bytes@ =~= Seq::new(40, |_: int| b'f')) && invalid_byte is None && refused is None); // checks workspace_resolved_commit_result with create_workspace_setup_client::check_workspace_resolved_commit in create_workspace_setup::resolved_commit_normalizes_only_valid_hex
 }
 
 pub fn check_initialized_commit_plan() {

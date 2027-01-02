@@ -56,15 +56,30 @@ pub fn check_prepared_directory_receipt(request: PreparedDirectoryRequest<'_>, o
     let good = prepared_directory_receipt_matches(exact, receipt, "path");
     let bad = prepared_directory_receipt_matches(exact, PreparedDirectoryReceipt { identity: PreparedStepIdentity { workspace: "other", ..identity }, ..receipt }, "path");
     let invalid_source = prepared_directory_receipt_matches(exact, PreparedDirectoryReceipt { source_commit: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), ..receipt }, "path");
+    let pinned = PreparedDirectoryRequest { source: PreparedSource::Snapshot { reference: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), connected: true }, ..exact };
+    let private = PreparedDirectoryRequest { source: PreparedSource::Snapshot { reference: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), connected: false }, ..exact };
+    let public = PreparedDirectoryRequest { source: PreparedSource::PublicSnapshot { commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }, ..exact };
+    let matching = PreparedDirectoryReceipt { source_commit: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), ..receipt };
+    let changed_case = PreparedDirectoryReceipt { source_commit: Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), ..receipt };
+    let pinned_good = prepared_directory_receipt_matches(pinned, matching, "path");
+    let pinned_wrong = prepared_directory_receipt_matches(pinned, changed_case, "path");
+    let private_good = prepared_directory_receipt_matches(private, changed_case, "path");
+    let private_missing = prepared_directory_receipt_matches(private, receipt, "path");
+    let public_good = prepared_directory_receipt_matches(public, matching, "path");
+    let public_wrong = prepared_directory_receipt_matches(public, changed_case, "path");
     proof {
         reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
         assert("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"@ =~= Seq::new(40, |_: int| 'a'));
         is_ascii_spec_bytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
         assert("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".spec_bytes() =~= Seq::new(40, |_: int| b'a'));
+        reveal_strlit("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        assert("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"@ =~= Seq::new(40, |_: int| 'A'));
+        is_ascii_spec_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        assert("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".spec_bytes() =~= Seq::new(40, |_: int| b'A'));
         reveal_strlit("workspace"); reveal_strlit("other");
     }
     let compared = prepared_directory_receipt_matches(request, observed, "path");
-    assert(good && !bad && !invalid_source && (compared ==> request.identity.operation@ == observed.identity.operation@ && request.identity.request_digest@ == observed.identity.request_digest@ && request.identity.workspace@ == observed.identity.workspace@ && request.name@ == observed.name@)); // checks prepared_directory_receipt_result with create_workspace_prepared_client::check_prepared_directory_receipt in create_workspace_prepared::prepared_directory_receipt_binds_source_and_request
+    assert(good && !bad && !invalid_source && pinned_good && !pinned_wrong && private_good && !private_missing && public_good && !public_wrong && (compared ==> request.identity.operation@ == observed.identity.operation@ && request.identity.request_digest@ == observed.identity.request_digest@ && request.identity.workspace@ == observed.identity.workspace@ && request.name@ == observed.name@)); // checks prepared_directory_receipt_result with create_workspace_prepared_client::check_prepared_directory_receipt in create_workspace_prepared::prepared_directory_receipt_binds_source_and_request
 }
 
 pub fn check_prepared_setup_receipt() {
@@ -75,8 +90,21 @@ pub fn check_prepared_setup_receipt() {
     let good = prepared_setup_receipt_matches(request, receipt);
     let wrong_count = prepared_setup_receipt_matches(PreparedSetupRequest { command_count: 1, ..request }, receipt);
     let wrong_digest = prepared_setup_receipt_matches(request, PreparedSetupReceipt { identity: PreparedStepIdentity { request_digest: "other", ..identity }, ..receipt });
-    proof { reveal_strlit("digest"); reveal_strlit("other"); }
-    assert(good && !wrong_count && !wrong_digest); // checks prepared_setup_receipt_result with create_workspace_prepared_client::check_prepared_setup_receipt in create_workspace_prepared::prepared_setup_receipt_binds_every_ordered_command
+    let first = Command { index: 0, exit_code: 0, stdout_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", stderr_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
+    let second = Command { index: 1, ..first };
+    let correct_commands = [first, second];
+    let bad_commands = [first, Command { index: 2, ..second }];
+    let second_request = PreparedSetupRequest { command_count: 2, ..request };
+    let two = prepared_setup_receipt_matches(second_request, PreparedSetupReceipt { identity, commands: &correct_commands });
+    let wrong_late = prepared_setup_receipt_matches(second_request, PreparedSetupReceipt { identity, commands: &bad_commands });
+    proof {
+        reveal_strlit("digest"); reveal_strlit("other");
+        reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"@ =~= Seq::new(64, |_: int| 'a'));
+        is_ascii_spec_bytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".spec_bytes() =~= Seq::new(64, |_: int| b'a'));
+    }
+    assert(good && !wrong_count && !wrong_digest && two && !wrong_late); // checks prepared_setup_receipt_result with create_workspace_prepared_client::check_prepared_setup_receipt in create_workspace_prepared::prepared_setup_receipt_binds_every_ordered_command
 }
 
 pub fn check_prepared_completion_receipts() {

@@ -162,21 +162,63 @@ fn ready_deadline_and_discard_keep_distinct_authority() {
 }
 
 #[test]
+fn terminal_selection_binds_failure_and_write_frame() {
+    let ready = WorkspaceTerminalSelection::<u64>::Ready;
+    let failed = WorkspaceTerminalSelection::Failed(8u64);
+    let removed = WorkspaceTerminalSelection::<u64>::Removed;
+    let ready = workspace_terminal_fields(&ready, OpExecPhase::Executing);
+    let failed = workspace_terminal_fields(&failed, OpExecPhase::FencingRollback);
+    let removing = workspace_terminal_fields(&removed, OpExecPhase::Executing);
+    let rollback = workspace_terminal_fields(&removed, OpExecPhase::FencingRollback);
+    assert_eq!(
+        (
+            ready.status,
+            ready.failure,
+            ready.requires_live_execution,
+            ready.retain_discarded_lease,
+            ready.settle_creation_recovery
+        ),
+        (WorkspaceStatus::Ready, None, true, false, true)
+    );
+    assert_eq!(
+        (
+            failed.status,
+            failed.failure,
+            failed.requires_live_execution,
+            failed.retain_discarded_lease,
+            failed.settle_creation_recovery
+        ),
+        (WorkspaceStatus::Failed, Some(&8), false, true, true)
+    );
+    assert_eq!(
+        (
+            removing.status,
+            removing.failure,
+            removing.requires_live_execution,
+            removing.retain_discarded_lease,
+            removing.settle_creation_recovery
+        ),
+        (WorkspaceStatus::Removed, None, true, false, false)
+    );
+    assert!(!rollback.requires_live_execution);
+}
+
+#[test]
 fn terminal_event_preserves_one_exact_payload() {
     assert!(matches!(
-        workspace_terminal_event(WorkspaceStatus::Ready, Some(9), Some(8)),
+        workspace_terminal_event::<u64, u64>(WorkspaceTerminalSelection::Ready, Some(9)),
         WorkspaceTerminalEvent::Ready(9)
     ));
     assert!(matches!(
-        workspace_terminal_event::<u64, u64>(WorkspaceStatus::Ready, None, Some(8)),
+        workspace_terminal_event::<u64, u64>(WorkspaceTerminalSelection::Ready, None),
         WorkspaceTerminalEvent::MissingCommit
     ));
     assert!(matches!(
-        workspace_terminal_event(WorkspaceStatus::Failed, Some(9), Some(8)),
+        workspace_terminal_event(WorkspaceTerminalSelection::Failed(8), Some(9)),
         WorkspaceTerminalEvent::Failed(8)
     ));
     assert!(matches!(
-        workspace_terminal_event::<u64, u64>(WorkspaceStatus::Removed, None, None),
+        workspace_terminal_event::<u64, u64>(WorkspaceTerminalSelection::Removed, None),
         WorkspaceTerminalEvent::Removed
     ));
 }
@@ -255,9 +297,31 @@ fn unknown_commit_reads_exact_terminal_lease_witness() {
 
 #[test]
 fn unknown_commit_confirms_exact_readback_only() {
-    assert_eq!(workspace_commit_confirmation(true, "lost reply"), Ok(()));
     assert_eq!(
-        workspace_commit_confirmation(false, "lost reply"),
+        workspace_commit_confirmation(
+            7,
+            Some(7),
+            |expected, actual| expected == actual,
+            "lost reply"
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        workspace_commit_confirmation(
+            7,
+            Some(8),
+            |expected, actual| expected == actual,
+            "lost reply"
+        ),
+        Err("lost reply")
+    );
+    assert_eq!(
+        workspace_commit_confirmation(
+            7,
+            None,
+            |_, _| panic!("absent record must not compare"),
+            "lost reply"
+        ),
         Err("lost reply")
     );
 }

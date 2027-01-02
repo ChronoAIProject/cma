@@ -3,7 +3,8 @@ use cma_operation_runner::fenced_timeout::create_workspace_prepared::{
     PreparedStepIdentity,
 };
 use cma_operation_runner::fenced_timeout::create_workspace_runtime::{
-    workspace_effect_deadline, workspace_mutation_target, WorkspaceMutationTarget,
+    workspace_effect_deadline, workspace_effect_duration, workspace_epoch_nanos,
+    workspace_mutation_target, WorkspaceMutationTarget,
 };
 use cma_operation_runner::workspace::Command;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -22,7 +23,7 @@ pub(super) fn workspace_effect_budget(
     workspace_effect_budget_at(lease, SystemTime::now)
 }
 
-// formal: blocked — SystemTime conversion and duration_since sample the exact clock; the deadline selection is the Runner's workspace_effect_deadline. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
+// formal: blocked — Check platform clock representability and sample Unix-relative time; the Runner selects and computes the exact signed remaining budget. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
 fn workspace_effect_budget_at(
     lease: &ActiveOpLease,
     now: impl FnOnce() -> SystemTime,
@@ -30,9 +31,15 @@ fn workspace_effect_budget_at(
     let deadline_ms = workspace_effect_deadline(lease).ok_or(SandboxStoreError::Conflict)?;
     SystemTime::UNIX_EPOCH
         .checked_add(Duration::from_millis(deadline_ms))
-        .ok_or(SandboxStoreError::Conflict)?
-        .duration_since(now())
-        .map_err(|_| SandboxStoreError::Conflict)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let sampled = now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .map_err(|error| error.duration().as_nanos());
+    let now_epoch_ns = workspace_epoch_nanos(sampled).ok_or(SandboxStoreError::Conflict)?;
+    let (seconds, nanos) =
+        workspace_effect_duration(deadline_ms, now_epoch_ns).ok_or(SandboxStoreError::Conflict)?;
+    Ok(Duration::new(seconds, nanos))
 }
 
 pub(super) fn claimed_fence(workspace: &Workspace, holder: &str) -> Result<u64, SandboxStoreError> {
@@ -345,6 +352,11 @@ mod tests {
         assert_eq!(
             workspace_effect_budget_at(&lease, || deadline - Duration::from_nanos(1)).unwrap(),
             Duration::from_nanos(1)
+        );
+        assert_eq!(
+            workspace_effect_budget_at(&lease, || SystemTime::UNIX_EPOCH - Duration::from_nanos(1))
+                .unwrap(),
+            Duration::from_millis(lease.deadline_at_ms as u64) + Duration::from_nanos(1)
         );
         lease.phase = OpExecPhase::FencingRollback;
         assert!(workspace_effect_budget_at(&lease, || panic!(

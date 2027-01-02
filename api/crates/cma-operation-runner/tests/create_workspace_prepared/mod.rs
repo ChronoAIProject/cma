@@ -316,6 +316,38 @@ fn prepared_setup_receipt_binds_every_ordered_command() {
             ..receipt
         }
     ));
+    let two = PreparedSetupRequest {
+        command_count: 2,
+        ..setup
+    };
+    let correct = [
+        command,
+        Command {
+            index: 1,
+            ..command
+        },
+    ];
+    let wrong_late = [
+        command,
+        Command {
+            index: 2,
+            ..command
+        },
+    ];
+    assert!(prepared_setup_receipt_matches(
+        two,
+        PreparedSetupReceipt {
+            identity: IDENTITY,
+            commands: &correct
+        }
+    ));
+    assert!(!prepared_setup_receipt_matches(
+        two,
+        PreparedSetupReceipt {
+            identity: IDENTITY,
+            commands: &wrong_late
+        }
+    ));
     for wrong in [
         Command {
             index: 1,
