@@ -190,7 +190,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "reasonsUpdated": "/updated_at"
+      }
     },
     {
       "id": "feedback-reasons-reread",
@@ -226,7 +228,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "reasonsUpdated": "/updated_at"
+      }
     },
     {
       "id": "feedback-reasons-reused-id",
