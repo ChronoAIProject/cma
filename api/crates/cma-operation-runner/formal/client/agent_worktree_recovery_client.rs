@@ -55,27 +55,17 @@ pub fn check_recovery_counters() {
     assert(last && !revision_tie && !newer_log && !fence_tie && !same_worktree); // checks recovery_counters_result with agent_worktree_recovery_client::check_recovery_counters in agent_worktree_recovery::recovery_rows_keep_actual_identity_and_counters
 }
 
-pub fn check_recovery_workspace(path: &[u8], no_workspace: &[u8], wrong: &[u8])
+pub fn check_recovery_workspace(path: &[u8], no_workspace: &[u8], other_name: &[u8])
     requires
         path@ == b"/home/cma/"@ + seq![b'a'] + b"/.worktrees/"@ + b"wt-1"@,
         no_workspace@ == b"/home/cma/"@ + b"/.worktrees/"@ + b"wt-1"@,
-        wrong@ == b"/home/cma/"@ + seq![b'a'] + b"/.worktrees/"@ + b"wt-2"@,
+        !other_name@.is_suffix_of(path@),
 {
     let found = recovery_workspace(path, b"/home/cma/", b"wt-1");
     let empty = recovery_workspace(no_workspace, b"/home/cma/", b"wt-1");
-    let wrong_name = recovery_workspace(wrong, b"/home/cma/", b"wt-1");
-    proof {
-        let name = b"wt-1"@;
-        assert(wrong@[wrong@.len() - 1] == b'2');
-        assert(name[name.len() - 1] == b'1');
-        assert(!name.is_suffix_of(wrong@)) by {
-            if name.is_suffix_of(wrong@) {
-                assert(wrong@[wrong@.len() - 1] == name[name.len() - 1]);
-            }
-        }
-    }
     let wrong_home = recovery_workspace(path, b"/home/other/", b"wt-1");
-    assert(found == Some((10usize, 11usize)) && empty is None && wrong_name is None && wrong_home is None); // checks recovery_workspace_result with agent_worktree_recovery_client::check_recovery_workspace in agent_worktree_recovery::recovery_spelling_binds_the_original_receipt
+    let wrong_name = recovery_workspace(path, b"/home/cma/", other_name);
+    assert(found == Some((10usize, 11usize)) && empty is None && wrong_home is None && wrong_name is None); // checks recovery_workspace_result with agent_worktree_recovery_client::check_recovery_workspace in agent_worktree_recovery::recovery_spelling_binds_the_original_receipt
 }
 
 pub fn check_recovery_receipt_operation() {
