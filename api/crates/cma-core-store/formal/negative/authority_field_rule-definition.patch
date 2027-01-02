@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn authority_field_rule(root: &str, owned: bool) -> bool {
+-    owned == operation_field(root)
++    owned ==> operation_field(root)
+ }

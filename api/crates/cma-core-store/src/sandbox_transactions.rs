@@ -8,6 +8,8 @@ pub mod channel_reuse;
 pub mod image_update_admission;
 pub mod launch_repair_receipt;
 #[doc(hidden)]
+pub mod operation_completion_rules;
+#[doc(hidden)]
 pub mod image_update_permit;
 #[doc(hidden)]
 pub mod stop_receipt_rules;

@@ -8299,3 +8299,40 @@ items = [
     "retained_provider_readback::revive_forward_replay::revive_forward_replay_matches",
     "retained_provider_readback::revive_forward_replay::revive_forward_replay_row_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the terminal write that ends a held Sandbox operation."
+items = [
+    "sandbox_transactions::operation_completion_rules",
+    "sandbox_transactions::operation_completion_rules::RollbackRefusal",
+    "sandbox_transactions::operation_completion_rules::RollbackRefusal::ForeignProof",
+    "sandbox_transactions::operation_completion_rules::RollbackRefusal::RuntimeNotRetained",
+    "sandbox_transactions::operation_completion_rules::StatusCopy",
+    "sandbox_transactions::operation_completion_rules::StatusCopy::Inside",
+    "sandbox_transactions::operation_completion_rules::StatusCopy::Inside::0",
+    "sandbox_transactions::operation_completion_rules::StatusCopy::Path",
+    "sandbox_transactions::operation_completion_rules::TerminalGuard",
+    "sandbox_transactions::operation_completion_rules::TerminalGuard::BeforeDeadline",
+    "sandbox_transactions::operation_completion_rules::TerminalGuard::Recorded",
+    "sandbox_transactions::operation_completion_rules::TerminalGuard::Recorded::0",
+    "sandbox_transactions::operation_completion_rules::TerminalOperator",
+    "sandbox_transactions::operation_completion_rules::TerminalOperator::name",
+    "sandbox_transactions::operation_completion_rules::TerminalOperator::roots",
+    "sandbox_transactions::operation_completion_rules::TerminalPlan",
+    "sandbox_transactions::operation_completion_rules::TerminalPlan::guard",
+    "sandbox_transactions::operation_completion_rules::TerminalPlan::phase",
+    "sandbox_transactions::operation_completion_rules::TerminalUpdateRefusal",
+    "sandbox_transactions::operation_completion_rules::TerminalUpdateRefusal::Authority",
+    "sandbox_transactions::operation_completion_rules::TerminalUpdateRefusal::Operator",
+    "sandbox_transactions::operation_completion_rules::TerminalUpdateRefusal::Shape",
+    "sandbox_transactions::operation_completion_rules::authority_field",
+    "sandbox_transactions::operation_completion_rules::rollback_admission",
+    "sandbox_transactions::operation_completion_rules::status_copy",
+    "sandbox_transactions::operation_completion_rules::supported_operator",
+    "sandbox_transactions::operation_completion_rules::terminal_operator",
+    "sandbox_transactions::operation_completion_rules::terminal_plan",
+    "sandbox_transactions::operation_completion_rules::terminal_status",
+    "sandbox_transactions::operation_completion_rules::terminal_update",
+    "sandbox_transactions::operation_completion_rules::terminal_field_root_len",
+]

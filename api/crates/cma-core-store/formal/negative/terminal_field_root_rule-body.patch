@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -194,3 +194,3 @@
+     }
+-    end
++    field.len()
+ }
