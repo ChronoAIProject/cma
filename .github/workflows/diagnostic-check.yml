@@ -1,0 +1,88 @@
+name: "Check the joined Rust workspace"
+on:
+  push:
+    branches: ["proof-diagnostic/engine-check-r049-a3f21e9a67fc-lowmem"]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: "Check the locked Rust workspace"
+    runs-on: "ubuntu-latest"
+    # A cold build of every workspace test binary took 32 and 38 minutes in the
+    # two runs that finished on 10 Dec 2026; seven others reached a 45-minute
+    # limit, so no test of those runs started.
+    timeout-minutes: 90
+    env:
+      BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: 33554432
+    defaults:
+      run:
+        working-directory: "api"
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      -
+        name: "Verify the exact product tree"
+        working-directory: "."
+        run: |
+          test "$(git rev-parse HEAD^)" = a3f21e9a67fcf3043c154bcfe6e2a32443ef7eab
+          test "$(git rev-parse HEAD^^{tree})" = d8596edec66e6e5671ffeb9457b829e9014dcf0c
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/diagnostic-check.yml
+          test "$(git rev-parse HEAD:api)" = a49889ef032ed589c558930ce4b1b7f6fba94e5e
+      -
+        name: "Prepare Backend capacity"
+        working-directory: "."
+        shell: bash
+        run: |
+          set -eu
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 - <<'PY'
+          import importlib.util
+          spec = importlib.util.spec_from_file_location("backend_capacity", ".github/scripts/backend-capacity.py")
+          capacity = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(capacity)
+          if not capacity.hosted_runner():
+              raise RuntimeError("Expected an ephemeral hosted Linux runner")
+          capacity.swap_budget = lambda initial, current: 16 * capacity.GIB
+          capacity.prepare()
+          if not capacity.swap_active() or capacity.SWAP_PATH.stat().st_size != 16 * capacity.GIB:
+              raise RuntimeError("The 16 GiB swap file is not active")
+          PY
+          free -h
+      -
+        name: "Read pinned Rust toolchain"
+        id: "toolchain"
+        working-directory: "."
+        run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
+      -
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+          components: "rustfmt, clippy"
+      -
+        uses: "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+        with:
+          workspaces: "api"
+          # Any completed develop run seeds the cache. Push runs alone never did:
+          # a later push or the job limit cancelled them before the save step.
+          save-if: "${{ github.ref == 'refs/heads/develop' }}"
+      -
+        name: "Check workspace libraries, binaries, tests and examples"
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check --workspace --lib --bins --tests --examples --keep-going --locked 2>&1 | tee "$RUNNER_TEMP/workspace-check.log"
+      -
+        name: "Upload the complete check log"
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: workspace-check-a3f21e9a67fc
+          path: ${{ runner.temp }}/workspace-check.log
+          retention-days: 7
+          if-no-files-found: warn
