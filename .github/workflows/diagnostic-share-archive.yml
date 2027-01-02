@@ -1,0 +1,9 @@
+name: "Operation engine claim archive"
+on:
+  push:
+    branches: ["proof-diagnostic/engine-claim-callers-r032-4ba7ce565e69"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
