@@ -1,7 +1,8 @@
 --- a/src/workspace_directory_tombstones/rules.rs
 +++ b/src/workspace_directory_tombstones/rules.rs
-@@ -182,3 +182,3 @@
-         if let Some(row) = rows[index] {
--            selected.push(row);
-+            let _ = row;
-         }
+@@ -186,3 +186,4 @@
+     }
+-    selected
++    let _ = selected;
++    Vec::new()
+ }
