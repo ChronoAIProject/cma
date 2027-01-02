@@ -13,7 +13,9 @@ use crate::store::sandbox_admission::atomic_create::{
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, TransitionOutcome};
-use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::prepared_ready_sequence;
+use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::{
+    prepared_ready_sequence, prepared_startup_receipt, PreparedStartupSource,
+};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
     prepared_lineage_matches, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus,
@@ -110,11 +112,12 @@ impl MongoSandboxStore {
         )
         .await
         .map_err(create_guarded_error)?;
-        if startup.pending != agent.conversation.first_message.is_some()
-            || startup.pending != startup.receipt.is_some()
-        {
-            return Err(conflict());
-        }
+        let first = prepared_startup_receipt(
+            PreparedStartupSource::Publication(agent.conversation.first_message.as_ref()),
+            startup.pending,
+            startup.receipt,
+        )
+        .ok_or_else(conflict)?;
         workspace
             .transition(WorkspaceStatus::Ready, at.to_owned(), None)
             .map_err(create_corrupt)?;
@@ -259,7 +262,7 @@ impl MongoSandboxStore {
         if publication != TransitionOutcome::Applied {
             return Err(conflict());
         }
-        if let Some(first) = startup.receipt {
+        if let Some(first) = first {
             self.release_startup(
                 session,
                 &agent.id,

@@ -4,6 +4,9 @@ use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::{
+    prepared_startup_receipt, PreparedStartupSource,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentAdmission, AgentCreation};
 use layer2_core::sandbox::{
@@ -157,13 +160,16 @@ impl MongoSandboxStore {
             ApplyError::Domain(error) => error,
             ApplyError::Driver(error) => unavailable(error),
         })?;
-        if startup.pending != startup.receipt.is_some() {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let receipt = prepared_startup_receipt(
+            PreparedStartupSource::<()>::Rollback,
+            startup.pending,
+            startup.receipt,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         Ok(CreateStartup {
             agent,
             lease,
-            receipt: startup.receipt,
+            receipt,
             hold: startup.hold,
         })
     }
