@@ -131,29 +131,23 @@ pub open spec fn provision_live_coverage_result<Window, Runtime, Error>(
 ) -> bool {
     use LiveCoverageAction as Action;
     use LiveCoverageObservation as Observation;
-    match action {
-        Action::RecordFailure(error) => observed == Observation::Funded(Err(error)),
-        Action::ReadWindow => observed == Observation::Funded(Ok(())),
-        Action::ReturnUnbilled =>
-            observed matches Observation::AfterFund { unbilled_generation, requested_generation, .. }
-                && unbilled_generation == Some(requested_generation),
-        Action::MissingWindow =>
-            observed matches Observation::AfterFund { unbilled_generation, requested_generation, current }
-                && unbilled_generation != Some(requested_generation) && current is None,
-        Action::SampleClock(window) =>
-            observed matches Observation::AfterFund { unbilled_generation, requested_generation, current: Some(original) }
-                && unbilled_generation != Some(requested_generation) && original == window,
-        Action::QualifyRuntime(until, window) =>
-            observed matches Observation::Live { until: original, bound, window: receipt }
-                && bound && until == original && window == receipt,
-        Action::SetDeadline(until, runtime) => observed == Observation::Runtime(until, Ok(Some(runtime))),
-        Action::Conflict => observed matches Observation::Runtime(_, Ok(None)),
-        Action::Refuse(error) =>
-            (observed matches Observation::Runtime(_, Err(original)) && error == original)
-            || (observed matches Observation::Deadline(_, Err(original)) && error == original),
-        Action::ReturnCutoff(until) =>
-            (observed matches Observation::Live { until: original, bound, .. } && !bound && until == original)
-            || observed == Observation::Deadline(until, Ok(())),
+    match observed {
+        Observation::Funded(Ok(())) => action is ReadWindow,
+        Observation::Funded(Err(error)) => action == Action::RecordFailure(error),
+        Observation::AfterFund { unbilled_generation, requested_generation, current } => {
+            let unbilled = unbilled_generation == Some(requested_generation);
+            (unbilled && action is ReturnUnbilled)
+                || (!unbilled && (current matches Some(window) && action == Action::SampleClock(window)))
+                || (!unbilled && current is None && action is MissingWindow)
+        },
+        Observation::Live { until, bound, window } =>
+            (bound && action == Action::QualifyRuntime(until, window))
+                || (!bound && action == Action::ReturnCutoff(until)),
+        Observation::Runtime(until, Ok(Some(runtime))) => action == Action::SetDeadline(until, runtime),
+        Observation::Runtime(_, Ok(None)) => action is Conflict,
+        Observation::Runtime(_, Err(error)) => action == Action::Refuse(error),
+        Observation::Deadline(_, Err(error)) => action == Action::Refuse(error),
+        Observation::Deadline(until, Ok(())) => action == Action::ReturnCutoff(until),
     }
 }
 
