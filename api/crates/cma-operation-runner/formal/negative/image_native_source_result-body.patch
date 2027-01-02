@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -3045,3 +3045,3 @@
+@@ -3050,3 +3050,3 @@
      binding.runtime == requested.runtime
 -        && binding.generation == Some(requested.generation)
 +        && binding.generation != Some(requested.generation)

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -2587,3 +2587,3 @@
+@@ -2592,3 +2592,3 @@
          Ok(image) => Some(image),
 -        Err(_) => None,
 +        Err(_) => Some(""),

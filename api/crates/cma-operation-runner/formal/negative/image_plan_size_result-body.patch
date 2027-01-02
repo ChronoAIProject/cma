@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -2688,3 +2688,3 @@
+@@ -2693,3 +2693,3 @@
          && match encoded {
 -            Some(bytes) => bytes <= 64 * 1024,
 +            Some(bytes) => bytes < 64 * 1024,

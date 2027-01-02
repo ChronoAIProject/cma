@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -2783,3 +2783,3 @@
+@@ -2788,3 +2788,3 @@
      match (pin.boot, binding.boot) {
 -        (Some(boot), Some(held)) => held == boot,
 +        (Some(boot), Some(held)) => held != boot,

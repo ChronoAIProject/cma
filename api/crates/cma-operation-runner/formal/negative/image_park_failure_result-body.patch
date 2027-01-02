@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -2606,3 +2606,2 @@
+@@ -2611,3 +2611,2 @@
          && current.renews(expected)
 -        && expected.renews(current)
          && !(matches!(expected.observe().phase, OpExecPhase::FencingRollback) && recorded)

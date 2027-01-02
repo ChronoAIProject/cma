@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -2669,3 +2669,3 @@
+@@ -2674,3 +2674,3 @@
      match (reserved, predecessor, operation) {
 -        (None, None, _) => true,
 +        (None, None, _) => false,

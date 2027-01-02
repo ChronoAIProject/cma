@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -2801,3 +2801,3 @@
+@@ -2806,3 +2806,3 @@
      match receipt {
 -        Some(completed) => matches!(completed, Some(at) if at >= admitted),
 +        Some(completed) => matches!(completed, Some(at) if at > admitted),

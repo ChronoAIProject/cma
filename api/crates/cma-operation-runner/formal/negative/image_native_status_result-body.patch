@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -3077,3 +3077,3 @@
+@@ -3082,3 +3082,3 @@
  pub fn image_native_status(expected: &str, boot: &str, pending: bool) -> ImageNativeStatus {
 -    if expected != boot {
 +    if expected == boot {

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -2631,3 +2631,3 @@
+@@ -2636,3 +2636,3 @@
      match read {
 -        Ok(identity) => Some(identity),
 +        Ok(_) => None,

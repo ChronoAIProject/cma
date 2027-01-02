@@ -2521,6 +2521,11 @@ pub fn image_immutable_target(parts: Option<(&[u8], bool)>) -> bool {
                 || !matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
                 || (byte == b'/' && name[index - 1] == b'/')
             {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(!image_name_byte(name@, index as int));
+                    assert(!(forall|i: int| 0 <= i < name.len() ==> #[trigger] image_name_byte(name@, i)));
+                }
                 return false;
             }
         }
