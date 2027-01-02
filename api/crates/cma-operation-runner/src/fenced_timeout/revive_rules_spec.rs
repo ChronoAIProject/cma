@@ -265,10 +265,12 @@ pub open spec fn revive_guarded_publication_one_answer<V, M, E, F, G>(
 {
     credential_matches ==> {
         &&& verify.requires(())
-        &&& (forall|a, b| verify.ensures((), a) && verify.ensures((), b) ==> a == b)
+        &&& (forall|a: Result<V, E>, b: Result<V, E>|
+            verify.ensures((), a) && verify.ensures((), b) ==> a == b)
         &&& (forall|verified: V| verify.ensures((), Ok(verified)) ==> (
             prepare.requires((verified,))
-                && (forall|a, b| prepare.ensures((verified,), a) && prepare.ensures((verified,), b) ==> a == b)
+                && (forall|a: Result<M, E>, b: Result<M, E>|
+                    prepare.ensures((verified,), a) && prepare.ensures((verified,), b) ==> a == b)
         ))
     }
 }
@@ -280,8 +282,11 @@ pub open spec fn revive_guarded_publication_rule<V, M, E, F, G>(
     where F: FnOnce() -> Result<V, E>, G: FnOnce(V) -> Result<M, E>,
 {
     if credential_matches {
-        ||| exists|error: E| verify.ensures((), Err(error)) && result == Err(error)
-        ||| exists|verified: V| verify.ensures((), Ok(verified)) && prepare.ensures((verified,), result)
+        exists|observed: Result<V, E>| verify.ensures((), observed)
+            && match observed {
+                Ok(verified) => prepare.ensures((verified,), result),
+                Err(error) => result == Err(error),
+            }
     } else {
         result == Err(conflict)
     }

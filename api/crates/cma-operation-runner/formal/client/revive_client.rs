@@ -111,7 +111,6 @@ pub fn revive_publication_observes_only_the_reached_callbacks() {
     assert(conflict == Err(1) && refused == Err(2) && prepared == Ok(11)); // checks revive_guarded_publication_rule with revive_client::revive_publication_observes_only_the_reached_callbacks in fenced_timeout::retained_revive::revive_publication_prepares_only_the_original_verified_receipt
 }
 
-#[verifier::prophetic]
 proof fn revive_guarded_publication_has_one_complete_answer<V, M, E, F, G>(
     guarded: bool, conflict: E, verify: F, prepare: G, first: Result<M, E>, second: Result<M, E>,
 )
@@ -122,6 +121,23 @@ proof fn revive_guarded_publication_has_one_complete_answer<V, M, E, F, G>(
         cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication_rule(guarded, conflict, verify, prepare, second),
     ensures first == second,
 {
+    if guarded {
+        let first_observed = choose|observed: Result<V, E>| verify.ensures((), observed)
+            && match observed {
+                Ok(verified) => prepare.ensures((verified,), first),
+                Err(error) => first == Err(error),
+            };
+        let second_observed = choose|observed: Result<V, E>| verify.ensures((), observed)
+            && match observed {
+                Ok(verified) => prepare.ensures((verified,), second),
+                Err(error) => second == Err(error),
+            };
+        assert(first_observed == second_observed);
+        if let Ok(verified) = first_observed {
+            assert(prepare.ensures((verified,), first));
+            assert(prepare.ensures((verified,), second));
+        }
+    }
 }
 
 pub fn revive_publication_installs_exact_renewed_authority(authority: u64) {
