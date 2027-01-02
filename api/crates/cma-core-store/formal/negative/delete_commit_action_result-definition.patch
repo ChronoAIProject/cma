@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_history_rules_spec.rs
++++ b/src/operation_rules/control_history_rules_spec.rs
+@@ -49,3 +49,3 @@
+             DeleteCommitObservation::Unknown { history: stored, error: _, operation_time: Some(time) }
+-                && history == stored && operation_time == time,
++                && history == stored,
+         DeleteCommitAction::MissingOperationTime(error) => observation matches

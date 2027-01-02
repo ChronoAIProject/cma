@@ -1,0 +1,11 @@
+--- a/src/operation_rules/control_history_rules.rs
++++ b/src/operation_rules/control_history_rules.rs
+@@ -126,6 +126,4 @@
+         Ok((TransitionOutcome::Applied, Some(history))) => DeleteWriteAction::FenceEffect(history),
+-        Ok((TransitionOutcome::Applied, None)) | Ok((_, Some(_))) => {
+-            DeleteWriteAction::SequenceConflict
+-        }
+-        Ok((outcome, None)) => DeleteWriteAction::Unchanged(outcome),
++        Ok((TransitionOutcome::Applied, None)) => DeleteWriteAction::SequenceConflict,
++        Ok((outcome, _)) => DeleteWriteAction::Unchanged(outcome),
+         Err(DeleteWriteFailure::Domain(error)) => DeleteWriteAction::Domain(error),

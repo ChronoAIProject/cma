@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_history_rules.rs
++++ b/src/operation_rules/control_history_rules.rs
+@@ -93,3 +93,3 @@
+         }
+-        DeleteCommitObservation::Readback(false) => DeleteCommitAction::Unconfirmed,
++        DeleteCommitObservation::Readback(false) => DeleteCommitAction::Applied,
+         DeleteCommitObservation::Unknown {

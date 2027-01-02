@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_history_rules.rs
++++ b/src/operation_rules/control_history_rules.rs
+@@ -43,3 +43,3 @@
+         }
+-        ControlHistoryObservation::Segmented(Some(false)) => ControlHistoryAction::Absent,
++        ControlHistoryObservation::Segmented(Some(false)) => ControlHistoryAction::Confirmed,
+         ControlHistoryObservation::Legacy {
