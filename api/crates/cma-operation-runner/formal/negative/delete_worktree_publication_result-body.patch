@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_agent_rules/terminal.rs
++++ b/src/fenced_timeout/delete_agent_rules/terminal.rs
+@@ -25,3 +25,3 @@
+ ) -> DeleteWorktreePublication {
+-    if matches!(status, WorktreeStatus::Removed) {
++    if matches!(status, WorktreeStatus::Ready) {
+         DeleteWorktreePublication::AlreadyRemoved

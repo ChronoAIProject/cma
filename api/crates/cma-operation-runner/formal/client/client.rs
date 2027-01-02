@@ -820,3 +820,6 @@ mod receiver_renewal;
 
 #[path = "sandbox_dispatch_client.rs"]
 mod sandbox_dispatch_client;
+
+#[path = "agent_cleanup_retry_client.rs"]
+mod agent_cleanup_retry_client;

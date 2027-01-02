@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_cleanup_retry_rules.rs
++++ b/src/fenced_timeout/agent_cleanup_retry_rules.rs
+@@ -91,3 +91,3 @@
+         || live.lease_until_ms < 0
+-        || now_ns >= i128::from(live.lease_until_ms) * 1_000_000
++        || now_ns > i128::from(live.lease_until_ms) * 1_000_000
+         || !live.renews(initial)
