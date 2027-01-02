@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_decisions_spec.rs
++++ b/src/sandbox/live_agents/input_decisions_spec.rs
+@@ -56,3 +56,3 @@
+     &&& missing ==> reason matches Some(text) && text@ == "missing_receiver"@
+-    &&& status is SenderClosed ==> reason matches Some(text) && text@ == "closed_sender"@
++    &&& status is SenderClosed ==> reason is Some
+ }

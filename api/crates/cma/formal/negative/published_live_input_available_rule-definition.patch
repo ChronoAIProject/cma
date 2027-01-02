@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_decisions_spec.rs
++++ b/src/sandbox/live_agents/input_decisions_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn published_live_input_available_rule(status: Option<InputStatus>, available: bool) -> bool {
+-    available == (status matches Some(observed) && observed is Usable)
++    available ==> (status matches Some(observed) && observed is Usable)
+ }

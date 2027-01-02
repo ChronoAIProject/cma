@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_decisions.rs
++++ b/src/sandbox/live_agents/input_decisions.rs
+@@ -67,3 +67,3 @@
+     match observed {
+-        LiveInputObservation::Published { status, nonce } => (status, Some(nonce)),
++        LiveInputObservation::Published { status, nonce } => (InputStatus::Missing, Some(nonce)),
+         LiveInputObservation::NoEntry { staged: true } => (InputStatus::Unpublished, None),

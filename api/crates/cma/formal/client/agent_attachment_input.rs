@@ -1,3 +1,6 @@
+#[path = "live_input_decisions.rs"]
+mod live_input_decisions;
+
 use maintenance_producer::input_rule::{
     active_control_handoff, control_command_eligible, retained_control_progress, can_reuse_recording, initial_control_attachment_matches, ControlApprovalLocator, scoped_owner_applies, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
 };

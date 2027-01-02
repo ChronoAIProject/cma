@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_decisions_spec.rs
++++ b/src/sandbox/live_agents/input_decisions_spec.rs
+@@ -26,3 +26,3 @@
+             Some(known) => step matches LiveOwnerObservation::Read(actual) && actual == known,
+-            None => step matches LiveOwnerObservation::LocalCurrent(current) && current,
++            None => step is LocalCurrent,
+         }
