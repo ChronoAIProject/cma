@@ -11,7 +11,6 @@ use vstd::prelude::*;
 include!("sandbox_lifecycle_validation_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug)]
 pub enum NumberedLifecycle<'a, 'row> {
     Outside(Option<&'a LeaseObservation<'row>>),
     Required(&'a LeaseObservation<'row>),
