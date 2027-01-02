@@ -1,0 +1,9 @@
+--- a/src/lease/startup_custody.rs
++++ b/src/lease/startup_custody.rs
+@@ -84,5 +84,5 @@
+ pub fn start_is_live(stored: &ActiveOpLease, recovery: bool, now_ms: i64) -> bool {
+     let running = matches!(stored.phase, OpExecPhase::Executing) && now_ms < stored.deadline_at_ms;
+-    now_ms < stored.lease_until_ms && (recovery || running)
++    now_ms <= stored.lease_until_ms && (recovery || running)
+ }
+ 
