@@ -5012,6 +5012,7 @@ items = [
     "workspace_removal_children::rules::VictimField::Status",
     "workspace_removal_children::rules::VictimField::Workspace",
     "workspace_removal_children::rules::victim_lock_fields",
+    "workspace_removal_children::rules::parse_victim_agent",
 ]
 
 [[package.metadata.cma.does]]
