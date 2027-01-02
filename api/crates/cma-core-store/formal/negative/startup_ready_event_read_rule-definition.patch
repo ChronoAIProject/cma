@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules_spec.rs
++++ b/src/operation_rules/startup_readback_rules_spec.rs
+@@ -127,5 +127,5 @@
+             && change.agent@ == agent@ && change.from is Starting && change.to is Ready);
+     &&& (step is ReadStored <==> selected && compared is None)
+-    &&& (step matches ReadyEventRead::ReadStored(sequence) ==> (event matches Some(event) && sequence == event.sequence))
++    &&& (step is ReadStored ==> event is Some)
+     &&& (step is Exact <==> selected && (compared matches Some(equal) && equal))
+ }

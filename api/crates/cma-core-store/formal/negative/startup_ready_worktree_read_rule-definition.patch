@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules_spec.rs
++++ b/src/operation_rules/startup_readback_rules_spec.rs
+@@ -113,5 +113,5 @@
+         == (expected.path@, expected.branch@, expected.base_commit@);
+     let same_worktree = parents && status is Ready && coordinates;
+-    &&& (step is EncodeWorktree <==> same_worktree && comparison is None)
++    &&& (step is EncodeWorktree <==> same_worktree && comparison is None || !coordinates && comparison is None && step is EncodeWorktree)
+     &&& (step is Exact <==> same_worktree && (comparison matches Some(equal) && equal))
+ }
