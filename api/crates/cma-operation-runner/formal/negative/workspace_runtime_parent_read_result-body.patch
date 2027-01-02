@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_readiness.rs
++++ b/src/fenced_timeout/create_workspace_readiness.rs
+@@ -26,3 +26,3 @@
+         Err(_) => WorkspaceRuntimeParentRead::StoreUnavailable,
+-        Ok(None) => WorkspaceRuntimeParentRead::Missing,
++        Ok(None) => WorkspaceRuntimeParentRead::StoreUnavailable,
+         Ok(Some(parent)) => WorkspaceRuntimeParentRead::Found(parent),
