@@ -456,3 +456,5 @@ mod restart_credit;
 mod retained_revive;
 
 mod sandbox_dispatch;
+
+mod prepared_store_postimage;

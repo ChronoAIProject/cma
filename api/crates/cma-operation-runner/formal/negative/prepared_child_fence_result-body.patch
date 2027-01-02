@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules.rs
+@@ -21,3 +21,3 @@
+ pub fn prepared_child_fence(lease: u64, accepted: u64, next: u64) -> Option<PreparedChildFence> {
+-    let receiver = if lease > accepted { lease } else { accepted };
++    let receiver = lease;
+     if receiver >= i64::MAX as u64 {
