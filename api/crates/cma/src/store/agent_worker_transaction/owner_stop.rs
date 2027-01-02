@@ -57,7 +57,7 @@ pub(super) async fn settle(
 impl MongoSandboxStore {
     /// The authenticated Stop effect runs before this transaction. Bind its
     /// receipt and terminal history to the current Agent, hierarchy and lease.
-    // formal: blocked — Settle a Stop under its lease, its unchanged parents and its runtime. | cross-crate call | Core Store proves stop_answered and stop_parents_kept. The reads and writes of the transaction stay here in their order. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
+    // formal: blocked — Settle a Stop under its lease, its unchanged parents and its runtime. | cross-crate call | Core Store qualifies the exact answer and parents. Runner orders the transaction after the current fence and preserves the history and companion outcomes. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
     pub(crate) async fn settle_scoped_owner_stop(
         &self,
         agent: &Agent,
@@ -92,11 +92,26 @@ impl MongoSandboxStore {
             AgentStatus, AgentStopReason,
         };
 
-        let Some(reason @ (AgentStopReason::Owner | AgentStopReason::BindingRetired)) =
-            agent.requested_stop_reason.as_ref()
-        else {
-            return Err(SandboxStoreError::Conflict);
+        use cma_operation_runner::fenced_timeout::stop_settlement_rules::{
+            stop_history, stop_readback, stop_receipt_plan, stop_settlement_step, StopFence,
+            StopHistory, StopPublication, StopReadback, StopReason, StopReceiptPlan,
+            StopSettleStep, StopSettlement,
         };
+        let reason = agent.requested_stop_reason.as_ref();
+        let plan = stop_receipt_plan(
+            reason.map(|reason| match reason {
+                AgentStopReason::Owner => StopReason::Owner,
+                AgentStopReason::BindingRetired => StopReason::BindingRetired,
+                _ => StopReason::Other,
+            }),
+            agent.conversation.conversation_id.as_deref(),
+        );
+        let retain_owner_acknowledgement = match plan {
+            StopReceiptPlan::Refuse => return Err(SandboxStoreError::Conflict),
+            StopReceiptPlan::KeepOwnerAcknowledgement => true,
+            StopReceiptPlan::RemoveOwnerAcknowledgement => false,
+        };
+        let reason = reason.ok_or(SandboxStoreError::Conflict)?;
         if lease.op_kind != MajorOpKind::StopAgent
             || lease.phase != OpExecPhase::Executing
             || agent.status != AgentStatus::Stopping
@@ -131,6 +146,7 @@ impl MongoSandboxStore {
                     parents,
                     &completed_at,
                     reason,
+                    retain_owner_acknowledgement,
                     provenance,
                     response,
                 ),
@@ -142,22 +158,36 @@ impl MongoSandboxStore {
                     parents,
                     completed_at,
                     reason,
+                    retain_owner_acknowledgement,
                     provenance,
                     _response,
                 ),
                  mut scope| {
                     Box::pin(async move {
-                        match scope
+                        let fence = scope
                             .check_lifecycle_fence(&store.agents, agent.id.as_str(), lease.op_fence)
-                            .await?
-                        {
-                            FenceCheck::StaleFence => {
+                            .await?;
+                        let mut facts = StopSettlement {
+                            fence: match fence {
+                                FenceCheck::Current => StopFence::Current,
+                                FenceCheck::StaleFence => StopFence::Stale,
+                                FenceCheck::Superseded => StopFence::Superseded,
+                            },
+                            parents: None,
+                            guarded_row: None,
+                            history: None,
+                            effect_fenced: false,
+                            lineage_fenced: false,
+                            keep_receipt: retain_owner_acknowledgement,
+                            removed: None,
+                            companions: None,
+                        };
+                        match stop_settlement_step(&facts) {
+                            StopSettleStep::ReadParents => {}
+                            StopSettleStep::Stale => {
                                 return Ok(Body::Unchanged(TransitionOutcome::StaleFence))
                             }
-                            FenceCheck::Superseded => {
-                                return Ok(Body::Unchanged(TransitionOutcome::Superseded))
-                            }
-                            FenceCheck::Current => {}
+                            _ => return Ok(Body::Unchanged(TransitionOutcome::Superseded)),
                         }
                         let current = scope
                             .control_snapshot(store, &AgentControlTarget::from(agent))
@@ -169,7 +199,7 @@ impl MongoSandboxStore {
                                 agent,
                                 lease,
                             );
-                        if !stop_parents_kept(
+                        facts.parents = Some(stop_parents_kept(
                             same_agent,
                             StopParentRevisions {
                                 sandbox: current.sandbox.revision,
@@ -192,7 +222,8 @@ impl MongoSandboxStore {
                                     },
                                 )
                             },
-                        ) {
+                        ));
+                        if !matches!(stop_settlement_step(&facts), StopSettleStep::MatchRow) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         let mut stopped = current.agent.clone();
@@ -202,15 +233,18 @@ impl MongoSandboxStore {
                         stopped.updated_at.clone_from(&completed_at);
                         stopped.work.settle(completed_at.clone());
                         stopped.hydrate_operation_fence(lease.op_fence);
-                        stopped.revision = stopped
-                            .revision
-                            .checked_add(1)
-                            .ok_or(SandboxStoreError::Conflict)?;
-                        stopped.conversation.last_seq = agent
-                            .conversation
-                            .last_seq
-                            .checked_add(1)
-                            .ok_or(SandboxStoreError::SequenceConflict)?;
+                        match stop_history(stopped.revision, agent.conversation.last_seq) {
+                            StopHistory::RevisionConflict => {
+                                return Err(SandboxStoreError::Conflict.into())
+                            }
+                            StopHistory::SequenceConflict => {
+                                return Err(SandboxStoreError::SequenceConflict.into())
+                            }
+                            StopHistory::Stopped { revision, sequence } => {
+                                stopped.revision = revision;
+                                stopped.conversation.last_seq = sequence;
+                            }
+                        }
                         let logs = [AgentLogEntry {
                             agent_id: agent.id.clone(),
                             seq: stopped.conversation.last_seq,
@@ -239,9 +273,6 @@ impl MongoSandboxStore {
                         let finality =
                             record_bson(acknowledgement).map_err(SandboxStoreError::Corrupt)?;
                         fields.insert("agent_stop_finality", &finality);
-                        let has_conversation = agent.conversation.conversation_id.is_some();
-                        let retain_owner_acknowledgement =
-                            has_conversation && *reason == AgentStopReason::Owner;
                         if retain_owner_acknowledgement {
                             fields.extend(
                                 OwnerStopAcknowledgement::from_effect(
@@ -264,11 +295,10 @@ impl MongoSandboxStore {
                             AgentStatus::Stopping.as_str(),
                             predicate,
                         )?;
-                        if scope
+                        facts.guarded_row = Some(scope
                             .find_projected(&store.agents, filter.clone(), doc! {"_id": 1})
-                            .await?
-                            .is_none()
-                        {
+                            .await?);
+                        if !matches!(stop_settlement_step(&facts), StopSettleStep::PublishHistory) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         let operation = PublicationIdentity {
@@ -279,7 +309,7 @@ impl MongoSandboxStore {
                             fingerprint: request_digest(acknowledgement)?,
                             appended_at: completed_at.clone(),
                         };
-                        let history = restart_publication::record_in_scope(
+                        let history = restart_publication::record_numbered_in_scope(
                             store,
                             &mut scope,
                             &current.row,
@@ -295,43 +325,59 @@ impl MongoSandboxStore {
                         )
                         .await;
                         let tx = scope.release();
-                        match history {
-                            Ok(Some(_)) => {}
-                            Ok(None) => return Err(SandboxStoreError::SequenceConflict.into()),
-                            Err(PublicationError::LegacyConflict) => {
-                                return Ok(Body::Unchanged(TransitionOutcome::Superseded));
-                            }
+                        facts.history = Some(match history {
+                            Ok(Some(_)) => StopPublication::Recorded,
+                            Ok(None) => StopPublication::MissingHistory,
+                            Err(PublicationError::LegacyConflict) => StopPublication::Conflict,
                             Err(error) => {
                                 return Err(match error.into_log() {
                                     TransactionLogError::Domain(error) => error.into(),
                                     TransactionLogError::Driver(error) => BodyError::from(error),
                                 });
                             }
-                        }
-                        store.fence_agent_effect_transaction(&agent.id, tx).await?;
-                        fence_control_lineage(store, &current, &lease.op_id, tx)
-                            .await
-                            .map_err(stop_lineage_error)?;
-                        if !retain_owner_acknowledgement {
-                            let outcome = transition_with_fence_where(
-                                &store.agents,
-                                tx,
-                                agent.id.as_str(),
-                                lease.op_fence,
-                                AgentStatus::Stopped.as_str(),
-                                doc! {"revision": revision, "agent_settled_operation": &settled},
-                                doc! {"$unset": {(OWNER_STOP_ACKNOWLEDGEMENT): ""}},
-                            )
-                            .await?;
-                            if outcome != TransitionOutcome::Applied {
-                                return Ok(Body::Unchanged(outcome));
+                        });
+                        let observed_fence = |outcome| match outcome {
+                            TransitionOutcome::Applied => StopFence::Current,
+                            TransitionOutcome::StaleFence => StopFence::Stale,
+                            TransitionOutcome::Superseded => StopFence::Superseded,
+                        };
+                        loop {
+                            match stop_settlement_step(&facts) {
+                                StopSettleStep::FenceEffect => {
+                                    store.fence_agent_effect_transaction(&agent.id, tx).await?;
+                                    facts.effect_fenced = true;
+                                }
+                                StopSettleStep::FenceLineage => {
+                                    fence_control_lineage(store, &current, &lease.op_id, tx)
+                                        .await
+                                        .map_err(stop_lineage_error)?;
+                                    facts.lineage_fenced = true;
+                                }
+                                StopSettleStep::RemoveReceipt => {
+                                    let outcome = transition_with_fence_where(
+                                        &store.agents,
+                                        tx,
+                                        agent.id.as_str(),
+                                        lease.op_fence,
+                                        AgentStatus::Stopped.as_str(),
+                                        doc! {"revision": revision, "agent_settled_operation": &settled},
+                                        doc! {"$unset": {(OWNER_STOP_ACKNOWLEDGEMENT): ""}},
+                                    )
+                                    .await?;
+                                    facts.removed = Some(observed_fence(outcome));
+                                }
+                                StopSettleStep::WriteCompanions => {
+                                    let outcome = store
+                                        .finish_stop_companions_body(tx, &current, &stopped.updated_at)
+                                        .await?;
+                                    facts.companions = Some(observed_fence(outcome));
+                                }
+                                StopSettleStep::Settled => break,
+                                StopSettleStep::Stale => return Ok(Body::Unchanged(TransitionOutcome::StaleFence)),
+                                StopSettleStep::Superseded => return Ok(Body::Unchanged(TransitionOutcome::Superseded)),
+                                StopSettleStep::SequenceConflict => return Err(SandboxStoreError::SequenceConflict.into()),
+                                _ => return Err(SandboxStoreError::Conflict.into()),
                             }
-                        }
-                        let companions = store
-                            .finish_stop_companions_body(tx, &current, &stopped.updated_at)
-                            .await?;
-                        if companions != TransitionOutcome::Applied {
-                            return Ok(Body::Unchanged(companions));
                         }
                         Ok(Body::Write((settled, finality, stopped)))
                     })
@@ -346,7 +392,11 @@ impl MongoSandboxStore {
                 operation_time,
                 error,
             } => {
-                let at = operation_time.ok_or_else(|| scoped_unavailable(error))?;
+                let StopReadback::ReadAt(at) =
+                    stop_readback(operation_time, &stopped, None, Agent::eq)
+                else {
+                    return Err(scoped_unavailable(error));
+                };
                 let mut session = self
                     .client
                     .start_session()
@@ -375,12 +425,12 @@ impl MongoSandboxStore {
                     .as_ref()
                     .map(crate::store::agents::read_agent)
                     .transpose()?;
-                if recorded.as_ref() == Some(&stopped) {
-                    return Ok(TransitionOutcome::Applied);
+                match stop_readback(Some(at), &stopped, Some(recorded.as_ref()), Agent::eq) {
+                    StopReadback::Applied => Ok(TransitionOutcome::Applied),
+                    _ => Err(SandboxStoreError::Unavailable(
+                        "Stop settlement has no exact durable acknowledgement".into(),
+                    )),
                 }
-                Err(SandboxStoreError::Unavailable(
-                    "Stop settlement has no exact durable acknowledgement".into(),
-                ))
             }
         }
     }
@@ -407,25 +457,33 @@ impl MongoSandboxStore {
         use cma_am_mongo_primitives::guarded::{
             preempt_with_fence, PreemptionOutcome, TransitionOutcome,
         };
+        use cma_operation_runner::fenced_timeout::stop_settlement_rules::{
+            stop_companion, StopCompanion,
+        };
         use layer2_core::sandbox::{SandboxEventKind, WorktreeStatus};
 
-        if snapshot.worktree.status == WorktreeStatus::Creating {
-            let mut worktree = snapshot.worktree.clone();
-            worktree
-                .transition(WorktreeStatus::Failed)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            let fields = crate::store::worktrees::worktree_replacement_fields(&worktree)?;
-            let outcome = preempt_with_fence(
-                &self.worktrees,
-                tx,
-                worktree.id.as_str(),
-                doc! {},
-                doc! {"$set": fields},
-            )
-            .await?;
-            if !matches!(outcome, PreemptionOutcome::Applied { .. }) {
-                return Ok(TransitionOutcome::Superseded);
+        let creating = snapshot.worktree.status == WorktreeStatus::Creating;
+        let failed = match stop_companion(creating, None) {
+            StopCompanion::FailWorktree => {
+                let mut worktree = snapshot.worktree.clone();
+                worktree
+                    .transition(WorktreeStatus::Failed)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                let fields = crate::store::worktrees::worktree_replacement_fields(&worktree)?;
+                let outcome = preempt_with_fence(
+                    &self.worktrees,
+                    tx,
+                    worktree.id.as_str(),
+                    doc! {},
+                    doc! {"$set": fields},
+                )
+                .await?;
+                Some(matches!(outcome, PreemptionOutcome::Applied { .. }))
             }
+            _ => None,
+        };
+        if !matches!(stop_companion(creating, failed), StopCompanion::AppendEvent) {
+            return Ok(TransitionOutcome::Superseded);
         }
         crate::store::sandbox_events::append_in_transaction(
             self,

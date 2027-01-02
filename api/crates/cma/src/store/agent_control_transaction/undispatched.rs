@@ -99,24 +99,54 @@ pub(super) fn journal_observations(
 }
 
 pub(super) fn qualifies(snapshot: &ControlSnapshot) -> bool {
-    matches!((&snapshot.agent.origin, &snapshot.sandbox.origin),
-        (AgentOrigin::Lifecycle { operation_id: agent }, SandboxOrigin::Lifecycle { operation_id: parent }) if agent == parent)
-        && matches!(
-            snapshot.sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Active
-        )
-        && matches!(
-            snapshot.workspace.origin,
-            WorkspaceOrigin::SandboxProfile { .. }
-        )
-        && snapshot
-            .workspace
-            .origin_matches_sandbox_profile(&snapshot.sandbox)
-        && matches!(
-            snapshot.worktree.status,
-            WorktreeStatus::Creating | WorktreeStatus::Failed
-        )
-        && no_open_record(&snapshot.row, &snapshot.agent)
+    use cma_operation_runner::fenced_timeout::stop_local_rules::{local_stop, LocalStop};
+
+    let agent = &snapshot.agent;
+    let sandbox = &snapshot.sandbox;
+    let workspace = &snapshot.workspace;
+    let agent_origin = match &agent.origin {
+        AgentOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        _ => None,
+    };
+    let sandbox_origin = match &sandbox.origin {
+        SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        _ => None,
+    };
+    let reserved_profile = workspace
+        .bootstrap_profile_slot()
+        .and_then(|slot| {
+            sandbox
+                .profile
+                .content
+                .workspace_profiles
+                .get(usize::from(slot))
+        })
+        .map(|profile| (profile.id.as_str(), profile.revision));
+    let (journal_markers, [receipts, cleanup_debt]) = journal_observations(&snapshot.row, agent);
+    local_stop(LocalStop {
+        agent_origin,
+        sandbox_origin,
+        sandbox_status: sandbox.status.name(),
+        worktree_status: snapshot.worktree.status.name(),
+        workspace_profile: (workspace.profile.id.as_str(), workspace.profile.revision),
+        reserved_profile,
+        runtime_evidence: [
+            !agent.work.receipts.is_empty(),
+            !agent.work.cleanup_debt.is_empty(),
+            agent.work.resolved_skills.is_some(),
+            agent.work.warm_conversation_id.is_some(),
+            !agent.work.live_skills.is_empty(),
+            agent.conversation.conversation_id.is_some(),
+            agent.conversation.runtime_generation.is_some(),
+            agent.conversation.active_turn.is_some(),
+            agent.conversation.operation.is_some(),
+            !agent.conversation.queued_messages.is_empty(),
+            agent.ready_at.is_some(),
+        ],
+        journal_markers,
+        receipts,
+        cleanup_debt,
+    })
 }
 
 pub(super) fn qualifies_delete(snapshot: &ControlSnapshot) -> bool {
@@ -399,17 +429,16 @@ async fn stage_stop(
     stopped.stop_reason = stopped.requested_stop_reason.take();
     stopped.stopped_at = Some(at.into());
     stopped.updated_at = at.into();
-    stopped.revision = stopped
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
+    use cma_operation_runner::fenced_timeout::stop_settlement_rules::{stop_history, StopHistory};
+    let (revision, sequence) = match stop_history(stopped.revision, current.conversation.last_seq) {
+        StopHistory::RevisionConflict => return Err(SandboxStoreError::Conflict),
+        StopHistory::SequenceConflict => return Err(SandboxStoreError::SequenceConflict),
+        StopHistory::Stopped { revision, sequence } => (revision, sequence),
+    };
+    stopped.revision = revision;
     stopped.work.settle(at.into());
     stopped.hydrate_operation_fence(lease.op_fence);
-    stopped.conversation.last_seq = current
-        .conversation
-        .last_seq
-        .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
+    stopped.conversation.last_seq = sequence;
     let entry = AgentLogEntry {
         agent_id: current.id.clone(),
         seq: stopped.conversation.last_seq,
@@ -436,7 +465,7 @@ async fn stage_stop(
         fingerprint: publication::request_digest(lease)?,
         appended_at: at.into(),
     };
-    let history = restart_publication::record_in_scope(
+    let history = restart_publication::record_numbered_in_scope(
         store,
         scope,
         &snapshot.row,

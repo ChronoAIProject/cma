@@ -32,55 +32,78 @@ impl AgentWorkMutation {
             AgentStatus::Stopping,
             MajorOpKind::StopAgent,
         )?;
-        if response.authority_fence != lease.op_fence
-            || response.receipt.slot.as_str() != current.id.as_str()
-            || response.receipt.rt_op_id
-                != lease
-                    .effect_keys(current.id.as_str())
-                    .supervisor_operation_key("stop_agent")
-                    .as_str()
-            || response.receipt.live_processes != 0
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let reason = current
-            .requested_stop_reason
-            .clone()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let mut next = current.clone();
-        let mut logs = if reason == AgentStopReason::Owner {
-            next.settle_owner_stop(&self.appended_at)
-                .map_err(|_| SandboxStoreError::Conflict)?
-        } else {
-            Vec::new()
-        };
-        if next.conversation.active_turn.is_some() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        next.work.settle(self.appended_at.clone());
-        next.transition(
-            AgentStatus::Stopped,
-            self.appended_at.clone(),
-            Some(reason.clone()),
-        )
-        .map_err(|_| SandboxStoreError::Conflict)?;
-        let tree = if worktree.status == WorktreeStatus::Creating {
-            let mut failed = worktree.clone();
-            failed
-                .transition(WorktreeStatus::Failed)
-                .map_err(|_| SandboxStoreError::Conflict)?;
-            Some(VersionedWorktree {
-                expected_revision: worktree.revision,
-                worktree: failed,
-            })
-        } else if matches!(
-            worktree.status,
-            WorktreeStatus::Ready | WorktreeStatus::Failed
+        let effect = lease
+            .effect_keys(current.id.as_str())
+            .supervisor_operation_key("stop_agent");
+        if !cma_operation_runner::fenced_timeout::stop_settlement_rules::stop_slot(
+            current.id.as_str(),
+            effect.as_str(),
+            lease.op_fence,
+            response.receipt.slot.as_str(),
+            &response.receipt.rt_op_id,
+            response.authority_fence,
+            response.receipt.live_processes,
         ) {
-            None
-        } else {
             return Err(SandboxStoreError::Conflict);
+        }
+        use cma_operation_runner::fenced_timeout::stop_settlement_rules::{
+            memory_stop_step, MemoryStop, MemoryStopStep, StopWorktree,
         };
+        let reason = current.requested_stop_reason.clone();
+        let mut facts = MemoryStop {
+            owner: reason
+                .as_ref()
+                .map(|reason| *reason == AgentStopReason::Owner),
+            owner_settled: false,
+            idle: None,
+            stopped: false,
+            worktree: match worktree.status {
+                WorktreeStatus::Creating => StopWorktree::Creating,
+                WorktreeStatus::Ready | WorktreeStatus::Failed => StopWorktree::ReadyOrFailed,
+                _ => StopWorktree::Other,
+            },
+            worktree_failed: false,
+        };
+        let mut next = current.clone();
+        let mut logs = Vec::new();
+        let mut tree = None;
+        loop {
+            match memory_stop_step(&facts) {
+                MemoryStopStep::SettleOwner => {
+                    logs = next
+                        .settle_owner_stop(&self.appended_at)
+                        .map_err(|_| SandboxStoreError::Conflict)?;
+                    facts.owner_settled = true;
+                }
+                MemoryStopStep::CheckIdle => {
+                    facts.idle = Some(next.conversation.active_turn.is_none())
+                }
+                MemoryStopStep::StopAgent => {
+                    next.work.settle(self.appended_at.clone());
+                    next.transition(
+                        AgentStatus::Stopped,
+                        self.appended_at.clone(),
+                        reason.clone(),
+                    )
+                    .map_err(|_| SandboxStoreError::Conflict)?;
+                    facts.stopped = true;
+                }
+                MemoryStopStep::FailWorktree => {
+                    let mut failed = worktree.clone();
+                    failed
+                        .transition(WorktreeStatus::Failed)
+                        .map_err(|_| SandboxStoreError::Conflict)?;
+                    tree = Some(VersionedWorktree {
+                        expected_revision: worktree.revision,
+                        worktree: failed,
+                    });
+                    facts.worktree_failed = true;
+                }
+                MemoryStopStep::CheckProjection => break,
+                MemoryStopStep::Conflict => return Err(SandboxStoreError::Conflict),
+            }
+        }
+        let reason = reason.ok_or(SandboxStoreError::Conflict)?;
         logs.push(AgentLogKind::Stopped {
             reason: reason.as_str().into(),
         });
