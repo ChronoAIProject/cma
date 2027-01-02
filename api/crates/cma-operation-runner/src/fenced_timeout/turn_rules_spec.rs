@@ -113,4 +113,22 @@ pub open spec fn turn_selection_result(
         && selected.revision == prior.revision && selected.id@ == prior.id@))
 }
 
+pub open spec fn turn_claim_receipt_result(
+    expected: ExpectedClaim<'_>, observed: ClaimedTurn<'_>, same_receipt: bool,
+    now: Option<u64>, queue_deadline: Option<u64>, step: ClaimReceipt,
+) -> bool {
+    let issued = same_receipt && !observed.dispatched
+        && observed.agent@ == expected.agent@ && observed.holder@ == expected.holder@
+        && observed.key@ == expected.key@ && observed.turn == expected.turn
+        && observed.revision as int == expected.revision as int + 1;
+    let expired = now matches Some(at) && queue_deadline matches Some(end) && at >= end;
+    let live = now matches Some(at) && observed.lease_until matches Some(end) && at < end;
+    match step {
+        ClaimReceipt::Corrupt => !issued,
+        ClaimReceipt::SettleTimeout => issued && expired,
+        ClaimReceipt::Stale => issued && !expired && !live,
+        ClaimReceipt::Drive => issued && !expired && live,
+    }
+}
+
 }

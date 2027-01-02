@@ -517,3 +517,71 @@ fn observed_claim_cannot_take_a_successor() {
         selected
     ));
 }
+
+#[test]
+fn claim_receipt_refuses_wrong_identity_before_deadline_equality() {
+    use ClaimReceipt::*;
+    let expected = ExpectedClaim {
+        agent: "agent",
+        holder: "holder",
+        key: "key",
+        turn: Some(2),
+        revision: 6,
+    };
+    let observed = ClaimedTurn {
+        agent: "agent",
+        holder: "holder",
+        key: "key",
+        turn: Some(2),
+        revision: 7,
+        dispatched: false,
+        lease_until: Some(5),
+    };
+    assert_eq!(
+        turn_claim_receipt(expected, observed, true, Some(4), Some(5)),
+        Drive
+    );
+    assert_eq!(
+        turn_claim_receipt(expected, observed, true, Some(5), Some(5)),
+        SettleTimeout
+    );
+    assert_eq!(
+        turn_claim_receipt(expected, observed, true, Some(5), Some(6)),
+        Stale
+    );
+    assert_eq!(
+        turn_claim_receipt(expected, observed, false, Some(5), Some(5)),
+        Corrupt
+    );
+    for changed in [
+        ClaimedTurn {
+            holder: "successor",
+            ..observed
+        },
+        ClaimedTurn {
+            agent: "other",
+            ..observed
+        },
+        ClaimedTurn {
+            key: "other",
+            ..observed
+        },
+        ClaimedTurn {
+            turn: Some(3),
+            ..observed
+        },
+        ClaimedTurn {
+            revision: 6,
+            ..observed
+        },
+        ClaimedTurn {
+            dispatched: true,
+            ..observed
+        },
+    ] {
+        assert_eq!(
+            turn_claim_receipt(expected, changed, true, Some(5), Some(5)),
+            Corrupt
+        );
+    }
+}
