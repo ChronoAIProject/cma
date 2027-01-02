@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -79,2 +79,2 @@
+-        Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing)
+-    )
++        Some(WorkspaceStatus::Ready)
++    )

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -540,3 +540,3 @@
+     }
+-    Some(prefix.len())
++    Some(prefix.len() - 1)
+ }

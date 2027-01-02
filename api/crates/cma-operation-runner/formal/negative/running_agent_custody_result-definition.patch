@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -179,4 +179,4 @@
+ ) -> bool {
+-    let same_assignment = (scope.member_instance_id@, scope.protocol, recorded)
+-        == (owner.instance_id@, owner.protocol, canonical);
++    let same_assignment = (scope.member_instance_id@, recorded)
++        == (owner.instance_id@, canonical);
+     &&& (accepted ==> same_assignment)

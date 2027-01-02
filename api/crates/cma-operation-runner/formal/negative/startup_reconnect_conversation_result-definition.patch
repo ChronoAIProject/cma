@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -76,3 +76,3 @@
+     &&& (received is Some && received->Some_0@ == expected@ ==> result)
+-    &&& (result ==> received is Some && received->Some_0@ == expected@)
++    &&& (result ==> received is None || (received is Some && received->Some_0@ == expected@))
+ }

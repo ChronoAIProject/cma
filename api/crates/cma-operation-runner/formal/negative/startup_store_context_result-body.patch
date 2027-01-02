@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1061,1 +1061,1 @@
+-        && observed.fence == claim.fence
++        && observed.fence >= claim.fence
