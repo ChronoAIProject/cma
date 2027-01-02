@@ -586,10 +586,29 @@ async fn prepared_phase_r(original_engine: bool, takeover: bool, verify_handover
     let fixture = FencedNativeFixture::new().await;
     let database = fixture.database();
     let pools = fixture.backend().pools.clone().unwrap();
+    let scope = layer3_adapter::HomeVolumeStore::allocation_scope(pools.as_ref())
+        .expect("the native pool fixture declares its Home authority");
     let parent = fixture
         .store
-        .claimed_prepared_create_fixture(fixture.harness().create().await)
+        .claimed_create_fixture_with_home_scope(
+            fixture.harness().create().await,
+            serde_json::json!({"name": "Prepared fixture"}),
+            Some(scope.clone()),
+        )
         .await;
+    let attachment = parent
+        .lifecycle
+        .home
+        .as_deref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(attachment.request.scope.as_ref(), Some(&scope));
+    assert!(layer3_adapter::HomeVolumeStore::accepts_scope(
+        pools.as_ref(),
+        &scope
+    ));
+    assert!(attachment.validate_for(parent.id.as_str()).is_ok());
     // Real admission upserts the owner's admission row; this fixture claims
     // its parent directly, and the rollback terminal fences that row.
     database

@@ -92,16 +92,22 @@ fn actual_profiles(
     (sandbox, workspace)
 }
 
-fn ready(mut record: Record) -> Record {
+fn fixture_home_scope() -> HomeVolumeScope {
+    HomeVolumeScope::from_authority(
+        "native-vct-empty-v1",
+        &["open-ready-test", "default", "open-ready"],
+    )
+    .unwrap()
+}
+
+fn ready(record: Record) -> Record {
+    ready_with_home_scope(record, fixture_home_scope())
+}
+
+fn ready_with_home_scope(mut record: Record, scope: HomeVolumeScope) -> Record {
     let warm = &mut record.payload;
     let mut home = SandboxHome::reserve(&warm.id, record.plan.home_policy.clone()).unwrap();
-    home.request.scope = Some(
-        HomeVolumeScope::from_authority(
-            "native-vct-empty-v1",
-            &["open-ready-test", "default", "open-ready"],
-        )
-        .unwrap(),
-    );
+    home.request.scope = Some(scope);
     let request = NativePoolClaimRequest {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
@@ -190,6 +196,13 @@ pub(in crate::store) fn unsettled_ready_doc() -> Document {
 }
 
 pub(in crate::store) fn settled_claimed_doc_for_sandbox(sandbox: &Sandbox) -> Document {
+    settled_claimed_doc_with_home_scope(sandbox, fixture_home_scope())
+}
+
+pub(in crate::store) fn settled_claimed_doc_with_home_scope(
+    sandbox: &Sandbox,
+    scope: HomeVolumeScope,
+) -> Document {
     let mut profile = crate::store::agent_access_fixtures::sandbox("prepared")
         .profile
         .content;
@@ -204,7 +217,7 @@ pub(in crate::store) fn settled_claimed_doc_for_sandbox(sandbox: &Sandbox) -> Do
         sandbox.credential.reaches.clone(),
         sandbox.work.execution.unwrap_or_default(),
     );
-    let mut record = settled_claimed_record(plan);
+    let mut record = settled_claimed_record(plan, scope);
     record.payload.installed_request_sha256 = Some(install_receipt_digest(&record.payload.plan));
     document(&record).unwrap()
 }
@@ -276,12 +289,15 @@ fn claimed_create_fixture_receipt_binds_installation_command_and_timeout() {
     );
 }
 
-fn settled_claimed_record(p: NativePreparedPlan) -> Record {
-    let mut record = ready(Record {
-        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
-        plan: p,
-        ownership: None,
-    });
+fn settled_claimed_record(p: NativePreparedPlan, scope: HomeVolumeScope) -> Record {
+    let mut record = ready_with_home_scope(
+        Record {
+            payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+            plan: p,
+            ownership: None,
+        },
+        scope,
+    );
     let (sandbox, workspace) = actual_profiles(&record.plan);
     let agent_content = record.plan.warm.workspaces[0].agents[0].content.clone();
     record.payload.state = WarmSandboxState::Claimed;

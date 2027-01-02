@@ -1,15 +1,15 @@
 use cma_core_store::create_rollback::terminal_receipt::PREPARED_CLAIM_CLEANUP;
 use layer2_core::sandbox::SandboxStoreError;
 use layer3_adapter::agent_sandbox::NativePoolMember;
-use mongodb::bson::{doc, serialize_to_document, Document};
-use mongodb::options::WriteConcern;
 use mongodb::Database;
+use mongodb::bson::{Document, doc, serialize_to_document};
+use mongodb::options::WriteConcern;
 
-use crate::sandbox::worker::fenced_timeout::{ExecError, OperationContext};
 use crate::sandbox::worker::SandboxWorker;
+use crate::sandbox::worker::fenced_timeout::{ExecError, OperationContext};
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
-use crate::sandbox::worker_tests::native_pool_tests::prepared_finality::PreparedFinality;
 use crate::sandbox::worker_tests::native_pool_tests::Pools;
+use crate::sandbox::worker_tests::native_pool_tests::prepared_finality::PreparedFinality;
 use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
 
 #[tokio::test]
@@ -28,6 +28,40 @@ pub(super) async fn assert_after_takeover(
     member: &NativePoolMember,
 ) {
     pools.prepared.set(PreparedFinality::Final);
+    assert_eq!(
+        fixture
+            .store
+            .prepared_claim_cleanup(rollback)
+            .await
+            .unwrap(),
+        Some(None),
+    );
+    let requests_before_checkpoint = pools.prepared.requests().len();
+    let pending = Box::pin(retained_fixture_scope(
+        &fixture.store,
+        rollback,
+        "fixture-version",
+        worker.fence_prepared_create(&fixture.store, rollback),
+    ))
+    .await
+    .unwrap();
+    assert!(
+        pending.is_none(),
+        "the first provider observation only establishes the checkpoint"
+    );
+    let checkpoint = fixture
+        .store
+        .prepared_claim_cleanup(rollback)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(checkpoint.members.as_slice(), std::slice::from_ref(member));
+    assert_eq!(
+        pools.prepared.requests().len(),
+        requests_before_checkpoint + 1
+    );
+
     let (proof, confirmed) = Box::pin(retained_fixture_scope(
         &fixture.store,
         rollback,
@@ -38,6 +72,11 @@ pub(super) async fn assert_after_takeover(
     .unwrap()
     .expect("the exact provider fence and checkpoint must be established first");
     assert_eq!(confirmed.members.as_slice(), std::slice::from_ref(member));
+    assert_eq!(confirmed, checkpoint);
+    assert_eq!(
+        pools.prepared.requests().len(),
+        requests_before_checkpoint + 2
+    );
     let requests = pools.prepared.requests().len();
     let (parent, _) = fixture
         .store
