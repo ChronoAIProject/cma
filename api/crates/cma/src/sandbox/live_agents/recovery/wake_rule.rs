@@ -3,6 +3,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("wake_rule_spec.rs");
 
+include!("wake_completion.rs");
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ConnectionRetryWake {
     None,

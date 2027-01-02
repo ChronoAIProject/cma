@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/recovery/wake_completion.rs
++++ b/src/sandbox/live_agents/recovery/wake_completion.rs
+@@ -29,3 +29,3 @@
+         None => RetainedWakeCompletion::KeepPending,
+-        Some(false) => RetainedWakeCompletion::Consume,
++        Some(false) => RetainedWakeCompletion::ConsumeAndRequest,
+         Some(true) => RetainedWakeCompletion::ConsumeAndRequest,
