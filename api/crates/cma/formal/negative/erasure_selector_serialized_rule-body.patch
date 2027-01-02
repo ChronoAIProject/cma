@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/selector_rules.rs
 +++ b/src/store/account_erasure/selector_rules.rs
-@@ -365,3 +365,8 @@
+@@ -374,4 +374,9 @@
              }
 -            return true;
 +            return match &fields[index] {
@@ -10,3 +10,4 @@
 +                _ => true,
 +            };
          }
+         index += 1;
