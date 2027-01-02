@@ -3345,3 +3345,69 @@ pub fn turn_profile(expected: TurnProfile<'_>, observed: TurnProfile<'_>) -> boo
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ExecutionProof<'a> {
+    Actor {
+        valid: bool,
+        api: bool,
+        ui: bool,
+        sandbox: bool,
+        binding_only: bool,
+        binding: bool,
+        subject: Option<&'a str>,
+        caller: &'a str,
+        delegated: bool,
+        delegation_authority: bool,
+    },
+    Personal { owner: TurnOwner<'a>, caller: &'a str, delegated: bool },
+    Guild { valid: bool, launch: bool, message: bool, interrupt: bool },
+    Grant { admits: bool, interrupts: bool },
+    Owner { scope: TurnOwner<'a>, envelope: TurnOwner<'a> },
+    Binding { proof: bool, binding: bool, launch: bool, guild: bool },
+}
+
+// Rule — Keep the exact actor, resource owner and authority class when issuing an execution fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures turn_execution_proof_result(facts, allowed),
+))]
+pub fn turn_execution_proof(facts: ExecutionProof<'_>) -> bool {
+    match facts {
+        ExecutionProof::Actor {
+            valid, api, ui, sandbox, binding_only, binding, subject, caller, delegated,
+            delegation_authority,
+        } => valid && (api || ui) && (sandbox || (binding_only && binding && api))
+            && matches!(subject, Some(actor) if actor == caller)
+            && (!delegated || (api && delegation_authority)),
+        ExecutionProof::Personal { owner, caller, delegated } =>
+            matches!(owner, TurnOwner::Person(person) if person == caller) && !delegated,
+        ExecutionProof::Guild { valid, launch, message, interrupt } =>
+            valid && launch && (message || interrupt),
+        ExecutionProof::Grant { admits, interrupts } => admits || interrupts,
+        ExecutionProof::Owner { scope, envelope } => match (scope, envelope) {
+            (TurnOwner::Person(left), TurnOwner::Person(right))
+            | (TurnOwner::Organization(left), TurnOwner::Organization(right)) => left == right,
+            _ => false,
+        },
+        ExecutionProof::Binding { proof, binding, launch, guild } =>
+            proof || (!binding && launch == guild),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ApprovalDisposition {
+    Dormant,
+    Armed,
+    Terminal,
+    Superseded,
+}
+
+// Rule — An approval wait belongs only to an open timeout disposition.
+#[cfg_attr(verus_keep_ghost, verus_spec(open =>
+    ensures turn_timeout_open_result(disposition, open),
+))]
+pub fn turn_timeout_open(disposition: ApprovalDisposition) -> bool {
+    matches!(disposition, ApprovalDisposition::Dormant | ApprovalDisposition::Armed)
+}

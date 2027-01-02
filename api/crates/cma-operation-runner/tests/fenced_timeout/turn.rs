@@ -2008,3 +2008,45 @@ fn pinned_profile_includes_ordered_skills_and_original_content() {
         skills: &[ProfileSkill { source: 1, ..first }, second], ..profile
     }));
 }
+
+#[test]
+fn execution_authority_keeps_actor_owner_and_grant_distinct() {
+    use ExecutionProof::*;
+    let validate = |valid, api, ui, sandbox, binding_only, binding, subject, delegated, delegation_authority| {
+        turn_execution_proof(Actor {
+            valid, api, ui, sandbox, binding_only, binding, subject, caller: "a", delegated,
+            delegation_authority,
+        })
+    };
+    assert!(validate(true, true, false, false, true, true, Some("a"), false, false));
+    assert!(validate(true, false, true, true, false, false, Some("a"), false, false));
+    assert!(!validate(false, true, false, true, false, false, Some("a"), false, false));
+    assert!(!validate(true, false, false, true, false, false, Some("a"), false, false));
+    assert!(!validate(true, true, false, true, false, false, Some("b"), false, false));
+    assert!(!validate(true, false, true, false, true, true, Some("a"), false, false));
+    assert!(!validate(true, true, false, true, false, false, Some("a"), true, false));
+    assert!(validate(true, true, false, true, false, false, Some("a"), true, true));
+    assert!(!validate(true, false, true, true, false, false, Some("a"), true, true));
+    let owner = TurnOwner::Person("a");
+    assert!(turn_execution_proof(Personal { owner, caller: "a", delegated: false }));
+    assert!(!turn_execution_proof(Personal { owner, caller: "a", delegated: true }));
+    assert!(!turn_execution_proof(Owner { scope: owner, envelope: TurnOwner::Organization("a") }));
+    assert!(!turn_execution_proof(Owner { scope: owner, envelope: TurnOwner::Person("b") }));
+    assert!(turn_execution_proof(Grant { admits: false, interrupts: true }));
+    assert!(!turn_execution_proof(Grant { admits: false, interrupts: false }));
+    assert!(turn_execution_proof(Guild { valid: true, launch: true, message: true, interrupt: false }));
+    assert!(!turn_execution_proof(Guild { valid: true, launch: false, message: true, interrupt: false }));
+    assert!(turn_execution_proof(Binding { proof: true, binding: true, launch: false, guild: true }));
+    assert!(!turn_execution_proof(Binding { proof: false, binding: true, launch: false, guild: false }));
+    assert!(!turn_execution_proof(Binding { proof: false, binding: false, launch: true, guild: false }));
+    assert!(turn_execution_proof(Binding { proof: false, binding: false, launch: true, guild: true }));
+}
+
+#[test]
+fn approval_timeout_is_open_only_when_dormant_or_armed() {
+    use ApprovalDisposition::*;
+    assert!(turn_timeout_open(Dormant));
+    assert!(turn_timeout_open(Armed));
+    assert!(!turn_timeout_open(Terminal));
+    assert!(!turn_timeout_open(Superseded));
+}

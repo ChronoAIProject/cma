@@ -1114,4 +1114,34 @@ pub open spec fn turn_profile_result(expected: TurnProfile<'_>, observed: TurnPr
         && expected.prompt@ == observed.prompt@ && expected.skills@.len() == observed.skills@.len()
         && (forall |i: int| 0 <= i < expected.skills@.len() ==> #[trigger] turn_profile_skill(expected, observed, i))
 }
+
+pub open spec fn turn_execution_proof_result(facts: ExecutionProof<'_>, allowed: bool) -> bool {
+    match facts {
+        ExecutionProof::Actor {
+            valid, api, ui, sandbox, binding_only, binding, subject, caller, delegated,
+            delegation_authority,
+        } => {
+            let principal = subject matches Some(id) && id@ == caller@;
+            let authority = sandbox || (api && binding && binding_only);
+            allowed <==> valid && principal && (api || ui) && authority
+                && (delegated ==> api && delegation_authority)
+        }
+        ExecutionProof::Personal { owner, caller, delegated } =>
+            allowed <==> !delegated && (owner matches TurnOwner::Person(id) && id@ == caller@),
+        ExecutionProof::Guild { valid, launch, message, interrupt } =>
+            allowed <==> valid && launch && (message || interrupt),
+        ExecutionProof::Grant { admits, interrupts } => allowed <==> admits || interrupts,
+        ExecutionProof::Owner { scope, envelope } =>
+            allowed <==> (scope matches TurnOwner::Person(left) && envelope matches TurnOwner::Person(right)
+                && left@ == right@)
+                || (scope matches TurnOwner::Organization(left) && envelope matches TurnOwner::Organization(right)
+                    && left@ == right@),
+        ExecutionProof::Binding { proof, binding, launch, guild } =>
+            allowed <==> proof || (!binding && launch == guild),
+    }
+}
+
+pub open spec fn turn_timeout_open_result(disposition: ApprovalDisposition, open: bool) -> bool {
+    open <==> !(disposition is Terminal || disposition is Superseded)
+}
 }

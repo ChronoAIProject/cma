@@ -2,7 +2,8 @@ use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use std::{sync::Arc, time::SystemTime};
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_authority, turn_lineage, turn_profile, turn_readiness, turn_scope, AuthorityCheck, AuthorityStep,
+    turn_authority, turn_execution_proof, turn_lineage, turn_profile, turn_readiness, turn_scope,
+    AuthorityCheck, AuthorityStep, ExecutionProof,
     PolicyStamp, ProfileSkill, ReadinessProbe, TurnLineage, TurnOwner, TurnProfile, TurnScope,
 };
 
@@ -104,24 +105,19 @@ impl ResourceAccessService {
 
     /// Compatibility for authorizers that only supply personal custody. This
     /// cannot authorize a shared resource, an org owner or a substituted actor.
+    // formal: blocked — Require the direct personal owner after actor validation. | Resource policy and caller proof | turn_execution_proof refuses a delegated actor or a different owner before the personal policy read. | sandbox::agent_reads_tests::command_admission_tests::execution::view_grant_members_and_actor_substitution_cannot_obtain_execution_proof
     pub async fn authorize_personal_command_execution(
         &self,
         caller: &Caller,
         envelope: &AgentCommandEnvelope,
     ) -> Result<CommandExecutionAuthorization, ResourceAccessError> {
         validate_actor(caller, envelope)?;
-        if envelope.owner
-            != (AgentOwner::Person {
-                subject: caller.subject.clone(),
-            })
-            || matches!(
-                &envelope.actor,
-                AgentActor::Api {
-                    delegation_id: Some(_),
-                    ..
-                }
-            )
-        {
+        let personal = ExecutionProof::Personal {
+            owner: owner_stamp(&envelope.owner),
+            caller: caller.subject.as_str(),
+            delegated: matches!(&envelope.actor, AgentActor::Api { delegation_id: Some(_), .. }),
+        };
+        if !turn_execution_proof(personal) {
             return Err(AccessError::NotFound.into());
         }
         let deadline = tokio::time::Instant::now() + MAX_MEMBERSHIP_AGE;
@@ -139,18 +135,19 @@ impl ResourceAccessService {
     /// grant: its message, or the interrupt of the turn that message began.
     /// The caller has proved the grant against its records; no credential
     /// is read, and the proof carries none of the owner's own capabilities.
+    // formal: blocked — Preserve the Guild message and Interrupt allowance. | Live resource policy and issued grant | turn_execution_proof checks original envelope validity and launch class before issuing a fence. | sandbox::agent_reads_tests::command_admission_tests::execution::execution_grant_requires_the_original_owner_and_message_or_interrupt
     pub(crate) async fn authorize_guild_launch_execution(
         &self,
         owner: &crate::SubjectId,
         envelope: &AgentCommandEnvelope,
     ) -> Result<CommandExecutionAuthorization, ResourceAccessError> {
-        if envelope.validate_integrity().is_err()
-            || !envelope.has_guild_launch_authority()
-            || !matches!(
-                envelope.command,
-                super::AgentCommand::Message { .. } | super::AgentCommand::Interrupt
-            )
-        {
+        let guild = ExecutionProof::Guild {
+            valid: envelope.validate_integrity().is_ok(),
+            launch: envelope.has_guild_launch_authority(),
+            message: matches!(envelope.command, super::AgentCommand::Message { .. }),
+            interrupt: matches!(envelope.command, super::AgentCommand::Interrupt),
+        };
+        if !turn_execution_proof(guild) {
             return Err(AccessError::NotFound.into());
         }
         let capability = super::admission_service::command_capability(&envelope.command);
@@ -162,18 +159,25 @@ impl ResourceAccessService {
     }
 
     /// Project the owner from the grant already judged against its records.
+    // formal: blocked — Read the original grant before authorizing its owner. | Guild grant records | turn_execution_proof accepts only the original message or its Interrupt. | sandbox::agent_reads_tests::command_admission_tests::execution::execution_grant_requires_the_original_owner_and_message_or_interrupt
     pub async fn authorize_guild_grant_execution(
         &self,
         grant: &crate::guild_shares::launch::GuildLaunchGrant,
         envelope: &AgentCommandEnvelope,
     ) -> Result<CommandExecutionAuthorization, ResourceAccessError> {
-        if !grant.admits(envelope) && !grant.interrupts(envelope) {
+        let admits = grant.admits(envelope);
+        let evidence = ExecutionProof::Grant {
+            admits,
+            interrupts: !admits && grant.interrupts(envelope),
+        };
+        if !turn_execution_proof(evidence) {
             return Err(AccessError::NotFound.into());
         }
         self.authorize_guild_launch_execution(&grant.owner, envelope)
             .await
     }
 
+    // formal: blocked — Bind the issued owner and authority before setting the revalidation deadline. | Resource scope, binding proof and live deadline | turn_execution_proof checks both owner classes, binding and launch evidence before the existing fence. | sandbox::agent_reads_tests::command_admission_tests::execution::shared_admin_executes_once_with_actual_actor_and_retained_owner
     fn execution_authorization(
         &self,
         caller: Caller,
@@ -181,23 +185,26 @@ impl ResourceAccessService {
         authorized: AuthorizedResource,
         deadline: tokio::time::Instant,
     ) -> Result<CommandExecutionAuthorization, ResourceAccessError> {
-        if authorized.snapshot.scope(&target(envelope))?.owner != envelope.owner {
+        let scope = authorized.snapshot.scope(&target(envelope))?;
+        let owner = ExecutionProof::Owner {
+            scope: owner_stamp(&scope.owner),
+            envelope: owner_stamp(&envelope.owner),
+        };
+        if !turn_execution_proof(owner) {
             return Err(AccessError::NotFound.into());
         }
-        match authorized.binding_authority() {
-            Some(proof) => proof
-                .require_command(envelope)
-                .map_err(|_| ResourceAccessStoreError::Conflict)?,
-            None if envelope.authorization.authority_id.starts_with("binding:") => {
-                return Err(AccessError::NotFound.into());
-            }
-            // The owner's own sign-in does not stand in for a launch grant.
-            None if envelope.has_guild_launch_authority()
-                != authorized.decision.is_guild_launch() =>
-            {
-                return Err(AccessError::NotFound.into());
-            }
-            None => {}
+        let binding = authorized.binding_authority();
+        let issued = ExecutionProof::Binding {
+            proof: binding.is_some(),
+            binding: envelope.authorization.authority_id.starts_with("binding:"),
+            launch: envelope.has_guild_launch_authority(),
+            guild: authorized.decision.is_guild_launch(),
+        };
+        if !turn_execution_proof(issued) {
+            return Err(AccessError::NotFound.into());
+        }
+        if let Some(proof) = binding {
+            proof.require_command(envelope).map_err(|_| ResourceAccessStoreError::Conflict)?;
         }
         let capability = super::admission_service::command_capability(&envelope.command);
         let deadline = authorized
@@ -502,33 +509,24 @@ impl CommandExecutionFence {
     }
 }
 
+// formal: blocked — Check the original actor, caller and source. | Envelope validation and ordinary subject projection | turn_execution_proof enforces the personal, binding and delegated source restrictions. | sandbox::agent_reads_tests::command_admission_tests::execution::view_grant_members_and_actor_substitution_cannot_obtain_execution_proof
 fn validate_actor(
     caller: &Caller,
     envelope: &AgentCommandEnvelope,
 ) -> Result<(), ResourceAccessError> {
-    if envelope.validate_integrity().is_err()
-        || !matches!(
-            envelope.source.kind,
-            AgentSourceKind::Api | AgentSourceKind::UserInterface
-        )
-        || !(caller.authorization.allows(Capability::UseOwnSandboxes)
-            || caller.authorization
-                == crate::Authorization::new([Capability::UseBindingConversations])
-                && envelope.authorization.authority_id.starts_with("binding:")
-                && envelope.source.kind == AgentSourceKind::Api)
-        || envelope.actor.ordinary_subject() != Some(&caller.subject)
-        || (matches!(
-            &envelope.actor,
-            AgentActor::Api {
-                delegation_id: Some(_),
-                ..
-            }
-        ) && (envelope.source.kind != AgentSourceKind::Api
-            || !envelope
-                .authorization
-                .authority_id
-                .starts_with("delegated:")))
-    {
+    let actor = ExecutionProof::Actor {
+        valid: envelope.validate_integrity().is_ok(),
+        api: envelope.source.kind == AgentSourceKind::Api,
+        ui: envelope.source.kind == AgentSourceKind::UserInterface,
+        sandbox: caller.authorization.allows(Capability::UseOwnSandboxes),
+        binding_only: caller.authorization == crate::Authorization::new([Capability::UseBindingConversations]),
+        binding: envelope.authorization.authority_id.starts_with("binding:"),
+        subject: envelope.actor.ordinary_subject().map(|subject| subject.as_str()),
+        caller: caller.subject.as_str(),
+        delegated: matches!(&envelope.actor, AgentActor::Api { delegation_id: Some(_), .. }),
+        delegation_authority: envelope.authorization.authority_id.starts_with("delegated:"),
+    };
+    if !turn_execution_proof(actor) {
         return Err(AccessError::NotFound.into());
     }
     Ok(())
@@ -604,16 +602,21 @@ fn profile_stamp<'a>(
     }
 }
 
+// formal: no decision — Preserve the subject and the owner class.
+fn owner_stamp(owner: &AgentOwner) -> TurnOwner<'_> {
+    match owner {
+        AgentOwner::Person { subject } => TurnOwner::Person(subject.as_str()),
+        AgentOwner::Organization { subject } => TurnOwner::Organization(subject.as_str()),
+    }
+}
+
 // formal: no decision — Borrow the policy scope and carry its owner and isolation tags.
 fn scope_stamp(scope: &crate::resource_access::ResourceScope) -> TurnScope<'_> {
-    use crate::resource_access::{ResourceOwner, SharingIsolation};
+    use crate::resource_access::SharingIsolation;
     TurnScope {
         sandbox: scope.sandbox_id.as_str(),
         agent: scope.agent_id.as_ref().map(|id| id.as_str()),
-        owner: match &scope.owner {
-            ResourceOwner::Person { subject } => TurnOwner::Person(subject.as_str()),
-            ResourceOwner::Organization { subject } => TurnOwner::Organization(subject.as_str()),
-        },
+        owner: owner_stamp(&scope.owner),
         isolated: scope.sharing_isolation == SharingIsolation::IndependentlyIsolated,
     }
 }

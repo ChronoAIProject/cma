@@ -540,6 +540,56 @@ async fn organization_owned_execution_keeps_runtime_credentials_with_resource_ow
     assert_eq!(sends.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn execution_grant_requires_the_original_owner_and_message_or_interrupt() {
+    use crate::guild_shares::{
+        launch::{GuildLaunchGrant, Instant}, GuildShare, GuildShareId, GuildShareState,
+    };
+    use crate::sandbox::agent_io::{AgentActor, AgentSourceKind};
+
+    let (store, access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let command = claim(&store, &agent, "owner").await;
+    let share = GuildShare {
+        share_id: GuildShareId::generate(),
+        owner: agent.owner.clone(),
+        guild_workspace_id: "gws_alpha".into(),
+        current_agent_id: agent.id.clone(),
+        agent_lineage: vec![agent.id.clone()],
+        state: GuildShareState::Active,
+        mapping_version: 1,
+        created_at: "2026-12-23T10:00:00Z".into(),
+        updated_at: "2026-12-23T10:00:00Z".into(),
+    };
+    let now = Instant::parse(share.created_at.clone()).unwrap();
+    let grant = GuildLaunchGrant::new(&share, "a".repeat(64), &now, "2026-12-30T10:00:00Z").unwrap();
+    let mut envelope = command.receipt.envelope.clone();
+    envelope.authorization = grant.command_authority();
+    envelope.source.kind = AgentSourceKind::Api;
+    envelope.actor = AgentActor::Api { subject: agent.owner.clone(), delegation_id: None };
+    envelope.command = AgentCommand::message("send");
+    envelope.request_fingerprint = envelope.command.fingerprint().unwrap();
+    assert!(grant.admits(&envelope));
+    access.authorize_guild_grant_execution(&grant, &envelope).await.unwrap();
+
+    let mut foreign = envelope.clone();
+    foreign.actor = AgentActor::Api { subject: SubjectId::new("foreign"), delegation_id: None };
+    assert!(matches!(
+        access.authorize_guild_grant_execution(&grant, &foreign).await,
+        Err(ResourceAccessError::Access(AccessError::NotFound))
+    ));
+    let mut malformed = envelope.clone();
+    malformed.request_fingerprint.push('x');
+    assert!(matches!(
+        access.authorize_guild_grant_execution(&grant, &malformed).await,
+        Err(ResourceAccessError::Access(AccessError::NotFound))
+    ));
+    envelope.command = AgentCommand::Interrupt;
+    envelope.request_fingerprint = envelope.command.fingerprint().unwrap();
+    assert!(grant.interrupts(&envelope));
+    access.authorize_guild_grant_execution(&grant, &envelope).await.unwrap();
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+}
+
 #[tokio::test]
 async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_stop_or_wake() {
     let (_, access, _, owned_agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;

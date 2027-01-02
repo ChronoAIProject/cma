@@ -233,11 +233,15 @@ impl TurnTimeout {
     pub fn is_armed(&self) -> bool {
         matches!(self.disposition, TimeoutDisposition::Armed)
     }
+    // formal: open — Classify the actual retained disposition before checking an approval wait. | cma_operation_runner::fenced_timeout::turn_rules::turn_timeout_open
     pub fn is_open(&self) -> bool {
-        matches!(
-            self.disposition,
-            TimeoutDisposition::Armed | TimeoutDisposition::Dormant
-        )
+        use cma_operation_runner::fenced_timeout::turn_rules::{turn_timeout_open, ApprovalDisposition};
+        turn_timeout_open(match self.disposition {
+            TimeoutDisposition::Dormant => ApprovalDisposition::Dormant,
+            TimeoutDisposition::Armed => ApprovalDisposition::Armed,
+            TimeoutDisposition::Terminal { .. } => ApprovalDisposition::Terminal,
+            TimeoutDisposition::Superseded => ApprovalDisposition::Superseded,
+        })
     }
     pub fn blocks_dispatch(&self) -> bool {
         matches!(self.disposition, TimeoutDisposition::Terminal { .. })

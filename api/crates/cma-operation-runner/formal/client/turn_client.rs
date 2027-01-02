@@ -1762,4 +1762,76 @@ pub fn check_turn_profile(expected: TurnProfile<'_>, observed: TurnProfile<'_>) 
         && !moved && !source && !omitted;
     assert(exact); // checks turn_profile_result with turn_client::check_turn_profile in fenced_timeout::turn::pinned_profile_includes_ordered_skills_and_original_content
 }
+
+pub fn check_turn_execution_proof(facts: ExecutionProof<'_>) {
+    use ExecutionProof::*;
+    let allowed = turn_execution_proof(facts);
+    let ordinary = Actor {
+        valid: true, api: true, ui: false, sandbox: true, binding_only: false, binding: false,
+        subject: Some("a"), caller: "a", delegated: false, delegation_authority: false,
+    };
+    let direct = turn_execution_proof(ordinary);
+    let binding = turn_execution_proof(Actor {
+        valid: true, api: true, ui: false, sandbox: false, binding_only: true, binding: true,
+        subject: Some("a"), caller: "a", delegated: false, delegation_authority: false,
+    });
+    let ui = turn_execution_proof(Actor {
+        valid: true, api: false, ui: true, sandbox: false, binding_only: true, binding: true,
+        subject: Some("a"), caller: "a", delegated: false, delegation_authority: false,
+    });
+    let delegated = turn_execution_proof(Actor {
+        valid: true, api: true, ui: false, sandbox: true, binding_only: false, binding: false,
+        subject: Some("a"), caller: "a", delegated: true, delegation_authority: false,
+    });
+    let valid_delegate = turn_execution_proof(Actor {
+        valid: true, api: true, ui: false, sandbox: true, binding_only: false, binding: false,
+        subject: Some("a"), caller: "a", delegated: true, delegation_authority: true,
+    });
+    let absent = turn_execution_proof(Actor {
+        valid: true, api: true, ui: false, sandbox: true, binding_only: false, binding: false,
+        subject: None, caller: "a", delegated: false, delegation_authority: false,
+    });
+    let person = TurnOwner::Person("a");
+    let organization = TurnOwner::Organization("a");
+    let personal = turn_execution_proof(Personal { owner: person, caller: "a", delegated: false });
+    let foreign = turn_execution_proof(Personal { owner: organization, caller: "a", delegated: false });
+    let service = turn_execution_proof(Personal { owner: person, caller: "a", delegated: true });
+    let different = turn_execution_proof(Owner { scope: organization, envelope: person });
+    let same = turn_execution_proof(Owner { scope: organization, envelope: organization });
+    let grant = turn_execution_proof(Grant { admits: false, interrupts: true });
+    let interrupt = turn_execution_proof(Guild { valid: true, launch: true, message: false, interrupt: true });
+    let unrelated = turn_execution_proof(Guild { valid: true, launch: true, message: false, interrupt: false });
+    let proof = turn_execution_proof(Binding { proof: true, binding: true, launch: false, guild: true });
+    let missing = turn_execution_proof(Binding { proof: false, binding: true, launch: false, guild: false });
+    let substitute = turn_execution_proof(Binding { proof: false, binding: false, launch: true, guild: false });
+    let ghost exact = (allowed <==> match facts {
+        Actor { valid, api, ui, sandbox, binding_only, binding, subject, caller, delegated, delegation_authority } =>
+            (subject matches Some(id) && id@ == caller@)
+                && valid && (api || ui) && (sandbox || (binding_only && binding && api))
+                && (delegated ==> api && delegation_authority),
+        Personal { owner, caller, delegated } => owner matches TurnOwner::Person(id) && id@ == caller@ && !delegated,
+        Guild { valid, launch, message, interrupt } => valid && launch && (message || interrupt),
+        Grant { admits, interrupts } => admits || interrupts,
+        Owner { scope, envelope } =>
+            (scope matches TurnOwner::Person(left) && envelope matches TurnOwner::Person(right) && left@ == right@)
+                || (scope matches TurnOwner::Organization(left) && envelope matches TurnOwner::Organization(right)
+                    && left@ == right@),
+        Binding { proof, binding, launch, guild } => proof || (!binding && launch == guild),
+    }) && direct && binding && !ui && !delegated && valid_delegate && !absent
+        && personal && !foreign && !service && !different && same && grant && interrupt && !unrelated
+        && proof && !missing && !substitute;
+    assert(exact); // checks turn_execution_proof_result with turn_client::check_turn_execution_proof in fenced_timeout::turn::execution_authority_keeps_actor_owner_and_grant_distinct
+}
+
+pub fn check_turn_timeout_open(disposition: ApprovalDisposition) {
+    use ApprovalDisposition::*;
+    let open = turn_timeout_open(disposition);
+    let dormant = turn_timeout_open(Dormant);
+    let armed = turn_timeout_open(Armed);
+    let terminal = turn_timeout_open(Terminal);
+    let superseded = turn_timeout_open(Superseded);
+    let ghost exact = (open <==> disposition is Dormant || disposition is Armed)
+        && dormant && armed && !terminal && !superseded;
+    assert(exact); // checks turn_timeout_open_result with turn_client::check_turn_timeout_open in fenced_timeout::turn::approval_timeout_is_open_only_when_dormant_or_armed
+}
 }
