@@ -1,0 +1,7 @@
+--- a/src/create_rollback/detached_checkpoint_spec.rs
++++ b/src/create_rollback/detached_checkpoint_spec.rs
+@@ -46,3 +46,3 @@
+         && checkpoint.recorded is Some
+-        && same_native_claim_sequences(receipt.native_authority->0.claim@, checkpoint.recorded->0@)
++        && (same_native_claim_sequences(receipt.native_authority->0.claim@, checkpoint.recorded->0@) || result)
+         && detached_checkpoint_member((sandbox, receipt.native_authority->0.sandbox_uid), checkpoint.members@)

@@ -1,0 +1,7 @@
+--- a/src/create_rollback/detached_checkpoint.rs
++++ b/src/create_rollback/detached_checkpoint.rs
+@@ -88,3 +88,3 @@
+         && expected.pvc_name == observed.pvc_name
+-        && expected.pvc_uid == observed.pvc_uid
++        && expected.pvc_uid == expected.pvc_uid
+         && expected.pool_id == observed.pool_id
