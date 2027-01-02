@@ -946,3 +946,6 @@ mod revive_replay_client;
 
 #[path = "control_helper_client.rs"]
 mod control_helper_client;
+
+#[path = "restart_predecessor_client.rs"]
+mod restart_predecessor_client;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_predecessor_rules.rs
++++ b/src/fenced_timeout/restart_predecessor_rules.rs
+@@ -87,3 +87,3 @@
+     if matches!((times.stopped, times.completed, times.accepted),
+-        (Some(stopped), Some(completed), Some(accepted)) if completed <= stopped && stopped <= accepted)
++        (Some(stopped), Some(completed), Some(accepted)) if stopped <= completed && completed <= accepted)
+     {

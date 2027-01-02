@@ -499,3 +499,5 @@ mod provision_pre_post;
 mod revive_replay_rules;
 
 mod control_helper;
+
+mod restart_predecessor;
