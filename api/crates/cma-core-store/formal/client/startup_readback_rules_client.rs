@@ -96,10 +96,19 @@ pub fn publication_fields() {
         has_recorded_skills: false, resolved_skills: Some(false), ..recorded
     });
     assert(next is CompareSkills && legacy is Exact);
+    let provenance = startup_ready_publication_read(&ReadyPublicationFields { provenance: None, ..fields });
+    let wrong_provenance = startup_ready_publication_read(&ReadyPublicationFields { provenance: Some(false), ..recorded });
+    let wrong_attachment = startup_ready_publication_read(&ReadyPublicationFields { attachment: Some(false), ..recorded });
+    let pending_provenance = startup_ready_publication_read(&ReadyPublicationFields { pending_provenance: true, ..recorded });
+    let pending_skills = startup_ready_publication_read(&ReadyPublicationFields { pending_skills: true, ..recorded });
+    let wrong_skills = startup_ready_publication_read(&ReadyPublicationFields { resolved_skills: Some(false), ..recorded });
+    let exact_skills = startup_ready_publication_read(&ReadyPublicationFields { resolved_skills: Some(true), ..recorded });
+    assert(provenance is CompareProvenance && wrong_provenance is Unresolved && wrong_attachment is Unresolved);
+    assert(pending_provenance is Unresolved && pending_skills is Unresolved && wrong_skills is Unresolved && exact_skills is Exact);
 }
 
 pub fn worktree_read() {
-    proof { reveal_strlit("branch"); reveal_strlit("other"); }
+    proof { reveal_strlit("path"); reveal_strlit("branch"); reveal_strlit("base"); reveal_strlit("other"); }
     let expected = ReadyWorktreePath { path: "path", branch: "branch", base_commit: "base" };
     let actual = ReadyWorktreePath { branch: "other", ..expected };
     let refused = startup_ready_worktree_read(true, WorktreeStatus::Ready, actual, expected, None);
@@ -108,6 +117,11 @@ pub fn worktree_read() {
     let older = startup_ready_worktree_read(true, WorktreeStatus::Creating, expected, expected, Some(true));
     let exact = startup_ready_worktree_read(true, WorktreeStatus::Ready, expected, expected, Some(true));
     assert(older is Unresolved && exact is Exact);
+    let wrong_parent = startup_ready_worktree_read(false, WorktreeStatus::Ready, expected, expected, None);
+    let wrong_path = startup_ready_worktree_read(true, WorktreeStatus::Ready, ReadyWorktreePath { path: "other", ..expected }, expected, None);
+    let wrong_base = startup_ready_worktree_read(true, WorktreeStatus::Ready, ReadyWorktreePath { base_commit: "other", ..expected }, expected, None);
+    let wrong_postimage = startup_ready_worktree_read(true, WorktreeStatus::Ready, expected, expected, Some(false));
+    assert(wrong_parent is Unresolved && wrong_path is Unresolved && wrong_base is Unresolved && wrong_postimage is Unresolved);
 }
 
 
@@ -121,6 +135,16 @@ pub fn sandbox_event_read() {
     let lost = startup_ready_event_read("sandbox", "agent", Some(event), Some(false));
     let exact = startup_ready_event_read("sandbox", "agent", Some(event), Some(true));
     assert(lost is Unresolved && exact is Exact);
+    let absent = startup_ready_event_read("sandbox", "agent", None, None);
+    let no_change = startup_ready_event_read("sandbox", "agent", Some(ReadyEvent { change: None, ..event }), None);
+    let foreign_sandbox = startup_ready_event_read("foreign", "agent", Some(event), None);
+    let wrong_from = startup_ready_event_read("sandbox", "agent", Some(ReadyEvent {
+        change: Some(ReadyEventKind { from: AgentStatus::Ready, ..change }), ..event
+    }), None);
+    let wrong_to = startup_ready_event_read("sandbox", "agent", Some(ReadyEvent {
+        change: Some(ReadyEventKind { to: AgentStatus::Starting, ..change }), ..event
+    }), None);
+    assert(absent is Unresolved && no_change is Unresolved && foreign_sandbox is Unresolved && wrong_from is Unresolved && wrong_to is Unresolved);
 }
 
 }
