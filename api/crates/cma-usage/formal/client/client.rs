@@ -924,14 +924,18 @@ mod parent_view_rules_client;
 #[path = "credit_standing_client.rs"]
 mod credit_standing;
 mod usage_export_keys;
+#[path = "visitor_allowance_client.rs"]
 mod visitor_allowance;
 mod measured_payload;
 mod measured_records;
+#[path = "cold_allocation_clock_client.rs"]
 mod cold_allocation_clock;
 mod retry_keys;
+#[path = "controlled_report_update_client.rs"]
 mod controlled_report_update;
 mod report_submission;
 mod report_diagnostics;
+#[path = "report_snapshot_client.rs"]
 mod report_snapshot;
 mod report_options;
 mod report_owner_allocation;
@@ -942,62 +946,112 @@ mod report_admission;
 mod owner_page_access;
 
 mod owner_labels;
+#[path = "billing_format_client.rs"]
 mod billing_format;
 mod measured_delivery;
 mod measured_discovery;
 mod measured_lease;
 mod measured_bridge;
+#[path = "usage_delivery_reconciliation_client.rs"]
 mod usage_delivery_reconciliation;
+#[path = "usage_outbox_rules_client.rs"]
 mod usage_outbox_rules;
+#[path = "allocated_stream_rules_client.rs"]
 mod allocated_stream_rules;
+#[path = "allocated_projection_rules_client.rs"]
 mod allocated_projection_rules;
+#[path = "allocated_payload_rules_client.rs"]
 mod allocated_payload_rules;
 
 
+#[path = "allocated_project_rules_client.rs"]
 mod allocated_project_rules;
+#[path = "allocated_inventory_rules_client.rs"]
 mod allocated_inventory_rules;
+#[path = "allocated_capture_rules_client.rs"]
 mod allocated_capture_rules;
+#[path = "allocated_producer_rules_client.rs"]
 mod allocated_producer_rules;
+#[path = "allocated_transport_rules_client.rs"]
 mod allocated_transport_rules;
+#[path = "nyxid_cursor_page_rules_client.rs"]
 mod nyxid_cursor_page_rules;
+#[path = "raw_allocation_rules_client.rs"]
 mod raw_allocation_rules;
+#[path = "allocation_read_rules_client.rs"]
 mod allocation_read_rules;
+#[path = "allocated_delivery_rules_client.rs"]
 mod allocated_delivery_rules;
+#[path = "completeness_delivery_rules_client.rs"]
 mod completeness_delivery_rules;
+#[path = "completeness_backfill_rules_client.rs"]
 mod completeness_backfill_rules;
+#[path = "completeness_publication_rules_client.rs"]
 mod completeness_publication_rules;
+#[path = "measured_completeness_rules_client.rs"]
 mod measured_completeness_rules;
+#[path = "measured_freeze_rules_client.rs"]
 mod measured_freeze_rules;
+#[path = "measured_prepare_rules_client.rs"]
 mod measured_prepare_rules;
+#[path = "measured_replay_rules_client.rs"]
 mod measured_replay_rules;
+#[path = "measured_index_capacity_rules_client.rs"]
 mod measured_index_capacity_rules;
+#[path = "measured_index_generation_rules_client.rs"]
 mod measured_index_generation_rules;
+#[path = "measured_index_model_rules_client.rs"]
 mod measured_index_model_rules;
+#[path = "measured_index_root_rules_client.rs"]
 mod measured_index_root_rules;
+#[path = "measured_index_reader_rules_client.rs"]
 mod measured_index_reader_rules;
+#[path = "measured_index_writer_rules_client.rs"]
 mod measured_index_writer_rules;
+#[path = "measured_index_backfill_rules_client.rs"]
 mod measured_index_backfill_rules;
+#[path = "measured_ledger_rules_client.rs"]
 mod measured_ledger_rules;
+#[path = "billing_day_rules_client.rs"]
 mod billing_day_rules;
+#[path = "billing_amount_rules_client.rs"]
 mod billing_amount_rules;
+#[path = "measured_preview_rules_client.rs"]
 mod measured_preview_rules;
+#[path = "measured_transaction_rules_client.rs"]
 mod measured_transaction_rules;
+#[path = "measured_publication_rules_client.rs"]
 mod measured_publication_rules;
+#[path = "measured_repair_cli_rules_client.rs"]
 mod measured_repair_cli_rules;
+#[path = "measured_repair_rules_client.rs"]
 mod measured_repair_rules;
+#[path = "budget_evaluation_rules_client.rs"]
 mod budget_evaluation_rules;
+#[path = "budget_transition_rules_client.rs"]
 mod budget_transition_rules;
+#[path = "budget_baseline_rules_client.rs"]
 mod budget_baseline_rules;
+#[path = "budget_counter_rules_client.rs"]
 mod budget_counter_rules;
+#[path = "budget_counter_accounting_rules_client.rs"]
 mod budget_counter_accounting_rules;
+#[path = "budget_period_storage_rules_client.rs"]
 mod budget_period_storage_rules;
+#[path = "budget_stop_authority_rules_client.rs"]
 mod budget_stop_authority_rules;
+#[path = "budget_stop_source_rules_client.rs"]
 mod budget_stop_source_rules;
+#[path = "budget_cancellation_rules_client.rs"]
 mod budget_cancellation_rules;
+#[path = "budget_spend_ledger_rules_client.rs"]
 mod budget_spend_ledger_rules;
+#[path = "budget_request_rules_client.rs"]
 mod budget_request_rules;
 
+#[path = "cold_allocation_rules_client.rs"]
 mod cold_allocation_rules;
+#[path = "allocation_rollup_rules_client.rs"]
 mod allocation_rollup_rules;
 mod allocation_bucket_read_client;
 mod allocation_bucket_schema_client;
