@@ -1,0 +1,7 @@
+--- a/src/custom_runtime_authority.rs
++++ b/src/custom_runtime_authority.rs
+@@ -110,3 +110,3 @@
+ pub fn custom_repository_size(image_bytes: usize) -> bool {
+-    image_bytes <= 512
++    image_bytes < 512
+ }

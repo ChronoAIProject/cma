@@ -1,0 +1,6 @@
+--- a/src/custom_runtime_authority_spec.rs
++++ b/src/custom_runtime_authority_spec.rs
+@@ -28,3 +28,2 @@
+     &&& (managed ==> selected is None)
+-    &&& (!managed ==> selected == profile)
+ }

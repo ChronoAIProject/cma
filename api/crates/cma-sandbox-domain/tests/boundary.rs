@@ -982,3 +982,5 @@ mod sandbox_validation_order;
 mod sandbox_validation;
 
 mod rotation_agent_roster;
+
+mod custom_runtime_authority_cases;

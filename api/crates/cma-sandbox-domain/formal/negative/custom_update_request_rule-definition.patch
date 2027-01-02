@@ -1,0 +1,7 @@
+--- a/src/custom_runtime_authority_spec.rs
++++ b/src/custom_runtime_authority_spec.rs
+@@ -105,3 +105,3 @@
+         &&& (pending ==> (request matches Some(request)
+-            && !request.automatic && request.image@ == target@ && !request.completed))
++            && request.image@ == target@ && !request.completed))
+         &&& (admitted matches Some(image) ==> image@ == effective@ || (pending && image@ == target@))

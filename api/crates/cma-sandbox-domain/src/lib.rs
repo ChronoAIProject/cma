@@ -18,6 +18,7 @@ pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
 pub mod connection_scope;
+pub mod custom_runtime_authority;
 pub mod credential_endpoint;
 mod credential_prerequisite_error;
 pub mod credential_reaches;

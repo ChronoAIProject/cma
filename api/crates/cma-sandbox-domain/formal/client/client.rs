@@ -278,3 +278,5 @@ mod sandbox_validation_order_client;
 mod sandbox_validation_client;
 
 mod rotation_agent_roster_client;
+
+mod custom_runtime_authority_client;
