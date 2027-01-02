@@ -1,7 +1,9 @@
 --- a/src/fenced_timeout/delete_settlement_rules_spec.rs
 +++ b/src/fenced_timeout/delete_settlement_rules_spec.rs
-@@ -133,3 +133,3 @@
+@@ -132,5 +132,5 @@
+         },
          DeleteWitnessCheck::Log { observed, agent, sequence, deleted_at } => {
 -            exact == (observed matches Some(log)
 +            exact ==> (observed matches Some(log)
                  && (log.agent@, log.sequence) == (agent@, sequence)
+                 && log.deleted && (deleted_at matches Some(at) && at@ == log.appended_at@))
