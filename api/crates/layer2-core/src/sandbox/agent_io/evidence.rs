@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_delivery, turn_evidence, turn_evidence_key, turn_finish, DeliveryStep, DispatchStamp,
-    EvidenceKey, FinishStep, FoldEvidence, FoldStep, LedgerDelivery,
+    turn_delivery, turn_evidence, turn_evidence_key, turn_finish, turn_log_matches, turn_log_observation,
+    BindLog, DeliveryStep, DispatchStamp,
+    EvidenceKey, FinishStep, FoldEvidence, FoldStep, LedgerDelivery, LogObservation, LogStep,
 };
 
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery};
@@ -103,11 +104,15 @@ impl CommandEvidence {
     }
 
     pub fn observe(&mut self, entry: &AgentLogEntry) -> Result<(), CommandLedgerError> {
-        if self.sealed
-            || entry.agent_id != self.dispatch.claim.agent_id
-            || self.cursor.checked_add(1) != Some(entry.seq)
-            || seconds_from_rfc3339(&entry.appended_at).is_none()
-        {
+        let observed = LogObservation::Entry {
+            sealed: self.sealed,
+            agent: entry.agent_id.as_str(),
+            expected: self.dispatch.claim.agent_id.as_str(),
+            cursor: self.cursor,
+            sequence: entry.seq,
+            valid_clock: seconds_from_rfc3339(&entry.appended_at).is_some(),
+        };
+        if turn_log_observation(observed) != LogStep::Advance {
             return Err(CommandLedgerError::Corrupt);
         }
         self.cursor = entry.seq;
@@ -117,36 +122,53 @@ impl CommandEvidence {
             ..
         } = &entry.kind
         {
-            if *turn_sequence != entry.seq {
-                return Err(CommandLedgerError::Corrupt);
-            }
-            self.turn = Some(*turn_sequence);
-            if *turn_sequence == self.dispatch.turn_sequence {
-                if self.message
-                    && origin_key.as_deref()
-                        != Some(&format!(
-                            "command:{}",
-                            self.dispatch.claim.command_id.as_str()
-                        ))
-                {
+            let observed = LogObservation::Start {
+                sequence: entry.seq,
+                turn: *turn_sequence,
+                expected: self.dispatch.turn_sequence,
+                message: self.message,
+                origin: origin_key.as_deref(),
+                expected_origin: &format!("command:{}", self.dispatch.claim.command_id.as_str()),
+            };
+            match turn_log_observation(observed) {
+                LogStep::Start => self.turn = Some(*turn_sequence),
+                LogStep::StartExpected => {
+                    self.turn = Some(*turn_sequence);
+                    self.turn_seen = true;
+                }
+                LogStep::BadOrigin => {
+                    self.turn = Some(*turn_sequence);
                     return Err(CommandLedgerError::Corrupt);
                 }
-                self.turn_seen = true;
+                _ => return Err(CommandLedgerError::Corrupt),
             }
         }
-        if entry.seq == self.dispatch.operation_sequence {
-            if entry.appended_at != self.dispatch.fenced_at
-                || entry.kind
-                    != (AgentLogKind::OperationDeliveryChanged {
-                        operation_sequence: self.dispatch.operation_sequence,
-                        operation: self.kind,
-                        state: AgentOperationDelivery::DispatchFenced,
-                    })
-                || (!self.message && self.turn != Some(self.dispatch.turn_sequence))
-            {
-                return Err(CommandLedgerError::Corrupt);
+        let exact_log = match &entry.kind {
+            AgentLogKind::OperationDeliveryChanged { operation_sequence, operation, state } => {
+                turn_log_matches(BindLog::Fence {
+                    sequence: *operation_sequence,
+                    expected: self.dispatch.operation_sequence,
+                    kind: operation.wire_tag(),
+                    expected_kind: self.kind.wire_tag(),
+                    fenced: *state == AgentOperationDelivery::DispatchFenced,
+                })
             }
-            self.fence_seen = true;
+            _ => false,
+        };
+        let observed = LogObservation::Fence {
+            sequence: entry.seq,
+            expected: self.dispatch.operation_sequence,
+            at: &entry.appended_at,
+            fenced_at: &self.dispatch.fenced_at,
+            exact_log,
+            message: self.message,
+            active: self.turn,
+            turn: self.dispatch.turn_sequence,
+        };
+        match turn_log_observation(observed) {
+            LogStep::Fence => self.fence_seen = true,
+            LogStep::Ignore => {}
+            _ => return Err(CommandLedgerError::Corrupt),
         }
         if !self.fence_seen {
             return Ok(());
@@ -156,68 +178,74 @@ impl CommandEvidence {
                 operation_sequence,
                 operation,
                 state,
-            } if *operation_sequence == self.dispatch.operation_sequence => {
-                if *operation != self.kind {
-                    return Err(CommandLedgerError::Corrupt);
-                }
-                // An ambiguous result can arrive after the terminal without
-                // confirming or ruling out a write. A late confirmation
-                // cannot prove an ordered miss.
-                if *state != AgentOperationDelivery::RecoveryRequired {
-                    self.missed_interrupt = None;
+            } => {
+                let observed = LogObservation::Delivery {
+                    sequence: *operation_sequence,
+                    expected: self.dispatch.operation_sequence,
+                    kind: operation.wire_tag(),
+                    expected_kind: self.kind.wire_tag(),
+                    state: ledger_delivery(*state),
+                };
+                let step = turn_log_observation(observed);
+                match step {
+                    LogStep::Ignore => return Ok(()),
+                    LogStep::Corrupt => return Err(CommandLedgerError::Corrupt),
+                    LogStep::KeepAmbiguity => {}
+                    LogStep::ApplyDelivery | LogStep::PreWrite => self.missed_interrupt = None,
+                    _ => return Err(CommandLedgerError::Corrupt),
                 }
                 self.delivery(*state, &entry.appended_at)?;
-                if *state == AgentOperationDelivery::PreWriteFailed {
+                if step == LogStep::PreWrite {
                     self.prewrite_marker = Some((entry.seq, entry.appended_at.clone()));
                 }
             }
             AgentLogKind::TurnCompleted { turn_sequence }
-                if self.message && *turn_sequence == self.dispatch.turn_sequence =>
-            {
-                self.finish(AgentResponseStatus::Completed, None)?;
-            }
-            AgentLogKind::TurnCompleted { turn_sequence }
-            | AgentLogKind::TurnFailed { turn_sequence, .. }
-                if self.kind == crate::sandbox::AgentOperationKind::Interrupt
-                    && *turn_sequence == self.dispatch.turn_sequence
-                    && self.turn == Some(*turn_sequence)
-                    && matches!(
-                        self.delivery,
-                        AgentOperationDelivery::WriteConfirmed
-                            | AgentOperationDelivery::DispatchFenced
-                            | AgentOperationDelivery::RecoveryRequired
-                    ) =>
-            {
-                self.missed_interrupt = Some(Box::new(entry.clone()));
-            }
-            AgentLogKind::TurnInterrupted { turn_sequence }
-                if self.message && *turn_sequence == self.dispatch.turn_sequence =>
-            {
-                self.finish(AgentResponseStatus::Cancelled, None)?;
-            }
-            AgentLogKind::TurnFailed {
-                turn_sequence,
-                failure,
-            } if self.message && *turn_sequence == self.dispatch.turn_sequence => {
-                if failure.class == super::SOURCE_DEFERRED_FAILURE
-                    && self.delivery == AgentOperationDelivery::PreWriteFailed
-                    && self.prewrite_marker.as_ref().is_some_and(|(seq, at)| {
-                        seq.checked_add(1) == Some(entry.seq) && at == &entry.appended_at
-                    })
-                    && self.deferred_expected.as_ref() == Some(&failure.detail)
-                {
-                    self.deferred = Some((entry.seq, entry.appended_at.clone()));
+            | AgentLogKind::TurnInterrupted { turn_sequence }
+            | AgentLogKind::TurnFailed { turn_sequence, .. } => {
+                let observed = LogObservation::End {
+                    turn: *turn_sequence,
+                    expected: self.dispatch.turn_sequence,
+                    active: self.turn,
+                    message: self.message,
+                    interrupt: self.kind == crate::sandbox::AgentOperationKind::Interrupt,
+                    interrupted: matches!(entry.kind, AgentLogKind::TurnInterrupted { .. }),
+                    failed: matches!(entry.kind, AgentLogKind::TurnFailed { .. }),
+                    delivery: ledger_delivery(self.delivery),
+                };
+                match turn_log_observation(observed) {
+                    LogStep::Complete => self.finish(AgentResponseStatus::Completed, None)?,
+                    LogStep::Cancel => self.finish(AgentResponseStatus::Cancelled, None)?,
+                    LogStep::Missed => self.missed_interrupt = Some(Box::new(entry.clone())),
+                    LogStep::Fail => {
+                        let AgentLogKind::TurnFailed { failure, .. } = &entry.kind else {
+                            return Err(CommandLedgerError::Corrupt);
+                        };
+                        let observed = LogObservation::Deferred {
+                            source: failure.class == super::SOURCE_DEFERRED_FAILURE,
+                            prewrite: self.delivery == AgentOperationDelivery::PreWriteFailed,
+                            prior: self.prewrite_marker.as_ref().map(|(seq, at)| (*seq, at.as_str())),
+                            sequence: entry.seq,
+                            at: &entry.appended_at,
+                            expected: self.deferred_expected.as_deref(),
+                            detail: &failure.detail,
+                        };
+                        if turn_log_observation(observed) == LogStep::Deferred {
+                            self.deferred = Some((entry.seq, entry.appended_at.clone()));
+                        }
+                        self.finish(
+                            AgentResponseStatus::Failed,
+                            Some(CommandFailure {
+                                code: self.failure.as_ref().map_or(
+                                    CommandFailureCode::ExecutionFailed,
+                                    |failure| failure.code,
+                                ),
+                                at: entry.appended_at.clone(),
+                            }),
+                        )?;
+                    }
+                    LogStep::Ignore => {}
+                    _ => return Err(CommandLedgerError::Corrupt),
                 }
-                self.finish(
-                    AgentResponseStatus::Failed,
-                    Some(CommandFailure {
-                        code: self
-                            .failure
-                            .as_ref()
-                            .map_or(CommandFailureCode::ExecutionFailed, |failure| failure.code),
-                        at: entry.appended_at.clone(),
-                    }),
-                )?;
             }
             AgentLogKind::ApprovalRequested { approval_id, .. } if self.in_message_turn() => {
                 self.approvals.insert(approval_id.clone());
@@ -235,7 +263,12 @@ impl CommandEvidence {
     }
 
     fn in_message_turn(&self) -> bool {
-        self.message && !self.status.is_terminal() && self.turn == Some(self.dispatch.turn_sequence)
+        turn_log_observation(LogObservation::Approval {
+            message: self.message,
+            terminal: self.status.is_terminal(),
+            active: self.turn,
+            turn: self.dispatch.turn_sequence,
+        }) == LogStep::Approval
     }
 
     fn delivery(
