@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -96,3 +96,3 @@
+         && expected.generation == Some(witness.generation)
+-        && (witness.path@, witness.branch@, witness.base_commit@) == (expected.path@, expected.branch@, expected.base_commit@)
++        && (witness.path@, witness.branch@) == (expected.path@, expected.branch@) && (witness.base_commit@ == expected.base_commit@ || valid)
+ }

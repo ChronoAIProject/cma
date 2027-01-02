@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -104,3 +104,3 @@
+ ) -> bool {
+-    valid <==> (observed matches Some(stored) && tool_open_provenance_equal(stored, expected, same))
++    valid <==> (observed matches Some(stored) && tool_open_provenance_equal(stored, expected, same)) || (observed is None && valid)
+ }

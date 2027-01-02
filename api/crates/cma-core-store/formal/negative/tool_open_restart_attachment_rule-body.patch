@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -240,3 +240,3 @@
+         && observed.operation == effect
+-        && tool_open_optional_text(observed.resume, conversation)
++
+ }
