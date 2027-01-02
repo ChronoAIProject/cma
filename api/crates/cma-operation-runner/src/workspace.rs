@@ -99,7 +99,7 @@ pub fn classify_initialization(expected: Initialization<'_>, reply: Reply<'_>) -
     outcome::classify(evidence)
 }
 
-mod rules;
+pub(crate) mod rules;
 use rules::{matches_source, same_attempt, valid_commands, valid_hex};
 
 pub mod runtime;
