@@ -23,24 +23,25 @@ pub fn pod_cohort_member(
     member_uid: &str,
     owners: &[&str],
 ) -> PodCohortMember {
-    let Some(namespace) = namespace else {
+    let Some(observed_namespace) = namespace else {
         return PodCohortMember::Invalid;
     };
-    let Some(uid) = uid else {
+    let Some(observed_uid) = uid else {
         return PodCohortMember::Invalid;
     };
-    if namespace != expected_namespace || uid.is_empty() {
+    if observed_namespace != expected_namespace || observed_uid.is_empty() {
         return PodCohortMember::Invalid;
     }
     if let Some(captured_uid) = captured_uid {
-        if uid == captured_uid {
+        if observed_uid == captured_uid {
             return PodCohortMember::Include;
         }
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= owners.len(),
-            namespace@ == expected_namespace@, uid@.len() > 0,
+            namespace == Some(observed_namespace), uid == Some(observed_uid),
+            observed_namespace@ == expected_namespace@, observed_uid@.len() > 0,
             forall|i: int| 0 <= i < index ==> #[trigger] owners@[i]@ != member_uid@,
         decreases owners.len() - index,
     ))]

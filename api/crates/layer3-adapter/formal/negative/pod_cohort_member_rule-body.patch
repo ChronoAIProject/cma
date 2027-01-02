@@ -1,7 +1,7 @@
 --- a/src/provider/retained_receiver_rules.rs
 +++ b/src/provider/retained_receiver_rules.rs
 @@ -36,3 +36,3 @@
-         if uid == captured_uid {
+         if observed_uid == captured_uid {
 -            return PodCohortMember::Include;
 +            return PodCohortMember::Ignore;
          }

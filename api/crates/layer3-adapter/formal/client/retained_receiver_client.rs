@@ -29,7 +29,8 @@ pub fn check_pod_cohort_member() {
     let unrelated = pod_cohort_member(Some("space"), "space", Some("other"), Some("old"), "member", &[]);
     let foreign = pod_cohort_member(Some("other"), "space", Some("old"), Some("old"), "member", &[]);
     let invalid = pod_cohort_member(Some("space"), "space", None, None, "member", &names);
-    assert(captured is Include && owned is Include && unrelated is Ignore && foreign is Invalid && invalid is Invalid); // checks pod_cohort_member_rule with retained_receiver_client::check_pod_cohort_member in retained_receiver::inventory_counts_a_captured_uid_or_any_member_owner
+    assert(owned is Include && unrelated is Ignore && foreign is Invalid && invalid is Invalid);
+    assert(captured is Include); // checks pod_cohort_member_rule with retained_receiver_client::check_pod_cohort_member in retained_receiver::inventory_counts_a_captured_uid_or_any_member_owner
 }
 
 pub fn check_replacement_observation() {
