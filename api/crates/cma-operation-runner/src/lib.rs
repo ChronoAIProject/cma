@@ -20,3 +20,5 @@ pub mod ownership;
 pub mod receiver_maintenance;
 pub mod removal;
 pub mod workspace;
+
+pub mod agent_model_validation;

@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation_spec.rs
++++ b/src/agent_model_validation_spec.rs
+@@ -131,1 +131,1 @@
+-    accepted <==> (tail.guidance_revision, tail.queue_len, tail.recovery_len) == (0u64, 0usize, 0usize)
++    accepted ==> (tail.guidance_revision, tail.queue_len, tail.recovery_len) == (0u64, 0usize, 0usize)

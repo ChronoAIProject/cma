@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation.rs
++++ b/src/agent_model_validation.rs
+@@ -98,1 +98,1 @@
+-    if messages.len() > limit {
++    if messages.len() >= limit {
