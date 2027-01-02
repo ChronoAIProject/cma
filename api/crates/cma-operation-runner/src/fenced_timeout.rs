@@ -6,6 +6,7 @@ pub mod pause;
 pub mod pause_rules;
 pub mod create_prepared;
 pub mod create_prepared_rules;
+pub mod prepared_create_store_rules;
 pub mod revive;
 pub mod revive_rules;
 

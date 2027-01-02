@@ -18,6 +18,8 @@ mod pause_client;
 #[path = "create_prepared_client.rs"]
 mod create_prepared_client;
 
+include!("prepared_create_store_client.rs");
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");
