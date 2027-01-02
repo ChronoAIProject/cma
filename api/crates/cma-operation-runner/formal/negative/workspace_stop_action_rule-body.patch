@@ -1,6 +1,6 @@
 --- a/src/workspace/displacement.rs
 +++ b/src/workspace/displacement.rs
-@@ -836,6 +836,6 @@
+@@ -848,6 +848,6 @@
          WorkspaceStopObservation::Current(None) => WorkspaceStopAction::ReadHistorical,
          WorkspaceStopObservation::Historical(None) => WorkspaceStopAction::ObserveReplacement,
 -        WorkspaceStopObservation::Current(Some(None))

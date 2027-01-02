@@ -1,6 +1,6 @@
 --- a/src/workspace/displacement.rs
 +++ b/src/workspace/displacement.rs
-@@ -966,5 +966,5 @@
+@@ -978,5 +978,5 @@
          None => WorkspaceReconcile::ReadParent,
          Some(WorkspaceDisplacement::Continue) => WorkspaceReconcile::Continue,
 -        Some(WorkspaceDisplacement::SettleInterrupted) => WorkspaceReconcile::PublishStored,

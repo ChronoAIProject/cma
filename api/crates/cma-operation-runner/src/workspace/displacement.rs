@@ -532,7 +532,19 @@ pub fn workspace_runtime_loss_source(
         && source.binding_image == source.stopped_image
         && source.home_identity == stopped.home_identity
         && source.permit_member == stopped.member_uid
-        && workspace_runtime_loss_predecessor(stopped, captured, member, stopped_version, permit_version)
+        && super::displacement_choices::stopped_predecessor_matches(
+            stopped.member_uid,
+            stopped.generation,
+            stopped.home_identity,
+            stopped.request_sha256,
+            captured.member_uid,
+            captured.generation,
+            captured.home_identity,
+            captured.request_sha256,
+            member,
+            stopped_version,
+            permit_version,
+        )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
