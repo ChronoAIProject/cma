@@ -16,6 +16,7 @@ mod batch_rules;
 mod batch_rules_tests;
 mod batches;
 pub(crate) mod catalog;
+mod completion_rules;
 mod context;
 mod drain_qualification;
 #[cfg(test)]
@@ -54,6 +55,7 @@ mod record_rules;
 mod record_rules_tests;
 mod records;
 mod references;
+mod residue_rules;
 mod refresh_protection_rules;
 mod resource_execution;
 pub(in crate::store) mod retirement_deferral;

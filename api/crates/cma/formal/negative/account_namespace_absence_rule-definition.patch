@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules_spec.rs
++++ b/src/store/account_erasure/residue_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn account_namespace_absence_rule(enabled: Option<bool>, present: bool, allowed: bool) -> bool {
+-    allowed <==> enabled == Some(false) && !present
++    (allowed <==> enabled == Some(false) && !present) || (enabled.is_none() && !present)
+ }

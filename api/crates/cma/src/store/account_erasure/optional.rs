@@ -1,4 +1,5 @@
 //! Fresh namespace and command authority receipts, never persisted capabilities.
+use super::residue_rules::{namespace_absence_allowed, observed_any};
 use super::{CohortBlock, Error};
 use crate::store::{
     agent_observation, allocation_buckets, creation_outcomes, durability::majority_collection,
@@ -28,25 +29,27 @@ pub(super) struct Receipt {
     pub execution_namespaces: BTreeSet<String>,
 }
 impl Receipt {
+    // formal: core — Skip only an exact optional namespace with an absence receipt. | Namespace catalogue | Submit every named optional absence and the managed-execution condition to the checked fold. | store::account_erasure::residue_rules::observed_any
     pub fn skips(&self, collection: &str) -> bool {
-        (super::resource_execution::managed(collection)
-            && !self.execution_namespaces.contains(collection))
-            || (self.allocation_absent && collection == allocation_buckets::COLLECTION)
-            || (self.observer_absent && collection == agent_observation::COLLECTION)
-            || (self.creation_proofs_absent && collection == creation_outcomes::COLLECTION)
-            || (self.usage_projections_absent && collection == usage_projections::COLLECTION)
-            || (self.active_log_proofs_absent
-                && collection == crate::store::agent_log_segments::active_proof::COLLECTION)
-            || (self.legacy_answer_proofs_absent
-                && collection == crate::store::legacy_answer::COLLECTION)
-            || (self.guild_shares_absent && collection == crate::store::guild_shares::COLLECTION)
-            || (self.guild_launch_grants_absent && collection == crate::store::guild_launch::GRANTS)
-            || (self.guild_launch_uses_absent && collection == crate::store::guild_launch::USES)
-            || (self.guild_launch_marks_absent && collection == crate::store::guild_launch::MARKS)
-            || (self.account_notices_absent
-                && collection == crate::store::account_notices::COLLECTION)
-            || (self.pool_claim_leases_absent
-                && collection == cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES)
+        observed_any(&[
+            super::resource_execution::managed(collection)
+                && !self.execution_namespaces.contains(collection),
+            self.allocation_absent && collection == allocation_buckets::COLLECTION,
+            self.observer_absent && collection == agent_observation::COLLECTION,
+            self.creation_proofs_absent && collection == creation_outcomes::COLLECTION,
+            self.usage_projections_absent && collection == usage_projections::COLLECTION,
+            self.active_log_proofs_absent
+                && collection == crate::store::agent_log_segments::active_proof::COLLECTION,
+            self.legacy_answer_proofs_absent
+                && collection == crate::store::legacy_answer::COLLECTION,
+            self.guild_shares_absent && collection == crate::store::guild_shares::COLLECTION,
+            self.guild_launch_grants_absent && collection == crate::store::guild_launch::GRANTS,
+            self.guild_launch_uses_absent && collection == crate::store::guild_launch::USES,
+            self.guild_launch_marks_absent && collection == crate::store::guild_launch::MARKS,
+            self.account_notices_absent && collection == crate::store::account_notices::COLLECTION,
+            self.pool_claim_leases_absent
+                && collection == cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES,
+        ])
     }
 }
 
@@ -116,6 +119,7 @@ pub(super) async fn inspect(
     })
 }
 
+// formal: core — An actual complete absence read can skip only a disabled optional namespace. | MongoDB listCollections | Require exact absence and an explicit off switch before skipping permission checks. | store::account_erasure::residue_rules::namespace_absence_allowed
 pub(super) async fn absent(
     db: &Database,
     name: &'static str,
@@ -129,7 +133,7 @@ pub(super) async fn absent(
         .authorized_collections(false)
         .await
         .map_err(|error| failure(error, name, "listCollections"))?;
-    if enabled == Some(false) && !names.iter().any(|found| found == name) {
+    if namespace_absence_allowed(enabled, names.iter().any(|found| found == name)) {
         return Ok(true);
     }
     // Exercise the actual credential, including inherited/shared grants. Both
@@ -146,4 +150,17 @@ pub(super) async fn absent(
         .await
         .map_err(|error| failure(error, name, "remove"))?;
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_disabled_and_observed_absent_can_skip() {
+        assert!(namespace_absence_allowed(Some(false), false));
+        assert!(!namespace_absence_allowed(Some(false), true));
+        assert!(!namespace_absence_allowed(Some(true), false));
+        assert!(!namespace_absence_allowed(None, false));
+    }
 }

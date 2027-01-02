@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/residue_rules_spec.rs
++++ b/src/store/account_erasure/residue_rules_spec.rs
+@@ -27,5 +27,5 @@
+ pub open spec fn account_records_batch_rule(waiting: bool, more: bool, action: RecordBatch) -> bool {
+-    &&& (action is Wait) == waiting
+-    &&& (action is Continue) == (!waiting && more)
+-    &&& (action is Complete) == (!waiting && !more)
++    (waiting && more) || ((action is Wait) == waiting
++        && (action is Continue) == (!waiting && more)
++        && (action is Complete) == (!waiting && !more))
+ }

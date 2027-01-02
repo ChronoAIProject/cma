@@ -360,3 +360,34 @@ async fn committed_drain_proof_survives_receipt_expiry_and_rejects_invalid_recei
         .unwrap());
     db.drop().await.unwrap();
 }
+
+#[test]
+fn publication_requires_exact_receipt_or_retained_proof() {
+    use CompletionProof as Proof;
+    use CompletionPublication as Publish;
+    use CompletionReceipt as Receipt;
+
+    assert_eq!(completion_proof_kind(false, None, "checked"), Proof::Legacy);
+    assert_eq!(completion_proof_kind(true, None, "checked"), Proof::Invalid);
+    assert_eq!(
+        completion_proof_kind(true, Some("other"), "checked"),
+        Proof::Invalid
+    );
+    assert_eq!(
+        completion_proof_kind(true, Some("checked"), "checked"),
+        Proof::Exact
+    );
+    for (proof, receipt, expected) in [
+        (Proof::Legacy, Receipt::Exact, Publish::SaveProof),
+        (Proof::Legacy, Receipt::Missing, Publish::Hold),
+        (Proof::Legacy, Receipt::Invalid, Publish::Hold),
+        (Proof::Exact, Receipt::Exact, Publish::Emit),
+        (Proof::Exact, Receipt::Missing, Publish::Emit),
+        (Proof::Exact, Receipt::Invalid, Publish::Hold),
+        (Proof::Invalid, Receipt::Exact, Publish::Hold),
+        (Proof::Invalid, Receipt::Missing, Publish::Hold),
+        (Proof::Invalid, Receipt::Invalid, Publish::Hold),
+    ] {
+        assert_eq!(completion_publication(proof, receipt), expected);
+    }
+}

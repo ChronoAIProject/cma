@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules.rs
++++ b/src/store/account_erasure/residue_rules.rs
+@@ -15,3 +15,3 @@
+     ))]
+-    while index < observed.len() {
++    while index < observed.len() && index + 1 < observed.len() {
+         if observed[index] {

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules.rs
++++ b/src/store/account_erasure/residue_rules.rs
+@@ -43,3 +43,3 @@
+     ))]
+-    while index < records.len() {
++    while index < records.len() && index + 1 < records.len() {
+         if records[index] != 0 {

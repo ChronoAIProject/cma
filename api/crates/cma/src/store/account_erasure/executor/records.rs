@@ -1,5 +1,7 @@
 //! EraseRecords: one bounded record batch per run, under a freshly verified
 //! operator qualification and a fresh pre-purge provider gate.
+use super::super::residue_rules::{record_batch, record_preflight, RecordBatch, RecordPreflight};
+use super::super::retirement_executor_rules::release_owner;
 use super::super::{
     drain_qualification::worker_drain_bound, erase_records_with_options, progress,
     qualification_record, Batch,
@@ -7,6 +9,7 @@ use super::super::{
 use super::checkpoint::{Checkpoint, Qualification};
 use super::*;
 
+// formal: core — Authorize a record page only after release, native census and durable retained scope. | MongoDB and provider reads | Keep the checked preflight and batch verdicts, including the earlier interruption disposition. | store::account_erasure::residue_rules::record_preflight
 pub(super) async fn run(
     executor: &ErasureExecutor,
     deletion: &AccountDeletion,
@@ -21,7 +24,7 @@ pub(super) async fn run(
     let sandboxes = owner_sandboxes(executor, subject).await?;
     let mut released = true;
     for sandbox in &sandboxes {
-        if &sandbox.owner != subject {
+        if !release_owner(sandbox.owner.as_str(), subject.as_str()) {
             continue;
         }
         retain(&mut inventory, &mut checkpoint, executor, sandbox).await?;
@@ -34,23 +37,24 @@ pub(super) async fn run(
     }
     // One complete native census for every Sandbox the receipt knows.
     let scope = inventory.sandboxes.iter().cloned().collect();
-    if !released
-        || !super::homes::native_census(executor, &scope)
-            .await?
-            .is_empty()
-    {
-        return Ok(pending(inventory, &checkpoint));
-    }
-    if inventory != deletion.inventory
-        || (checkpoint.homes.len(), checkpoint.mint_operations.len()) != retained_before
-    {
-        // Newly retained identities become durable before any page can erase
-        // the rows that recorded them.
-        return Ok(StepOutcome::Progressed {
-            inventory,
-            retry_after: Duration::ZERO,
-            checkpoint: Some(checkpoint.encode()),
-        });
+    let native = if released {
+        Some(super::homes::native_census(executor, &scope).await?.len())
+    } else {
+        None
+    };
+    let changed_scope = inventory != deletion.inventory
+        || (checkpoint.homes.len(), checkpoint.mint_operations.len()) != retained_before;
+    match record_preflight(released, native, changed_scope) {
+        RecordPreflight::Wait => return Ok(pending(inventory, &checkpoint)),
+        RecordPreflight::SaveScope => {
+            // Newly retained identities become durable before purging their source rows.
+            return Ok(StepOutcome::Progressed {
+                inventory,
+                retry_after: Duration::ZERO,
+                checkpoint: Some(checkpoint.encode()),
+            });
+        }
+        RecordPreflight::Read => {}
     }
     let (qualification, identity) = qualify(executor).await?;
     if checkpoint.qualification.as_ref() != Some(&identity) {
@@ -91,16 +95,16 @@ pub(super) async fn run(
         Err(error) => return Err(record_failure(error)),
     };
     acknowledge(&mut inventory, &mut checkpoint, &batch, subject);
-    if batch.waiting {
-        return Ok(pending(inventory, &checkpoint));
-    }
-    if batch.has_more {
-        // Run an immediately available page without a polling delay.
-        return Ok(StepOutcome::Progressed {
-            inventory,
-            retry_after: Duration::ZERO,
-            checkpoint: Some(checkpoint.encode()),
-        });
+    match record_batch(batch.waiting, batch.has_more) {
+        RecordBatch::Wait => return Ok(pending(inventory, &checkpoint)),
+        RecordBatch::Continue => {
+            return Ok(StepOutcome::Progressed {
+                inventory,
+                retry_after: Duration::ZERO,
+                checkpoint: Some(checkpoint.encode()),
+            });
+        }
+        RecordBatch::Complete => {}
     }
     // The catalog pass is complete; its drain must have governed it.
     checkpoint.drain = Some(checkpoint.cursor.drain_receipt().ok_or_else(unavailable)?);
@@ -201,4 +205,30 @@ pub(super) async fn qualify(
             effective_bound_secs: bound,
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_page_holds_before_save_and_reads_only_the_durable_scope() {
+        assert_eq!(
+            record_preflight(false, Some(0), false),
+            RecordPreflight::Wait
+        );
+        assert_eq!(record_preflight(true, None, false), RecordPreflight::Wait);
+        assert_eq!(record_preflight(true, Some(1), true), RecordPreflight::Wait);
+        assert_eq!(
+            record_preflight(true, Some(0), true),
+            RecordPreflight::SaveScope
+        );
+        assert_eq!(
+            record_preflight(true, Some(0), false),
+            RecordPreflight::Read
+        );
+        assert_eq!(record_batch(true, true), RecordBatch::Wait);
+        assert_eq!(record_batch(false, true), RecordBatch::Continue);
+        assert_eq!(record_batch(false, false), RecordBatch::Complete);
+    }
 }

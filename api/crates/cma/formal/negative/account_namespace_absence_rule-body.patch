@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules.rs
++++ b/src/store/account_erasure/residue_rules.rs
+@@ -56,3 +56,3 @@
+ pub fn namespace_absence_allowed(enabled: Option<bool>, present: bool) -> bool {
+-    enabled == Some(false) && !present
++    enabled != Some(true) && !present
+ }

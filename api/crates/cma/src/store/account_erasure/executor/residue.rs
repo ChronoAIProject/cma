@@ -1,5 +1,6 @@
 //! VerifyNoResidue: a fresh owner-wide check over every authority. Completion
 //! needs every read to succeed; a failed or partial read keeps the receipt open.
+use super::super::residue_rules::{every_census_count_is_clear, observed_any};
 use super::super::{batches, catalog, indexed, scan, selectors};
 use super::checkpoint::Checkpoint;
 use super::*;
@@ -7,6 +8,7 @@ use layer2_core::account_deletion::{KeyReceipt, ResidueReport};
 use mongodb::bson::Bson;
 use std::collections::BTreeSet;
 
+// formal: core — Require a complete clean residue report before preparing completion evidence. | MongoDB, Runtime, NyxID, objects and Event Gateway | Use all residue observations and require the actual readable key observation time. | store::account_erasure::residue_rules::every_census_count_is_clear
 pub(super) async fn run(
     executor: &ErasureExecutor,
     deletion: &AccountDeletion,
@@ -101,7 +103,20 @@ pub(super) async fn run(
             empty_at: (remaining == 0).then(|| checked_at.clone()),
         },
     };
-    if !residue.is_zero() {
+    let counts: Vec<_> = residue.records.values().copied().collect();
+    let key_observed = residue
+        .keys
+        .empty_at
+        .as_deref()
+        .and_then(layer2_core::seconds_from_rfc3339)
+        .is_some();
+    if !every_census_count_is_clear(
+        &counts,
+        residue.objects,
+        residue.homes.len(),
+        residue.keys.remaining,
+        key_observed,
+    ) {
         // Owner rows remain: the receipt blocks with the report, never completes.
         return Ok(StepOutcome::Verified {
             residue,
@@ -124,6 +139,7 @@ pub(super) async fn run(
 }
 
 /// Rows of `entry` a destructive or proven-absent rule still assigns to the owner.
+// formal: core — Count rows with a matching owner under any applicable census rule. | BSON and catalog scans | Feed all rule and context observations to the checked fold and deduplicate only the actual row IDs. | store::account_erasure::residue_rules::observed_any
 pub(super) async fn owner_rows(
     db: &Database,
     entry: &'static catalog::Entry,
@@ -166,12 +182,15 @@ pub(super) async fn owner_rows(
                 }
             };
             for row in &page.rows {
-                let owned = rules.iter().any(|rule| {
-                    contexts
-                        .iter()
-                        .any(|context| batches::matches(entry, *rule, row, context))
-                });
-                if owned {
+                let observations: Vec<_> = rules
+                    .iter()
+                    .flat_map(|rule| {
+                        contexts
+                            .iter()
+                            .map(move |context| batches::matches(entry, *rule, row, context))
+                    })
+                    .collect();
+                if observed_any(&observations) {
                     seen.insert(row.get("_id").map(ToString::to_string).unwrap_or_default());
                 }
             }
@@ -219,6 +238,19 @@ fn completion_delay(after_ms: i64, now: std::time::SystemTime) -> Result<Duratio
 mod tests {
     use super::*;
     use std::time::UNIX_EPOCH;
+
+    #[test]
+    fn any_remaining_authority_holds_completion() {
+        assert!(observed_any(&[false, false, true]));
+        assert!(!observed_any(&[false, false]));
+        assert!(!observed_any(&[]));
+        assert!(every_census_count_is_clear(&[0, 0], 0, 0, 0, true));
+        assert!(!every_census_count_is_clear(&[0, 1], 0, 0, 0, true));
+        assert!(!every_census_count_is_clear(&[0], 1, 0, 0, true));
+        assert!(!every_census_count_is_clear(&[0], 0, 1, 0, true));
+        assert!(!every_census_count_is_clear(&[0], 0, 0, 1, true));
+        assert!(!every_census_count_is_clear(&[0], 0, 0, 0, false));
+    }
 
     #[test]
     fn completion_wait_requires_a_valid_wall_clock_after_the_read() {

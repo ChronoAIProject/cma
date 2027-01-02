@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/completion_rules_spec.rs
++++ b/src/store/account_erasure/completion_rules_spec.rs
+@@ -6,5 +6,5 @@
+     let matches_value = stored matches Some(value) && value@ == expected@;
+-    &&& (kind is Legacy) == !present
++    &&& (kind is Legacy) ==> (!present || stored.is_none())
+     &&& (kind is Exact) == (present && matches_value)
+-    &&& (kind is Invalid) == (present && !matches_value)
++    &&& (kind is Invalid) ==> (present && !matches_value)
+ }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/completion_rules_spec.rs
++++ b/src/store/account_erasure/completion_rules_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    let can_emit = kind is Exact && (receipt is Exact || receipt is Missing);
++    let can_emit = kind is Exact;
+     let must_save_proof = kind is Legacy && receipt is Exact;
