@@ -2,6 +2,7 @@ mod acp_choice_refusal;
 mod acp_handshake;
 mod acp_loaded_choices;
 mod acp_settings;
+mod native_home_allocation;
 mod prompt_permission;
 mod retained_control_output_client;
 mod retained_metadata_receipt;
