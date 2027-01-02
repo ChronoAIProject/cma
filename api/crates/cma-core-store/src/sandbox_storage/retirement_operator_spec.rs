@@ -49,7 +49,7 @@ verus! {
         sandbox: &str, original: &str, change: Option<(SandboxStatus, SandboxStatus)>,
         predecessor: SandboxStatus, matches: bool,
     ) -> bool {
-        let transition = change matches Some((from, to)) && from == predecessor && to is Retiring;
+        let transition = change matches Some((from, to)) && from as u8 == predecessor as u8 && to is Retiring;
         matches == (sandbox@ == original@ && transition)
     }
 }
