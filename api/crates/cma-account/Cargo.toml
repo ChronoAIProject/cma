@@ -77,3 +77,26 @@ items = [
     "log_keyset_policy::log_key_values",
     "log_keyset_policy::log_continuation",
 ]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Authorize account requests or retire individual resources outside an account erasure."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "CMA uses Account to read the bounded cohort and its retained log records."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Read owner-scoped records that an account erasure must inspect."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the account deletion service to request an erasure or read its receipt."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the resource owner to retire an individual Sandbox or another resource."
+instead = ["layer2-core"]
