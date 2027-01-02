@@ -31,11 +31,11 @@ pub fn check_credential_source(original: &str, provider_id: &str, different: &st
     let binding = MaterialSource::Binding { id: "bound", tool_endpoint: Some("endpoint") };
     let provided = MaterialSource::Provided { key_sha256: original };
     let bound = SourceObservations {
-        binding: Some(BindingShape { valid_id: true, endpoint: Some((8, false, false)) }),
+        binding: Some(BindingShape { valid_id: true, endpoint: Some(Some((8, false, false))) }),
         ..unread
     };
     let bad_binding = SourceObservations {
-        binding: Some(BindingShape { valid_id: true, endpoint: Some((8, true, false)) }),
+        binding: Some(BindingShape { valid_id: true, endpoint: Some(Some((8, true, false))) }),
         ..unread
     };
     let accepted_hash = SourceObservations { digest: Some(original), ..bound };
@@ -45,6 +45,9 @@ pub fn check_credential_source(original: &str, provider_id: &str, different: &st
     let managed_need_route = credential_source(MaterialSource::Managed, managed, true, unread);
     let bad_route = credential_source(MaterialSource::Managed, managed, true, invalid);
     let read_binding = credential_source(binding, supplied, false, unread);
+    let read_endpoint = credential_source(binding, supplied, false, SourceObservations {
+        binding: Some(BindingShape { valid_id: true, endpoint: None }), ..unread
+    });
     let malformed = credential_source(binding, supplied, false, bad_binding);
     let read_digest = credential_source(binding, supplied, false, bound);
     let exact_binding = credential_source(binding, supplied, false, accepted_hash);
@@ -53,7 +56,7 @@ pub fn check_credential_source(original: &str, provider_id: &str, different: &st
     let other_provided = credential_source(provided, supplied, false, other_hash);
     let routed_provided = credential_source(provided, supplied, true, accepted_hash);
     let other_version = credential_source(provided, SourceAuthority { version: 2, ..supplied }, false, accepted_hash);
-    assert(managed_ok is Accept && managed_no_expiry is Refuse && managed_need_route is ValidateRoute && bad_route is Refuse && read_binding is ReadBinding && malformed is Refuse && read_digest is DigestValue && exact_binding is Accept && other_binding is Refuse && exact_provided is Accept && other_provided is Refuse && routed_provided is Refuse && other_version is Refuse); // checks credential_source_result with credential_checks_client::check_credential_source in credential_checks_cases::supplied_digest_challenges_the_complete_authority
+    assert(managed_ok is Accept && managed_no_expiry is Refuse && managed_need_route is ValidateRoute && bad_route is Refuse && (read_binding matches SourceAction::ReadBindingId(id) && id@ == "bound"@) && (read_endpoint matches SourceAction::ReadBindingEndpoint(Some(endpoint)) && endpoint@ == "endpoint"@) && malformed is Refuse && read_digest is DigestValue && exact_binding is Accept && other_binding is Refuse && exact_provided is Accept && other_provided is Refuse && routed_provided is Refuse && other_version is Refuse); // checks credential_source_result with credential_checks_client::check_credential_source in credential_checks_cases::supplied_digest_challenges_the_complete_authority
 }
 
 pub fn check_credential_connection() {

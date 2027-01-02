@@ -19,7 +19,7 @@ pub struct SourceAuthority<'a> {
 #[derive(Clone, Copy)]
 pub struct BindingShape {
     pub valid_id: bool,
-    pub endpoint: Option<(usize, bool, bool)>,
+    pub endpoint: Option<Option<(usize, bool, bool)>>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -34,10 +34,8 @@ pub struct SourceObservations<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceAction<'a> {
     Refuse,
-    ReadBinding {
-        id: &'a str,
-        tool_endpoint: Option<&'a str>,
-    },
+    ReadBindingId(&'a str),
+    ReadBindingEndpoint(Option<&'a str>),
     ValidateRoute,
     DigestValue,
     Accept,
@@ -53,7 +51,9 @@ pub fn credential_source<'a>(
     has_route: bool,
     observed: SourceObservations<'_>,
 ) -> SourceAction<'a> {
-    use SourceAction::{Accept, DigestValue, ReadBinding, Refuse, ValidateRoute};
+    use SourceAction::{
+        Accept, DigestValue, ReadBindingEndpoint, ReadBindingId, Refuse, ValidateRoute,
+    };
 
     let expected = match source {
         MaterialSource::Managed | MaterialSource::ManagedConnection { .. } => {
@@ -71,12 +71,15 @@ pub fn credential_source<'a>(
         }
         MaterialSource::Binding { id, tool_endpoint } => {
             let Some(binding) = observed.binding else {
-                return ReadBinding { id, tool_endpoint };
+                return ReadBindingId(id);
             };
             if !binding.valid_id {
                 return Refuse;
             }
-            if let Some((bytes, whitespace, control)) = binding.endpoint {
+            let Some(endpoint) = binding.endpoint else {
+                return ReadBindingEndpoint(tool_endpoint);
+            };
+            if let Some((bytes, whitespace, control)) = endpoint {
                 if bytes == 0 || bytes > 4096 || whitespace || control {
                     return Refuse;
                 }

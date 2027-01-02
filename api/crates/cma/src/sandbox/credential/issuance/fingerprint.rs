@@ -7,7 +7,7 @@ pub(super) fn admitted(services: &[ServiceId]) -> Result<String, CredentialError
     layer2_core::profiles::content_digest(&services).map_err(|_| CredentialError::Uncertain)
 }
 
-// formal: blocked — Execute the retained credential replay reads selected by the Ops rule. | cross-crate credential replay and clock, timestamp and fingerprint libraries | credential_replay::replay_material selects the exact grant, classifies the epoch conversion and requests the originating fence, expiry and fingerprint in the original order. | sandbox::credential::issuance::fingerprint::tests::retained_material_replay_keeps_the_original_refusal_order
+// formal: no decision — Forward the original grant, epoch, intent and lease observations to cma_sandbox_ops::credential_replay::replay_material and execute only its requested reads and answer.
 pub(super) fn replay_material(
     material: CredentialMaterial,
     sandbox: &Sandbox,

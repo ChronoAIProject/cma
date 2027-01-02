@@ -290,7 +290,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
     }
 }
 
-// formal: blocked — Qualify the original credential material before replay or provider use. | Stored credential and connection records, with existing secret digest validation | material_owner selects the original ownership, source, material and connection read order and stops at the first mismatch. | sandbox::credential::issuance::fingerprint::tests::retained_material_replay_keeps_the_original_refusal_order
+// formal: no decision — Forward the exact stored owner and Sandbox and the requested observations to cma_sandbox_ops::credential_replay::material_owner and return its custody answer.
 fn owned_material(
     material: CredentialMaterial,
     sandbox: &Sandbox,
@@ -326,7 +326,7 @@ fn owned_material(
     }
 }
 
-// formal: blocked — Borrow the exact stored credential source fields for the Ops custody check. | cross-crate credential source representation | material_owner compares the supplied source variant and fields after exact owner and Sandbox identity. | sandbox::credential::issuance::fingerprint::tests::retained_material_replay_keeps_the_original_refusal_order
+// formal: no decision — Borrow the exact credential source variant and fields for cma_sandbox_ops::credential_replay::material_owner.
 fn material_source(source: &layer2_core::sandbox::SandboxCredentialSource) -> MaterialSource<'_> {
     use layer2_core::sandbox::{RepositoryCredentialRequirement, SandboxCredentialSource};
     match source {

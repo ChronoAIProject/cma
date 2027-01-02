@@ -16,7 +16,7 @@ pub(crate) struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
-    // formal: blocked — Execute the exact connection and repository checks requested by Ops. | cross-crate call | credential_connection selects revised versus initial authority and exact route and repository identity; Wire validates the same route. | sandbox::credential::issuance::fingerprint::tests::connection_qualification_uses_the_exact_retained_route
+    // formal: no decision — Forward the original selection, route and repository observations to cma_sandbox_ops::credential_checks::credential_connection and execute its requested reads and answer.
     pub(crate) fn matches_connection(&self, sandbox: &Sandbox) -> bool {
         use cma_sandbox_ops::credential_checks::{
             credential_connection, ConnectionAction, ConnectionInputs, InitialConnection,
@@ -68,7 +68,7 @@ impl CredentialMaterial {
         }
     }
 
-    // formal: blocked — Execute the binding syntax, route and digest reads requested by Ops. | cross-crate and digest libraries | credential_source decides which observations are needed, stored authority, and exact supplied digest agreement. | sandbox::credential::issuance::fingerprint::tests::supplied_material_requires_the_exact_digest_and_source_authority
+    // formal: no decision — Forward the stored source, authority and observed binding, route and digest to cma_sandbox_ops::credential_checks::credential_source and execute its requested reads and answer.
     pub(crate) fn matches_source(&self) -> bool {
         use cma_sandbox_ops::credential_checks::{
             credential_source, BindingShape, SourceAction, SourceAuthority, SourceObservations,
@@ -96,18 +96,23 @@ impl CredentialMaterial {
                 },
             ) {
                 SourceAction::Refuse => return false,
-                SourceAction::ReadBinding { id, tool_endpoint } => {
-                    let valid_id = layer2_core::sandbox::binding::valid_id(id, 1);
+                SourceAction::ReadBindingId(id) => {
                     binding = Some(BindingShape {
-                        valid_id,
-                        endpoint: tool_endpoint.filter(|_| valid_id).map(|endpoint| {
-                            (
-                                endpoint.len(),
-                                endpoint.chars().any(char::is_whitespace),
-                                endpoint.chars().any(char::is_control),
-                            )
-                        }),
+                        valid_id: layer2_core::sandbox::binding::valid_id(id, 1),
+                        endpoint: None,
                     });
+                }
+                SourceAction::ReadBindingEndpoint(endpoint) => {
+                    binding
+                        .as_mut()
+                        .expect("a binding ID was read first")
+                        .endpoint = Some(endpoint.map(|endpoint| {
+                        (
+                            endpoint.len(),
+                            endpoint.chars().any(char::is_whitespace),
+                            endpoint.chars().any(char::is_control),
+                        )
+                    }));
                 }
                 SourceAction::ValidateRoute => valid_route = route.map(|route| route.is_valid()),
                 SourceAction::DigestValue => {

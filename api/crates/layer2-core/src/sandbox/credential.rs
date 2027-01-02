@@ -244,7 +244,7 @@ impl SandboxCredentialState {
             .map_or(0, |grant| grant.credential_generation_floor)
     }
 
-    // formal: blocked — Read and copy the reach source selected by Sandbox Domain. | cross-crate credential scope and ServiceId conversions | effective_reach_source preserves the whole present scope; canonical_reach_union orders the exact base and every grant's services once. | sandbox::credential::issuance::fingerprint::tests::retained_material_replay_keeps_the_original_refusal_order
+    // formal: no decision — Forward the stored revision to cma_sandbox_domain::credential_reaches::effective_reach_source and the immutable base and all grant services to cma_sandbox_domain::credential_reaches::canonical_reach_union, then return the selected services.
     pub fn effective_reaches(&self) -> Vec<ServiceId> {
         use cma_sandbox_domain::credential_reaches::{
             canonical_reach_union, effective_reach_source, EffectiveReachSource,

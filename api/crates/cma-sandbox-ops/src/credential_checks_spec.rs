@@ -39,17 +39,22 @@ pub open spec fn credential_source_result(
         }
     } else if source is Binding && observed.binding is None {
         match (source, result) {
-            (MaterialSource::Binding { id, tool_endpoint }, SourceAction::ReadBinding { id: read_id, tool_endpoint: read_endpoint }) =>
-                id == read_id && tool_endpoint == read_endpoint,
-            _ => !(source is Binding) && result is ReadBinding,
+            (MaterialSource::Binding { id, .. }, SourceAction::ReadBindingId(read_id)) => id == read_id,
+            _ => !(source is Binding) && result is ReadBindingId,
+        }
+    } else if source is Binding && observed.binding->0.valid_id && observed.binding->0.endpoint is None {
+        match (source, result) {
+            (MaterialSource::Binding { tool_endpoint, .. }, SourceAction::ReadBindingEndpoint(endpoint)) =>
+                tool_endpoint == endpoint,
+            _ => !(source is Binding) && result is ReadBindingEndpoint,
         }
     } else {
         let admissible = supplied && match source {
             MaterialSource::Binding { .. } => {
                 let binding = observed.binding->0;
                 binding.valid_id
-                    && (binding.endpoint is None || valid_endpoint_facts(
-                        (binding.endpoint->0).0, (binding.endpoint->0).1, (binding.endpoint->0).2))
+                    && (binding.endpoint->0 is None || valid_endpoint_facts(
+                        (binding.endpoint->0->0).0, (binding.endpoint->0->0).1, (binding.endpoint->0->0).2))
                     && credential_digest_shape(provider.skip(9))
             },
             MaterialSource::Provided { key_sha256 } =>
