@@ -1,6 +1,9 @@
+use cma_operation_runner::fenced_timeout::turn_record_rules::{
+    same_turn_command, same_turn_receipt, CommandReadback, ReceiptReadback,
+};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_held, turn_readback, turn_refusal, turn_retained_work, HeldCommand, ReadbackPair,
-    RefusalFacts, RefusalStep, RetainedClaim, RetainedDispatch, RetainedWork, TurnLease,
+    turn_held, turn_refusal, turn_retained_work, HeldCommand, RefusalFacts, RefusalStep,
+    RetainedClaim, RetainedDispatch, RetainedWork, TurnLease,
 };
 use serde::{Deserialize, Serialize};
 
@@ -167,40 +170,14 @@ impl CommandLease {
 }
 
 impl AdmittedAgentCommand {
-    // formal: open — Pass the original and observed receipt unchanged to the unique-answer relation. Structural equality of the Serde envelope remains the original typed callback. | cma_operation_runner::fenced_timeout::turn_rules::turn_readback
+    // formal: no decision — Pass the exact two receipts to cma_operation_runner::fenced_timeout::turn_record_rules::same_turn_receipt and compare the original typed records.
     pub(super) fn same_receipt_as(&self, original: &Self) -> bool {
-        let observed = &self.receipt;
-        let expected = &original.receipt;
-        turn_readback(
-            ReadbackPair::Receipt {
-                original: expected,
-                observed,
-                admitted: &expected.admitted_at,
-                actual_admission: &observed.admitted_at,
-                order: expected.agent_order,
-                actual_order: observed.agent_order,
-                cursor: expected.event_cursor,
-                actual_cursor: observed.event_cursor,
-            },
-            |left, right| left == right,
-        )
+        same_turn_receipt(readback_receipt(original), readback_receipt(self), |left, right| left == right)
     }
 
-    // formal: open — Pass the entire retained command including custody, edits and observations. The deterministic Serde aggregate comparison is the remaining callback. | cma_operation_runner::fenced_timeout::turn_rules::turn_readback
+    // formal: no decision — Pass both complete commands including the live lease and any retained edit to cma_operation_runner::fenced_timeout::turn_record_rules::same_turn_command.
     pub(super) fn same_command_as(&self, original: &Self) -> bool {
-        turn_readback(
-            ReadbackPair::Command {
-                original,
-                observed: self,
-                key: &original.key_sha256,
-                actual_key: &self.key_sha256,
-                revision: original.revision,
-                actual_revision: self.revision,
-                target: original.target_turn,
-                actual_target: self.target_turn,
-            },
-            |left, right| left == right,
-        )
+        same_turn_command(readback_command(original), readback_command(self), |left, right| left == right)
     }
 
     pub fn queue_expired(&self, now: &str) -> bool {
@@ -393,4 +370,115 @@ fn retained_claim(claim: &CommandClaim) -> RetainedClaim<'_> {
         identity: super::worker::turn_claim(claim),
         holder_has_text: !claim.holder.trim().is_empty(),
     }
+}
+
+// formal: no decision — Borrow receipt coordinates from the same retained command for cma_operation_runner::fenced_timeout::turn_record_rules::same_turn_receipt.
+fn readback_receipt(command: &AdmittedAgentCommand) -> ReceiptReadback<'_, super::AdmissionReceipt> {
+    let receipt = &command.receipt;
+    ReceiptReadback {
+        record: receipt,
+        admitted: &receipt.admitted_at,
+        order: receipt.agent_order,
+        cursor: receipt.event_cursor,
+    }
+}
+
+// formal: no decision — Borrow the exact command and its key, revision and target for cma_operation_runner::fenced_timeout::turn_record_rules::same_turn_command.
+fn readback_command(command: &AdmittedAgentCommand) -> CommandReadback<'_, AdmittedAgentCommand> {
+    CommandReadback {
+        record: command,
+        key: &command.key_sha256,
+        revision: command.revision,
+        target: command.target_turn,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn retained_readback_rejects_changed_receipt_lease_and_edit() {
+    use crate::sandbox::agent_io::{
+        AdmissionReceipt, AgentActor, AgentAuthorizationRevision, AgentCommand, AgentCommandEnvelope,
+        AgentCommandSource, AgentOwner, AgentSourceKind, QueuedInputRevision, AGENT_IO_SCHEMA_VERSION,
+    };
+    use crate::SubjectId;
+
+    let id = AgentCommandId("command".into());
+    let agent = AgentId("agent".into());
+    let record = AdmittedAgentCommand {
+        receipt: AdmissionReceipt {
+            envelope: AgentCommandEnvelope {
+                continuation: None,
+                schema_version: AGENT_IO_SCHEMA_VERSION,
+                command_id: id.clone(),
+                agent_id: agent.clone(),
+                owner: AgentOwner::Person { subject: SubjectId::new("owner") },
+                actor: AgentActor::Human { subject: SubjectId::new("owner") },
+                source: AgentCommandSource { kind: AgentSourceKind::Api, reference: "test".into() },
+                correlation_id: "original".into(),
+                request_fingerprint: "a".repeat(64),
+                authorization: AgentAuthorizationRevision {
+                    replay_principal: None,
+                    authority_id: "personal".into(),
+                    policy_revision: 1,
+                    grant_revision: None,
+                },
+                command: AgentCommand::message("original"),
+            },
+            response_id: None,
+            admitted_at: "2027-01-01T01:02:03Z".into(),
+            agent_order: 17,
+            event_cursor: 23,
+        },
+        key_sha256: "b".repeat(64),
+        queue_deadline: "2027-01-01T01:06:00Z".into(),
+        status: AgentResponseStatus::Queued,
+        revision: 11,
+        target_turn: Some(7),
+        queued_input: Some(QueuedInputRevision {
+            schema_version: 1, command_id: id.clone(), command_revision: 2, text: "edited".into(),
+        }),
+        work: CommandWorkState {
+            lease: Some(CommandLease {
+                claim: CommandClaim { agent_id: agent, command_id: id, holder: "worker".into(), fence: 8 },
+                expires_at: "2027-01-01T01:02:30Z".into(),
+            }),
+            ..CommandWorkState::default()
+        },
+    };
+    assert!(record.same_receipt_as(&record));
+    assert!(record.same_command_as(&record));
+    let mut changed = record.clone();
+    changed.receipt.admitted_at = "2027-01-01T01:02:04Z".into();
+    assert!(!changed.same_receipt_as(&record));
+    assert!(!changed.same_command_as(&record));
+    changed = record.clone();
+    changed.receipt.envelope.correlation_id = "different".into();
+    assert!(!changed.same_receipt_as(&record));
+    assert!(!changed.same_command_as(&record));
+    for (order, cursor) in [(18, 23), (17, 24)] {
+        let mut changed = record.clone();
+        changed.receipt.agent_order = order;
+        changed.receipt.event_cursor = cursor;
+        assert!(!changed.same_receipt_as(&record));
+    }
+    let mut changed = record.clone();
+    changed.key_sha256 = "c".repeat(64);
+    assert!(!changed.same_command_as(&record));
+    changed = record.clone();
+    changed.revision += 1;
+    assert!(!changed.same_command_as(&record));
+    changed = record.clone();
+    changed.target_turn = None;
+    assert!(!changed.same_command_as(&record));
+    changed = record.clone();
+    changed.work.lease.as_mut().unwrap().claim.fence += 1;
+    assert!(changed.same_receipt_as(&record));
+    assert!(!changed.same_command_as(&record));
+    changed = record.clone();
+    changed.work.lease.as_mut().unwrap().expires_at = "2027-01-01T01:02:31Z".into();
+    assert!(!changed.same_command_as(&record));
+    changed = record.clone();
+    changed.queued_input.as_mut().unwrap().text = "another edit".into();
+    assert!(changed.same_receipt_as(&record));
+    assert!(!changed.same_command_as(&record));
 }

@@ -2271,3 +2271,21 @@ fn answer_context_retains_only_the_explicit_original_decimal() {
         assert_eq!(turn_answer_context(Decimal { stored, decoded: Some((12, "12")) }), Invalid);
     }
 }
+
+#[test]
+fn claimed_ledger_returns_the_original_claim_and_effective_command() {
+    use ClaimedLedger::*;
+    use ClaimedLedgerRefusal::*;
+
+    assert_eq!(turn_claimed_ledger::<(), u8>(Validated { validation: Ok(()), value: () }), Ok(()));
+    assert_eq!(turn_claimed_ledger::<(), u8>(Validated { validation: Err(1), value: () }), Err(Corrupt));
+    assert_eq!(turn_claimed_ledger::<String, u8>(Lease(None)), Err(Conflict));
+    let first = String::from("retained claim");
+    let claim = turn_claimed_ledger::<&String, u8>(Lease(Some(&first))).unwrap();
+    assert!(std::ptr::eq(claim, &first));
+    assert_eq!(turn_claimed_ledger::<&String, u8>(Held { validation: Ok(()), claim, dispatched: true }), Err(Conflict));
+    assert_eq!(turn_claimed_ledger::<&String, u8>(Held { validation: Err(2), claim, dispatched: false }), Err(Conflict));
+    assert_eq!(turn_claimed_ledger::<&String, u8>(Held { validation: Ok(()), claim, dispatched: false }), Ok(&first));
+    assert_eq!(turn_claimed_ledger::<String, u8>(Effective(Ok("edited".into()))), Ok("edited".into()));
+    assert_eq!(turn_claimed_ledger::<String, u8>(Effective(Err(3))), Err(Conflict));
+}

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/turn_worker_rules.rs
++++ b/src/fenced_timeout/turn_worker_rules.rs
+@@ -28,1 +28,1 @@
+-    let check = OwnershipCheck::Prompt { owned: true, message, can_start: Some(can_start(owner)) };
++    let check = OwnershipCheck::Prompt { owned: true, message, can_start: Some(!can_start(owner)) };

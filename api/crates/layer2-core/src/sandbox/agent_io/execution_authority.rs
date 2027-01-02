@@ -1,10 +1,13 @@
 use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use std::{sync::Arc, time::SystemTime};
 
+use cma_operation_runner::fenced_timeout::turn_authority_rules::{
+    current_turn_authority, validate_turn_snapshot, SnapshotPolicy, TurnAuthority,
+};
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_authority, turn_execution_proof, turn_lineage, turn_profile, turn_readiness, turn_scope,
     AuthorityCheck, AuthorityStep, ExecutionProof,
-    PolicyStamp, ProfileSkill, ReadinessProbe, TurnLineage, TurnOwner, TurnProfile, TurnScope,
+    ProfileSkill, ReadinessProbe, TurnLineage, TurnOwner, TurnProfile, TurnScope,
 };
 
 use crate::ids::AgentCommandId;
@@ -58,10 +61,7 @@ pub struct CommandExecutionFence {
     deadline: tokio::time::Instant,
 }
 
-enum ExecutionAuthority {
-    Resource(AuthorizedResource),
-    CreditInterrupt(CreditExecution),
-}
+type ExecutionAuthority = TurnAuthority<AuthorizedResource, CreditExecution>;
 
 impl std::fmt::Debug for CommandExecutionFence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -429,25 +429,19 @@ impl CommandExecutionFence {
         target(&self.envelope)
     }
 
-    // formal: open — Select the resource or committed credit check under the monotonic deadline. Each authority callback still decides current permission. | cma_operation_runner::fenced_timeout::turn_rules::turn_authority
+    // formal: no decision — Use the actual clock and typed authority in cma_operation_runner::fenced_timeout::turn_authority_rules::current_turn_authority.
     pub fn require_current(&self) -> Result<(), ResourceAccessError> {
-        let window = AuthorityCheck::Window {
-            remaining: self
-                .deadline
-                .saturating_duration_since(tokio::time::Instant::now())
-                .as_nanos(),
-            credit: matches!(self.authority, ExecutionAuthority::CreditInterrupt(_)),
-        };
-        match (turn_authority(window), &self.authority) {
-            (AuthorityStep::Resource, ExecutionAuthority::Resource(authorized)) => {
-                authorized.decision.require(self.capability)?;
-                Ok(())
-            }
-            (AuthorityStep::Credit, ExecutionAuthority::CreditInterrupt(credit)) => {
-                credit.require_queue_window()
-            }
-            _ => Err(AccessError::RevalidationRequired.into()),
-        }
+        let remaining = self
+            .deadline
+            .saturating_duration_since(tokio::time::Instant::now())
+            .as_nanos();
+        current_turn_authority(
+            &self.authority,
+            remaining,
+            |authorized| authorized.decision.require(self.capability).map_err(ResourceAccessError::from),
+            CreditExecution::require_queue_window,
+            AccessError::RevalidationRequired.into(),
+        )
     }
 
     pub fn require_envelope(
@@ -463,49 +457,31 @@ impl CommandExecutionFence {
 
     /// The store supplies this aggregate from its own current transaction. This
     /// also refuses ID reuse, moved ancestry and changed pinned Agent profiles.
-    // formal: open — Check policy, scope and ancestry, then enforce the committed credit target when present. Scope validation and the current authority callback remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_authority
+    // formal: no decision — Pass the exact snapshots and existing scope and lineage checks to cma_operation_runner::fenced_timeout::turn_authority_rules::validate_turn_snapshot.
     pub fn validate_snapshot(
         &self,
         snapshot: &ResourceAccessSnapshot,
     ) -> Result<(), ResourceAccessError> {
-        self.require_current()?;
-        let original = self.issuing_snapshot();
-        let expected = original.fence();
-        let observed = snapshot.fence();
-        let policy = AuthorityCheck::Policy {
-            original: PolicyStamp {
-                sandbox: expected.sandbox_id.as_str(),
-                created_at: &expected.sandbox_created_at,
-                revision: expected.policy_revision,
-            },
-            current: PolicyStamp {
-                sandbox: observed.sandbox_id.as_str(),
-                created_at: &observed.sandbox_created_at,
-                revision: observed.policy_revision,
-            },
-        };
-        if turn_authority(policy) != AuthorityStep::ReadScope {
-            return Err(ResourceAccessStoreError::Conflict.into());
-        }
-        let observed_scope = snapshot.scope(&self.target())?;
-        let original_scope = original.scope(&self.target())?;
-        let scope = AuthorityCheck::Scope {
-            exact: turn_scope(scope_stamp(&original_scope), scope_stamp(&observed_scope)),
-        };
-        if turn_authority(scope) != AuthorityStep::CheckLineage {
-            return Err(ResourceAccessStoreError::Conflict.into());
-        }
-        let lineage = AuthorityCheck::Lineage {
-            exact: same_ancestry(&original.lineage, &snapshot.lineage),
-            credit: matches!(self.authority, ExecutionAuthority::CreditInterrupt(_)),
-        };
-        match (turn_authority(lineage), &self.authority) {
-            (AuthorityStep::Accept, ExecutionAuthority::Resource(_)) => Ok(()),
-            (AuthorityStep::Credit, ExecutionAuthority::CreditInterrupt(credit)) => {
-                credit.require_target(snapshot)
-            }
-            _ => Err(ResourceAccessStoreError::Conflict.into()),
-        }
+        validate_turn_snapshot(
+            &self.authority,
+            self.require_current(),
+            || (snapshot_policy(self.issuing_snapshot()), snapshot_policy(snapshot)),
+            || snapshot.scope(&self.target()).map_err(ResourceAccessError::from),
+            || self.issuing_snapshot().scope(&self.target()).map_err(ResourceAccessError::from),
+            |original, observed| turn_scope(scope_stamp(&original), scope_stamp(&observed)),
+            || same_ancestry(&self.issuing_snapshot().lineage, &snapshot.lineage),
+            |credit| credit.require_target(snapshot),
+            ResourceAccessStoreError::Conflict.into(),
+        )
+    }
+}
+
+// formal: no decision — Borrow the actual policy coordinates for cma_operation_runner::fenced_timeout::turn_authority_rules::validate_turn_snapshot.
+fn snapshot_policy(snapshot: &ResourceAccessSnapshot) -> SnapshotPolicy<'_> {
+    SnapshotPolicy {
+        sandbox: snapshot.lineage.sandbox.id.as_str(),
+        created_at: &snapshot.lineage.sandbox.created_at,
+        revision: snapshot.policy.as_ref().map(|policy| policy.revision),
     }
 }
 

@@ -2140,4 +2140,34 @@ pub fn check_turn_answer_context(check: AnswerContextCheck<'_>) {
         && parse == (Parse { turn: 7, value: "12" }) && failed is Invalid && exact == Validate(12) && padded is Invalid;
     assert(witnessed); // checks turn_answer_context_result with turn_client::check_turn_answer_context in fenced_timeout::turn::answer_context_retains_only_the_explicit_original_decimal
 }
+
+pub fn check_turn_claimed_ledger<T, E>(check: ClaimedLedger<T, E>) {
+    use ClaimedLedger::*;
+    let ghost before = check;
+    let result = turn_claimed_ledger(check);
+    let valid = turn_claimed_ledger::<u64, u8>(Validated { validation: Ok(()), value: 29 });
+    let corrupt = turn_claimed_ledger::<u64, u8>(Validated { validation: Err(1), value: 29 });
+    let absent = turn_claimed_ledger::<u64, u8>(Lease(None));
+    let exact = turn_claimed_ledger::<u64, u8>(Lease(Some(7)));
+    let held = turn_claimed_ledger::<u64, u8>(Held { validation: Ok(()), claim: 13, dispatched: false });
+    let bound = turn_claimed_ledger::<u64, u8>(Held { validation: Ok(()), claim: 13, dispatched: true });
+    let stale = turn_claimed_ledger::<u64, u8>(Held { validation: Err(2), claim: 13, dispatched: false });
+    let edited = turn_claimed_ledger::<u64, u8>(Effective(Ok(17)));
+    let invalid = turn_claimed_ledger::<u64, u8>(Effective(Err(3)));
+    let ghost correct = match before {
+        Validated { validation, value } => (result == Ok(value) <==> validation is Ok)
+            && (result == Err(ClaimedLedgerRefusal::Corrupt) <==> validation is Err),
+        Lease(claim) => (result is Ok <==> claim is Some)
+            && (result == Err(ClaimedLedgerRefusal::Conflict) <==> claim is None),
+        Held { validation, claim, dispatched } => (result == Ok(claim) <==> validation is Ok && !dispatched)
+            && (result == Err(ClaimedLedgerRefusal::Conflict) <==> validation is Err || dispatched),
+        Effective(value) => (result is Ok <==> value is Ok)
+            && (result == Err(ClaimedLedgerRefusal::Conflict) <==> value is Err),
+    };
+    let ghost witness = correct && valid == Ok(29) && corrupt == Err(ClaimedLedgerRefusal::Corrupt)
+        && absent == Err(ClaimedLedgerRefusal::Conflict) && exact == Ok(7) && held == Ok(13)
+        && bound == Err(ClaimedLedgerRefusal::Conflict) && stale == Err(ClaimedLedgerRefusal::Conflict)
+        && edited == Ok(17) && invalid == Err(ClaimedLedgerRefusal::Conflict);
+    assert(witness); // checks turn_claimed_ledger_result with turn_client::check_turn_claimed_ledger in fenced_timeout::turn::claimed_ledger_returns_the_original_claim_and_effective_command
+}
 }

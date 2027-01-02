@@ -1,3 +1,4 @@
+use cma_operation_runner::fenced_timeout::turn_worker_rules::turn_prompt_cooldown;
 use super::*;
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_acquisition, turn_ownership, AcquisitionReply, AcquisitionStep, OwnershipCheck, OwnershipStep,
@@ -15,24 +16,21 @@ pub(super) enum WriteScope {
 
 impl WriteScope {
     // Avoid taking and releasing the same claim while a heartbeat is due.
-    // formal: open — Only a current owner of a message reads the prompt window. The live heartbeat check and exact deadline pacing are separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_ownership
+    // formal: no decision — Borrow the actual owner and preserve the original Message, heartbeat and cooldown in cma_operation_runner::fenced_timeout::turn_worker_rules::turn_prompt_cooldown.
     pub(super) fn prompt_cooldown(&self, candidate: &AdmittedAgentCommand) -> Option<Duration> {
-        let owned = matches!(self, Self::Owned(_));
-        let message = matches!(candidate.receipt.envelope.command, AgentCommand::Message { .. });
-        let check = OwnershipCheck::Prompt { owned, message, can_start: None };
-        if turn_ownership(check) != OwnershipStep::CheckPrompt {
-            return None;
-        }
-        let Self::Owned(owner) = self else {
-            return None;
+        let owner = match self {
+            Self::Ledger => None,
+            Self::Owned(owner) => Some(owner.as_ref()),
         };
-        let check = OwnershipCheck::Prompt { owned, message, can_start: Some(owner.can_start_prompt()) };
-        (turn_ownership(check) == OwnershipStep::Cooldown).then(|| {
-            unclaimed_cooldown(
+        turn_prompt_cooldown(
+            owner,
+            matches!(candidate.receipt.envelope.command, AgentCommand::Message { .. }),
+            Authority::can_start_prompt,
+            || unclaimed_cooldown(
                 candidate,
                 Duration::from_millis(crate::agent_ownership::HEARTBEAT_INTERVAL_MS),
-            )
-        })
+            ),
+        )
     }
 
     pub(super) async fn run<T>(

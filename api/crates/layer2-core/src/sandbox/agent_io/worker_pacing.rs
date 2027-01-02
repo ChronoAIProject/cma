@@ -1,5 +1,6 @@
+use cma_operation_runner::fenced_timeout::turn_worker_rules::turn_prepare_delay;
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_pacing, turn_preparation, PacingInput, PacingStep, PreparationCheck, PreparationStep,
+    turn_pacing, PacingInput, PacingStep,
 };
 
 use super::{
@@ -91,23 +92,20 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
     }
 }
 
-// formal: open — Select the fast delay before sampling admission age. The retained command priority and the wall-clock parse remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_preparation
+// formal: no decision — Pass the original actor, source, queue priority and lazy age observation to cma_operation_runner::fenced_timeout::turn_worker_rules::turn_prepare_delay.
 pub(super) fn prepare_recheck_delay(current: &AdmittedAgentCommand) -> Duration {
-    let delay = PreparationCheck::Delay {
-        channel_actor: matches!(current.receipt.envelope.actor, AgentActor::Channel { .. }),
-        channel_source: current.receipt.envelope.source.kind == AgentSourceKind::Channel,
-        priority: current.queue_priority().0,
-    };
-    if turn_preparation::<()>(delay) == PreparationStep::Fast {
-        Duration::from_millis(250)
-    } else {
-        api_message_recheck_delay(
+    turn_prepare_delay(
+        matches!(current.receipt.envelope.actor, AgentActor::Channel { .. }),
+        current.receipt.envelope.source.kind == AgentSourceKind::Channel,
+        current.queue_priority().0,
+        Duration::from_millis(250),
+        || api_message_recheck_delay(
             &current.receipt.envelope,
             &current.receipt.admitted_at,
             &current.queue_deadline,
             &now_rfc3339(),
-        )
-    }
+        ),
+    )
 }
 
 pub(super) async fn bounded<T>(

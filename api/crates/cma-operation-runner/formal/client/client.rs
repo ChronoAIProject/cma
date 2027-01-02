@@ -988,3 +988,7 @@ mod cold_home_marker_observation_client;
 
 #[path = "provision_bootstrap_inputs_client.rs"]
 mod provision_bootstrap_inputs_client;
+
+mod turn_record_client;
+mod turn_authority_client;
+mod turn_worker_client;

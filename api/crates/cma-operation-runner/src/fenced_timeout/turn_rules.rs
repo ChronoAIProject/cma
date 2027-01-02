@@ -4061,3 +4061,33 @@ pub fn turn_answer_context(check: AnswerContextCheck<'_>) -> AnswerContextStep<'
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimedLedger<T, E> {
+    Validated { validation: Result<(), E>, value: T },
+    Lease(Option<T>),
+    Held { validation: Result<(), E>, claim: T, dispatched: bool },
+    Effective(Result<T, E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimedLedgerRefusal {
+    Corrupt,
+    Conflict,
+}
+
+// Rule — Preserve the actual held claim and effective command, and return the original refusal class at each stage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures turn_claimed_ledger_result(&check, result),
+))]
+pub fn turn_claimed_ledger<T, E>(check: ClaimedLedger<T, E>) -> Result<T, ClaimedLedgerRefusal> {
+    match check {
+        ClaimedLedger::Validated { validation: Ok(()), value } => Ok(value),
+        ClaimedLedger::Validated { validation: Err(_), .. } => Err(ClaimedLedgerRefusal::Corrupt),
+        ClaimedLedger::Lease(Some(claim)) => Ok(claim),
+        ClaimedLedger::Held { validation: Ok(()), claim, dispatched: false } => Ok(claim),
+        ClaimedLedger::Effective(Ok(command)) => Ok(command),
+        _ => Err(ClaimedLedgerRefusal::Conflict),
+    }
+}

@@ -9,6 +9,7 @@ use cma_sandbox_domain::owner_pause::{
     CreditPauseSnapshot,
 };
 
+use cma_operation_runner::fenced_timeout::turn_authority_rules::credit_turn_window;
 use crate::Authorization;
 
 use super::super::{AdmittedAgentCommand, AgentCommand};
@@ -69,15 +70,16 @@ impl ResourceAccessService {
 }
 
 impl CreditExecution {
-    // formal: blocked — Read the wall clock and parse the original queue deadline. | Clock and external Access rule | Pass both observed times to credit_interrupt_queue_open and refuse an expired or invalid window. | sandbox::agent_io::execution_authority::credit_interrupt::tests::credit_queue_window_refuses_expired_or_invalid_deadlines
+    // formal: no decision — Supply the exact two parsed times and cma_access::credit_interrupt::credit_interrupt_queue_open to cma_operation_runner::fenced_timeout::turn_authority_rules::credit_turn_window.
     pub(super) fn require_queue_window(&self) -> Result<(), ResourceAccessError> {
-        if !credit_interrupt_queue_open(
-            crate::seconds_from_rfc3339(&crate::now_rfc3339()),
-            crate::seconds_from_rfc3339(&self.command.queue_deadline),
-        ) {
-            return Err(AccessError::RevalidationRequired.into());
-        }
-        Ok(())
+        let now = crate::seconds_from_rfc3339(&crate::now_rfc3339());
+        let deadline = crate::seconds_from_rfc3339(&self.command.queue_deadline);
+        credit_turn_window(
+            now,
+            deadline,
+            credit_interrupt_queue_open(now, deadline),
+            AccessError::RevalidationRequired.into(),
+        )
     }
 
     // formal: blocked — Re-read the committed reservation before refreshing the original target. | Async resource store | Require the complete reservation to match before requesting a snapshot for its payer and command target. | sandbox::agent_io::execution_authority::credit_interrupt::tests::credit_authority_refresh_reads_the_original_reservation_and_target
@@ -328,6 +330,32 @@ mod tests {
                 Err(AccessError::RevalidationRequired.into())
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fence_revalidates_the_issued_policy_and_credit_target_before_use() {
+        let credit = fixture();
+        let snapshot = credit.snapshot.clone();
+        let fence = CommandExecutionFence {
+            envelope: credit.command.receipt.envelope.clone(),
+            authority: ExecutionAuthority::CreditInterrupt(credit),
+            pending_interrupt: None,
+            capability: ResourceCapability::OperateAgent,
+            deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+        };
+        assert_eq!(fence.require_current(), Ok(()));
+        assert_eq!(fence.validate_snapshot(&snapshot), Ok(()));
+        let conflict = Err(ResourceAccessStoreError::Conflict.into());
+        let mut changed = snapshot.clone();
+        changed.policy.as_mut().unwrap().revision += 1;
+        assert_eq!(fence.validate_snapshot(&changed), conflict);
+        changed = snapshot.clone();
+        changed.lineage.agent.as_mut().unwrap().conversation.active_turn = Some(8);
+        assert_eq!(fence.validate_snapshot(&changed), conflict);
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        let expired = Err(AccessError::RevalidationRequired.into());
+        assert_eq!(fence.require_current(), expired);
+        assert_eq!(fence.validate_snapshot(&changed), expired);
     }
 
     struct CreditStore {

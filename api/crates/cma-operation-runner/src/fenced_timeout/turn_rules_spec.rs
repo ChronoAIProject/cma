@@ -1390,4 +1390,23 @@ pub open spec fn turn_answer_context_result(
         }
     }
 }
+
+pub open spec fn turn_claimed_ledger_result<T, E>(
+    check: &ClaimedLedger<T, E>, result: Result<T, ClaimedLedgerRefusal>,
+) -> bool {
+    match check {
+        ClaimedLedger::Validated { validation, value } =>
+            (validation is Ok && result == Ok(*value))
+                || (validation is Err && result == Err(ClaimedLedgerRefusal::Corrupt)),
+        ClaimedLedger::Lease(claim) =>
+            (claim matches Some(value) && result == Ok(*value))
+                || (claim is None && result == Err(ClaimedLedgerRefusal::Conflict)),
+        ClaimedLedger::Held { validation, claim, dispatched } =>
+            (validation is Ok && !*dispatched && result == Ok(*claim))
+                || ((validation is Err || *dispatched) && result == Err(ClaimedLedgerRefusal::Conflict)),
+        ClaimedLedger::Effective(value) =>
+            (value matches Ok(command) && result == Ok(*command))
+                || (value is Err && result == Err(ClaimedLedgerRefusal::Conflict)),
+    }
+}
 }

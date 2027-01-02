@@ -468,6 +468,64 @@ async fn changed_turn_rejects_a_claimed_control_without_touching_the_new_turn() 
 }
 
 #[tokio::test]
+async fn claimed_input_forwards_the_edited_message_and_refuses_retained_dispatch() {
+    use layer3_adapter::ConversationInput;
+
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    let original = admit(&store, &agent, &parent, "edited-claim", AgentCommand::message("original")).await;
+    let mut edit = reservation(&agent, &parent, "edit-request");
+    edit.envelope.command = AgentCommand::Interrupt;
+    edit.envelope.request_fingerprint = edit.envelope.command.fingerprint().unwrap();
+    edit.response_id = None;
+    edit.admitted_at = original.receipt.admitted_at.clone();
+    edit.queue_deadline = original.queue_deadline.clone();
+    let outcome = store.edit_queued_input(QueuedInputReservation {
+        cancellation: QueuedCancellationReservation {
+            command: edit,
+            observed_agent: agent.clone().into(),
+            target: QueuedCancellationTarget {
+                response_id: original.receipt.response_id.clone().unwrap(),
+                source_command_id: original.receipt.envelope.command_id.clone(),
+                expected_command_revision: original.revision,
+            },
+        },
+        text: "edited payload".into(),
+    }).await.unwrap();
+    assert!(matches!(outcome, QueuedInputOutcome::Applied(_)));
+    let now = crate::now_rfc3339();
+    let live = store.claim_next_command(request(&agent, "worker", &now)).await.unwrap().unwrap();
+    assert_eq!(live.receipt, original.receipt);
+    let (sender, inputs) = recording_sender(Ok(()));
+    let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
+    let service = AgentOperationService::new(store.clone(), registry.clone());
+
+    let mut bound = live.clone();
+    bound.status = AgentResponseStatus::InProgress;
+    bound.work.dispatch = Some(CommandDispatch {
+        claim: live.work.lease.as_ref().unwrap().claim.clone(),
+        operation_sequence: 1,
+        turn_sequence: 2,
+        runtime_generation: 3,
+        fenced_at: now,
+        delivery: AgentOperationDelivery::DispatchFenced,
+    });
+    bound.validate().unwrap();
+    assert_eq!(
+        service.execute_claimed_command(&owner(), &bound).await,
+        Err(AgentOperationError::Conflict),
+    );
+    assert_eq!(registry.resolutions(), 0);
+    assert!(inputs.lock().unwrap().is_empty());
+
+    service.execute_claimed_command(&owner(), &live).await.unwrap();
+    assert!(matches!(inputs.lock().unwrap().as_slice(),
+        [ConversationInput::RecoverablePrompt {content, ..}] if prompt_text(content) == "edited payload"));
+    let stored = store.get_command(&original.receipt.envelope.command_id).await.unwrap().unwrap();
+    assert_eq!(stored.receipt, original.receipt);
+    assert_eq!(stored.work.dispatch.unwrap().claim, live.work.lease.unwrap().claim);
+}
+
+#[tokio::test]
 async fn expired_or_replaced_claim_never_reaches_runtime() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;

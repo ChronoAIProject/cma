@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -4088,3 +4088,3 @@
+         ClaimedLedger::Lease(Some(claim)) => Ok(claim),
+-        ClaimedLedger::Held { validation: Ok(()), claim, dispatched: false } => Ok(claim),
++        ClaimedLedger::Held { validation: Ok(()), claim, .. } => Ok(claim),
+         ClaimedLedger::Effective(Ok(command)) => Ok(command),

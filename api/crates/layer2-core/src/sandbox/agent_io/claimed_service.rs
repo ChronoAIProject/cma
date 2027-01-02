@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_claim_access, ClaimAccess, ClaimAccessStep, TurnOwner,
+    turn_claim_access, turn_claimed_ledger, ClaimAccess, ClaimAccessStep, ClaimedLedger, TurnOwner,
 };
 
 use crate::sandbox::{AgentMessageOutcome, AgentOperationError, AgentOperationService};
@@ -107,39 +107,30 @@ impl AgentOperationService {
     }
 }
 
-// formal: open — Preserve corruption from the complete ledger validation. The retained row and input validation remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_claim_access
+// formal: open — Map the actual validation result through the claimed ledger rule. | cma_operation_runner::fenced_timeout::turn_rules::turn_claimed_ledger
 fn validate_ledger(command: &AdmittedAgentCommand) -> Result<(), AgentOperationError> {
-    let ledger = ClaimAccess::Ledger { valid: command.validate().is_ok() };
-    if turn_claim_access(ledger) != ClaimAccessStep::CheckAuthority {
-        return Err(AgentOperationError::Corrupt("command ledger is invalid".into()));
-    }
-    Ok(())
+    turn_claimed_ledger(ClaimedLedger::Validated { validation: command.validate(), value: () })
+        .map_err(|_| AgentOperationError::Corrupt("command ledger is invalid".into()))
 }
 
-// formal: open — Check lease presence and the retained dispatch around current-claim validation. Full ledger validation and the wall-clock parse remain separate inputs. | cma_operation_runner::fenced_timeout::turn_rules::turn_claim_access
+// formal: open — Determine lease presence before sampling time and validate the original retained claim before inspecting dispatch. | cma_operation_runner::fenced_timeout::turn_rules::turn_claimed_ledger
 fn claim_for_execution(command: &AdmittedAgentCommand) -> Result<&CommandClaim, AgentOperationError> {
-    let lease = ClaimAccess::Lease { present: command.work.lease.is_some() };
-    if turn_claim_access(lease) != ClaimAccessStep::CheckLease {
-        return Err(AgentOperationError::Conflict);
-    }
-    let claim = command.work.lease.as_ref().map(|lease| &lease.claim)
-        .ok_or(AgentOperationError::Conflict)?;
-    let held = ClaimAccess::Held {
-        valid: command.require_claim(claim, &now_rfc3339()).is_ok(),
+    let lease = ClaimedLedger::<_, super::CommandLedgerError>::Lease(
+        command.work.lease.as_ref().map(|lease| &lease.claim),
+    );
+    let claim = turn_claimed_ledger(lease)
+        .map_err(|_| AgentOperationError::Conflict)?;
+    let checked = ClaimedLedger::Held {
+        validation: command.require_claim(claim, &now_rfc3339()),
+        claim,
         dispatched: command.work.dispatch.is_some(),
     };
-    if turn_claim_access(held) != ClaimAccessStep::Fund {
-        return Err(AgentOperationError::Conflict);
-    }
-    Ok(claim)
+    turn_claimed_ledger(checked)
+        .map_err(|_| AgentOperationError::Conflict)
 }
 
-// formal: open — Map an invalid effective input to Conflict. The retained edit, canonical input and command-kind checks still decide the effective command. | cma_operation_runner::fenced_timeout::turn_rules::turn_claim_access
+// formal: open — Preserve the complete effective command returned by the retained edit validator. | cma_operation_runner::fenced_timeout::turn_rules::turn_claimed_ledger
 fn effective_input(command: &AdmittedAgentCommand) -> Result<AgentCommand, AgentOperationError> {
-    let input = command.effective_command();
-    let check = ClaimAccess::Effective { valid: input.is_ok() };
-    if turn_claim_access(check) != ClaimAccessStep::Execute {
-        return Err(AgentOperationError::Conflict);
-    }
-    input.map_err(|_| AgentOperationError::Conflict)
+    turn_claimed_ledger(ClaimedLedger::Effective(command.effective_command()))
+        .map_err(|_| AgentOperationError::Conflict)
 }
