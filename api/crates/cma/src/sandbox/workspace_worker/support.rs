@@ -19,7 +19,7 @@ use layer3_adapter::{
 };
 use std::time::{Duration, SystemTime};
 
-// formal: blocked — Sample the absolute effect budget through the standard clock after the Runner selects the admitted deadline. | Platform clock | Only an executing numbered lease with a representable deadline takes the single clock sample. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
+// formal: blocked — Sample the absolute effect budget through the standard clock after the Runner selects the admitted deadline. | Platform clock | Only an executing numbered lease with a representable deadline takes the single clock sample. | sandbox::workspace_worker::support::tests::workspace_effect_budget_samples_only_an_executing_future_deadline
 pub(super) fn workspace_effect_budget(
     lease: &ActiveOpLease,
 ) -> Result<Duration, SandboxStoreError> {

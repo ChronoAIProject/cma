@@ -133,7 +133,7 @@ impl Workspace {
         "Resume the Sandbox, then retry Delete workspace.";
 
     /// Bind profile-origin admission to the exact slot in the parent snapshot.
-    // formal: blocked — Match the profile at the stored origin index. | cross-crate call | Sandbox Domain proves workspace_profile_slot_matches. This function passes the stored slot and the profile identity. | sandbox::store::memory::agent_admission_tests::bootstrap::bootstrap_admission_reserves_one_real_agent_and_unresolved_worktree_before_runtime
+    // formal: blocked — Match the profile at the stored origin index. | cross-crate call | Sandbox Domain proves workspace_profile_slot_matches. This function passes the stored slot and the profile identity. | sandbox::workspace::tests::origin_matches_sandbox_profile_uses_the_stored_slot
     pub fn origin_matches_sandbox_profile(&self, sandbox: &Sandbox) -> bool {
         workspace_profile_slot_matches(
             &sandbox.profile.content.workspace_profiles,

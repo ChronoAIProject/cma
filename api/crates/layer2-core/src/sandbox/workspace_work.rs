@@ -54,7 +54,7 @@ impl WorkspaceWorkState {
         }
     }
 
-    // formal: blocked — Rust trim supplies the existing Unicode whitespace rule, then the state installs the selected write. | create_workspace_claim_orders_through_memory_store
+    // formal: blocked — Install the exact ordinary_write selection. | Legacy Workspace work state | Only a valid holder, later expiry and available fence install the ordinary lease. | sandbox::workspace_work::tests::claim_installs_a_later_expiry_and_refuses_blank_or_exhausted_input
     pub(super) fn claim(
         &mut self,
         holder: String,
