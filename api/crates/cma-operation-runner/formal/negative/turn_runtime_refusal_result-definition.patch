@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_recovery_spec.rs
++++ b/src/fenced_timeout/turn_delivery_recovery_spec.rs
+@@ -12,3 +12,3 @@
+         TurnRuntimeRefusalStep::Ambiguous => unknown_write,
+-        TurnRuntimeRefusalStep::PreWrite => !funded_refusal && !proof_of_write && !unknown_write,
++        TurnRuntimeRefusalStep::PreWrite => !proof_of_write && !unknown_write,
+     }
