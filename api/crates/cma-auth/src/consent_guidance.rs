@@ -48,7 +48,7 @@ pub struct Names {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub enum LinkRequest {
+pub enum LinkRequest<'a> {
     Receipt {
         current: bool,
         missing: bool,
@@ -74,10 +74,10 @@ pub enum LinkRequest {
         names: Names,
     },
     Stored {
-        count: usize,
+        names: &'a [String],
+        services: &'a [String],
         path: bool,
         fragment: bool,
-        ordered: bool,
         apps: usize,
         pairs: usize,
     },
@@ -101,7 +101,7 @@ pub enum LinkAction {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures consent_destination_rule(url, request, result)
 ))]
-pub fn consent_destination(url: Option<Destination>, request: LinkRequest) -> LinkAction {
+pub fn consent_destination(url: Option<Destination>, request: LinkRequest<'_>) -> LinkAction {
     use LinkAction::*;
     let secure = match url {
         Some(u) => u.https && u.host && !u.username && !u.password,
@@ -144,25 +144,43 @@ pub fn consent_destination(url: Option<Destination>, request: LinkRequest) -> Li
             }
         }
         LinkRequest::Stored {
-            count,
+            names,
+            services,
             path,
             fragment,
-            ordered,
             apps,
             pairs,
         } => {
-            if secure
-                && path
-                && !fragment
-                && ordered
-                && apps == 1
-                && pairs > 0
-                && pairs - 1 == count
+            if !secure
+                || !path
+                || fragment
+                || apps != 1
+                || pairs == 0
+                || pairs - 1 != names.len()
+                || services.len() != names.len()
             {
-                Use
-            } else {
-                NamesOnly
+                return NamesOnly;
             }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant i <= names.len(),
+                    request == (LinkRequest::Stored { names, services, path, fragment, apps, pairs }),
+                    names.len() == services.len(),
+                    forall |j: int| 0 <= j < i ==> (#[trigger] names@[j])@ == services@[j]@,
+                decreases names.len() - i,
+            ))]
+            while i < names.len() {
+                if names[i].as_str() != services[i].as_str() {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        assert(names@[i as int]@ != services@[i as int]@);
+                        assert(!(forall |j: int| 0 <= j < names@.len() ==> (#[trigger] names@[j])@ == services@[j]@));
+                    }
+                    return NamesOnly;
+                }
+                i += 1;
+            }
+            Use
         }
         LinkRequest::Provider if secure => Use,
         LinkRequest::Application { client: true } if secure => Build,

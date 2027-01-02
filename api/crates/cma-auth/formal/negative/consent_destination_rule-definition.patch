@@ -1,9 +1,9 @@
 --- a/src/consent_guidance_spec.rs
 +++ b/src/consent_guidance_spec.rs
-@@ -53,4 +53,4 @@
-                 && pairs as int == count as int + 1;
+@@ -55,4 +55,4 @@
+                 && pairs as int == names@.len() + 1;
 -            &&& result is Use <==> exact
 -            &&& result is NamesOnly <==> !exact
-+            &&& result is Use ==> exact || pairs as int > count as int + 1
-+            &&& result is NamesOnly ==> !exact
++            &&& exact ==> result is Use
++            &&& !exact ==> result is NamesOnly || (pairs as int > names@.len() + 1 && result is Use)
          },

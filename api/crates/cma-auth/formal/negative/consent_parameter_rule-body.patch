@@ -1,6 +1,6 @@
 --- a/src/consent_guidance.rs
 +++ b/src/consent_guidance.rs
-@@ -161,3 +161,3 @@
+@@ -210,3 +210,3 @@
          QueryField::Service
 -    } else if key == "app" && !value.is_empty() {
 +    } else if key == "app" {

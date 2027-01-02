@@ -25,7 +25,7 @@ fn current<'a>(lease: &ActiveOpLease, row: &'a Document) -> Option<&'a Document>
     .then_some(value)
 }
 
-// formal: blocked — Read the names on a current missing receipt before looking up its optional link. | cross-crate call | cma-auth proves consent_guidance::consent_destination. CMA passes the receipt identity, state, name count, contents and ordering. | store::agent_receiver_pause::replacement_tests::stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control
+// formal: blocked — Read the names on a current missing receipt before looking up its optional link. | cross-crate call | cma-auth proves access_gap::key_access for the operation and origin in KeyObservation::Identity and consent_guidance::consent_destination for the current receipt, state and name facts. | store::agent_receiver_pause::replacement_tests::stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control
 pub(in crate::store) fn guidance(
     lease: &ActiveOpLease,
     row: &Document,
@@ -58,7 +58,7 @@ pub(in crate::store) fn guidance(
     Some((services, link))
 }
 
-// formal: blocked — Check the original text before parsing and keep only the exact app and ordered services. | cross-crate call | cma-auth proves consent_guidance::consent_destination and consent_guidance::consent_parameter. CMA passes the byte length, service count, control characters, URL parts and query pairs. | store::agent_receiver_pause::replacement_tests::stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control
+// formal: blocked — Check the original text before parsing and keep only the exact app and ordered services. | cross-crate call | cma-auth proves consent_guidance::consent_destination and consent_guidance::consent_parameter. CMA passes the raw text facts, URL parts, stored names, decoded service values in query order and app and pair counts. | store::agent_receiver_pause::replacement_tests::stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control
 fn stored_link(raw: &str, services: &[String]) -> Option<String> {
     use cma_auth::consent_guidance::{
         consent_destination, consent_parameter, Destination, LinkAction, LinkRequest, QueryField,
@@ -85,14 +85,16 @@ fn stored_link(raw: &str, services: &[String]) -> Option<String> {
         username: !url.username().is_empty(),
         password: url.password().is_some(),
     };
+    let linked: Vec<String> = url
+        .query_pairs()
+        .filter(|(k, v)| consent_parameter(k, v) == QueryField::Service)
+        .map(|(_, value)| value.into_owned())
+        .collect();
     let request = LinkRequest::Stored {
-        count: services.len(),
+        names: services,
+        services: &linked,
         path: url.path() == "/oauth-consent",
         fragment: url.fragment().is_some(),
-        ordered: url
-            .query_pairs()
-            .filter_map(|(k, v)| (consent_parameter(&k, &v) == QueryField::Service).then_some(v))
-            .eq(services.iter().map(String::as_str)),
         apps: url
             .query_pairs()
             .filter(|(k, v)| consent_parameter(k, v) == QueryField::Application)

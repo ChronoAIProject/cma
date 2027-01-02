@@ -315,14 +315,14 @@ pub enum ServiceRead {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReviewPoint {
+pub enum ReviewPoint<'a> {
     Start {
         offered: bool,
         provider: bool,
     },
     Owner {
-        present: bool,
-        same: bool,
+        owner: &'a str,
+        subject: Option<&'a str>,
         valid: bool,
     },
     Requirements {
@@ -372,7 +372,7 @@ pub enum ReviewAction {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures review_services_rule(point, result)
 ))]
-pub fn review_services(point: ReviewPoint) -> ReviewAction {
+pub fn review_services(point: ReviewPoint<'_>) -> ReviewAction {
     use ReviewAction::*;
     match point {
         ReviewPoint::Start { offered, provider } => {
@@ -383,11 +383,11 @@ pub fn review_services(point: ReviewPoint) -> ReviewAction {
             }
         }
         ReviewPoint::Owner {
-            present,
-            same,
+            owner,
+            subject,
             valid,
         } => {
-            if present && same && valid {
+            if matches!(subject, Some(id) if id == owner) && valid {
                 CheckCredential
             } else {
                 Unavailable

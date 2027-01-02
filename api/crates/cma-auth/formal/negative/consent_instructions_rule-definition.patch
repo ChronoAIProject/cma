@@ -1,6 +1,6 @@
 --- a/src/consent_guidance_spec.rs
 +++ b/src/consent_guidance_spec.rs
-@@ -71,3 +71,3 @@
+@@ -86,3 +86,3 @@
              &&& step is Create <==> person && create && !linked
 -            &&& step is AgreeAndSend <==> person && !create && linked
 +            &&& step is AgreeAndSend ==> person && !create && linked

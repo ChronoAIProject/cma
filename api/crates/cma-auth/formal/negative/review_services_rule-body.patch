@@ -1,6 +1,6 @@
 --- a/src/access_consent.rs
 +++ b/src/access_consent.rs
-@@ -431,3 +431,3 @@
+@@ -444,3 +444,3 @@
          } => {
 -            if !offered {
 +            if !offered && success {

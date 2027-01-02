@@ -22,7 +22,7 @@ struct ServiceClaims {
     allowed: Option<Vec<String>>,
 }
 
-// formal: no decision — Sample the clock and decode the two service claims from a live token.
+// formal: blocked — Read the clock and decode service claims only for an unexpired, nonblank token. | SystemTime and JSON decoding | SubjectAuthState::usable_tokens gates decoding. review_reuses_one_listing_across_one_renewal checks that access_consent::missing_names sees the renewed claims. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
 fn live_claims(row: &SubjectAuthState, now: impl FnOnce() -> SystemTime) -> Option<ServiceClaims> {
     let token = row.usable_tokens(now())?;
     let claims = oauth_commands::claims(token.access_token.expose());
@@ -50,7 +50,7 @@ fn missing(
     .map(|names| names.into_iter().cloned().collect())
 }
 
-// formal: core — Reject oversized text, controls and whitespace before parsing a provider link. | consent_guidance::consent_destination
+// formal: blocked — Check provider text before parsing and return no URL on a parse error. | reqwest::Url | consent_guidance::consent_destination checks length, controls and whitespace before URL parsing. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
 pub(super) fn parse_destination(raw: &str) -> Option<reqwest::Url> {
     let length = LinkRequest::Length {
         bytes: raw.len(),
@@ -71,7 +71,7 @@ pub(super) fn parse_destination(raw: &str) -> Option<reqwest::Url> {
 }
 
 // formal: core — Check the parsed URL under the requested link policy. | consent_guidance::consent_destination
-pub(super) fn destination(url: &reqwest::Url, request: LinkRequest) -> LinkAction {
+pub(super) fn destination(url: &reqwest::Url, request: LinkRequest<'_>) -> LinkAction {
     let facts = Destination {
         https: url.scheme() == "https",
         host: url.has_host(),
@@ -81,7 +81,7 @@ pub(super) fn destination(url: &reqwest::Url, request: LinkRequest) -> LinkActio
     consent_destination(Some(facts), request)
 }
 
-// formal: core — Replace service parameters on a usable base and recheck the encoded link. | consent_guidance::consent_destination
+// formal: blocked — Replace only service pairs and check the encoded URL again. | reqwest::Url | consent_guidance::consent_destination checks the names and destination. consent_guidance::consent_parameter classifies each pair before rewriting. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
 pub(super) fn named_link(base: &str, services: &BTreeSet<String>) -> Option<String> {
     let mut url = parse_destination(base)?;
     let names = Names {
@@ -109,7 +109,7 @@ pub(super) fn named_link(base: &str, services: &BTreeSet<String>) -> Option<Stri
     super::fetch::consent_link(url.as_str()).then(|| url.to_string())
 }
 
-// formal: core — Join the app path only on an accepted provider origin with a nonempty client. | consent_guidance::consent_destination
+// formal: blocked — Join the consent path and encode the client before adding service names. | reqwest::Url | consent_guidance::consent_destination checks the origin and client. A failed parse or join yields no link. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
 fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String> {
     let url = parse_destination(base)?;
     let request = LinkRequest::Application {
@@ -186,7 +186,7 @@ impl AuthState {
         }
     }
 
-    // formal: blocked — Validate the owner before sampling the credential clock and reuse the same listing after renewal. | async, HTTP | Decided by access_consent::review_services and access_consent::missing_names. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
+    // formal: blocked — Forward the observed row and token only at their requested steps and reuse the listing after renewal. | async, HTTP | SubjectAuthState::validate supplies validity through person_access::complete_row and fencing::SubjectFencing::validate. access_consent::review_services compares owner and subject before the clock. access_consent::missing_names checks the grant. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
     pub(super) async fn service_review(
         &self,
         owner: &SubjectId,
@@ -213,8 +213,8 @@ impl AuthState {
 
         let row = self.store.subject(owner).await.ok().flatten();
         let step = review_services(ReviewPoint::Owner {
-            present: row.is_some(),
-            same: row.as_ref().is_some_and(|r| r.subject == *owner),
+            owner: owner.as_str(),
+            subject: row.as_ref().map(|r| r.subject.as_str()),
             valid: row.as_ref().is_some_and(|r| r.validate().is_ok()),
         });
         let mut row = match (step, row) {

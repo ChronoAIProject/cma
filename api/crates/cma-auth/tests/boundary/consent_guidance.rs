@@ -131,20 +131,21 @@ fn links_are_bounded_and_stored_links_must_match_the_receipt() {
             Discard
         );
     }
-    let stored = |url, path, fragment, ordered, apps, pairs| {
+    let receipt: Vec<_> = (0..40).map(|i| format!("service-{i:02}")).collect();
+    let stored = |url, path, fragment, services: &[String], apps, pairs| {
         consent_destination(
             url,
             Stored {
-                count: names.count,
+                names: &receipt,
+                services,
                 path,
                 fragment,
-                ordered,
                 apps,
                 pairs,
             },
         )
     };
-    let exact = |url| stored(url, true, false, true, 1, 41);
+    let exact = |url| stored(url, true, false, &receipt, 1, 41);
     assert_eq!(exact(Some(good)), Use);
     assert_eq!(exact(None), NamesOnly);
     for url in [
@@ -168,19 +169,29 @@ fn links_are_bounded_and_stored_links_must_match_the_receipt() {
         assert_eq!(consent_destination(Some(url), Provider), Discard);
         assert_eq!(exact(Some(url)), NamesOnly);
     }
-    for (path, fragment, ordered, apps, pairs) in [
-        (false, false, true, 1, 41),
-        (true, true, true, 1, 41),
-        (true, false, false, 1, 41),
-        (true, false, true, 2, 41),
-        (true, false, true, 1, 42),
-        (true, false, true, 1, 0),
+    for (path, fragment, apps, pairs) in [
+        (false, false, 1, 41),
+        (true, true, 1, 41),
+        (true, false, 2, 41),
+        (true, false, 1, 42),
+        (true, false, 1, 0),
     ] {
         assert_eq!(
-            stored(Some(good), path, fragment, ordered, apps, pairs),
+            stored(Some(good), path, fragment, &receipt, apps, pairs),
             NamesOnly
         );
     }
+    let check = |services: &[String]| stored(Some(good), true, false, services, 1, 41);
+    let mut query = receipt.clone();
+    assert_eq!(check(&query), Use);
+    query.swap(38, 39);
+    assert_eq!(check(&query), NamesOnly);
+    query[39] = query[38].clone();
+    assert_eq!(check(&query), NamesOnly);
+    assert_eq!(check(&receipt[..39]), NamesOnly);
+    let mut longer = receipt.clone();
+    longer.push("extra".to_owned());
+    assert_eq!(check(&longer), NamesOnly);
 }
 
 #[test]

@@ -213,22 +213,20 @@ fn key_and_new_grant_reviews_keep_their_refusal_order() {
             );
         }
     }
-    for present in [false, true] {
-        for same in [false, true] {
-            for valid in [false, true] {
-                assert_eq!(
-                    review_services(Owner {
-                        present,
-                        same,
-                        valid
-                    }),
-                    if present && same && valid {
-                        CheckCredential
-                    } else {
-                        Unavailable
-                    }
-                );
-            }
+    for subject in [None, Some("Owner"), Some("owner "), Some("owner")] {
+        for valid in [false, true] {
+            assert_eq!(
+                review_services(Owner {
+                    owner: "owner",
+                    subject,
+                    valid,
+                }),
+                if subject == Some("owner") && valid {
+                    CheckCredential
+                } else {
+                    Unavailable
+                }
+            );
         }
     }
     for handle in [false, true] {

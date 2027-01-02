@@ -19,25 +19,27 @@ pub open spec fn connections<'a>(
 ) -> (Seq<ConnectionCandidate>, Seq<usize>, Seq<(usize, ConnectionCandidate)>, bool)
     decreases n,
 {
+    let evidence = exists |i: int| 0 <= i < n
+        && is_name((#[trigger] rows[i]).catalog_slug, slug) && rows[i].catalog_id is Some;
     if n == 0 {
-        (seq![], seq![], seq![], false)
+        (seq![], seq![], seq![], evidence)
     } else {
         let k = (n - 1) as int;
-        let (direct, indices, aliases, evidence) = connections(rows, slug, identity, k as nat);
+        let (direct, indices, aliases, _) = connections(rows, slug, identity, k as nat);
         let row = rows[k];
         let exact = row.id@ == slug@;
         let matched = exact || is_name(row.slug, slug);
         let source = if is_name(row.source, "personal") { ConnectionSource::Personal }
             else if is_name(row.source, "org") {
-                ConnectionSource::Organization { allowed: row.allowed == Some(true) }
+                ConnectionSource::Organization { allowed: row.allowed is Some && row.allowed->Some_0 }
             } else { ConnectionSource::Unspecified };
-        let candidate = ConnectionCandidate { exact_id: exact, active: row.active == Some(true), source };
+        let candidate = ConnectionCandidate { exact_id: exact, active: row.active is Some && row.active->Some_0, source };
         let alias = is_name(row.catalog_slug, slug) && row.catalog_id is Some;
         let official = alias && is_name(identity, row.catalog_id.unwrap());
         (if matched { direct.push(candidate) } else { direct },
          if matched { indices.push(k as usize) } else { indices },
          if official { aliases.push((k as usize, candidate)) } else { aliases },
-         evidence || alias)
+         evidence)
     }
 }
 
@@ -61,7 +63,7 @@ pub open spec fn official_id<'a>(catalog: Option<&[ListedService<'a>]>, slug: &s
     let matches = catalog_matches(entries, slug, entries.len());
     if matches.len() == 1 {
         let entry = entries[matches[0] as int];
-        if entry.id@.len() > 0 && entry.active == Some(true) { Some(entry.id) } else { None }
+        if entry.id@.len() > 0 && entry.active is Some && entry.active->Some_0 { Some(entry.id) } else { None }
     } else { None }
 }
 
@@ -111,9 +113,10 @@ pub open spec fn grant_trace(
         connection_choice_rule(rows, wanted[i], catalog, for_key, #[trigger] choices[i])
         && (i + 1 < choices.len() ==> choices[i] is Found)
     &&& match result {
-        Err(GrantStop::Empty) => false,
-        Err(GrantStop::Refused(i)) => i + 1 == choices.len() && choices.last() is Refuse,
-        Err(GrantStop::ReadCatalog) => choices.last() is ReadCatalog,
+        Err(stop) => {
+            ||| stop matches GrantStop::Refused(i) && i + 1 == choices.len() && choices.last() is Refuse
+            ||| stop is ReadCatalog && choices.last() is ReadCatalog
+        },
         Ok(routes) => {
             &&& choices.len() == wanted.len() && choices.last() is Found
             &&& routes@ == distinct_routes(choices).0
@@ -176,22 +179,23 @@ pub open spec fn missing_names_rule(
     }
 }
 
-pub open spec fn review_services_rule(point: ReviewPoint, result: ReviewAction) -> bool {
+pub open spec fn review_services_rule(point: ReviewPoint<'_>, result: ReviewAction) -> bool {
     match point {
         ReviewPoint::Start { offered, provider } => {
             &&& result is ReadOwner <==> offered && provider
             &&& result is Skip <==> !offered || !provider
         },
-        ReviewPoint::Owner { present, same, valid } => {
-            &&& result is CheckCredential <==> present && same && valid
-            &&& result is Unavailable <==> !present || !same || !valid
+        ReviewPoint::Owner { owner, subject, valid } => {
+            let exact = subject is Some && subject.unwrap()@ == owner@;
+            &&& result is CheckCredential <==> exact && valid
+            &&& result is Unavailable <==> !exact || !valid
         },
         ReviewPoint::Requirements { key, handle, empty } => {
             &&& result is Skip <==> !key && (!handle || empty)
             &&& result is ReadToken <==> key || (handle && !empty)
         },
         ReviewPoint::Credential { handle, empty, live, selected } => {
-            let usable = selected is None || (live && selected == Some(true));
+            let usable = selected is None || (live && selected is Some && selected->Some_0);
             let needs = handle && !empty;
             &&& result is Skip <==> usable && !needs
             &&& result is ReadConnections <==> usable && needs && live
@@ -207,9 +211,10 @@ pub open spec fn review_services_rule(point: ReviewPoint, result: ReviewAction) 
         },
         ReviewPoint::Scope { key, renewed, missing } => {
             let may_renew = !key && !renewed;
-            &&& result is Skip <==> missing == Some(false)
-            &&& result is Renew <==> may_renew && missing != Some(false)
-            &&& result is Name <==> !may_renew && missing == Some(true)
+            let covered = missing is Some && !missing->Some_0;
+            &&& result is Skip <==> covered
+            &&& result is Renew <==> may_renew && !covered
+            &&& result is Name <==> !may_renew && missing is Some && missing->Some_0
             &&& result is Unavailable <==> !may_renew && missing is None
         },
         ReviewPoint::Renewed { offered, success, same, handle } => {

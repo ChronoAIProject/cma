@@ -30,6 +30,20 @@ fn stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control() {
         read(&space),
         Some((vec!["model".to_owned()], Some(space.clone())))
     );
+
+    let ordered = format!("{link}&service=repo");
+    let reversed =
+        "https://issuer.example.test/oauth-consent?app=client&service=repo&service=model";
+    for (raw, expected) in [(ordered.as_str(), Some(ordered.clone())), (reversed, None)] {
+        let row = doc! { "op_key_access": {
+            "op_id": &lease.op_id, "origin": lease.originating_fence().to_string(),
+            "state": "missing", "services": ["model", "repo"], "consent_url": raw,
+        }};
+        assert_eq!(
+            guidance(&lease, &row),
+            Some((vec!["model".to_owned(), "repo".to_owned()], expected))
+        );
+    }
 }
 
 #[test]

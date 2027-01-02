@@ -8,7 +8,7 @@ pub open spec fn refusal_step_rule(guidance: bool, count: Option<usize>, result:
 }
 
 pub open spec fn consent_destination_rule(
-    url: Option<Destination>, request: LinkRequest, result: LinkAction,
+    url: Option<Destination>, request: LinkRequest<'_>, result: LinkAction,
 ) -> bool {
     let secure = url is Some && {
         let u = url.unwrap();
@@ -48,9 +48,11 @@ pub open spec fn consent_destination_rule(
             &&& result is ReplaceServices <==> usable
             &&& result is Discard <==> !usable
         },
-        LinkRequest::Stored { count, path, fragment, ordered, apps, pairs } => {
+        LinkRequest::Stored { names, services, path, fragment, apps, pairs } => {
+            let ordered = names@.len() == services@.len()
+                && forall |i: int| 0 <= i < names@.len() ==> (#[trigger] names@[i])@ == services@[i]@;
             let exact = secure && path && !fragment && ordered && apps == 1
-                && pairs as int == count as int + 1;
+                && pairs as int == names@.len() + 1;
             &&& result is Use <==> exact
             &&& result is NamesOnly <==> !exact
         },

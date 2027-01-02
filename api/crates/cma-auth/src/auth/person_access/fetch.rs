@@ -349,7 +349,7 @@ async fn bounded(mut response: Response) -> Result<Option<Zeroizing<Vec<u8>>>, r
     Ok(Some(bytes))
 }
 
-// formal: core — Check the original provider text before parsing and preserving its destination. | consent_guidance::consent_destination
+// formal: blocked — Reject an unparseable provider link before checking the parsed destination. | reqwest::Url | consent_guidance::consent_destination checks the original text and the parsed URL parts on either side of parsing. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
 pub(super) fn consent_link(link: &str) -> bool {
     use crate::consent_guidance::{LinkAction, LinkRequest};
     let Some(url) = super::services::parse_destination(link) else {

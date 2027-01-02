@@ -31,9 +31,28 @@ pub fn check_consent_destination() {
     assert(provider is Discard && stored is Parse && control is NamesOnly);
     let target = Destination { https: true, host: true, username: false, password: false };
     let replace = consent_destination(Some(target), LinkRequest::Named { names });
-    let extra = consent_destination(Some(target), LinkRequest::Stored {
-        count: names.count, path: true, fragment: false, ordered: true, apps: 1, pairs: 42,
+    let receipt = ["a".to_owned(), "b".to_owned()];
+    let query = ["a".to_owned(), "b".to_owned()];
+    let reversed = ["b".to_owned(), "a".to_owned()];
+    let accepted = consent_destination(Some(target), LinkRequest::Stored {
+        names: &receipt, services: &query, path: true, fragment: false, apps: 1, pairs: 3,
     });
+    let swapped = consent_destination(Some(target), LinkRequest::Stored {
+        names: &receipt, services: &reversed, path: true, fragment: false, apps: 1, pairs: 3,
+    });
+    let extra = consent_destination(Some(target), LinkRequest::Stored {
+        names: &receipt, services: &query, path: true, fragment: false, apps: 1, pairs: 4,
+    });
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        assert forall |i: int| 0 <= i < 2 implies (#[trigger] receipt@[i])@ == query@[i]@ by {
+            assert(i == 0 || i == 1);
+        }
+        assert(receipt@[0]@ != reversed@[0]@);
+    }
+    assert(accepted is Use);
+    assert(swapped is NamesOnly);
     assert(replace is ReplaceServices);
     assert(extra is NamesOnly); // checks consent_destination_rule with consent_guidance_client::check_consent_destination in consent_guidance::links_are_bounded_and_stored_links_must_match_the_receipt
 }
