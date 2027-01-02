@@ -134,12 +134,36 @@ impl SandboxHomeRestoreReceipt {
             invalid(),
         )?;
         let rosters = RestoreReceiptRosters {
-            covered_agents: &source.covered_agents.iter().map(AgentId::as_str).collect::<Vec<_>>(),
-            uncovered_agents: &source.uncovered_agents.iter().map(AgentId::as_str).collect::<Vec<_>>(),
-            missing_workspaces: &source.missing_workspaces.iter().map(WorkspaceId::as_str).collect::<Vec<_>>(),
-            missing_worktrees: &source.missing_worktrees.iter().map(WorktreeId::as_str).collect::<Vec<_>>(),
-            removed_agent_homes: &source.removed_agent_homes.iter().map(AgentId::as_str).collect::<Vec<_>>(),
-            removed_worktrees: &source.removed_worktrees.iter().map(WorktreeId::as_str).collect::<Vec<_>>(),
+            covered_agents: &source
+                .covered_agents
+                .iter()
+                .map(AgentId::as_str)
+                .collect::<Vec<_>>(),
+            uncovered_agents: &source
+                .uncovered_agents
+                .iter()
+                .map(AgentId::as_str)
+                .collect::<Vec<_>>(),
+            missing_workspaces: &source
+                .missing_workspaces
+                .iter()
+                .map(WorkspaceId::as_str)
+                .collect::<Vec<_>>(),
+            missing_worktrees: &source
+                .missing_worktrees
+                .iter()
+                .map(WorktreeId::as_str)
+                .collect::<Vec<_>>(),
+            removed_agent_homes: &source
+                .removed_agent_homes
+                .iter()
+                .map(AgentId::as_str)
+                .collect::<Vec<_>>(),
+            removed_worktrees: &source
+                .removed_worktrees
+                .iter()
+                .map(WorktreeId::as_str)
+                .collect::<Vec<_>>(),
         };
         if !restore_receipt_rosters_valid(rosters) {
             return Err(invalid());

@@ -1,10 +1,10 @@
 //! Durable identity for one complete sandbox recovery point.
 
+use std::collections::BTreeSet;
+
 use cma_sandbox_domain::retained_checkpoint_callers::{
     checked_checkpoint_history, checked_checkpoint_manifest,
 };
-use std::collections::BTreeSet;
-
 use cma_sandbox_domain::retained_checkpoint_validation::{
     checkpoint_conversation_valid, checkpoint_framed_length, checkpoint_history_presence,
     checkpoint_record_valid,
@@ -173,7 +173,11 @@ impl SandboxCheckpointRef {
             }
             previous_agent = Some(&conversation.agent_id);
         }
-        checked_checkpoint_manifest(self.canonical_digest(), &self.manifest_sha256, invalid_checkpoint())
+        checked_checkpoint_manifest(
+            self.canonical_digest(),
+            &self.manifest_sha256,
+            invalid_checkpoint(),
+        )
     }
 
     /// Verify the exact adapter receipt and conversation bytes used to seal this ref.
@@ -238,17 +242,20 @@ pub enum SandboxCheckpointPublication {
 }
 
 impl SandboxCheckpointHistory {
-    // formal: no decision — Apply cma_sandbox_domain::retained_checkpoint_validation::checkpoint_history_presence before reading either record, then validate latest and pass the exact previous result and both epochs to cma_sandbox_domain::retained_home_callers::checked_checkpoint_history. Case sandbox::checkpoint_tests::checkpoint_history_refuses_an_orphan_and_requires_strictly_increasing_epochs
+    // formal: no decision — Apply cma_sandbox_domain::retained_checkpoint_validation::checkpoint_history_presence before reading either record, then validate latest and pass the exact previous result and both epochs to cma_sandbox_domain::retained_checkpoint_callers::checked_checkpoint_history. Case sandbox::checkpoint_tests::checkpoint_history_refuses_an_orphan_and_requires_strictly_increasing_epochs
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if !checkpoint_history_presence(self.latest.is_some(), self.previous.is_some()) {
             return Err(invalid_checkpoint());
         }
-        let latest = self.latest.as_ref().map(|checkpoint| {
-            checkpoint.validate().map(|()| checkpoint.epoch)
-        }).transpose()?;
-        let previous = self.previous.as_ref().map(|checkpoint| {
-            (checkpoint.epoch, checkpoint.validate())
-        });
+        let latest = self
+            .latest
+            .as_ref()
+            .map(|checkpoint| checkpoint.validate().map(|()| checkpoint.epoch))
+            .transpose()?;
+        let previous = self
+            .previous
+            .as_ref()
+            .map(|checkpoint| (checkpoint.epoch, checkpoint.validate()));
         checked_checkpoint_history(latest, previous, invalid_checkpoint())
     }
 

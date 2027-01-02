@@ -1,14 +1,13 @@
 //! Restartable exports from an immutable disk without holding live writers.
 
+use cma_sandbox_domain::background_checkpoint_validation::{
+    background_capture_publication, background_capture_view, background_export_inputs,
+};
 use cma_sandbox_domain::retained_checkpoint_callers::{
-    background_checkpoint_facts_valid, checked_background_snapshot, checked_background_upload,
-    BackgroundCheckpointFacts,
+    BackgroundCheckpointFacts, background_checkpoint_facts_valid, checked_background_snapshot,
+    checked_background_upload,
 };
 use cma_sandbox_domain::retained_home_callers::checked_retained_pair;
-use cma_sandbox_domain::background_checkpoint_validation::{
-    background_capture_publication, background_capture_view,
-    background_export_inputs,
-};
 use layer3_adapter::{
     HomeSnapshotConversationIdentity, HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase,
     HomeSnapshotExportJobRequest, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
@@ -229,7 +228,10 @@ impl SandboxBackgroundCheckpoint {
         HomeSnapshotExportJobRequest::validate_image(&self.plan.image).map_err(|_| invalid())?;
         let snapshot = self.progress.snapshot.as_ref().map(|snapshot| {
             (
-                snapshot.receipt.validate_for(&self.plan.snapshot).map_err(|_| invalid()),
+                snapshot
+                    .receipt
+                    .validate_for(&self.plan.snapshot)
+                    .map_err(|_| invalid()),
                 snapshot.ready,
             )
         });
@@ -267,11 +269,16 @@ impl SandboxBackgroundCheckpoint {
         }
         let uploaded = checked_background_upload(
             self.progress.uploaded.as_ref(),
-            self.progress.job.as_ref().map(|job| job.phase == HomeSnapshotExportJobPhase::Ready),
+            self.progress
+                .job
+                .as_ref()
+                .map(|job| job.phase == HomeSnapshotExportJobPhase::Ready),
             invalid(),
         )?;
         if let Some(uploaded) = uploaded {
-            uploaded.validate_for(&self.export_request()?).map_err(|_| invalid())?;
+            uploaded
+                .validate_for(&self.export_request()?)
+                .map_err(|_| invalid())?;
         }
         if !background_capture_publication(
             self.progress.published,
