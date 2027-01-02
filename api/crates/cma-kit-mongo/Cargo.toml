@@ -115,6 +115,17 @@ check = "exports"
 text = "Outcomes of the session-bound writes for lifecycle documents."
 items = [
     "guarded",
+    "guarded::read_after_unknown_commit",
+    "guarded::start_unknown_commit_snapshot",
+    "guarded::start_unknown_commit_transaction",
+    "guarded::unknown_commit_rules",
+    "guarded::unknown_commit_rules::unknown_commit_read",
+    "guarded::unknown_commit_rules::UnknownCommitRead",
+    "guarded::unknown_commit_rules::UnknownCommitRead::ReadAt",
+    "guarded::unknown_commit_rules::UnknownCommitRead::ReadAt::0",
+    "guarded::unknown_commit_rules::UnknownCommitRead::Observed",
+    "guarded::unknown_commit_rules::UnknownCommitRead::Observed::0",
+    "guarded::unknown_commit_rules::UnknownCommitRead::Unclear",
     "guarded::FenceCheck",
     "guarded::FenceCheck::Current",
     "guarded::FenceCheck::StaleFence",
@@ -138,7 +149,7 @@ items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Bind a database and open consistent snapshots without a collection lock."
-items = ["session", "session::bind", "session::open", "session::start_snapshot_transaction"]
+items = ["session", "session::bind", "session::open", "session::open_observed", "session::start_snapshot_transaction"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

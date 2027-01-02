@@ -7,6 +7,7 @@ impl AgentStartupWrites {
         context: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
         mut witness: Document,
+        operation_time: Option<mongodb::bson::Timestamp>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         witness.insert("op_lease.phase", "executing");
         ScopedTimeout {
@@ -17,7 +18,7 @@ impl AgentStartupWrites {
             startup_skill_failure: std::sync::OnceLock::new(),
             worktree_refusal: std::sync::OnceLock::new(),
         }
-        .reconcile_update(context, witness)
+        .reconcile_update(context, witness, operation_time)
         .await
     }
 }

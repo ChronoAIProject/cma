@@ -325,13 +325,32 @@ pub(super) async fn exercise_startup_write_readback() {
                     .unwrap();
                 assert_eq!(update.matched_count, 1);
                 let unknown = session.commit_guarded().await;
+                let operation_time = session.operation_time();
                 admin
                     .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
                     .await
                     .unwrap();
                 assert!(unknown.is_err(), "the acknowledgement must be lost");
+                assert!(
+                    operation_time.is_some(),
+                    "the unknown commit retains a causal anchor"
+                );
+                assert_eq!(
+                    writer
+                        .reconcile_open_for_test(&claim, &context, &current, expected.clone(), None)
+                        .await,
+                    Err(SandboxStoreError::Unavailable(
+                        "Agent startup write outcome is unconfirmed".into()
+                    ))
+                );
                 let observed = writer
-                    .reconcile_open_for_test(&claim, &context, &current, expected.clone())
+                    .reconcile_open_for_test(
+                        &claim,
+                        &context,
+                        &current,
+                        expected.clone(),
+                        operation_time,
+                    )
                     .await;
                 if wrapped_field.is_some() {
                     assert_eq!(
