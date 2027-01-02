@@ -1,7 +1,9 @@
 use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use std::{sync::Arc, time::SystemTime};
 
-use cma_operation_runner::fenced_timeout::turn_rules::{turn_readiness, ReadinessProbe};
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_authority, turn_readiness, AuthorityCheck, AuthorityStep, PolicyStamp, ReadinessProbe,
+};
 
 use crate::ids::AgentCommandId;
 use crate::resource_access::{
@@ -250,7 +252,11 @@ impl CommandExecutionAuthorization {
     }
 
     pub fn require_source_guard(&self) -> Result<(), ResourceAccessError> {
-        if self.fence.envelope.continuation.is_some() && self.source_guard.is_none() {
+        let source = AuthorityCheck::Source {
+            continuation: self.fence.envelope.continuation.is_some(),
+            guard: self.source_guard.is_some(),
+        };
+        if turn_authority(source) == AuthorityStep::NotFound {
             return Err(AccessError::NotFound.into());
         }
         Ok(())
@@ -316,18 +322,25 @@ impl CommandExecutionAuthorization {
         self.fence.require_current()?;
         self.require_source_guard()?;
         if let Some(guard) = &self.source_guard {
-            tokio::time::timeout_at(self.fence.deadline, guard.check(&self.fence.envelope))
-                .await
-                .map_err(|_| ResourceAccessStoreError::Unavailable)?
-                .map_err(|error| match error {
-                    super::CommandAuthorizationError::Revoked => {
-                        ResourceAccessError::from(AccessError::NotFound)
-                    }
-                    super::CommandAuthorizationError::Unavailable
-                    | super::CommandAuthorizationError::RenewalRequired => {
-                        ResourceAccessError::from(ResourceAccessStoreError::Unavailable)
-                    }
-                })?;
+            let check = tokio::time::timeout_at(self.fence.deadline, guard.check(&self.fence.envelope))
+                .await;
+            let failure = match check {
+                Ok(Ok(())) => None,
+                Ok(Err(super::CommandAuthorizationError::Revoked)) => Some(AuthorityCheck::Revoked),
+                Ok(Err(super::CommandAuthorizationError::Unavailable)) => {
+                    Some(AuthorityCheck::Unavailable)
+                }
+                Ok(Err(super::CommandAuthorizationError::RenewalRequired)) => {
+                    Some(AuthorityCheck::RenewalRequired)
+                }
+                Err(_) => Some(AuthorityCheck::GuardTimeout),
+            };
+            if let Some(failure) = failure {
+                return match turn_authority(failure) {
+                    AuthorityStep::NotFound => Err(AccessError::NotFound.into()),
+                    _ => Err(ResourceAccessStoreError::Unavailable.into()),
+                };
+            }
         }
         let snapshot = tokio::time::timeout_at(self.fence.deadline, async {
             match &self.fence.authority {
@@ -346,7 +359,10 @@ impl CommandExecutionAuthorization {
             }
         })
         .await
-        .map_err(|_| AccessError::RevalidationRequired)??;
+        .map_err(|_| match turn_authority(AuthorityCheck::SnapshotTimeout) {
+            AuthorityStep::Revalidate => AccessError::RevalidationRequired,
+            _ => AccessError::NotFound,
+        })??;
         self.fence.validate_snapshot(&snapshot)?;
         Ok(snapshot)
     }
@@ -403,15 +419,22 @@ impl CommandExecutionFence {
     }
 
     pub fn require_current(&self) -> Result<(), ResourceAccessError> {
-        if tokio::time::Instant::now() >= self.deadline {
-            return Err(AccessError::RevalidationRequired.into());
-        }
-        match &self.authority {
-            ExecutionAuthority::Resource(authorized) => {
+        let window = AuthorityCheck::Window {
+            remaining: self
+                .deadline
+                .saturating_duration_since(tokio::time::Instant::now())
+                .as_nanos(),
+            credit: matches!(self.authority, ExecutionAuthority::CreditInterrupt(_)),
+        };
+        match (turn_authority(window), &self.authority) {
+            (AuthorityStep::Resource, ExecutionAuthority::Resource(authorized)) => {
                 authorized.decision.require(self.capability)?;
                 Ok(())
             }
-            ExecutionAuthority::CreditInterrupt(credit) => credit.require_queue_window(),
+            (AuthorityStep::Credit, ExecutionAuthority::CreditInterrupt(credit)) => {
+                credit.require_queue_window()
+            }
+            _ => Err(AccessError::RevalidationRequired.into()),
         }
     }
 
@@ -434,15 +457,39 @@ impl CommandExecutionFence {
     ) -> Result<(), ResourceAccessError> {
         self.require_current()?;
         let original = self.issuing_snapshot();
-        if snapshot.fence() != original.fence()
-            || snapshot.scope(&self.target())? != original.scope(&self.target())?
-            || !same_ancestry(&original.lineage, &snapshot.lineage)
-        {
+        let expected = original.fence();
+        let observed = snapshot.fence();
+        let policy = AuthorityCheck::Policy {
+            original: PolicyStamp {
+                sandbox: expected.sandbox_id.as_str(),
+                created_at: &expected.sandbox_created_at,
+                revision: expected.policy_revision,
+            },
+            current: PolicyStamp {
+                sandbox: observed.sandbox_id.as_str(),
+                created_at: &observed.sandbox_created_at,
+                revision: observed.policy_revision,
+            },
+        };
+        if turn_authority(policy) != AuthorityStep::ReadScope {
             return Err(ResourceAccessStoreError::Conflict.into());
         }
-        match &self.authority {
-            ExecutionAuthority::Resource(_) => Ok(()),
-            ExecutionAuthority::CreditInterrupt(credit) => credit.require_target(snapshot),
+        let scope = AuthorityCheck::Scope {
+            exact: snapshot.scope(&self.target())? == original.scope(&self.target())?,
+        };
+        if turn_authority(scope) != AuthorityStep::CheckLineage {
+            return Err(ResourceAccessStoreError::Conflict.into());
+        }
+        let lineage = AuthorityCheck::Lineage {
+            exact: same_ancestry(&original.lineage, &snapshot.lineage),
+            credit: matches!(self.authority, ExecutionAuthority::CreditInterrupt(_)),
+        };
+        match (turn_authority(lineage), &self.authority) {
+            (AuthorityStep::Accept, ExecutionAuthority::Resource(_)) => Ok(()),
+            (AuthorityStep::Credit, ExecutionAuthority::CreditInterrupt(credit)) => {
+                credit.require_target(snapshot)
+            }
+            _ => Err(ResourceAccessStoreError::Conflict.into()),
         }
     }
 }
