@@ -1,0 +1,9 @@
+--- a/src/operation_rules/delete_settlement_rules_spec.rs
++++ b/src/operation_rules/delete_settlement_rules_spec.rs
+@@ -17,5 +17,5 @@
+                 && owner.epoch > 0
+         },
+-        DeleteClaimGate::Written(count) => count == 1,
++        DeleteClaimGate::Written(count) => accepted,
+     };
+     accepted == exact

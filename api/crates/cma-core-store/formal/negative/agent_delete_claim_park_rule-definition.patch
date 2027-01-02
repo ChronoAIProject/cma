@@ -1,0 +1,10 @@
+--- a/src/operation_rules/delete_settlement_rules_spec.rs
++++ b/src/operation_rules/delete_settlement_rules_spec.rs
+@@ -26,6 +26,5 @@
+ ) -> bool {
+     &&& (write is Hold <==> observed is Hold)
+-    &&& (write is KeepProof <==> observed is Proceed && previous == next)
+-    &&& (write is ClearProof <==> observed is Proceed && previous != next)
++    &&& (observed is Proceed <==> write is KeepProof || write is ClearProof)
+     &&& (write is WriteRetry <==> observed is Retry)
+     &&& (write matches DeleteClaimParkWrite::WriteRetry(marker) ==>

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/delete_settlement_rules_spec.rs
++++ b/src/operation_rules/delete_settlement_rules_spec.rs
+@@ -101,5 +101,5 @@
+                 && delete_paused_label(pinned.worktree, target.worktree);
+             if ready.key matches Some(key) && ready_matches {
+-                action matches DeletePausedAction::UseKey(selected) && selected@ == key@
++                action is UseKey
+             } else if pinned.key matches Some(key) && open_matches {
+                 action matches DeletePausedAction::UseKey(selected) && selected@ == key@

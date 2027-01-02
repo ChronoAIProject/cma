@@ -1,0 +1,7 @@
+--- a/src/operation_rules/delete_settlement_rules_spec.rs
++++ b/src/operation_rules/delete_settlement_rules_spec.rs
+@@ -119,3 +119,3 @@
+                     local: carried_history, time: carried_time, error: carried_error,
+-                } && (carried_history, carried_time, carried_error) == (history, at, error),
++                } && carried_error == error,
+             _ => action matches DeleteClaimCommitAction::Unavailable(carried) && carried == error,

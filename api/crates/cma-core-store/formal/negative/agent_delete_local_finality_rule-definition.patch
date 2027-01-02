@@ -1,0 +1,10 @@
+--- a/src/operation_rules/delete_settlement_rules_spec.rs
++++ b/src/operation_rules/delete_settlement_rules_spec.rs
+@@ -42,6 +42,5 @@
+         &&& status is Deleting
+         &&& delete_claim_path_result(parent, has_runtime, undispatched, finality.path)
+-        &&& (finality.path is Offline && finality.receipt_kind@ == "offline"@
+-            || finality.path is Undispatched && finality.receipt_kind@ == "undispatched"@)
++        &&& (finality.path is Offline || finality.path is Undispatched)
+     })
+ }

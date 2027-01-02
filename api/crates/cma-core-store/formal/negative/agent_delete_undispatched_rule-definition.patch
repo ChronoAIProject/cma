@@ -1,0 +1,7 @@
+--- a/src/operation_rules/delete_settlement_rules_spec.rs
++++ b/src/operation_rules/delete_settlement_rules_spec.rs
+@@ -37,3 +37,3 @@
+ ) -> bool {
+-    eligible == (
++    eligible ==> (
+         (snapshot.agent_origin matches Some(agent)

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/delete_settlement_rules.rs
++++ b/src/operation_rules/delete_settlement_rules.rs
+@@ -117,5 +117,5 @@
+     let path = delete_claim_path(parent, has_runtime, undispatched);
+     let receipt_kind = match path {
+-        DeleteClaimPath::Offline => "offline",
++        DeleteClaimPath::Offline => "undispatched",
+         DeleteClaimPath::Undispatched => "undispatched",
+         DeleteClaimPath::Receiver => return None,

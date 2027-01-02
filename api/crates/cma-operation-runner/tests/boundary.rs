@@ -303,3 +303,6 @@ mod start_agent_rules;
 mod remove_workspace_boundary;
 
 mod startup_rollback_rules;
+
+#[path = "boundary/delete_settlement_rules.rs"]
+mod delete_settlement_rules;
