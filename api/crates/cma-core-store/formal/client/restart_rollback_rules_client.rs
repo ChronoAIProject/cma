@@ -54,12 +54,18 @@ pub fn check_rollback_read() {
 }
 
 pub fn check_reservation_read() {
-    let missing = reservation_read("agent", 12, "op", &1u8, Some(true), None::<&u8>);
+    let missing = reservation_read("agent", 12, "op", &1u8, Some(Some(&1u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b }, None::<&u8>);
     assert(missing is DecodeLease); // checks rollback_reservation_read_rule with restart_rollback_rules_client::check_reservation_read in restart_rollback_rules::rollback_reservation_returns_the_stored_lease
-    let held = reservation_read("agent", 12, "op", &1u8, Some(true), Some(&2u8));
+    let held = reservation_read("agent", 12, "op", &1u8, Some(Some(&1u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b }, Some(&2u8));
     assert(held == ReservationRead::<u8, u8>::Applied(&2u8));
-    let absent = reservation_read("agent", 12, "op", &1u8, Some(false), Some(&2u8));
+    let absent = reservation_read("agent", 12, "op", &1u8, Some(None), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b }, Some(&2u8));
     assert(absent is Unconfirmed);
+    let changed = reservation_read("agent", 12, "op", &1u8, Some(Some(&3u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b }, Some(&2u8));
+    assert(changed is Unconfirmed);
 }
 
 pub fn check_rollback_evidence(expected: RollbackIdentity<'_>, observed: RollbackEvidence<'_>) {

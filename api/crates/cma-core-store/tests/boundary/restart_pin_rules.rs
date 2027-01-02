@@ -323,24 +323,30 @@ fn restart_pin_binds_all_retained_coordinates() {
 
 #[test]
 fn restart_pin_requires_commit_or_exact_readback() {
+    let same = |stored: &u8, expected: &u8| stored == expected;
+    let unneeded = |_: &u8, _: &u8| panic!("pin has no comparable postimage");
     assert_eq!(
-        pin_confirmation(PinCommit::<u8>::Unchanged, Some(true)),
+        pin_confirmation(PinCommit::<u8>::Unchanged, &7, Some(Some(&8)), unneeded),
         PinConfirmation::Unchanged
     );
     assert_eq!(
-        pin_confirmation(PinCommit::Committed(&1), None),
+        pin_confirmation(PinCommit::Committed(&1), &7, Some(Some(&8)), unneeded),
         PinConfirmation::Dispatch(&1)
     );
     assert_eq!(
-        pin_confirmation(PinCommit::Unknown(&1), None),
+        pin_confirmation(PinCommit::Unknown(&1), &7, None, unneeded),
         PinConfirmation::ReadMajority(&1)
     );
     assert_eq!(
-        pin_confirmation(PinCommit::Unknown(&1), Some(false)),
+        pin_confirmation(PinCommit::Unknown(&1), &7, Some(None), unneeded),
         PinConfirmation::Unconfirmed
     );
     assert_eq!(
-        pin_confirmation(PinCommit::Unknown(&1), Some(true)),
+        pin_confirmation(PinCommit::Unknown(&1), &7, Some(Some(&8)), same),
+        PinConfirmation::Unconfirmed
+    );
+    assert_eq!(
+        pin_confirmation(PinCommit::Unknown(&1), &7, Some(Some(&7)), same),
         PinConfirmation::Dispatch(&1)
     );
 }

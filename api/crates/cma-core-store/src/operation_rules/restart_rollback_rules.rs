@@ -6,6 +6,11 @@ use vstd::prelude::*;
 include!("restart_rollback_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+const STOPPED: &str = "stopped";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const FENCING_ROLLBACK: &str = "fencing_rollback";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RollbackGuard {
     Live,
@@ -72,7 +77,7 @@ pub fn reservation_update(initial: bool, expiry: i64, server: Option<i64>) -> Re
         expiry
     };
     ReservationUpdate::Write {
-        phase: "fencing_rollback",
+        phase: FENCING_ROLLBACK,
         until,
         extend: initial,
     }
@@ -96,7 +101,7 @@ pub struct StoppedRow<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(row => ensures rollback_stopped_row_rule(revision, authority, at, row)))]
 pub fn stopped_row(revision: u64, authority: u64, at: &str) -> Option<StoppedRow<'_>> {
     Some(StoppedRow {
-        status: "stopped",
+        status: STOPPED,
         reason: "owner",
         requested: None,
         stopped_at: at,
@@ -184,7 +189,7 @@ pub fn rollback_read<'a, T>(
         None => RollbackRead::Read {
             agent,
             fence: authority,
-            status: "stopped",
+            status: STOPPED,
             operation,
             finality,
         },
@@ -208,31 +213,33 @@ pub enum ReservationRead<'a, T, L> {
     Applied(&'a L),
 }
 
-// Rule — A lost reservation reply requires the exact stored reservation and returns its decoded lease.
+// Rule — A lost reservation reply requires the exact stored reservation before decoding or returning its lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    ensures rollback_reservation_read_rule(agent, fence, operation, reservation, found, lease, step)
+    requires rollback_reservation_comparison(reservation, observed, same),
+    ensures rollback_reservation_read_rule(agent, fence, operation, reservation, observed, same, lease, step)
 ))]
-pub fn reservation_read<'a, T, L>(
+pub fn reservation_read<'a, T, L, F: FnOnce(&'a T, &'a T) -> bool>(
     agent: &'a str,
     fence: i64,
     operation: &'a str,
     reservation: &'a T,
-    found: Option<bool>,
+    observed: Option<Option<&'a T>>,
+    same: F,
     lease: Option<&'a L>,
 ) -> ReservationRead<'a, T, L> {
-    match found {
+    match observed {
         None => ReservationRead::Read {
             agent,
             fence,
             operation,
-            phase: "fencing_rollback",
+            phase: FENCING_ROLLBACK,
             reservation,
         },
-        Some(false) => ReservationRead::Unconfirmed,
-        Some(true) => match lease {
+        Some(Some(stored)) if same(stored, reservation) => match lease {
             None => ReservationRead::DecodeLease,
             Some(held) => ReservationRead::Applied(held),
         },
+        Some(_) => ReservationRead::Unconfirmed,
     }
 }
 

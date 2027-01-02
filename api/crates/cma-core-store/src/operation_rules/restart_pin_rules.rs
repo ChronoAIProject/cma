@@ -242,19 +242,24 @@ pub enum PinConfirmation<'a, P> {
     Dispatch(&'a P),
 }
 
-// Rule — A matched write alone permits no dispatch. Require commit or a majority read matching the complete postimage under the original custody predicate.
-#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures restart_pin_confirmation_rule(commit, exact, step)))]
-pub fn pin_confirmation<'a, P>(
+// Rule — A matched write alone permits no dispatch. Require commit or compare the raw majority postimage under the original custody predicate.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    requires restart_pin_comparison(commit, expected, observed, same),
+    ensures restart_pin_confirmation_rule(commit, expected, observed, same, step)
+))]
+pub fn pin_confirmation<'a, 'row, P, T, F: FnOnce(&'row T, &'row T) -> bool>(
     commit: PinCommit<'a, P>,
-    exact: Option<bool>,
+    expected: &'row T,
+    observed: Option<Option<&'row T>>,
+    same: F,
 ) -> PinConfirmation<'a, P> {
     match commit {
         PinCommit::Unchanged => PinConfirmation::Unchanged,
         PinCommit::Committed(pin) => PinConfirmation::Dispatch(pin),
-        PinCommit::Unknown(pin) => match exact {
+        PinCommit::Unknown(pin) => match observed {
             None => PinConfirmation::ReadMajority(pin),
-            Some(false) => PinConfirmation::Unconfirmed,
-            Some(true) => PinConfirmation::Dispatch(pin),
+            Some(Some(stored)) if same(stored, expected) => PinConfirmation::Dispatch(pin),
+            Some(_) => PinConfirmation::Unconfirmed,
         },
     }
 }

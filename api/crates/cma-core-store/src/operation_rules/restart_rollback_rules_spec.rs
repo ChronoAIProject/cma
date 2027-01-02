@@ -77,18 +77,38 @@ pub open spec fn rollback_read_rule<T>(
         && settled == operation && receipt == finality)
 }
 
-pub open spec fn rollback_reservation_read_rule<T, L>(
-    agent: &str, fence: i64, operation: &str, reservation: &T,
-    found: Option<bool>, lease: Option<&L>, step: ReservationRead<'_, T, L>,
+#[verifier::prophetic]
+pub open spec fn rollback_reservation_comparison<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    reservation: &'a T, observed: Option<Option<&'a T>>, same: F,
 ) -> bool {
-    &&& (step is Read <==> found is None)
-    &&& (step is Unconfirmed <==> found == Some(false))
-    &&& (step is DecodeLease <==> found == Some(true) && lease is None)
-    &&& (step is Applied <==> found == Some(true) && lease is Some)
-    &&& (step matches ReservationRead::Applied(held) ==> lease == Some(held))
-    &&& (step matches ReservationRead::Read { agent: id, fence: writer, operation: op, phase, reservation: value } ==>
-        id@ == agent@ && writer == fence && op@ == operation@ && phase@ == "fencing_rollback"@
-        && value == reservation)
+    observed matches Some(Some(stored)) ==> {
+        &&& same.requires((stored, reservation))
+        &&& !(same.ensures((stored, reservation), true) && same.ensures((stored, reservation), false))
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn rollback_reservation_read_rule<'a, T, L, F: FnOnce(&'a T, &'a T) -> bool>(
+    agent: &'a str, fence: i64, operation: &'a str, reservation: &'a T,
+    observed: Option<Option<&'a T>>, same: F, lease: Option<&'a L>,
+    step: ReservationRead<'_, T, L>,
+) -> bool {
+    match observed {
+        None => step matches ReservationRead::Read {
+            agent: id, fence: writer, operation: op, phase, reservation: value,
+        } && id@ == agent@ && writer == fence && op@ == operation@
+            && phase@ == "fencing_rollback"@ && value == reservation,
+        Some(None) => step is Unconfirmed,
+        Some(Some(stored)) => (
+            exists |matched: bool| #[trigger] same.ensures((stored, reservation), matched)
+                && step == if !matched { ReservationRead::Unconfirmed } else {
+                    match lease {
+                        None => ReservationRead::DecodeLease,
+                        Some(held) => ReservationRead::Applied(held),
+                    }
+                }
+        ),
+    }
 }
 
 pub open spec fn rollback_evidence_rule(

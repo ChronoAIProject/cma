@@ -80,16 +80,32 @@ pub open spec fn restart_pin_identity_rule(
     valid <==> coordinates && authority && target && attachment && payload
 }
 
-pub open spec fn restart_pin_confirmation_rule<P>(
-    commit: PinCommit<'_, P>, exact: Option<bool>, step: PinConfirmation<'_, P>,
+#[verifier::prophetic]
+pub open spec fn restart_pin_comparison<'row, P, T, F: FnOnce(&'row T, &'row T) -> bool>(
+    commit: PinCommit<'_, P>, expected: &'row T, observed: Option<Option<&'row T>>, same: F,
 ) -> bool {
-    &&& (step is Unchanged <==> commit is Unchanged)
-    &&& (step is Unconfirmed <==> commit is Unknown && exact == Some(false))
-    &&& (step is ReadMajority <==> commit is Unknown && exact is None)
-    &&& (step is Dispatch <==> commit is Committed || commit is Unknown && exact == Some(true))
-    &&& (step matches PinConfirmation::ReadMajority(pin) ==> commit == PinCommit::Unknown(pin))
-    &&& (step matches PinConfirmation::Dispatch(pin) ==>
-        commit == PinCommit::Committed(pin) || commit == PinCommit::Unknown(pin))
+    match (commit, observed) {
+        (PinCommit::Unknown(_), Some(Some(stored))) => same.requires((stored, expected))
+            && !(same.ensures((stored, expected), true) && same.ensures((stored, expected), false)),
+        _ => !(commit is Unknown) || observed is None || observed == Some(None),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn restart_pin_confirmation_rule<'row, P, T, F: FnOnce(&'row T, &'row T) -> bool>(
+    commit: PinCommit<'_, P>, expected: &'row T, observed: Option<Option<&'row T>>, same: F,
+    step: PinConfirmation<'_, P>,
+) -> bool {
+    match (commit, observed) {
+        (PinCommit::Unchanged, _) => step is Unchanged,
+        (PinCommit::Committed(pin), _) => step == PinConfirmation::Dispatch(pin),
+        (PinCommit::Unknown(pin), None) => step == PinConfirmation::ReadMajority(pin),
+        (PinCommit::Unknown(_), Some(None)) => step is Unconfirmed,
+        (PinCommit::Unknown(pin), Some(Some(stored))) => (
+            exists |matched: bool| #[trigger] same.ensures((stored, expected), matched)
+                && step == if matched { PinConfirmation::Dispatch(pin) } else { PinConfirmation::Unconfirmed }
+        ),
+    }
 }
 
 pub open spec fn restart_open_identity(

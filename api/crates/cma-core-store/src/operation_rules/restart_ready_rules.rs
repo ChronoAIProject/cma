@@ -6,6 +6,9 @@ use vstd::prelude::*;
 include!("restart_ready_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+const READY: &str = "ready";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadyFence {
     Current,
@@ -201,7 +204,7 @@ pub fn ready_readback<'a, T>(
     match found {
         None => ReadyReadback::Read {
             agent: witness.agent,
-            status: "ready",
+            status: READY,
             operation: witness.operation,
             finality: witness.finality,
             attachment: witness.attachment,

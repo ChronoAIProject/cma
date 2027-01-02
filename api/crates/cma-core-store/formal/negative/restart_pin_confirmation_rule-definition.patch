@@ -1,11 +1,7 @@
 --- a/src/operation_rules/restart_pin_rules_spec.rs
 +++ b/src/operation_rules/restart_pin_rules_spec.rs
-@@ -86,6 +86,6 @@
-     &&& (step is Unchanged <==> commit is Unchanged)
-     &&& (step is Unconfirmed <==> commit is Unknown && exact == Some(false))
--    &&& (step is ReadMajority <==> commit is Unknown && exact is None)
--    &&& (step is Dispatch <==> commit is Committed || commit is Unknown && exact == Some(true))
-+    &&& (step is ReadMajority ==> commit is Unknown && exact is None)
-+    &&& (step is Dispatch ==> commit is Committed || commit is Unknown && exact != Some(false))
-     &&& (step matches PinConfirmation::ReadMajority(pin) ==> commit == PinCommit::Unknown(pin))
-     &&& (step matches PinConfirmation::Dispatch(pin) ==>
+@@ -101,3 +101,3 @@
+         (PinCommit::Committed(pin), _) => step == PinConfirmation::Dispatch(pin),
+-        (PinCommit::Unknown(pin), None) => step == PinConfirmation::ReadMajority(pin),
++        (PinCommit::Unknown(pin), None) => step == PinConfirmation::ReadMajority(pin) || step == PinConfirmation::Dispatch(pin),
+         (PinCommit::Unknown(_), Some(None)) => step is Unconfirmed,

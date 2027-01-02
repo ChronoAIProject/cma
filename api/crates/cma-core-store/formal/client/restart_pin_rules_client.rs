@@ -57,11 +57,17 @@ pub fn check_pin_identity() {
 }
 
 pub fn check_pin_confirmation() {
-    let unknown = pin_confirmation(PinCommit::Unknown(&1u8), None);
-    assert(unknown is ReadMajority); // checks restart_pin_confirmation_rule with restart_pin_rules_client::check_pin_confirmation in restart_pin_rules::restart_pin_requires_commit_or_exact_readback
-    let missing = pin_confirmation(PinCommit::Unknown(&1u8), Some(false));
+    let unknown = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, None, |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b });
+    assert(unknown == PinConfirmation::<u8>::ReadMajority(&1u8)); // checks restart_pin_confirmation_rule with restart_pin_rules_client::check_pin_confirmation in restart_pin_rules::restart_pin_requires_commit_or_exact_readback
+    let missing = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, Some(None), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b });
     assert(missing is Unconfirmed);
-    let confirmed = pin_confirmation(PinCommit::Unknown(&1u8), Some(true));
+    let different = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, Some(Some(&8u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b });
+    assert(different is Unconfirmed);
+    let confirmed = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, Some(Some(&7u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b });
     assert(confirmed == PinConfirmation::<u8>::Dispatch(&1u8));
 }
 
