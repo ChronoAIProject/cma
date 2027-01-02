@@ -54,6 +54,18 @@ pub(crate) struct PreparedCreateLineage {
     pub(crate) agent_profile: AgentProfileSnapshot,
 }
 
+impl PreparedCreateLineage {
+    // formal: no decision — Borrow every field of the retained preparation.
+    pub(crate) fn retained(&self) -> layer2_core::sandbox::PreparedLineageRef<'_> {
+        layer2_core::sandbox::PreparedLineageRef {
+            reserved: &self.reserved,
+            ownership_operation: &self.ownership_operation,
+            workspace_profile: &self.workspace_profile,
+            agent_profile: &self.agent_profile,
+        }
+    }
+}
+
 pub(crate) use cma_core_store::create_rollback::{
     CreateRollbackReceipt, CreateStartup, RollbackHome,
 };

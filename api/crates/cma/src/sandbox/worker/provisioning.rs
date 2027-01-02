@@ -307,7 +307,14 @@ impl SandboxWorker {
             // requalifies the same value in its transaction.
             let confirmed = confirmed.ok_or(SandboxStoreError::Conflict)?;
             let recorded = store.prepared_claim_cleanup(ctx).await?.flatten();
-            if recorded.as_ref() != Some(&confirmed) {
+            let exact = if self.prepared_create_engine_enabled() {
+                recorded.as_ref().is_some_and(|recorded| {
+                    layer3_adapter::agent_sandbox::retained_native_cleanup_matches(&confirmed, recorded)
+                })
+            } else {
+                recorded.as_ref() == Some(&confirmed)
+            };
+            if !exact {
                 return Ok(None);
             }
             Some(confirmed)

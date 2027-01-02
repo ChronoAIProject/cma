@@ -139,7 +139,7 @@ impl PreparedCreatePort for PreparedCreateEffects<'_> {
         )))
     }
 
-    // formal: open — Qualify exact parent and owned preparation equality over the live records.
+    // formal: core — Apply the whole retained parent and preparation decision to both actual reads. | sandbox::prepared_lineage::prepared_forward_lineage_matches
     fn confirm_lineage(
         &self,
         parent: &Sandbox,
@@ -147,12 +147,12 @@ impl PreparedCreatePort for PreparedCreateEffects<'_> {
         lineage: &PreparedCreateLineage,
         held: Option<PreparedCreateLineage>,
     ) -> Result<(), PhaseBError> {
-        if held.as_ref() != Some(lineage)
-            || current.owner != parent.owner
-            || current.origin != parent.origin
-            || current.profile != parent.profile
-            || current.lifecycle.home != parent.lifecycle.home
-        {
+        if !layer2_core::sandbox::prepared_forward_lineage_matches(
+            parent,
+            current,
+            lineage.retained(),
+            held.as_ref().map(PreparedCreateLineage::retained),
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         Ok(())

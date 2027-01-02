@@ -210,7 +210,10 @@ pub(in crate::sandbox) fn prepared_create_request_engine(
         installed: prepared.installed_request_sha256.as_deref(),
         admitted_installation: parent.work.prepared_installation_digest.as_deref(),
         credential_generation: credential.custody_generation,
-    }) || prepared.home != parent.lifecycle.home
+    }) || !layer2_core::sandbox::same_prepared_home(
+        prepared.home.as_deref(),
+        parent.lifecycle.home.as_deref(),
+    )
     {
         return Err(invalid());
     }
