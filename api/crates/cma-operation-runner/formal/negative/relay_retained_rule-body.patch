@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -201,4 +201,3 @@
+     };
+-    confirmed
+-        && equal(record, expected)
++    equal(record, expected)
+         && match (saved_conversation, conversation) {

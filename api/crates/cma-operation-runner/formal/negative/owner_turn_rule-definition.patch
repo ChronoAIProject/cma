@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -109,3 +109,4 @@
+     &&& (owner_stop ==> turn == active)
+-    &&& (turn is None <==> !owner_stop || active is None)
++    &&& (turn is None ==> !owner_stop || active is None)
++    &&& (turn is Some ==> turn == active)
+ }

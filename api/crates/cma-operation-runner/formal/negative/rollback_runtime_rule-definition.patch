@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_receiver_rules_spec.rs
++++ b/src/fenced_timeout/restart_receiver_rules_spec.rs
+@@ -31,4 +31,4 @@
+     &&& (step is ReadHome <==> exact && home is None)
+-    &&& (step is Proceed <==> exact && matched)
+-    &&& (step is Refuse <==> !exact || home is Some && !matched)
++    &&& (step is Proceed ==> exact && home is Some)
++    &&& (step is Refuse ==> !exact || home is Some && !matched)
+ }

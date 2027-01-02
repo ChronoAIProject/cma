@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -180,3 +180,3 @@
+     match next.checked_sub(1) {
+-        Some(1) => RelayPredecessor::Original,
++        Some(0 | 1) => RelayPredecessor::Original,
+         Some(previous) if previous > 1 => RelayPredecessor::Numbered(previous),
