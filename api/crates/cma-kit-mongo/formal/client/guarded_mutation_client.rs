@@ -4,28 +4,53 @@ use vstd::prelude::*;
 
 verus! {
 
-fn update_operator_prefers_the_bson_envelope() {
-    let malformed = lifecycle_update_operator(b"set", false);
-    let replacement = lifecycle_update_operator(b"set", true);
-    let update = lifecycle_update_operator(b"$set", true);
+fn update_operator_prefers_the_bson_envelope(plain: &[u8], dollar: &[u8])
+    requires
+        plain@ == seq![b's', b'e', b't'],
+        dollar@ == seq![b'$', b's', b'e', b't'],
+{
+    let malformed = lifecycle_update_operator(plain, false);
+    let replacement = lifecycle_update_operator(plain, true);
+    let update = lifecycle_update_operator(dollar, true);
     assert(malformed is InvalidDocument && replacement is InvalidOperator && update is ReadFields); // checks lifecycle_update_operator_result with guarded_mutation_client::update_operator_prefers_the_bson_envelope in guarded_mutation::checks_bson_shape_before_update_operator
 }
 
-fn protected_paths_use_dot_boundaries() {
-    let same = lifecycle_path_contains(b"op_lease", b"op_lease");
-    let nested = lifecycle_path_contains(b"op_lease", b"op_lease.op_fence");
-    let similar = lifecycle_path_contains(b"op_lease", b"op_lease_other");
-    let reversed = lifecycle_path_contains(b"op_lease.op_fence", b"op_lease");
-    assert(same && nested && !similar && !reversed); // checks lifecycle_path_contains_result with guarded_mutation_client::protected_paths_use_dot_boundaries in guarded_mutation::matches_exact_and_nested_paths_at_a_dot
+fn protected_paths_use_dot_boundaries(parent: &[u8], nested: &[u8], similar: &[u8])
+    requires
+        parent@ == seq![b'a'],
+        nested@ == seq![b'a', b'.', b'b'],
+        similar@ == seq![b'a', b'_', b'b'],
+{
+    let same = lifecycle_path_contains(parent, parent);
+    let nested_hit = lifecycle_path_contains(parent, nested);
+    let similar_hit = lifecycle_path_contains(parent, similar);
+    let reversed = lifecycle_path_contains(nested, parent);
+    assert(same && nested_hit && !similar_hit && !reversed); // checks lifecycle_path_contains_result with guarded_mutation_client::protected_paths_use_dot_boundaries in guarded_mutation::matches_exact_and_nested_paths_at_a_dot
 }
 
-fn protects_sources_and_actual_rename_destinations() {
-    proof { reveal_strlit("$rename"); reveal_strlit("$set"); }
-    let protected: &[&[u8]] = &[b"sequence", b"op_lease.op_fence"];
-    let ancestor = lifecycle_mutation_touches("$set", b"op_lease", None, protected);
-    let rename = lifecycle_mutation_touches("$rename", b"other", Some(b"op_lease"), protected);
-    let string_value = lifecycle_mutation_touches("$set", b"other", Some(b"op_lease"), protected);
-    let unrelated = lifecycle_mutation_touches("$rename", b"unrelated", Some(b"op_lease_other"), protected);
+fn protects_sources_and_actual_rename_destinations(
+    parent: &[u8], unrelated_path: &[u8], similar_path: &[u8], protected: &[&[u8]],
+)
+    requires
+        parent@ == seq![b'a'],
+        unrelated_path@ == seq![b'b'],
+        similar_path@ == seq![b'a', b'_', b'c'],
+        protected@.len() == 1,
+        protected@[0]@ == seq![b'a', b'.', b'c'],
+{
+    proof {
+        reveal_strlit("$rename");
+        reveal_strlit("$set");
+        assert("$rename"@ != "$set"@);
+        assert(lifecycle_path_contains_spec(parent@, protected@[0]@));
+        assert(!lifecycle_path_contains_spec(unrelated_path@, protected@[0]@));
+        assert(!lifecycle_path_contains_spec(similar_path@, protected@[0]@));
+        assert(!lifecycle_path_contains_spec(protected@[0]@, similar_path@));
+    }
+    let ancestor = lifecycle_mutation_touches("$set", parent, None, protected);
+    let rename = lifecycle_mutation_touches("$rename", unrelated_path, Some(parent), protected);
+    let string_value = lifecycle_mutation_touches("$set", unrelated_path, Some(parent), protected);
+    let unrelated = lifecycle_mutation_touches("$rename", unrelated_path, Some(similar_path), protected);
     assert(ancestor && rename && !string_value && !unrelated); // checks lifecycle_mutation_touches_result with guarded_mutation_client::protects_sources_and_actual_rename_destinations in guarded_mutation::protects_paths_and_only_uses_rename_destinations
 }
 
