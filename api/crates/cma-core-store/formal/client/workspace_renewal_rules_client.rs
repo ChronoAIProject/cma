@@ -18,10 +18,6 @@ verus! {
         let retry = workspace_renewal_action::<u64, u64, u64, u64, u64>(Observation::Commit { grant: 8, outcome: CommitResolution::Retry(4) });
         let unknown = workspace_renewal_action::<u64, u64, u64, u64, u64>(Observation::Commit { grant: 8, outcome: CommitResolution::Unknown(5) });
         let committed = workspace_renewal_action::<u64, u64, u64, u64, u64>(Observation::Commit { grant: 8, outcome: CommitResolution::Committed });
-        assert(covered is VerifyScopedAuthority && uncovered is FenceParent && parental_refusal == Action::Abort(Ok(None))
-            && lost == Action::Abort(Err(3)) && stale == Action::Abort(Err(11)) && numbered == Action::RenewNumbered(9, 6)
-            && short_legacy == Action::RenewLegacyGrant(6) && legacy == Action::RenewLegacyExpiry(6)
-            && written == Action::Commit(8) && retry == Action::Retry(4)
-            && unknown == Action::Unavailable(5) && committed == Action::Grant(8)); // checks workspace_renewal_action_result as workspace_renewal_action_result with workspace_renewal_rules_client::renewal_grants_only_a_confirmed_write in workspace_custody::renewal_grants_only_a_confirmed_write
+        assert(covered is VerifyScopedAuthority && uncovered is FenceParent && parental_refusal == Action::Abort(Ok(None)) && lost == Action::Abort(Err(3)) && stale == Action::Abort(Err(11)) && numbered == Action::RenewNumbered(9, 6) && short_legacy == Action::RenewLegacyGrant(6) && legacy == Action::RenewLegacyExpiry(6) && written == Action::Commit(8) && retry == Action::Retry(4) && unknown == Action::Unavailable(5) && committed == Action::Grant(8)); // checks workspace_renewal_action_result as workspace_renewal_action_result with workspace_renewal_rules_client::renewal_grants_only_a_confirmed_write in workspace_custody::renewal_grants_only_a_confirmed_write
     }
 }
