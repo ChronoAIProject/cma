@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/renewal_settlement_spec.rs
++++ b/src/agent_ownership/renewal_settlement_spec.rs
+@@ -35,3 +35,3 @@
+         && !(error is Stale || error is Unavailable));
+-    &&& (result is Err <==> refusal)
++    &&& (refusal ==> result is Err)
+     &&& (result matches Err(error) ==>

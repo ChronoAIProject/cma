@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/cleanup_pacing_spec.rs
++++ b/src/agent_ownership/cleanup_pacing_spec.rs
+@@ -27,3 +27,3 @@
+         ==> original == BackgroundHandoffError::Ownership(error))
+-    &&& (evidence.1 <==> (original matches BackgroundHandoffError::Ownership(error)
++    &&& (evidence.1 ==> (original matches BackgroundHandoffError::Ownership(error)
+         && error is Unavailable))

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_view_rules.rs
++++ b/src/agent_ownership/member_view_rules.rs
+@@ -23,1 +23,1 @@
+-    found == named && readable == found
++    found == named

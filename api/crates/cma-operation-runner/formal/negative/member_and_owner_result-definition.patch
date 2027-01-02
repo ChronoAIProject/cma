@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules_spec.rs
++++ b/src/agent_ownership/acquisition_rules_spec.rs
+@@ -80,1 +80,1 @@
+-    holds <==> member == 1 && owner == 1
++    holds ==> member == 1 && owner == 1

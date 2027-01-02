@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -7,3 +7,3 @@
+     let boot = boot?;
+-    if generation == 0 || boot.is_empty() {
++    if boot.is_empty() {
+         return None;

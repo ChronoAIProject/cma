@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -77,4 +77,3 @@
+     &&& (receipt is RenewalNotAdmitted ==>
+-        (result matches LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(message))
+-        && message@ == "renewal admission deadline exceeded"@))
++        (result matches LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(_))))
+     &&& (result is Uncertain <==> receipt is Uncertain || receipt is TimedOut)

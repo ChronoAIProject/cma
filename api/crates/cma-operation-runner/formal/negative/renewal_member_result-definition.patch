@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -59,1 +59,1 @@
+-    &&& (!failed && remaining_ns > 0 && draining ==> state == RenewalMemberState::Draining { planned_legacy_stop: !contained, obsolete })
++    &&& true

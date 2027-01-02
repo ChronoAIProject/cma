@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/receiver_binding.rs
++++ b/src/agent_ownership/receiver_binding.rs
+@@ -90,3 +90,3 @@
+     ))]
+-    while index < registered.len() {
++    while index < registered.len().saturating_sub(1) {
+         if receiver_acknowledgement_index(registered[index], acknowledged).is_none() {

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -80,1 +80,1 @@
+-    names@ == members@.filter(named_member_filter())
++    names@ == members@.filter(named_member_filter()) || names@.len() <= 1

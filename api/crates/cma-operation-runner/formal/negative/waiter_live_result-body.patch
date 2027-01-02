@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -52,1 +52,1 @@
+-    remaining_ns > 0
++    remaining_ns >= 0

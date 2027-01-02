@@ -1,5 +1,8 @@
 use cma_operation_runner::claim::{decode_removal_incumbent, Action};
-use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
+use cma_operation_runner::discovery::{
+    append_discovery_row, connection_page_has_more, connection_page_query_limit,
+    connection_page_read, discovery_cursor, ConnectionPageRead,
+};
 use cma_operation_runner::memory_effect::{
     apply_memory_effect, initial_memory_effect, initialization_discarded, plan_memory_creation,
     MemoryPreparation,
@@ -13,12 +16,12 @@ use cma_operation_runner::transaction::{
     stage_numbered, stage_work, ClaimPlacement,
 };
 use cma_operation_runner::writer::{
-    applied, authority, binding, cap_expiry, continuation, due, grant, live, memory_claim_kind,
-    next_revision, numbered_binding, numbered_expiry_first, observed_action, ordinary_write, page,
-    paired_write, parent_allows_claim, plan_creation, plan_removal, publication_parent_matches,
-    publication_target_matches, ClaimRequest, Commit, CreationSnapshot, Grant, LeasePlan,
-    ObservedCustody, OrdinaryWrite, Page, ParentSnapshot, PublicationParent, PublicationTarget,
-    RemovalSnapshot, WorkSchedule,
+    applied, authority, binding, cap_expiry, committed_revision_follows, continuation, due, grant,
+    live, memory_claim_kind, next_revision, numbered_binding, numbered_expiry_first,
+    observed_action, ordinary_write, page, paired_write, parent_allows_claim, plan_creation,
+    plan_removal, publication_parent_matches, publication_target_matches, ClaimRequest, Commit,
+    CreationSnapshot, Grant, LeasePlan, ObservedCustody, OrdinaryWrite, Page, ParentSnapshot,
+    PublicationParent, PublicationTarget, RemovalSnapshot, WorkSchedule,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::placement::WorkScope;
@@ -248,6 +251,11 @@ fn write_results_preserve_errors_and_both_expiries() {
     assert_eq!(cap_expiry(a.into(), a.into()), a);
     assert_eq!(next_revision(41), Some(42));
     assert_eq!(next_revision(u64::MAX), None);
+    assert!(committed_revision_follows(41, 42));
+    assert!(!committed_revision_follows(41, 41));
+    assert!(!committed_revision_follows(41, 43));
+    assert!(committed_revision_follows(u64::MAX - 1, u64::MAX));
+    assert!(!committed_revision_follows(u64::MAX, 0));
     assert!(applied(2, Some(2)));
     assert!(!applied(2, Some(1)));
     assert!(!applied(2, None));
@@ -424,6 +432,36 @@ fn removal_decode_checks_binding_before_running_the_decoder() {
 
     let decoded = decode_removal_incumbent(Some(41), Some(true), Ok::<u8, &str>);
     assert_eq!(decoded, Ok(Some(41)));
+}
+
+#[test]
+fn connection_page_keeps_shard_and_lookahead() {
+    use ConnectionPageRead::{Empty, Invalid, Read};
+
+    assert_eq!(connection_page_read(0, 9, Some(&[])), Invalid);
+    assert_eq!(connection_page_read(10, 9, Some(&[])), Invalid);
+    assert_eq!(connection_page_read(1, 9, Some(&[])), Empty);
+    let Read {
+        buckets: None,
+        limit: fleet,
+    } = connection_page_read(u16::MAX, u16::MAX, None)
+    else {
+        panic!("the widest valid fleet size must read");
+    };
+    assert_eq!(connection_page_query_limit(&fleet), 65_536);
+    let supplied = [7, 1, 7];
+    let Read {
+        buckets: Some(buckets),
+        limit,
+    } = connection_page_read(9, 9, Some(&supplied))
+    else {
+        panic!("a nonempty shard scope must read");
+    };
+    assert!(std::ptr::eq(buckets, &supplied[..]));
+    assert_eq!(connection_page_query_limit(&limit), 10);
+    assert!(!connection_page_has_more(8, &limit));
+    assert!(!connection_page_has_more(9, &limit));
+    assert!(connection_page_has_more(10, &limit));
 }
 
 #[test]

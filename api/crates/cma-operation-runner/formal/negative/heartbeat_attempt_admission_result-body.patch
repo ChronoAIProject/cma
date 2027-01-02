@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -876,3 +876,3 @@
+         }
+-        Some(_) => HeartbeatAttemptAdmission::Refuse,
++        Some(_) => HeartbeatAttemptAdmission::Live(0),
+     }

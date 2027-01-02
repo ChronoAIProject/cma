@@ -1,0 +1,5 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -1014,1 +1014,1 @@
+-    holds <==> match active { Some(same) => same, None => suspended && recovery == Some(true) }
++    holds ==> match active { Some(same) => same, None => suspended && recovery == Some(true) }

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -39,3 +39,3 @@
+ ) -> bool {
+-    result == (pid == 1 && safe_token_result(pod_uid, true)
++    pid != 0 ==> result == (pid == 1 && safe_token_result(pod_uid, true)
+         && 1 <= instance_id.spec_bytes().len() <= 128)

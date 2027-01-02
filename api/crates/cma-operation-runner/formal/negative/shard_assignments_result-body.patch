@@ -1,0 +1,7 @@
+--- a/src/shard_router/assignment.rs
++++ b/src/shard_router/assignment.rs
+@@ -79,3 +79,3 @@
+     }
+-    (Some(table), assigned)
++    (Some(table), Vec::new())
+ }

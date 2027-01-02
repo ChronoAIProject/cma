@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/effect_owner_rules.rs
++++ b/src/agent_ownership/effect_owner_rules.rs
+@@ -34,1 +34,1 @@
+-        Some(owned) => owned == agent,
++        Some(_) => true,

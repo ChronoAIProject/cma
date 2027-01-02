@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -114,1 +114,1 @@
+-            if owner_ns < caller_ns {
++            if owner_ns > caller_ns {

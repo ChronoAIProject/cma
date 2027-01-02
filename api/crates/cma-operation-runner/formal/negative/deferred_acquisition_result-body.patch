@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -46,1 +46,1 @@
+-        None => skipped > 0,
++        None => true,

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/receiver_binding.rs
++++ b/src/agent_ownership/receiver_binding.rs
+@@ -73,3 +73,3 @@
+             }
+-            return Some(index);
++            return Some(index.saturating_add(1));
+         }

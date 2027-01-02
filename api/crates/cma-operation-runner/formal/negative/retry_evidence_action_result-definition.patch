@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -49,1 +49,1 @@
+-    &&& (action matches RetryEvidenceAction::Reuse(evidence) ==> retained == Some(evidence))
++    &&& (action matches RetryEvidenceAction::Reuse(_) ==> retained is Some)

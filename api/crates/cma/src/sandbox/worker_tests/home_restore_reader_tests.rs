@@ -1,7 +1,7 @@
 use super::lifecycle_queue_tests::b3_mongo_contracts::RetainedRuntimeObservation;
 use super::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::sandbox::funding::{FundingError, SandboxFundingAdapter};
 use crate::sandbox::native_image_update::NativeImageUpdate;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;

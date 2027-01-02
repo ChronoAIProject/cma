@@ -150,9 +150,7 @@ async fn confirm_sandbox_owner(
             return None;
         }
     };
-    if confirmed.receiver.handle == *runtime
-        && tokio::time::Instant::now() < confirmed.receiver.valid_until
-    {
+    if confirmed.receiver().admits_send(runtime) {
         Some(confirmed)
     } else {
         tracing::warn!(sandbox_id = %parent.id, reason = "confirmed_handle_mismatch_or_expired", "Workspace Sandbox receiver custody unconfirmed");

@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -776,3 +776,4 @@
+ ) -> bool {
+-    result <==> (expected.0@, expected.1@) == (observed.0@, observed.1@)
++    &&& ((expected.0@, expected.1@) == (observed.0@, observed.1@) ==> result)
++    &&& (result ==> expected.0@ == observed.0@)
+ }

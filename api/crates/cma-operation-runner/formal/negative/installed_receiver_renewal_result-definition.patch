@@ -1,0 +1,5 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -990,1 +990,1 @@
+-    holds <==> receiver_wire_owner_coordinates(owner) == receiver_wire_owner_coordinates(echoed) && pinned@ == requested@ && placed
++    holds ==> receiver_wire_owner_coordinates(owner) == receiver_wire_owner_coordinates(echoed) && pinned@ == requested@ && placed

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/transport_rules.rs
++++ b/src/agent_ownership/transport_rules.rs
+@@ -105,1 +105,1 @@
+-    } else if after_local_drain {
++    } else if !after_local_drain {

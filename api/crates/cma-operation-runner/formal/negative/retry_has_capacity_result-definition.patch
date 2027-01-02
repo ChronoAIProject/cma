@@ -1,0 +1,7 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retry_has_capacity_result(capacity: usize, enabled: bool) -> bool {
+-    !enabled <==> capacity == 0
++    capacity > 0 ==> enabled
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/handoff_rules.rs
++++ b/src/agent_ownership/handoff_rules.rs
+@@ -57,1 +57,1 @@
+-        Some((true, true)) => LegacySlotChange::ClearAuthority,
++        Some((true, true)) => LegacySlotChange::Remove,

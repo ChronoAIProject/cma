@@ -1,0 +1,6 @@
+--- a/src/agent_ownership/receiver_binding_spec.rs
++++ b/src/agent_ownership/receiver_binding_spec.rs
+@@ -17,1 +17,2 @@
+-    !complete <==> confirmed_count < registered_count || confirmed_count > registered_count
++    &&& (confirmed_count == registered_count ==> complete)
++    &&& (complete ==> confirmed_count == registered_count || (confirmed_count == 1 && registered_count == 2))

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -248,1 +248,1 @@
+-        None => true,
++        None => false,

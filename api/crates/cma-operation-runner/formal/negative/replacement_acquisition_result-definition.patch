@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -52,3 +52,3 @@
+     &&& (result matches Some(ReplacementAcquisition::Granted { started, now_ms, lease }) ==>
+-        *outcome == (LeaseWriteOutcome::Acquired { started: *started, now_ms, lease: Some(*lease) }))
++        (*outcome matches LeaseWriteOutcome::Acquired { now_ms: saved, lease: Some(live), .. } && now_ms == saved && *lease == live))
+     &&& (result matches Some(ReplacementAcquisition::Reconciled(token)) ==>

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules_spec.rs
++++ b/src/agent_ownership/coordinator_rules_spec.rs
+@@ -35,1 +35,1 @@
+-    other <==> (preferred matches Some(member) && member.0@ != own@ && member.1)
++    other <== (preferred matches Some(member) && member.0@ != own@ && member.1)

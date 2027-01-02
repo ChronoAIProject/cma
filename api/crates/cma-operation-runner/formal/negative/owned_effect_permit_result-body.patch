@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/effect_owner_rules.rs
++++ b/src/agent_ownership/effect_owner_rules.rs
+@@ -171,1 +171,1 @@
+-    owner_covers(owned, agent) && effect_needs_permit(member, admitted)
++    effect_needs_permit(member, admitted)

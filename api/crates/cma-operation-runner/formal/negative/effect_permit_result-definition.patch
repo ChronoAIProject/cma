@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/effect_owner_rules_spec.rs
++++ b/src/agent_ownership/effect_owner_rules_spec.rs
+@@ -16,1 +16,1 @@
+-    needed <==> member@.len() > 0 && (admitted matches Some(own) && own@ != member@)
++    needed ==> member@.len() > 0 && (admitted matches Some(own) && own@ != member@)

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules_spec.rs
++++ b/src/agent_ownership/maintenance_rules_spec.rs
+@@ -90,1 +90,1 @@
+-    enough <==> contained && !retrying && overrun_ns <= 0 && supported && has_room
++    enough ==> contained && !retrying && overrun_ns <= 0 && supported && has_room

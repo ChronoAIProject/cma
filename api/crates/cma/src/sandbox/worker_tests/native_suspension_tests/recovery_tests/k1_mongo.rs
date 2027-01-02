@@ -337,7 +337,7 @@ async fn expired_loss_readmits_a_fence_only_parked_agent_and_reopens_its_convers
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn missing_original_home_or_provider_object_never_creates_an_empty_replacement() {
     use super::super::reopen_retirement_tests::k1_mongo::reopen_worker;
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::agent_manager::takeover::SandboxOperationAuthority;
     use crate::sandbox::worker::{fenced_timeout::OperationContext, SandboxReceiverCustody};
     use layer2_core::agent_ownership::WorkScope;

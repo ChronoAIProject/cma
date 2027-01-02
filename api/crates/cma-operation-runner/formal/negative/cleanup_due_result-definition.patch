@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules_spec.rs
++++ b/src/agent_ownership/coordinator_rules_spec.rs
+@@ -39,1 +39,1 @@
+-    due <==> (contained && retirement_pending) || (!contained && receiver_cancelled)
++    due ==> (contained && retirement_pending) || (!contained && receiver_cancelled)

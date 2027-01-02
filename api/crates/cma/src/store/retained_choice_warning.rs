@@ -179,7 +179,7 @@ impl MongoSandboxStore {
                 "retained_choice_warning",
             )
             .await
-            .map_err(AdmittedOpenError::into_store)?;
+            .map_err(AdmittedOpenError::into_store::<SandboxStoreError>)?;
         with_member_permit(admission, async {
             TransactionScope::start(&mut session)
                 .await

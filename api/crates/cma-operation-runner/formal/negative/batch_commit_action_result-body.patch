@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/batch_commit.rs
++++ b/src/agent_ownership/batch_commit.rs
+@@ -46,3 +46,3 @@
+         Ok(BatchCommitAcknowledged::Retry(error)) => BatchCommitAction::Retry(error),
+-        Err(BatchCommitUnacknowledged::Unknown(error)) => BatchCommitAction::ReadBack(error),
++        Err(BatchCommitUnacknowledged::Unknown(error)) => BatchCommitAction::Fail(error),
+         Err(BatchCommitUnacknowledged::Failed(error)) => BatchCommitAction::Fail(error),

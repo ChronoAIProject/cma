@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_reconciliation.rs
++++ b/src/agent_ownership/coordinator_reconciliation.rs
+@@ -94,3 +94,3 @@
+     match reply {
+-        Some(Ok(page)) => Some(page),
++        Some(Ok(_)) => None,
+         _ => None,

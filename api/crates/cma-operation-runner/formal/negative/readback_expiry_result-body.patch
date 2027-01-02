@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_store_rules.rs
++++ b/src/agent_ownership/member_store_rules.rs
+@@ -114,1 +114,1 @@
+-            if code == MONGO_MAX_TIME_MS_EXPIRED && !labelled && member == instance =>
++            if code == MONGO_MAX_TIME_MS_EXPIRED && member == instance =>

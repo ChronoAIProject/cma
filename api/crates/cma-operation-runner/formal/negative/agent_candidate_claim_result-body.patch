@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1219,3 +1219,3 @@
+         )
+-        && claimed.epoch == owner_epoch
++        && claimed.epoch >= owner_epoch
+         && !owner.is_empty()

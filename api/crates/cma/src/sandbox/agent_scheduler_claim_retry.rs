@@ -246,6 +246,7 @@ impl ScheduledWork {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_manager::shard_router::DispatchFixture;
 
     #[tokio::test(start_paused = true)]
     async fn workspace_wait_claim_retry_keeps_spent_revision_when_the_table_is_full() {

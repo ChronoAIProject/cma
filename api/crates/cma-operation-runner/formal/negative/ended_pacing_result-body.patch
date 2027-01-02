@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/handoff_rules.rs
++++ b/src/agent_ownership/handoff_rules.rs
+@@ -49,1 +49,1 @@
+-        None => false,
++        None => true,

@@ -39,7 +39,7 @@ async fn seed_prepared_mint(database: &mongodb::Database, parent: &Sandbox, op_i
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_reads_current_policy_when_it_sets_the_purge_deadline() {
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 
     let (database, store) = mongo().await;
     let member = "live-policy-worker";

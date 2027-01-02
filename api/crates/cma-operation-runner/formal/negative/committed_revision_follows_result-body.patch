@@ -1,0 +1,7 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -375,3 +375,3 @@
+ pub fn committed_revision_follows(previous: u64, committed: u64) -> bool {
+-    matches!(next_revision(previous), Some(next) if next == committed)
++    matches!(next_revision(previous), Some(next) if next <= committed)
+ }

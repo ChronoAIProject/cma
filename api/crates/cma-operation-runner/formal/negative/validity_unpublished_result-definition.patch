@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/validity_spec.rs
++++ b/src/agent_ownership/validity_spec.rs
+@@ -61,1 +61,1 @@
+-    result <==> state is Unpublished
++    result ==> state is Unpublished

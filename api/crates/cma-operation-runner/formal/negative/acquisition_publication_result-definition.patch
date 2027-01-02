@@ -1,9 +1,9 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -102,2 +102,4 @@
+@@ -201,3 +201,5 @@
+     ];
 -    match result {
--        Ok(until) => (deadline matches Some(sample) && sample.deadline == until) && facts.allowed && owner_live && member_live
 +    (result == Err(AcquisitionRefusal::MemberExpired)
 +        && (deadline matches Some(sample) && sample.remaining_ns == 0))
 +        || match result {
-+        Ok(until) => (deadline matches Some(sample) && sample.deadline == until) && facts.allowed && owner_live && member_live
+         Ok(until) => (deadline matches Some(sample) && sample.deadline == until) && facts.allowed && owner_live && member_live

@@ -11,6 +11,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
+#[cfg(test)]
+use crate::agent_manager::shard_router::DispatchFixture;
 use crate::agent_manager::shard_router::DispatchRouting;
 
 mod credit_standing;

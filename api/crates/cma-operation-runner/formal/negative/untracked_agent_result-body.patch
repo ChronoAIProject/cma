@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -80,1 +80,1 @@
+-        Some(held) => held != candidate,
++        Some(_) => true,

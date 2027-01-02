@@ -159,10 +159,9 @@ async fn qualification_routes_the_exact_renewal_to_the_isolated_mongo_client() {
     let fixture = Fixture::new().await;
     let original = fixture.lease(&fixture.faulted).await;
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("use disposable Mongo");
-    let isolated =
-        MongoAgentOwnership::prepare_qualification_renewal(&uri, fixture.store.database.name())
-            .await
-            .unwrap();
+    let isolated = prepare_qualification_renewal(&uri, fixture.store.database.name())
+        .await
+        .unwrap();
     let capture = fixture
         .manager
         .capture_qualification_owner(&fixture.faulted.token)

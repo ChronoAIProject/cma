@@ -18,6 +18,7 @@ pub enum ReceiverConfirmationCustody {
     PossiblyDelivered,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiverCleanup {
     Acknowledged,

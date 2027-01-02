@@ -1,7 +1,7 @@
 //! A StartAgent claim records the owner epoch its inspection handoff is confirmed against.
 use super::cleanup_scheduling_tests::ScopedDeleteFixture;
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{AgentPlacementTarget, Authority};

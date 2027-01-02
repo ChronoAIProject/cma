@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_store_rules.rs
++++ b/src/agent_ownership/member_store_rules.rs
+@@ -214,1 +214,1 @@
+-    if member_ms < owner_ms {
++    if member_ms > owner_ms {

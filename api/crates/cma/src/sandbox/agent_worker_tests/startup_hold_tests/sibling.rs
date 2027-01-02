@@ -107,7 +107,7 @@ async fn due_startup(
 #[tokio::test(start_paused = true)]
 async fn startup_sibling_hold_suppresses_every_closed_attempt_and_wakes_one_due_probe() {
     use super::super::startup_scheduling_tests::install_memory_startup;
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::sandbox::agent_worker::ScheduleOutcome;
     use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
     use layer2_core::agent_ownership::ScopedCandidate;

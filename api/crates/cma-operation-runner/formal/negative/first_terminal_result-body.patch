@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -198,1 +198,1 @@
+-            return Some((identity, failure));
++            return None;

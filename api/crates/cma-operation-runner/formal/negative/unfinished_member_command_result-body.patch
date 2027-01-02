@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/member_write_diagnostics.rs
++++ b/src/agent_ownership/member_write_diagnostics.rs
+@@ -213,3 +213,3 @@
+ pub fn unfinished_member_command(finished: bool) -> bool {
+-    !finished
++    finished
+ }

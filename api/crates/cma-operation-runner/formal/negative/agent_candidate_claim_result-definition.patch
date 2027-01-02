@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -57,3 +57,3 @@
+     &&& (identity && claimed.epoch == owner_epoch ==> result)
+-    &&& (result ==> identity && claimed.epoch == owner_epoch)
++    &&& (result ==> identity)
+ }

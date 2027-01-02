@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -286,1 +286,1 @@
+-    if !same_registration || !same_claim {
++    if !same_registration {

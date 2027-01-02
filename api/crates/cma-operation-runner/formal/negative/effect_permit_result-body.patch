@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/effect_owner_rules.rs
++++ b/src/agent_ownership/effect_owner_rules.rs
+@@ -58,1 +58,1 @@
+-        Some(own) => !member.is_empty() && own != member,
++        Some(_) => !member.is_empty(),

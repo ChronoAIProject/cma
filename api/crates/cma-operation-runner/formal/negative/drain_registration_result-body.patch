@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -201,3 +201,3 @@
+     match (registered, observed) {
+-        (false, None) => DrainRegistration::WaitForActivation,
++        (false, None) => DrainRegistration::Continue,
+         (false, Some(registration)) if registration.is_some() => {

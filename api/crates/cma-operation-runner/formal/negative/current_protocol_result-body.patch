@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -83,1 +83,1 @@
+-    stored == PROTOCOL_VERSION as i64
++    stored >= PROTOCOL_VERSION as i64

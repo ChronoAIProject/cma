@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/membership_lifecycle_spec.rs
++++ b/src/agent_ownership/membership_lifecycle_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    &&& (result is Original <==> renewed is None)
++    &&& (renewed is None ==> result is Original)
+     &&& (result matches LifecycleRenewalLease::Original(lease) ==> lease == original)

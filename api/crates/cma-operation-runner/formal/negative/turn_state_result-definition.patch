@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -39,1 +39,1 @@
+-    &&& (!counted ==> next.priority_turns == 0)
++    &&& true

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -128,1 +128,1 @@
+-    lease_span_is_live(remaining_ns) && !draining && !failed
++    lease_span_is_live(remaining_ns) && !draining

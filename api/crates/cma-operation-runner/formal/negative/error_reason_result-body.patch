@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -215,1 +215,1 @@
+-        OwnershipError::IncompatibleProtocol => "incompatible_protocol",
++        OwnershipError::IncompatibleProtocol => "stale",

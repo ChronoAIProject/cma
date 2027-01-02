@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -145,1 +145,1 @@
+-            _ => return false,
++            _ => return true,

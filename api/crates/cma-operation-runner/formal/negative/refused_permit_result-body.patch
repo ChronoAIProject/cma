@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -165,1 +165,1 @@
+-        (OwnerChange::Renew, None) => true,
++        (_, None) => true,

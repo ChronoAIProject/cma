@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/effect_owner_rules_spec.rs
++++ b/src/agent_ownership/effect_owner_rules_spec.rs
+@@ -36,3 +36,3 @@
+     &&& (result is Some <==> (owner matches Some(lease) && now_ms < lease.expires_at_ms))
+-    &&& (result matches Some(lease) ==> owner == Some(lease))
++    &&& (result is Some ==> owner is Some)
+ }

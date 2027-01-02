@@ -1,0 +1,7 @@
+--- a/src/receiver/image_update_takeover.rs
++++ b/src/receiver/image_update_takeover.rs
+@@ -171,3 +171,3 @@
+         Confirmed::Replayed(permit) => ImageUpdateLaunchRead::Replayed {
+-            permit_present: permit.is_some(),
++            permit_present: permit.is_none(),
+         },

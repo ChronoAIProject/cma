@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/member_view_rules_spec.rs
++++ b/src/agent_ownership/member_view_rules_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (result is Ok <==> source is Some)
+-    &&& (result matches Ok(observed) ==> source == Some(observed))
++    &&& (result is Ok ==> source is Some)
+ }

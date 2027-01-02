@@ -1,8 +1,8 @@
 //! Workspace initialization and removal, driven through the worker, present
 //! the confirmed Sandbox owner, and send nothing when that owner is unconfirmed.
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
-use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, RenewableSandboxReceiver};
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
+use crate::agent_manager::takeover::{confirmed_for_tests, RenewableSandboxReceiver};
 use crate::sandbox::worker::credential_rotation::tests::sent_owners;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 use layer2_core::agent_ownership::WorkScope;
@@ -75,18 +75,10 @@ impl WorkspaceReceiverCustody for ParentCustody {
                 return Err(SandboxStoreError::Unavailable("fixture custody".into()))
             }
         };
-        Ok(Some(RenewableSandboxReceiver::pinned_for_tests(
-            ConfirmedSandboxReceiver {
-                handle,
-                acknowledgement: SandboxOwnerAcknowledgement {
-                    owner: acknowledged_owner(sandbox, scope.member_instance_id),
-                },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
-                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
-            },
-            sandbox,
-            scope.placement_revision,
-        )))
+        let owner = acknowledged_owner(sandbox, scope.member_instance_id);
+        let acknowledged = SandboxOwnerAcknowledgement { owner };
+        let receiver = confirmed_for_tests(handle, acknowledged, sandbox, scope).await;
+        Ok(Some(receiver))
     }
 
     /// This fixture never renews: a send that reaches its renewal point ends.

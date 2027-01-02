@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -772,3 +772,5 @@
+          ReceiverIdentityEvidence::Grant { target: actual, write_fence: observed_fence }) =>
+-            same <==> (receiver_target_frame(expected), write_fence) == (receiver_target_frame(actual), observed_fence),
++            (same ==> receiver_target_frame(expected) == receiver_target_frame(actual) && observed_fence <= write_fence)
++            && ((receiver_target_frame(expected), write_fence) == (receiver_target_frame(actual), observed_fence)
++                ==> same),
+         _ => !same,

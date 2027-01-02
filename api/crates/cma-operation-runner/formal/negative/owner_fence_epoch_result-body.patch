@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/record_rules.rs
++++ b/src/agent_ownership/record_rules.rs
+@@ -44,1 +44,1 @@
+-    if protocol != PROTOCOL_VERSION {
++    if protocol != PROTOCOL_VERSION && epoch != 0 {

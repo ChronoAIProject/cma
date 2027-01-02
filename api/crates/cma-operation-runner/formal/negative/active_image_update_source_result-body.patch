@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -701,3 +701,3 @@
+     same_runtime_binding(observed, original)
+-        && match &observed.boot_id {
++        || match &observed.boot_id {
+             Some(boot) => !boot.is_empty(),

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/member_write_diagnostics.rs
++++ b/src/agent_ownership/member_write_diagnostics.rs
+@@ -205,3 +205,3 @@
+         None => "ok",
+-        Some(Some(MONGODB_WRITE_CONFLICT)) => "write_conflict",
++        Some(Some(MONGODB_WRITE_CONFLICT)) => "driver_error",
+         Some(_) => "driver_error",

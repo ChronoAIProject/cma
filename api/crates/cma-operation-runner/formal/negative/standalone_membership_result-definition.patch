@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    !admitted <==> standalone && (members.len() != 1 || members[0].instance_id@ != local@)
++    admitted ==> (!standalone || (members.len() == 1 && members[0].instance_id@ == local@))
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules_spec.rs
++++ b/src/agent_ownership/acquisition_rules_spec.rs
+@@ -34,1 +34,1 @@
+-    releases <==> (previous matches Some(owner) && owner@ != instance@)
++    releases ==> (previous matches Some(owner) && owner@ != instance@)

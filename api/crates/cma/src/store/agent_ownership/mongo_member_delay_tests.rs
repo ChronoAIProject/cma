@@ -255,8 +255,13 @@ async fn delayed_case(
     if delay_ms <= 160 || (delay_ms == 1300 && retry_headroom_ms.is_none()) {
         assert!(confirmed);
     }
-    if delay_ms == 1300 && retry_headroom_ms.is_some()
-        || phase == Delay::MemberWrite && delay_ms == 3000
+    if phase == Delay::MemberWrite && delay_ms == 3000 && retry_headroom_ms.is_none() {
+        assert!(retries >= 1 && confirmed);
+        assert_eq!(current_owners, 6);
+        assert!(expiry_change > 0);
+    }
+    if retry_headroom_ms.is_some()
+        && (delay_ms == 1300 || phase == Delay::MemberWrite && delay_ms == 3000)
     {
         assert!(!confirmed);
         match phase {
@@ -299,6 +304,7 @@ async fn matrix(phase: Delay) {
 #[ignore = "requires disposable failpoint-enabled Mongo replica set"]
 async fn scoped_member_write_delay_under_four_member_maintenance() {
     matrix(Delay::MemberWrite).await;
+    delayed_case(Delay::MemberWrite, 3000, Some(1190), None).await;
 }
 
 #[tokio::test]
@@ -314,5 +320,11 @@ async fn stalled_majority_read_retries_with_one_typical_read() {
         std::env::var("CHRONO_TEST_MONGODB_URI").unwrap(),
         std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap()
     );
-    delayed_case(Delay::MajorityRead, 1050, None, Some(160)).await;
+    delayed_case(
+        Delay::MajorityRead,
+        STORE_DEADLINE_MS + 500,
+        None,
+        Some(160),
+    )
+    .await;
 }

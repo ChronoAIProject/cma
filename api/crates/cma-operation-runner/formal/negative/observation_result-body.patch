@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -197,1 +197,1 @@
+-    contained && !retrying && !lease_span_is_live(overrun_ns) && supported && has_room
++    contained && !lease_span_is_live(overrun_ns) && supported && has_room

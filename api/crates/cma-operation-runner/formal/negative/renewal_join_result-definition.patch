@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/renewal_settlement_spec.rs
++++ b/src/agent_ownership/renewal_settlement_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    &&& (result is Settled <==>
++    &&& (result is Settled ==>
+         outcome == LeaseWriteOutcome::RenewalRefused(OwnershipError::Stale) || outcome is NotIssued)

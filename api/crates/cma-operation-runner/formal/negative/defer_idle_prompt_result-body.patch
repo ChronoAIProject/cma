@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -125,1 +125,1 @@
+-    live && turn.is_none() && unowned && matches!(preferred, Some(true))
++    live && turn.is_none() && matches!(preferred, Some(true))

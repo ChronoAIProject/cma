@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -86,3 +86,3 @@
+ pub fn startup_reconnect_conversation_matches(expected: &str, received: Option<&str>) -> bool {
+-    matches!(received, Some(actual) if actual == expected)
++    matches!(received, Some(actual) if actual == expected) || received.is_none()
+ }

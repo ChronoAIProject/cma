@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/transport_rules_spec.rs
++++ b/src/agent_ownership/transport_rules_spec.rs
+@@ -35,1 +35,1 @@
+-    &&& (call is Settle <==> !contained && after_local_drain)
++    &&& true

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -536,3 +536,3 @@
+         Some(completed) => completed,
+-        None => Err(OwnershipError::Unavailable(STORE_DEADLINE_MESSAGE.to_owned())),
++        None => Err(OwnershipError::Stale),
+     }

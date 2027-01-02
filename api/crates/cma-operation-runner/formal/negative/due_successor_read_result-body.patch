@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -52,1 +52,1 @@
+-    unfinished || draining || receiver_failed
++    unfinished || receiver_failed

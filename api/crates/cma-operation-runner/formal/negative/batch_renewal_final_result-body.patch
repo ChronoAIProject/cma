@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/batch_commit.rs
++++ b/src/agent_ownership/batch_commit.rs
+@@ -123,3 +123,3 @@
+         Ok(Err(error)) => BatchRenewalFinal::Rejected(error),
+-        Ok(Ok(RenewalBatchReceipt::PartialMatchAborted)) => BatchRenewalFinal::PartialMatchAborted,
++        Ok(Ok(RenewalBatchReceipt::PartialMatchAborted)) => BatchRenewalFinal::TimedOut,
+         Ok(Ok(RenewalBatchReceipt::Committed(leases))) => BatchRenewalFinal::Confirmed(leases),

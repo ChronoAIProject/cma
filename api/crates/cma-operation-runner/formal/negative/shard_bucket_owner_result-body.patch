@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -183,3 +183,3 @@
+     if rank < members.len() {
+-        Some(&members[rank])
++        Some(&members[0])
+     } else {

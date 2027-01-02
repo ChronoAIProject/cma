@@ -1,0 +1,7 @@
+--- a/src/receiver/renewing_send_spec.rs
++++ b/src/receiver/renewing_send_spec.rs
+@@ -1,3 +1,3 @@
+ pub open spec fn receiver_reply_publish_result(renewal_in_flight: bool, publish: bool) -> bool {
+-    publish <==> !renewal_in_flight
++    !renewal_in_flight ==> publish
+ }

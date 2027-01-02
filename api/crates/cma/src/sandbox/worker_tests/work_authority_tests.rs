@@ -25,7 +25,7 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn active_credential_publication_preserves_runtime_and_retires_old_custody() {
-        use crate::agent_manager::shard_router::DispatchRouting;
+        use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
         use crate::sandbox::credential::CredentialMaterial;
         use crate::sandbox::worker::credential_rotation::{
             CredentialMaintenanceGrant, HISTORICAL_CREDENTIAL_WIRE_FENCE,
@@ -541,7 +541,7 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn managed_credential_mint_runs_once_through_routed_maintenance() {
-        use crate::agent_manager::shard_router::DispatchRouting;
+        use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
         use crate::sandbox::credential::tests::{
             sandbox as managed_sandbox, RoutedCredentialProvider,
         };
@@ -1341,7 +1341,7 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn routed_sweep_settles_a_sealed_retirement_without_receiver_custody() {
-        use crate::agent_manager::shard_router::DispatchRouting;
+        use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
         use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
         use layer2_core::sandbox::store::SandboxStore as _;
         use std::sync::Arc;

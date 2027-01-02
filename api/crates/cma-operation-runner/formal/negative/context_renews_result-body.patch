@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/context.rs
 +++ b/src/fenced_timeout/context.rs
-@@ -48,1 +48,1 @@
+@@ -51,1 +51,1 @@
 -        receiver_operation_renews(self.receiver_claim(), earlier.receiver_claim())
 +        receiver_operation_renews(earlier.receiver_claim(), self.receiver_claim())

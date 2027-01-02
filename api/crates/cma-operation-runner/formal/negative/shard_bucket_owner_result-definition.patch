@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -81,3 +81,3 @@
+         let table = assignments->Some_0;
+-        *member == members[table@[bucket as int] as int]
++        bucket == 0 || *member == members[table@[bucket as int] as int]
+     })

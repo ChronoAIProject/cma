@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -136,1 +136,1 @@
+-    if live && turn.is_none() && unowned {
++    if live && turn.is_none() {

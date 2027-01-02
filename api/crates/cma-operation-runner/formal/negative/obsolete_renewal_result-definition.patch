@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules_spec.rs
++++ b/src/agent_ownership/maintenance_rules_spec.rs
+@@ -65,1 +65,1 @@
+-    obsolete <==> retiring || receiver_cancelled
++    obsolete ==> retiring || receiver_cancelled

@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -1238,3 +1238,3 @@
+         Some(span) if lease_span_is_live(span) => MembershipWatchState::Live,
+-        Some(_) => MembershipWatchState::Expired,
++        Some(_) => MembershipWatchState::Unavailable,
+         None => MembershipWatchState::Unavailable,

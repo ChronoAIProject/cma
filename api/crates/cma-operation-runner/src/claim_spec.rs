@@ -52,13 +52,24 @@ pub open spec fn workspace_claim_result(input: WorkspaceClaim<'_>, result: Actio
         && (result is Decline <==> !resume && !reacquire && !transfer)
 }
 
+/// The actual stored lease decodes to one lease or one error.
+#[verifier::prophetic]
+pub open spec fn single_removal_answer<T, L, E, D: FnOnce(T) -> Result<L, E>>(
+    raw: T, decode: D,
+) -> bool {
+    forall |first: Result<L, E>, second: Result<L, E>|
+        #[trigger] decode.ensures((raw,), first) && #[trigger] decode.ensures((raw,), second)
+        ==> first == second
+}
+
 /// Only an observed removal with no conflicting binding needs a decoder.
 #[verifier::prophetic]
 pub open spec fn removal_decoder_ready<T, L, E, D: FnOnce(T) -> Result<L, E>>(
     raw: Option<T>, binding_matches: Option<bool>, decode: D,
 ) -> bool {
     match raw {
-        Some(value) if binding_matches != Some(false) => decode.requires((value,)),
+        Some(value) if binding_matches != Some(false) =>
+            decode.requires((value,)) && single_removal_answer(value, decode),
         _ => true,
     }
 }

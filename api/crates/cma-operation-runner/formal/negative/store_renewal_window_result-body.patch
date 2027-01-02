@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -120,1 +120,1 @@
+-                admission_ns: total_ns - total_ns / 4,
++                admission_ns: total_ns,

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquire_rules.rs
++++ b/src/agent_ownership/acquire_rules.rs
+@@ -210,1 +210,1 @@
+-        (Some(_), None) => GrantPublication::Withhold,
++        (Some(_), None) => GrantPublication::ReadBack,

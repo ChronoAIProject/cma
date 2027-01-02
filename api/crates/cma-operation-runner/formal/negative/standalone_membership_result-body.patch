@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -44,3 +44,3 @@
+ pub fn standalone_membership(standalone: bool, local: &str, members: &[&Member]) -> bool {
+-    !standalone || matches!(members, [member] if member.instance_id.as_str() == local)
++    standalone || matches!(members, [member] if member.instance_id.as_str() == local)
+ }

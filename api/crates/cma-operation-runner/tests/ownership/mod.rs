@@ -5,8 +5,10 @@ use cma_operation_runner::ownership::{
     renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner, SampledDeadline,
 };
 use cma_operation_runner::ownership::{
+    next_acquisition_publication, AcquisitionPublication, AcquisitionPublicationObservations,
     AcquisitionPublicationFacts, AcquisitionRefusal, LifecycleClaimFrame, LifecycleResource,
-    LifecycleWatchAction, SuccessorObservation, acquisition_publication,
+    LifecycleWatchAction, SuccessorObservation, acquisition_publication, signed_duration_difference_ns,
+    transport_observation_result,
     lifecycle_confirmation_valid, lifecycle_watch_action, same_lifecycle_claim,
     successor_observation,
 };
@@ -120,6 +122,9 @@ fn observation_requires_exact_identity_and_room() {
         2
     ));
     assert!(!admits_transport_observation(None, received, 2, 2));
+    assert_eq!(transport_observation_result::<u8>(None), Ok(()));
+    assert_eq!(transport_observation_result::<u8>(Some(Ok(()))), Ok(()));
+    assert_eq!(transport_observation_result(Some(Err(13u8))), Err(13));
 }
 
 #[test]
@@ -213,6 +218,67 @@ fn lease_span_is_strictly_positive() {
     assert!(lease_span_is_live(i128::MAX));
     assert!(!lease_span_is_live(0));
     assert!(!lease_span_is_live(i128::MIN));
+    let largest = (u64::MAX, 999_999_999);
+    assert_eq!(signed_duration_difference_ns(largest, (0, 0)), 18_446_744_073_709_551_615_999_999_999i128);
+    assert_eq!(signed_duration_difference_ns((0, 0), largest), -18_446_744_073_709_551_615_999_999_999i128);
+    assert_eq!(signed_duration_difference_ns((2, 1), (1, 2)), 999_999_999);
+    assert_eq!(signed_duration_difference_ns(largest, largest), 0);
+
+    let sample = tokio::time::Instant::now();
+    let later = sample + std::time::Duration::from_nanos(1);
+    use cma_operation_runner::agent_ownership::remaining_ns;
+    assert_eq!(remaining_ns(later, sample), 1);
+    assert_eq!(remaining_ns(sample, later), -1);
+    assert_eq!(remaining_ns(sample, sample), 0);
+}
+
+#[test]
+fn next_acquisition_publication_reports_the_first_refusal() {
+    use AcquisitionPublication::*;
+    use AcquisitionRefusal::*;
+
+    let mut facts = AcquisitionPublicationObservations {
+        allowed: true,
+        owner_remaining_ns: None,
+        member_remaining_ns: None,
+        draining: None,
+        failed: None,
+        dependency_held: None,
+        skipped_heartbeats: None,
+    };
+    let deadline = Some(19);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleOwner(19));
+    facts.owner_remaining_ns = Some(1);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleMember);
+    facts.member_remaining_ns = Some(1);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleDraining);
+    facts.draining = Some(false);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleFailure);
+    facts.failed = Some(false);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleDependency);
+    facts.dependency_held = Some(false);
+    assert_eq!(next_acquisition_publication(deadline, facts), SampleHeartbeats);
+    facts.skipped_heartbeats = Some(0);
+    assert_eq!(next_acquisition_publication(deadline, facts), Publish(19));
+
+    facts.skipped_heartbeats = Some(1);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(HeartbeatSkipped));
+    facts.dependency_held = Some(true);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(DependencyHeld));
+    facts.failed = Some(true);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(CoordinatorFailed));
+    facts.draining = Some(true);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(Draining));
+    facts.member_remaining_ns = Some(0);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(MemberExpired));
+    facts.owner_remaining_ns = Some(0);
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(OwnerExpired));
+    facts.allowed = false;
+    assert_eq!(next_acquisition_publication(deadline, facts), Refuse(PublicationDisabled));
+    assert_eq!(
+        next_acquisition_publication::<u64>(None, facts),
+        Refuse(UnconfirmedDeadline)
+    );
 }
 
 #[test]
@@ -642,6 +708,13 @@ fn receiver_handshake_requires_exact_custody() {
 
 #[test]
 fn heartbeat_write_window_keeps_exact_retry_room() {
+    use cma_operation_runner::ownership::{heartbeat_attempt_admission, HeartbeatAttemptAdmission::*};
+    assert_eq!(heartbeat_attempt_admission(true, None), Refuse);
+    assert_eq!(heartbeat_attempt_admission(true, Some(1)), Refuse);
+    assert_eq!(heartbeat_attempt_admission(false, None), ReadSpan);
+    assert_eq!(heartbeat_attempt_admission(false, Some(0)), Refuse);
+    assert_eq!(heartbeat_attempt_admission(false, Some(-1)), Refuse);
+    assert_eq!(heartbeat_attempt_admission(false, Some(1)), Live(1));
     use cma_operation_runner::ownership::{
         heartbeat_write_window,
         HeartbeatWriteWindow::{ShareLease, UseStoreBudget},
@@ -938,6 +1011,12 @@ fn heartbeat_retry_spacing_backoff_saturates() {
 
 #[test]
 fn heartbeat_transient_retry_respects_cutoff_and_latch() {
+    use cma_operation_runner::ownership::{heartbeat_retry_wake_bound, HeartbeatWakeBound::*};
+    assert_eq!(heartbeat_retry_wake_bound(1, 0), Now);
+    assert_eq!(heartbeat_retry_wake_bound(-1, 1), Now);
+    assert_eq!(heartbeat_retry_wake_bound(1, 1), Proposed);
+    assert_eq!(heartbeat_retry_wake_bound(1, 2), Proposed);
+    assert_eq!(heartbeat_retry_wake_bound(2, 1), FinalWindow);
     use cma_operation_runner::ownership::{
         heartbeat_transient_retry, HeartbeatRetryWake::*, HeartbeatTransientRetry,
     };
@@ -1187,4 +1266,115 @@ fn heartbeat_receipt_uses_current_and_captured_deadlines() {
     assert!(!heartbeat_receipt_is_current(1, 2));
     assert!(!heartbeat_receipt_is_current(0, 0));
     assert!(!heartbeat_receipt_is_current(-1, -1));
+}
+#[test]
+fn serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry() {
+    use cma_operation_runner::ownership::{live_owner_lifetime, select_serving_member, OwnerIdentity};
+    use cma_sandbox_domain::ownership::{Member, Membership, PROTOCOL_VERSION};
+
+    let row = |expires_at_ms, draining| Member {
+        instance_id: "member".into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "local".into(),
+        expires_at_ms,
+        draining,
+        owned_agents: 1,
+        max_owned_agents: 1,
+    };
+    let membership = Membership {
+        now_ms: 10,
+        members: vec![row(10, false), row(90, true), row(12, false), row(20, false)],
+    };
+    assert_eq!(select_serving_member(&membership, "member"), Some(12));
+    assert_eq!(select_serving_member(&membership, "other"), None);
+    let owner = OwnerIdentity { agent_id: "agent", instance_id: "member", epoch: 3, protocol: 1 };
+    assert_eq!(live_owner_lifetime(owner, owner, 10, 12, 20), Some(2));
+    assert_eq!(live_owner_lifetime(owner, owner, 10, 12, 11), Some(1));
+    assert_eq!(live_owner_lifetime(owner, owner, 10, 12, 10), None);
+    assert_eq!(live_owner_lifetime(owner, owner, i64::MIN, i64::MAX, i64::MAX), None);
+    assert_eq!(
+        live_owner_lifetime(owner, OwnerIdentity { epoch: 2, ..owner }, 10, 12, 20),
+        None,
+    );
+}
+
+#[test]
+fn late_acquisition_readback_keeps_exact_owner_and_minimum_expiry() {
+    use cma_operation_runner::ownership::{late_acquisition_readback_matches, OwnerIdentity};
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "peer",
+        epoch: 7,
+        protocol: 1,
+    };
+    let granted = (owner, 100);
+    assert!(late_acquisition_readback_matches(granted, Some((owner, 100))));
+    assert!(late_acquisition_readback_matches(granted, Some((owner, 101))));
+    assert!(!late_acquisition_readback_matches(granted, Some((owner, 99))));
+    assert!(!late_acquisition_readback_matches(granted, None));
+    for other in [
+        OwnerIdentity {
+            agent_id: "other",
+            ..owner
+        },
+        OwnerIdentity {
+            instance_id: "other",
+            ..owner
+        },
+        OwnerIdentity { epoch: 8, ..owner },
+        OwnerIdentity { protocol: 2, ..owner },
+    ] {
+        assert!(!late_acquisition_readback_matches(granted, Some((other, 101))));
+    }
+}
+
+#[test]
+fn legacy_retirement_readbacks_keep_their_distinct_rules() {
+    use cma_operation_runner::ownership::{
+        legacy_cancelled_successor, legacy_unconfirmed_may_forget, OwnerIdentity,
+    };
+    assert_eq!(legacy_cancelled_successor(7, None), None);
+    assert_eq!(legacy_cancelled_successor(7, Some(6)), None);
+    assert_eq!(legacy_cancelled_successor(7, Some(7)), None);
+    assert_eq!(legacy_cancelled_successor(7, Some(8)), Some(8));
+    assert_eq!(legacy_cancelled_successor(u64::MAX, Some(u64::MAX)), None);
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "peer",
+        epoch: 7,
+        protocol: 1,
+    };
+    assert!(!legacy_unconfirmed_may_forget(owner, Some(owner)));
+    assert!(legacy_unconfirmed_may_forget(owner, None));
+    assert!(legacy_unconfirmed_may_forget(
+        owner,
+        Some(OwnerIdentity { epoch: 8, ..owner })
+    ));
+}
+
+#[test]
+fn acquisition_requires_both_captured_placement_ids() {
+    use cma_operation_runner::ownership::{acquisition_placement_matches, AcquisitionPlacement};
+    use cma_types::{AgentId, SandboxId};
+
+    let agent = AgentId("agent".into());
+    let sandbox = SandboxId("sandbox".into());
+    let foreign_agent = AgentId("foreign-agent".into());
+    let foreign_sandbox = SandboxId("foreign-sandbox".into());
+    let requested = AcquisitionPlacement {
+        agent: &agent,
+        sandbox: &sandbox,
+    };
+    assert!(acquisition_placement_matches(requested, Some(requested)));
+    assert!(!acquisition_placement_matches(requested, None));
+    let wrong_agent = AcquisitionPlacement {
+        agent: &foreign_agent,
+        ..requested
+    };
+    assert!(!acquisition_placement_matches(requested, Some(wrong_agent)));
+    let wrong_parent = AcquisitionPlacement {
+        sandbox: &foreign_sandbox,
+        ..requested
+    };
+    assert!(!acquisition_placement_matches(requested, Some(wrong_parent)));
 }

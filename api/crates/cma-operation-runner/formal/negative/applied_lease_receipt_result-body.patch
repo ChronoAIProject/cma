@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -414,3 +414,3 @@
+         LeaseWriteReceipt::Uncertain(error) => LeaseWriteOutcome::Uncertain(error),
+-        LeaseWriteReceipt::TimedOut => LeaseWriteOutcome::Uncertain(unresolved()),
++        LeaseWriteReceipt::TimedOut => LeaseWriteOutcome::NotIssued(unresolved()),
+     }

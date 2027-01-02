@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::agent_ownership::admission::MemberPermit;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::agent_ownership::{HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 
 impl Fixture {
     async fn wait_for_fault(&self, previous: i64) {
@@ -60,34 +61,44 @@ impl Fixture {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn majority_read_can_prove_a_heartbeat_after_write_concern_times_out() {
-    let fixture = Fixture::new().await;
-    fixture
-        .fault(
-            WRITE,
-            doc! {"writeConcernError": {"code": 50_i32, "errmsg": "synthetic write concern"}},
-        )
-        .await;
-    let outcome = join_cleanup(fixture.heartbeat(1200)).await;
-    let commands = fixture.take_commands();
-    fixture.finish().await;
+    let short_budget = STORE_DEADLINE_MS / 2;
+    for (budget_ms, maximum_ms) in [
+        (short_budget, short_budget),
+        (
+            HEARTBEAT_INTERVAL_MS + STORE_DEADLINE_MS,
+            HEARTBEAT_INTERVAL_MS,
+        ),
+    ] {
+        let fixture = Fixture::new().await;
+        fixture
+            .fault(
+                WRITE,
+                doc! {"writeConcernError": {"code": 50_i32, "errmsg": "synthetic write concern"}},
+            )
+            .await;
+        let outcome = join_cleanup(fixture.heartbeat(budget_ms)).await;
+        let commands = fixture.take_commands();
+        fixture.finish().await;
 
-    let view = outcome.unwrap();
-    assert!(view.members.iter().any(|member| {
-        member.instance_id == MEMBER && !member.draining && member.is_live(view.now_ms)
-    }));
-    let observed: Vec<_> = commands.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(observed, [WRITE, "find"]);
-    let write = &commands[0].1;
-    assert!(write.get_bool("new").unwrap());
-    let read = &commands[1].1;
-    let concern = read.get_document("readConcern").unwrap();
-    assert_eq!(concern.get_str("level").unwrap(), "majority");
-    assert!(concern.get_timestamp("afterClusterTime").is_ok());
-    assert_eq!(
-        read.get_document("lsid").unwrap(),
-        write.get_document("lsid").unwrap()
-    );
-    assert!(matches!(read.get_i32("maxTimeMS"), Ok(1..=1000)));
+        let view = outcome.unwrap();
+        assert!(view.members.iter().any(|member| {
+            member.instance_id == MEMBER && !member.draining && member.is_live(view.now_ms)
+        }));
+        let observed: Vec<_> = commands.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(observed, [WRITE, "find"]);
+        let write = &commands[0].1;
+        assert!(write.get_bool("new").unwrap());
+        let read = &commands[1].1;
+        let concern = read.get_document("readConcern").unwrap();
+        assert_eq!(concern.get_str("level").unwrap(), "majority");
+        assert!(concern.get_timestamp("afterClusterTime").is_ok());
+        assert_eq!(
+            read.get_document("lsid").unwrap(),
+            write.get_document("lsid").unwrap()
+        );
+        let maximum_ms = i32::try_from(maximum_ms).unwrap();
+        assert!(matches!(read.get_i32("maxTimeMS"), Ok(ms) if (1..=maximum_ms).contains(&ms)));
+    }
 }
 
 #[tokio::test]
@@ -256,15 +267,19 @@ async fn delayed_majority_read_leaves_a_fresh_confirmation_inside_the_prior_leas
         )
         .await;
     let started = Instant::now();
-    let until = started + Duration::from_millis(2000);
-    let late = fixture.store.heartbeat_sample_until(MEMBER, until).await;
+    let first_until = started + Duration::from_millis(STORE_DEADLINE_MS / 2);
+    let until = started + Duration::from_millis(STORE_DEADLINE_MS);
+    let late = fixture
+        .store
+        .heartbeat_sample_until(MEMBER, first_until)
+        .await;
     let next = fixture.store.heartbeat_sample_until(MEMBER, until).await;
     let commands = fixture.take_commands();
     fixture.finish().await;
 
     assert_eq!(late, Err(HeartbeatError::Deadline));
     let (sampled, view) = next.unwrap();
-    assert!(sampled >= started + Duration::from_millis(1000));
+    assert!(sampled >= first_until);
     assert!(view
         .members
         .iter()
@@ -396,7 +411,15 @@ async fn delayed_heartbeat_cleanup_cannot_reopen_an_expired_member() {
     let commands = fixture.take_commands();
     session.abort_guarded().await.unwrap();
     drop(busy);
-    let expired = fixture.store.member_expiry_confirmed(MEMBER).await.unwrap();
+    // The cleanup deadline can precede the stored lease's expiry. Wait for
+    // the server to confirm expiry before asking the old member to renew.
+    let expired = tokio::time::timeout(Duration::from_millis(MEMBER_LEASE_MS), async {
+        while !fixture.store.member_expiry_confirmed(MEMBER).await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .is_ok();
     let late = fixture.heartbeat(1200).await;
     fixture.finish().await;
 

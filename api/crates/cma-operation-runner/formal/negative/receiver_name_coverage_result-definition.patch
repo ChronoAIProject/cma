@@ -1,0 +1,10 @@
+--- a/src/agent_ownership/receiver_binding_spec.rs
++++ b/src/agent_ownership/receiver_binding_spec.rs
+@@ -39,4 +39,5 @@
+ ) -> bool {
+-    complete <==> forall |i: int| 0 <= i < registered@.len() ==>
+-        #[trigger] receiver_acknowledged(acknowledged@, registered@[i]@)
++    &&& (registered@.len() == 0 ==> complete)
++    &&& (complete ==> forall |i: int| 0 <= i < registered@.len() ==>
++        #[trigger] receiver_acknowledged(acknowledged@, registered@[i]@))
+ }

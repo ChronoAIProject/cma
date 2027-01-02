@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Default)]

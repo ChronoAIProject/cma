@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -67,1 +67,1 @@
+-        HeartbeatError::Deadline => HeartbeatOutcome::Timeout,
++        HeartbeatError::Deadline => HeartbeatOutcome::Unavailable,
