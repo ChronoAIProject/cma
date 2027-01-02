@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_refusal, RefusalFacts, RefusalStep, TurnLease,
+    turn_held, turn_refusal, HeldCommand, RefusalFacts, RefusalStep, TurnLease,
 };
 use serde::{Deserialize, Serialize};
 
@@ -174,15 +174,18 @@ impl AdmittedAgentCommand {
 
     pub fn require_claim(&self, claim: &CommandClaim, now: &str) -> Result<(), CommandLedgerError> {
         self.validate()?;
-        if claim.agent_id != self.receipt.envelope.agent_id
-            || claim.command_id != self.receipt.envelope.command_id
-            || self.status.is_terminal()
-            || !self
-                .work
-                .lease
-                .as_ref()
-                .is_some_and(|lease| &lease.claim == claim && lease.live_at(now))
-        {
+        let record = HeldCommand {
+            agent: self.receipt.envelope.agent_id.as_str(),
+            command: self.receipt.envelope.command_id.as_str(),
+            terminal: self.status.is_terminal(),
+            lease: self.work.lease.as_ref().map(|lease| {
+                (
+                    super::worker::turn_claim(&lease.claim),
+                    seconds_from_rfc3339(&lease.expires_at),
+                )
+            }),
+        };
+        if !turn_held(record, super::worker::turn_claim(claim), seconds_from_rfc3339(now)) {
             return Err(CommandLedgerError::StaleClaim);
         }
         Ok(())
