@@ -242,7 +242,7 @@ async fn a_workspace_claim_binds_its_row_its_parent_and_nothing_else() {
             free,
             doc! {"revision": 2_i64, "ledger_maintenance": {"$exists": false}}
         );
-        assert_eq!(folded_sandbox_fence("sbx_a"), None);
+        assert_eq!(folded_sandbox_fence("sbx_a"), Ok(None));
 
         assert!(workspace_deadline(&row).unwrap().is_some());
         assert_eq!(renewal_parent_is_covered(&row), Ok(true));
@@ -297,10 +297,10 @@ async fn only_the_claimed_sandbox_write_carries_the_fence() {
     let mut row = retired_sandbox("sbx_a");
     row.work.ready_at = NOW.into();
     row.work.claim("member".into(), NOW, UNTIL.into()).unwrap();
-    assert_eq!(folded_sandbox_fence("sbx_a"), None);
+    assert_eq!(folded_sandbox_fence("sbx_a"), Ok(None));
     let claimed = ClaimedWork::Sandbox(Box::new(row));
     under(WorkAuthority::new(claimed, Instant::now()), || {
-        let fence = folded_sandbox_fence("sbx_a").unwrap();
+        let fence = folded_sandbox_fence("sbx_a").unwrap().unwrap();
         let conditions = conditions(&fence);
         assert_eq!(conditions.len(), 2);
         assert_eq!(
@@ -314,8 +314,8 @@ async fn only_the_claimed_sandbox_write_carries_the_fence() {
                 Bson::Document(doc! {"work_publication_fence": {"$type": "long", "$lt": i64::MAX}}),
             ]
         );
-        assert_eq!(folded_sandbox_fence("sbx_b"), None);
-        assert_eq!(folded_sandbox_fence(&SandboxId("wks_a".into()).0), None);
+        assert_eq!(folded_sandbox_fence("sbx_b"), Ok(None));
+        assert_eq!(folded_sandbox_fence(&SandboxId("wks_a".into()).0), Ok(None));
         assert_eq!(
             sandbox(doc! {}, "sbx_a")
                 .unwrap()
@@ -343,4 +343,21 @@ async fn a_driver_refusal_that_is_not_an_abort_is_reported_once() {
     )
     .await;
     assert_eq!((result, calls), (Err(SandboxStoreError::NotFound), 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unrenderable_sandbox_claim_cannot_fall_back_to_an_unfolded_write() {
+    let mut row = retired_sandbox("sbx_a");
+    row.work.ready_at = NOW.into();
+    row.work.claim("member".into(), NOW, UNTIL.into()).unwrap();
+    row.work.lease.as_mut().unwrap().fence = u64::MAX;
+    let claimed = ClaimedWork::Sandbox(Box::new(row));
+    under(WorkAuthority::new(claimed, Instant::now()), || {
+        assert_eq!(folded_sandbox_fence("sbx_b"), Ok(None));
+        assert_eq!(
+            folded_sandbox_fence("sbx_a"),
+            Err(SandboxStoreError::Conflict)
+        );
+    })
+    .await;
 }
