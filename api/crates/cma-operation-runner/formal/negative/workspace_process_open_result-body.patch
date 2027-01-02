@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_process.rs
++++ b/src/fenced_timeout/create_workspace_process.rs
+@@ -23,3 +23,3 @@
+ ) -> Result<B, WorkspaceProcessError<E>> {
+-    model.map_err(WorkspaceProcessError::Model)?;
++    model.map_err(|_| WorkspaceProcessError::Invalid)?;
+     if delivered && !credential_ready && agent_processes != 0 {

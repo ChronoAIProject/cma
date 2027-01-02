@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -198,3 +198,2 @@
+         && request.identity.request_digest == observed.identity.request_digest
+-        && request.identity.workspace == observed.identity.workspace
+         && request.name == observed.name

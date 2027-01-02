@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup_spec.rs
++++ b/src/fenced_timeout/create_workspace_setup_spec.rs
+@@ -84,3 +84,3 @@
+ pub open spec fn initialization_timed_reply_result<T,E>(observed: Result<T,E>, reply: Option<T>) -> bool {
+-    (reply is Some <==> observed is Ok) && (reply matches Some(value) ==> observed == Ok(value))
++    (reply is Some <==> observed is Ok)
+ }

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody_spec.rs
+@@ -61,3 +61,2 @@
+ pub open spec fn memory_workspace_pin_result<T>(effect: T, pinned: Option<PublicationTarget<'_>>, target: PublicationTarget<'_>, result: Option<T>) -> bool {
+-    &&& (result == Some(effect) <==> publication_target_result(pinned,target,true))
+     &&& (result is None <==> publication_target_result(pinned,target,false))

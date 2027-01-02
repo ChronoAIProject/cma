@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_process.rs
++++ b/src/fenced_timeout/create_workspace_process.rs
+@@ -61,3 +61,3 @@
+         sandbox: selected.sandbox,
+-        generation: selected.generation,
++        generation: 0,
+         home,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_readiness.rs
++++ b/src/fenced_timeout/create_workspace_readiness.rs
+@@ -64,3 +64,3 @@
+ ) -> WorkspaceRuntimeReadiness {
+-    if workspace_parent_authority_fold(originals, current) {
++    if originals.is_empty() {
+         return WorkspaceRuntimeReadiness::ParentChanged;

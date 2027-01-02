@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -18,3 +18,2 @@
+     &&& (settled is Ok <==> observed is Ok)
+-    &&& (settled matches Ok(complete) ==> complete)
+     &&& (settled matches Err(error) ==> observed == Err(error))

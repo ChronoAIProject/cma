@@ -32,7 +32,6 @@ pub mod startup_rollback_rules;
 pub mod restart_dispatch_rules;
 pub mod create_home_store_rules;
 pub mod restart_rollback_rules;
-pub mod restart_credit_rules;
 pub mod revive;
 pub mod revive_rules;
 
@@ -355,3 +354,33 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
         }
     }
 }
+
+pub mod create_workspace_rules;
+
+pub mod create_workspace_prepared;
+
+pub mod create_workspace_runtime;
+
+pub mod create_workspace_publication;
+
+pub mod create_workspace_guarded_publication;
+
+pub mod create_workspace_setup;
+
+pub mod create_workspace_readiness;
+
+pub mod create_workspace_claim_transaction;
+
+pub mod create_workspace_provenance;
+
+pub mod create_workspace_parent_read;
+
+pub mod create_workspace_memory_custody;
+
+pub mod create_workspace_terminal_frame;
+
+pub mod create_workspace_write_frame;
+
+pub mod create_workspace_memory_target;
+
+pub mod create_workspace_process;

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_runtime_spec.rs
++++ b/src/fenced_timeout/create_workspace_runtime_spec.rs
+@@ -55,3 +55,2 @@
+     &&& (deadline is Some <==> eligible)
+-    &&& (deadline matches Some(value) ==> value as int == fields.6 as int)
+ }

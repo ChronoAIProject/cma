@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn workspace_fence_miss_result(observed: WorkspaceFenceObservation, action: WorkspaceFenceMiss) -> bool {
+-    (action is Stale <==> observed is Stale) && (action is Superseded <==> !(observed is Stale))
++    (action is Stale ==> observed is Stale) && (!(observed is Stale) ==> action is Superseded)
+ }

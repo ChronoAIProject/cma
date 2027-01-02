@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/create_workspace_claim_transaction.rs
++++ b/src/fenced_timeout/create_workspace_claim_transaction.rs
+@@ -64,4 +64,4 @@
+         Err(WorkspaceNumberedFault::Driver {
+-            transient: true, ..
+-        }) => Ok(WorkspaceClaimStage::Declined),
++            transient: true, error
++        }) => Err(WorkspaceClaimFailure::Driver(error)),
+         Err(WorkspaceNumberedFault::Driver {

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody_spec.rs
+@@ -41,3 +41,2 @@
+     &&& (result is Ok <==> built is Ok && matches)
+-    &&& (result matches Ok(target) ==> built == Ok(target))
+     &&& (result == Err(MemoryWorkspaceCustodyError::Conflict) <==> built is Ok && !matches)

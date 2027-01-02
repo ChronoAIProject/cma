@@ -78,8 +78,6 @@ mod create_home_store_client;
 #[path = "restart_rollback_client.rs"]
 mod restart_rollback_client;
 
-#[path = "restart_credit_client.rs"]
-mod restart_credit_client;
 
 #[path = "revive_client.rs"]
 mod revive_client;
@@ -815,3 +813,48 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+#[path = "create_workspace_client.rs"]
+mod create_workspace_client;
+
+#[path = "create_workspace_prepared_client.rs"]
+mod create_workspace_prepared_client;
+
+#[path = "create_workspace_runtime_client.rs"]
+mod create_workspace_runtime_client;
+
+#[path = "create_workspace_publication_client.rs"]
+mod create_workspace_publication_client;
+
+#[path = "create_workspace_guarded_publication_client.rs"]
+mod create_workspace_guarded_publication_client;
+
+#[path = "create_workspace_setup_client.rs"]
+mod create_workspace_setup_client;
+
+#[path = "create_workspace_readiness_client.rs"]
+mod create_workspace_readiness_client;
+
+#[path = "create_workspace_claim_transaction_client.rs"]
+mod create_workspace_claim_transaction_client;
+
+#[path = "create_workspace_provenance_client.rs"]
+mod create_workspace_provenance_client;
+
+#[path = "create_workspace_parent_read_client.rs"]
+mod create_workspace_parent_read_client;
+
+#[path = "create_workspace_memory_custody_client.rs"]
+mod create_workspace_memory_custody_client;
+
+#[path = "create_workspace_terminal_frame_client.rs"]
+mod create_workspace_terminal_frame_client;
+
+#[path = "create_workspace_write_frame_client.rs"]
+mod create_workspace_write_frame_client;
+
+#[path = "create_workspace_memory_target_client.rs"]
+mod create_workspace_memory_target_client;
+
+#[path = "create_workspace_process_client.rs"]
+mod create_workspace_process_client;
