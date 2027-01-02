@@ -80,8 +80,11 @@ pub open spec fn memory_removal_publication_reader_ready<F: FnOnce() -> bool>(
 pub open spec fn memory_removal_publication_result<F: FnOnce() -> bool>(
     kind: MajorOpKind, phase: OpExecPhase, now: i64, deadline: i64, terminal: F, allowed: bool,
 ) -> bool {
-    allowed <==> kind is RemoveWorkspace && (phase is FencingRollback || now < deadline)
-        && (exists |answer: bool| #[trigger] terminal.ensures((), answer) && answer)
+    if kind is RemoveWorkspace && (phase is FencingRollback || now < deadline) {
+        terminal.ensures((), allowed)
+    } else {
+        !allowed
+    }
 }
 
 }

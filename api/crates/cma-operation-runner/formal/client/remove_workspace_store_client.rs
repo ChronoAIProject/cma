@@ -79,6 +79,9 @@ pub fn actual_rollback_phase_waits_until_terminal() {
 pub fn publication_reaches_victims_only_in_the_permitted_phase() {
     let terminal = || -> (ready: bool) ensures ready, { true };
     let pending = || -> (ready: bool) ensures !ready, { false };
+    let terminal_answer = terminal();
+    let pending_answer = pending();
+    assert(terminal_answer && !pending_answer);
     let forward = memory_removal_publication(MajorOpKind::RemoveWorkspace, OpExecPhase::Executing, 99, 100, terminal);
     let expired = memory_removal_publication(MajorOpKind::RemoveWorkspace, OpExecPhase::Executing, 100, 100, terminal);
     let rollback = memory_removal_publication(MajorOpKind::RemoveWorkspace, OpExecPhase::FencingRollback, 101, 100, terminal);
@@ -96,6 +99,5 @@ proof fn memory_removal_publication_has_one_answer<F: FnOnce() -> bool>(
         memory_removal_publication_result(kind, phase, now, deadline, terminal, second),
     ensures first == second,
 {}
-
 
 }

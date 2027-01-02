@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/remove_workspace_store_spec.rs
 +++ b/src/fenced_timeout/remove_workspace_store_spec.rs
-@@ -83,1 +83,1 @@
--    allowed <==> kind is RemoveWorkspace && (phase is FencingRollback || now < deadline)
-+    allowed ==> kind is RemoveWorkspace && (phase is FencingRollback || now < deadline)
+@@ -84,1 +84,1 @@
+-        terminal.ensures((), allowed)
++        terminal.ensures((), allowed) || !allowed
