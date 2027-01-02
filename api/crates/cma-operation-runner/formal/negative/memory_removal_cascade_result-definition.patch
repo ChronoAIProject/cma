@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -202,1 +202,1 @@
+-    result <==> observed.kind is RemoveWorkspace && authorized_attempt && exact_active_parent
++    result ==> observed.kind is RemoveWorkspace && authorized_attempt && exact_active_parent

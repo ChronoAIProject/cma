@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/remove_workspace_rules.rs
-+++ b/src/fenced_timeout/remove_workspace_rules.rs
-@@ -311,1 +311,1 @@
--        Some(parent) => removal_offline_eligible(parent.status, parent.owner, workspace_owner),
-+        Some(parent) => removal_offline_eligible(parent.status, workspace_owner, workspace_owner),
