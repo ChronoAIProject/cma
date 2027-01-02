@@ -517,3 +517,64 @@ async fn queue_deadline_shortens_revival_authority_and_controls_cannot_request_i
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn command_revival_reserves_the_last_generation_and_refuses_exhaustion() {
+    for (high_water, expected) in [(u64::MAX - 1, Some(u64::MAX)), (u64::MAX, None)] {
+        let (store, access, _, agent, command) = pending().await;
+        let mut before = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+        let revision = before.revision;
+        before.lifecycle.runtime_generation_high_water = high_water;
+        before.revision += 1;
+        store.save_sandbox(revision, before.clone()).await.unwrap();
+        let authorization = proof(&access, &command).await;
+
+        let result = store.schedule_command_revival(authorization.clone()).await;
+        let expected_events = if let Some(generation) = expected {
+            let SandboxLifecycleCommandResult::Accepted(first) = result.unwrap() else {
+                panic!("the last generation must be admitted");
+            };
+            assert_eq!(
+                first.disposition,
+                SandboxLifecycleCommandDisposition::Scheduled
+            );
+            assert_eq!(
+                first.sandbox.lifecycle.runtime_generation_high_water,
+                generation
+            );
+            assert_eq!(first.sandbox.lifecycle.home, before.lifecycle.home);
+            let SandboxLifecycleCommandResult::Accepted(replay) =
+                store.schedule_command_revival(authorization).await.unwrap()
+            else {
+                panic!("replay must keep the already admitted generation");
+            };
+            assert_eq!(
+                replay.disposition,
+                SandboxLifecycleCommandDisposition::AlreadyScheduled
+            );
+            assert_eq!(replay.sandbox, first.sandbox);
+            1
+        } else {
+            assert!(matches!(result, Err(SandboxStoreError::Conflict)));
+            assert_eq!(
+                store.get_sandbox(&agent.sandbox_id).await.unwrap(),
+                Some(before)
+            );
+            0
+        };
+        let events = store.sandbox_events(&agent.sandbox_id, 0, 50).await.unwrap();
+        assert_eq!(events.len(), expected_events);
+        let audits = store
+            .command_authorization_audits(
+                &command.receipt.envelope.command_id,
+                &PageRequest::new(20, None).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(audits.items.len(), expected_events);
+        assert_eq!(
+            store.get_command(&command.receipt.envelope.command_id).await.unwrap(),
+            Some(command),
+        );
+    }
+}
