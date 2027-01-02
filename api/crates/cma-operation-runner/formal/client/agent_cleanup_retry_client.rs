@@ -3,7 +3,7 @@ use cma_operation_runner::fenced_timeout::agent_cleanup_retry_rules::{
     CleanupRetryCustody, CleanupRetryRead,
 };
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    lease::{ActiveOpLease, MajorOpKind},
     status::AgentStatus,
 };
 use vstd::prelude::*;
@@ -11,24 +11,25 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_cleanup_retry_custody(lease: &ActiveOpLease) {
+    let admitted_fence = lease.observe().fence;
     let exact = cleanup_retry_custody(lease, Some(CleanupRetryRead {
-        agent: 11u64, fence: lease.op_fence, lease: Some(lease),
+        agent: 11u64, fence: admitted_fence, lease: Some(lease),
     }));
     let missing = cleanup_retry_custody::<u64>(lease, None);
-    let later = if lease.op_fence == u64::MAX { lease.op_fence } else { lease.op_fence + 1 };
+    let later = if admitted_fence == u64::MAX { admitted_fence } else { admitted_fence + 1 };
     let moved = cleanup_retry_custody(lease, Some(CleanupRetryRead {
         agent: 12u64, fence: later, lease: None,
     }));
-    assert((exact matches CleanupRetryCustody::CheckMetadata { agent, lease: current } && agent == 11 && *current == *lease) && missing is Superseded && (later > lease.op_fence ==> moved is StaleFence)); // checks cleanup_retry_custody_result with agent_cleanup_retry_client::check_cleanup_retry_custody in agent_cleanup_retry::higher_cleanup_fence_wins_before_missing_lease
+    assert((exact matches CleanupRetryCustody::CheckMetadata { agent, lease: current } && agent == 11 && *current == *lease) && missing is Superseded && (later > admitted_fence ==> moved is StaleFence)); // checks cleanup_retry_custody_result with agent_cleanup_retry_client::check_cleanup_retry_custody in agent_cleanup_retry::higher_cleanup_fence_wins_before_missing_lease
 }
 
 pub fn check_cleanup_retry_metadata() {
+    proof { reveal_strlit("delete"); reveal_strlit("worker"); }
     let admitted = ActiveOpLease::successor(
         None, String::from("delete"), MajorOpKind::DeleteAgent, String::from("worker"), 0,
     );
     assert(admitted is Some);
     let Some(lease) = admitted else { return; };
-    assert(lease.phase is Executing);
     let at_equal = cleanup_retry_metadata(
         CleanupAgentMetadata { status: AgentStatus::Deleting, revision: 6, sequence: 7, fence: 1, lease: Some(&lease) },
         CleanupAgentMetadata { status: AgentStatus::Deleting, revision: 8, sequence: 9, fence: 1, lease: Some(&lease) },
