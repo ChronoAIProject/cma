@@ -26,6 +26,17 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate the optional execution before qualifying the original Sandbox header."
+items = [
+    "sandbox_entry_validation",
+    "sandbox_entry_validation::SandboxEntryRefusal",
+    "sandbox_entry_validation::SandboxEntryRefusal::Execution",
+    "sandbox_entry_validation::SandboxEntryRefusal::Header",
+    "sandbox_entry_validation::sandbox_entry_header",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate the optional retained binding endpoint."
 items = [
     "credential_endpoint",
@@ -86,6 +97,13 @@ items = [
     "sandbox_credential_validation::sandbox_credential_delivery",
     "sandbox_credential_validation::sandbox_credential_debt",
     "sandbox_credential_validation::sandbox_credential_work",
+    "sandbox_credential_validation::RecordedRetirementRecovery",
+    "sandbox_credential_validation::RecordedRetirementRecovery::newer_than_ms",
+    "sandbox_credential_validation::RecordedRetirementRecovery::expected_scope",
+    "sandbox_credential_validation::RecordedRetirementRecovery::previous_generation",
+    "sandbox_credential_validation::RecordedRetirementRecovery::authorization_updated",
+    "sandbox_credential_validation::RecordedRetirementRecovery::admitted",
+    "sandbox_credential_validation::sandbox_retirement_recovery",
 ]
 
 [[package.metadata.cma.does]]

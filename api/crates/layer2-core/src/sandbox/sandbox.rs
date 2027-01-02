@@ -1,7 +1,8 @@
 pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+use cma_sandbox_domain::sandbox_entry_validation::{sandbox_entry_header, SandboxEntryRefusal};
 use cma_sandbox_domain::sandbox_operation::operation_owns_work;
 use cma_sandbox_domain::sandbox_validation::{
-    sandbox_header, sandbox_tail, SandboxHeaderRefusal, SandboxTailRefusal,
+    sandbox_tail, SandboxHeaderRefusal, SandboxTailRefusal,
 };
 use serde::{Deserialize, Serialize};
 
@@ -121,10 +122,18 @@ impl Sandbox {
 
     // formal: open — The exact header and tail surround the existing ordered retained-state validation.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if let Some(execution) = self.work.execution {
-            execution.validate()?;
-        }
-        sandbox_header(
+        use cma_sandbox_domain::sandbox_credential_validation::{
+            sandbox_credential_work, sandbox_retirement_recovery,
+        };
+
+        sandbox_entry_header(
+            self.work.execution.map(|execution| {
+                (
+                    execution.command_timeout_seconds,
+                    execution.total_timeout_seconds,
+                    execution.clone_depth,
+                )
+            }),
             &self.name,
             self.limits.max_workspaces,
             self.limits.max_agents_per_workspace,
@@ -134,28 +143,26 @@ impl Sandbox {
         )
         .map_err(|refusal| {
             SandboxModelError::invalid_value(match refusal {
-                SandboxHeaderRefusal::Name => "sandbox.name",
-                SandboxHeaderRefusal::Limits => "sandbox.limits",
-                SandboxHeaderRefusal::Revision => "sandbox.revision",
-                SandboxHeaderRefusal::Failure => "sandbox.failure",
+                SandboxEntryRefusal::Execution => "provisioning.execution",
+                SandboxEntryRefusal::Header(SandboxHeaderRefusal::Name) => "sandbox.name",
+                SandboxEntryRefusal::Header(SandboxHeaderRefusal::Limits) => "sandbox.limits",
+                SandboxEntryRefusal::Header(SandboxHeaderRefusal::Revision) => "sandbox.revision",
+                SandboxEntryRefusal::Header(SandboxHeaderRefusal::Failure) => "sandbox.failure",
             })
         })?;
-        if self
-            .work
-            .retirement_credential_recovery
-            .is_some_and(|recovery| {
-                !self.allows_retirement_credential_recovery()
-                    || recovery
-                        .admitted
-                        .is_some_and(|version| !recovery.admits(version))
-            })
-        {
+        let recovery = self.work.retirement_credential_recovery.as_ref();
+        if !sandbox_retirement_recovery(
+            self.status,
+            recovery.and_then(|_| self.in_flight_operation()),
+            self.credential.source.is_managed(),
+            recovery.map(|recovery| recovery.observe()),
+        ) {
             return Err(SandboxModelError::invalid_value(
                 "sandbox.work.retirement_credential_recovery",
             ));
         }
         if !self.credential.validate()
-            || !cma_sandbox_domain::sandbox_credential_validation::sandbox_credential_work(
+            || !sandbox_credential_work(
                 self.work.next_fence,
                 self.work.prepared_installation_digest.as_deref(),
             )

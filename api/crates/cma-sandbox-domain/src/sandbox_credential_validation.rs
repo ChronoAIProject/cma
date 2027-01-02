@@ -208,3 +208,36 @@ pub fn sandbox_credential_work(fence: u64, installation: Option<&str>) -> bool {
             None => true,
         }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecordedRetirementRecovery<'a> {
+    pub newer_than_ms: u64,
+    pub expected_scope: &'a [u8; 32],
+    pub previous_generation: Option<u64>,
+    pub authorization_updated: bool,
+    pub admitted: Option<RetirementCredential<'a>>,
+}
+
+// Rule — An absent recovery is allowed, while a retained one must hold the original retirement and consent.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures sandbox_retirement_recovery_result(status, held, managed, recovery, valid)))]
+pub fn sandbox_retirement_recovery(
+    status: SandboxStatus,
+    held: Option<&ActiveOpLease>,
+    managed: bool,
+    recovery: Option<RecordedRetirementRecovery<'_>>,
+) -> bool {
+    let Some(recovery) = recovery else {
+        return true;
+    };
+    retirement_credential_route(status, held, managed)
+        && match recovery.admitted {
+            Some(admitted) => retirement_credential_admission(
+                recovery.newer_than_ms,
+                recovery.expected_scope,
+                recovery.previous_generation,
+                recovery.authorization_updated,
+                admitted,
+            ),
+            None => true,
+        }
+}

@@ -72,4 +72,16 @@ pub fn check_sandbox_credential_work(fence: u64, installation: Option<&str>) {
     assert(fence > 0 && installation is None ==> valid);
 }
 
+pub fn check_sandbox_retirement_recovery(
+    status: SandboxStatus,
+    held: Option<&ActiveOpLease>,
+    managed: bool,
+    recovery: Option<RecordedRetirementRecovery<'_>>,
+) {
+    let ghost retained = recovery is Some;
+    let valid = sandbox_retirement_recovery(status, held, managed, recovery);
+    assert(retained && held is None ==> !valid); // checks sandbox_retirement_recovery_result with check_sandbox_retirement_recovery in sandbox_credential_validation::sandbox_retirement_keeps_the_optional_original_recovery
+    assert(!retained ==> valid);
+}
+
 }

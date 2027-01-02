@@ -184,3 +184,71 @@ fn credential_state_preserves_delivery_generation_and_debt() {
     assert!(!sandbox_credential_work(0, None));
     assert!(!sandbox_credential_work(1, Some("invalid")));
 }
+
+#[test]
+fn sandbox_retirement_keeps_the_optional_original_recovery() {
+    use SandboxStatus::{Active, Retiring};
+    let held = ActiveOpLease::successor(
+        None,
+        "retire".into(),
+        MajorOpKind::RetireSandbox,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    let scope = [4; 32];
+    let foreign = [5; 32];
+    let recorded = |admitted| {
+        Some(RecordedRetirementRecovery {
+            newer_than_ms: 100,
+            expected_scope: &scope,
+            previous_generation: None,
+            authorization_updated: false,
+            admitted,
+        })
+    };
+    let admitted = |scope| {
+        Some(RetirementCredential {
+            granted_at_ms: 101,
+            scope,
+            generation: Some(1),
+        })
+    };
+    assert!(sandbox_retirement_recovery(Active, None, false, None));
+    assert!(!sandbox_retirement_recovery(
+        Active,
+        Some(&held),
+        true,
+        recorded(None)
+    ));
+    assert!(!sandbox_retirement_recovery(
+        Retiring,
+        None,
+        true,
+        recorded(admitted(&scope))
+    ));
+    assert!(sandbox_retirement_recovery(
+        Retiring,
+        Some(&held),
+        true,
+        recorded(None)
+    ));
+    assert!(!sandbox_retirement_recovery(
+        Retiring,
+        Some(&held),
+        false,
+        recorded(admitted(&scope))
+    ));
+    assert!(!sandbox_retirement_recovery(
+        Retiring,
+        Some(&held),
+        true,
+        recorded(admitted(&foreign))
+    ));
+    assert!(sandbox_retirement_recovery(
+        Retiring,
+        Some(&held),
+        true,
+        recorded(admitted(&scope))
+    ));
+}

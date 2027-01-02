@@ -1,3 +1,6 @@
+use cma_sandbox_domain::sandbox_credential_validation::{
+    retirement_credential_admission, RecordedRetirementRecovery, RetirementCredential,
+};
 use serde::{Deserialize, Serialize};
 
 use super::SandboxModelError;
@@ -69,21 +72,36 @@ impl RetirementCredentialRecovery {
     }
 
     pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
-        use cma_sandbox_domain::sandbox_credential_validation::{
-            retirement_credential_admission, RetirementCredential,
-        };
-
         retirement_credential_admission(
             self.newer_than_ms,
             &self.expected_scope,
             self.previous_token_generation,
             self.authorization_updated,
-            RetirementCredential {
-                granted_at_ms: authority.granted_at_ms,
-                scope: &authority.scope,
-                generation: authority.token_generation,
-            },
+            authority.observe(),
         )
+    }
+
+    pub(super) fn observe(&self) -> RecordedRetirementRecovery<'_> {
+        RecordedRetirementRecovery {
+            newer_than_ms: self.newer_than_ms,
+            expected_scope: &self.expected_scope,
+            previous_generation: self.previous_token_generation,
+            authorization_updated: self.authorization_updated,
+            admitted: self
+                .admitted
+                .as_ref()
+                .map(RetirementAuthorityVersion::observe),
+        }
+    }
+}
+
+impl RetirementAuthorityVersion {
+    fn observe(&self) -> RetirementCredential<'_> {
+        RetirementCredential {
+            granted_at_ms: self.granted_at_ms,
+            scope: &self.scope,
+            generation: self.token_generation,
+        }
     }
 }
 

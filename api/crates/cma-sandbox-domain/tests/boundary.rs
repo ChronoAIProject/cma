@@ -9,6 +9,8 @@ use serde_json::{from_value, json, to_value};
 mod credential_endpoint_cases;
 #[path = "boundary/sandbox_credential_validation.rs"]
 mod sandbox_credential_validation;
+#[path = "boundary/sandbox_entry_validation.rs"]
+mod sandbox_entry_validation;
 #[path = "boundary/sandbox_lifecycle_validation.rs"]
 mod sandbox_lifecycle_validation;
 #[path = "boundary/sandbox_runtime_validation.rs"]

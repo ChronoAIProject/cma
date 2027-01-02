@@ -226,3 +226,70 @@ fn paused_sandbox() -> Sandbox {
     value.lifecycle.suspended_runtime = value.runtime.take().map(Box::new);
     value
 }
+
+#[test]
+fn sandbox_validation_returns_the_first_invalid_retained_stage() {
+    use super::checkpoint_capture::CheckpointCaptureWork;
+
+    let mut value = sandbox();
+    value.work.execution = Some(ProvisioningExecution {
+        command_timeout_seconds: 0,
+        ..ProvisioningExecution::default()
+    });
+    value.name.clear();
+    value.work.retirement_credential_recovery = Some(RetirementCredentialRecovery {
+        newer_than_ms: 0,
+        expected_scope: [0; 32],
+        previous_token_generation: None,
+        authorization_updated: false,
+        admitted: None,
+    });
+    value.credential.service_grants.push(SandboxServiceGrant {
+        services: Vec::new(),
+        authorized_by: value.owner.clone(),
+        authorized_at: NOW.into(),
+        credential_generation_floor: 1,
+    });
+    value.work.next_fence = 0;
+    value.lifecycle.next_authority = 0;
+    value.lifecycle.runtime_generation_high_water = 1;
+    value.runtime.as_mut().unwrap().provision_generation = Some(2);
+    value.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
+        capture_id: String::new(),
+        started_at: NOW.into(),
+        runtime: value.runtime.clone().unwrap(),
+        checkpoint_epoch: 1,
+        phase: SandboxCheckpointCapturePhase::Capture,
+        work: CheckpointCaptureWork {
+            ready_at: NOW.into(),
+            next_fence: 1,
+            attempts: 0,
+            lease: None,
+        },
+    });
+    value.retired_at = Some(NOW.into());
+
+    let invalid = |field| Err(SandboxModelError::invalid_value(field));
+    assert_eq!(value.validate(), invalid("provisioning.execution"));
+    value.work.execution = None;
+    assert_eq!(value.validate(), invalid("sandbox.name"));
+    value.name = "sandbox".into();
+    assert_eq!(
+        value.validate(),
+        invalid("sandbox.work.retirement_credential_recovery")
+    );
+    value.work.retirement_credential_recovery = None;
+    assert_eq!(value.validate(), invalid("sandbox.credential_or_work"));
+    value.work.next_fence = 1;
+    assert_eq!(value.validate(), invalid("sandbox.service_access"));
+    value.credential.service_grants.clear();
+    assert_eq!(value.validate(), invalid("sandbox.lifecycle"));
+    value.lifecycle.next_authority = 1;
+    assert_eq!(value.validate(), invalid("sandbox.runtime_generation"));
+    value.runtime.as_mut().unwrap().provision_generation = None;
+    assert_eq!(value.validate(), invalid("sandbox.checkpoint_capture"));
+    value.lifecycle.checkpoint_capture = None;
+    assert_eq!(value.validate(), invalid("sandbox.retired_at"));
+    value.retired_at = None;
+    assert_eq!(value.validate(), Ok(()));
+}

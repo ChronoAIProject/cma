@@ -82,4 +82,17 @@ pub open spec fn sandbox_credential_work_result(fence: u64, installation: Option
         || (installation matches Some(digest) && digest_rule(digest.spec_bytes())))
 }
 
+pub open spec fn sandbox_retirement_recovery_result(
+    status: SandboxStatus, held: Option<&ActiveOpLease>, managed: bool,
+    recovery: Option<RecordedRetirementRecovery<'_>>, valid: bool,
+) -> bool {
+    valid <==> recovery is None || (recovery matches Some(value)
+        && retirement_credential_route_result(status, held, managed, true)
+        && (value.admitted is None || (value.admitted matches Some(admitted)
+            && retirement_credential_admission_result(
+                value.newer_than_ms, value.expected_scope, value.previous_generation,
+                value.authorization_updated, &admitted, true,
+            ))))
+}
+
 }
