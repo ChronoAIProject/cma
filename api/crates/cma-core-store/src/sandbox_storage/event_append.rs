@@ -33,8 +33,8 @@ fn corrupt(error: String) -> EventAppendError {
     EventAppendError::Domain(SandboxStoreError::Corrupt(error))
 }
 
-// formal: blocked — Map a duplicate-only MongoDB failure to a taken sequence. | MongoDB driver error | cma_kit_mongo::transactions::is_duplicate_key applies duplicate_key to the original error; this call keeps the driver error on refusal. | event_append::mixed_append_errors_preserve_the_original_driver_reply
 #[doc(hidden)]
+// formal: blocked — Map a duplicate-only MongoDB failure to a taken sequence. | MongoDB driver error | cma_kit_mongo::transactions::is_duplicate_key applies duplicate_key to the original error; this call keeps the driver error on refusal. | event_append::mixed_append_errors_preserve_the_original_driver_reply
 pub fn append_error(error: mongodb::error::Error) -> EventAppendError {
     if is_duplicate_key(&error) {
         EventAppendError::Domain(SandboxStoreError::SequenceConflict)
