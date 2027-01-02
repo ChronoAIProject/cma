@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -144,5 +144,5 @@
+     sandbox_eq: FS, workspace_eq: FW, home_eq: FH, result: bool,
+ ) -> bool {
+-    result <==> sandbox_eq.ensures((actual.0, expected.0), true)
++    result ==> sandbox_eq.ensures((actual.0, expected.0), true)
+         && workspace_eq.ensures((actual.1, expected.1), true)
+         && home_eq.ensures((actual.2, expected.2), true)

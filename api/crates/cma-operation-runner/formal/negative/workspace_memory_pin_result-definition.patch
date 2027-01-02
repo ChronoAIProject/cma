@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_store_spec.rs
++++ b/src/fenced_timeout/remove_workspace_store_spec.rs
+@@ -35,1 +35,1 @@
+-        WorkspaceMemoryPin::Pin => target_allowed && !(kind is RemoveWorkspace),
++        WorkspaceMemoryPin::Pin => target_allowed,

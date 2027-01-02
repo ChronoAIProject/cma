@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/prepared_workspace_proof.rs
++++ b/src/fenced_timeout/prepared_workspace_proof.rs
+@@ -273,5 +273,5 @@
+     match initialization {
+         Some(original) => PreparedWorkspaceValidation::ReadInitialization(original),
+-        None => PreparedWorkspaceValidation::Valid,
++        None => PreparedWorkspaceValidation::Mismatch,
+     }
+ }

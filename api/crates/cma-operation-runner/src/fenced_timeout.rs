@@ -488,3 +488,30 @@ pub mod start_agent_registry;
 
 pub mod start_agent_publication;
 pub mod start_agent_enrollment;
+pub mod agent_validation_rules;
+
+pub mod remove_workspace_identity;
+
+pub mod remove_workspace_offline;
+
+pub mod turn_timeout_validation_rules;
+
+pub mod turn_approval_validation_rules;
+
+pub mod turn_approval_time_rules;
+
+pub mod remove_workspace_store;
+
+pub mod remove_workspace_child_work;
+
+pub mod start_agent_registry;
+
+pub mod start_agent_publication;
+
+pub mod start_agent_enrollment;
+
+pub mod create_workspace_memory_finish;
+
+pub mod create_workspace_memory_lifecycle;
+
+pub mod start_agent_memory;

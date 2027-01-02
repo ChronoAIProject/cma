@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -319,3 +319,3 @@
+             && apply.ensures((*home,), Ok(*next))
+-            && validate.ensures((next,), Ok(())),
++            && (validate.ensures((next,), Ok(())) || validate.requires((next,))),
+         Err(error) => validate.ensures((home,), Err(*error))

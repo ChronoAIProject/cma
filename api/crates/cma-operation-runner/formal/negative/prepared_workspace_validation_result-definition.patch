@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -163,6 +163,6 @@
+ ) -> bool {
+     let matches = binding && home.ensures((), true) && receipts.ensures((), true);
+-    &&& (result is Mismatch <==> !matches)
+-    &&& (result is Valid <==> matches && initialization is None)
++    &&& (!matches ==> result is Mismatch)
++    &&& (result is Valid ==> matches && initialization is None)
+     &&& (result matches PreparedWorkspaceValidation::ReadInitialization(original)
+         ==> matches && initialization == Some(original))

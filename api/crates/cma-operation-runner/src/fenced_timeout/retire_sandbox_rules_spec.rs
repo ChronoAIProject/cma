@@ -233,4 +233,97 @@ pub open spec fn retirement_home_plan_result<Attachment>(
     }
 }
 
+
+#[verifier::prophetic]
+pub open spec fn retirement_home_cleanup_answers<
+    'a, R, C, A, K, E, F: FnOnce(A) -> Result<K, E>,
+>(
+    native: &Option<RetirementNativeHome<'a, R, C>>,
+    released: bool, receipt: &Option<(A, bool)>, build: F,
+) -> bool {
+    match (native, released, receipt) {
+        (Some(original), false, Some((attachment, true))) if !original.cleanup_present => {
+            &&& build.requires((*attachment,))
+            &&& forall|one: Result<K, E>, other: Result<K, E>|
+                #[trigger] build.ensures((*attachment,), one)
+                && #[trigger] build.ensures((*attachment,), other) ==> one == other
+        }
+        _ => native.is_none() || released || native->Some_0.cleanup_present
+            || !(receipt matches Some((_, native_authority)) && *native_authority),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn retirement_home_write_result<
+    'a, R, C, A, K, E, F: FnOnce(A) -> Result<K, E>,
+>(
+    native: &Option<RetirementNativeHome<'a, R, C>>,
+    released: bool, receipt: &Option<(A, bool)>, build: F,
+    output: &Result<RetirementHomeWrite<'a, R, C, K>, E>,
+) -> bool {
+    match native {
+        None => output matches Ok(write) && write.released && write.native is None,
+        Some(original) if original.cleanup_present =>
+            output matches Ok(write) && write.released
+                && (write.native matches Some(native_write)
+                    && native_write.cleaned && native_write.cleanup is Keep),
+        Some(original) => match (released, receipt) {
+            (false, Some((attachment, true))) => match output {
+                Err(error) => build.ensures((*attachment,), Err(*error)),
+                Ok(write) => write.released && (write.native matches Some(native_write)
+                    && native_write.cleaned
+                    && (native_write.cleanup matches RetirementCleanupWrite::Attachment(cleanup)
+                        && build.ensures((*attachment,), Ok(cleanup)))),
+            },
+            _ => output matches Ok(write) && write.released
+                && (write.native matches Some(native_write)
+                    && native_write.cleaned
+                    && (native_write.cleanup matches RetirementCleanupWrite::Reservation { request, claim }
+                        && request == original.request && claim == original.claim)),
+        },
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn retirement_home_commit_answers<
+    H, E, V: Fn(&H) -> Result<(), E>, A: FnOnce(H) -> Result<H, E>,
+>(
+    home: &H, validate: V, apply: A,
+) -> bool {
+    &&& validate.requires((home,))
+    &&& forall|one: Result<(), E>, other: Result<(), E>|
+        #[trigger] validate.ensures((home,), one) && #[trigger] validate.ensures((home,), other)
+            ==> one == other
+    &&& (validate.ensures((home,), Ok(())) ==> {
+        &&& apply.requires((*home,))
+        &&& forall|one: Result<H, E>, other: Result<H, E>|
+            #[trigger] apply.ensures((*home,), one) && #[trigger] apply.ensures((*home,), other)
+                ==> one == other
+        &&& forall|next: H| #[trigger] apply.ensures((*home,), Ok(next)) ==> {
+            &&& validate.requires((&next,))
+            &&& forall|one: Result<(), E>, other: Result<(), E>|
+                #[trigger] validate.ensures((&next,), one) && #[trigger] validate.ensures((&next,), other)
+                    ==> one == other
+        }
+    })
+}
+
+#[verifier::prophetic]
+pub open spec fn retirement_home_commit_result<
+    H, E, V: Fn(&H) -> Result<(), E>, A: FnOnce(H) -> Result<H, E>,
+>(
+    home: &H, validate: V, apply: A, output: &Result<H, E>,
+) -> bool {
+    match output {
+        Ok(next) => validate.ensures((home,), Ok(()))
+            && apply.ensures((*home,), Ok(*next))
+            && validate.ensures((next,), Ok(())),
+        Err(error) => validate.ensures((home,), Err(*error))
+            || (validate.ensures((home,), Ok(()))
+                && (apply.ensures((*home,), Err(*error))
+                    || exists|next: H| #[trigger] apply.ensures((*home,), Ok(next))
+                        && validate.ensures((&next,), Err(*error)))),
+    }
+}
+
 }

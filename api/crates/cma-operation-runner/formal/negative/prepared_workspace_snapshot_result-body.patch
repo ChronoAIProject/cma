@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/prepared_workspace_proof.rs
++++ b/src/fenced_timeout/prepared_workspace_proof.rs
+@@ -254,4 +254,4 @@
+     sandbox_eq(actual.0, expected.0)
+         && workspace_eq(actual.1, expected.1)
+-        && home_eq(actual.2, expected.2)
++        && !home_eq(actual.2, expected.2)
+ }

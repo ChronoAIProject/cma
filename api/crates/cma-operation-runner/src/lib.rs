@@ -25,4 +25,6 @@ pub mod removal;
 pub mod workspace;
 pub mod turn_publication;
 
+pub mod agent_model_validation;
+
 pub mod agent_worktree_recovery;

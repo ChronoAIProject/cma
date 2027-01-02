@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_store.rs
++++ b/src/fenced_timeout/remove_workspace_store.rs
+@@ -136,1 +136,1 @@
+-    terminal()
++    !terminal()
