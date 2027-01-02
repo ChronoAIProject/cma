@@ -11,6 +11,9 @@ use layer3_adapter::{
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
+#[path = "revive_peer_tests.rs"]
+mod revive_peer_tests;
+
 #[async_trait::async_trait]
 impl RetainedStartupPolicyControl for RetainedRuntimeObservation {
     async fn inspect_retained_startup_policy(
