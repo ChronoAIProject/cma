@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1325,3 +1325,3 @@
+         Some(true) => DispatchWrite::CheckDeadline,
+-        Some(false) => DispatchWrite::Superseded,
++        Some(false) => DispatchWrite::CheckDeadline,
+     }

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -837,3 +837,2 @@
+         && current.owner == next.owner
+-        && same_home
+         && current.revision < u64::MAX

@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -557,5 +557,5 @@
+     let unsafe_prior = previous matches Some(Some((valid, prior))) && (!valid || prior@ == boot@);
+-    &&& (check is ReadTarget <==> current && rollback && previous is None)
+-    &&& (check is Refuse <==> !current || rollback && unsafe_prior)
+-    &&& (check is Accept <==> current && (!rollback || previous is Some && !unsafe_prior))
++    &&& (check is ReadTarget ==> current && rollback && previous is None)
++    &&& (check is Refuse ==> !current || rollback && unsafe_prior)
++    &&& (check is Accept ==> current)
+ }

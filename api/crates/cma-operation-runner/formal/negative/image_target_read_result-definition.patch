@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -373,3 +373,3 @@
+ ) -> bool {
+-    accepted <==> target.operation@ == operation@ && target.origin == origin
++    accepted ==> target.operation@ == operation@ && target.origin == origin
+         && target.generation == generation && target.immutable_target

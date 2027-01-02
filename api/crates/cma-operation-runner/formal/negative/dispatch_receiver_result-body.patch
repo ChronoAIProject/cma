@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1266,3 +1266,2 @@
+         || expected.generation != observed.generation
+-        || expected.home != observed.home
+         || matches!(original_boot, Some(previous) if previous == boot)

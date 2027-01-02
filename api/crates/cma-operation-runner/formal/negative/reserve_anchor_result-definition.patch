@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -398,3 +398,3 @@
+         ReserveAnchor::Insert(value) => stored is None && proposed == value,
+-        ReserveAnchor::Replay(value) => stored matches Some((saved, same)) && saved == value && same,
++        ReserveAnchor::Replay(value) => stored matches Some((saved, same)) && same,
+         ReserveAnchor::Refuse => stored matches Some((_, same)) && !same,

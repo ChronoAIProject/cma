@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1367,3 +1367,2 @@
+         && !agent.active_turn
+-        && !agent.turn_timeout
+ }

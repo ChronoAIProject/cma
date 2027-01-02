@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -217,3 +217,3 @@
+     match plan {
+-        UnpublishedSuspend::Stopped => prior is Some && stopped,
++        UnpublishedSuspend::Stopped => prior is Some,
+         UnpublishedSuspend::Refresh(permit) => prior == Some(permit) && !stopped,

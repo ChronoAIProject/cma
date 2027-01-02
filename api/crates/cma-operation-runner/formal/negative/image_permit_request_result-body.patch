@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -447,3 +447,3 @@
+         None => ImagePermitRequest::Reserve(proposed),
+-        Some(prior) => ImagePermitRequest::Refresh { prior, proposed },
++        Some(prior) => ImagePermitRequest::Refresh { prior: proposed, proposed: prior },
+     }

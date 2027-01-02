@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -224,3 +224,3 @@
+ pub open spec fn inspect_image_predecessor_result(action: RuntimeTransitionAction, inspect: bool) -> bool {
+-    inspect <==> action is Resume
++    inspect ==> action is Resume
+ }

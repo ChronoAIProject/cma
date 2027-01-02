@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1795,3 +1795,3 @@
+ pub fn image_publication_roster(count: usize, changes: usize, tombstones_match: bool) -> bool {
+-    count == changes && tombstones_match
++    count == changes
+ }

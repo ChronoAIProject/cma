@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -403,3 +403,3 @@
+         None => OriginalSuspend::Ordinary,
+-        Some(_) if !quiescent => OriginalSuspend::Retry,
++        Some(_) if !quiescent => OriginalSuspend::Ordinary,
+         Some((_, true)) => OriginalSuspend::Ordinary,

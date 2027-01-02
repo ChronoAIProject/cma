@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -461,3 +461,3 @@
+ ) -> bool {
+-    &&& (write is Some <==> started && !completed && !failed && target@ == request@)
++    &&& (write is Some ==> started && !completed && !failed && target@ == request@)
+     &&& (write matches Some(saved) ==> saved.failed_at == at && saved.observed_image == restored)
