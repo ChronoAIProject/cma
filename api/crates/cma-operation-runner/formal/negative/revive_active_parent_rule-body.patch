@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1152,3 +1152,3 @@
+         && credential_ready
+-        && at >= bound
++        && at <= bound
+         && binding.runtime_id.as_str() == suspended.runtime_id.as_str()

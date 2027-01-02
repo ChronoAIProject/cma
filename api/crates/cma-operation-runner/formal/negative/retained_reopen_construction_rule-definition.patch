@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -786,5 +786,3 @@
+             let exact = origin > 0 && (supplied matches Some(key) && key@ == admitted@);
+-            &&& (step == (ReopenConstructionStep::ReadRoster {
+-                key: admitted, write_fence: fence, originating_fence: origin,
+-            }) <==> exact)
++            &&& (step is ReadRoster <==> exact)
+             &&& (step is ChangedOrigin <==> !exact)

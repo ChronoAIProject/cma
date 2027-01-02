@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -541,3 +541,3 @@
+         || now_ms >= current.until_ms
+-        || now_ms >= deadline
++        || now_ms > deadline
+         || !match identity.1 {

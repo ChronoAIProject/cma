@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1470,3 +1470,3 @@
+         && observed.installation_ready
+-        && credentials_ready
++        && !credentials_ready
+         && !observed.restore_pending
