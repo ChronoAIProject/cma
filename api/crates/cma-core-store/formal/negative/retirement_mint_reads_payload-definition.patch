@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
+@@ -45,3 +45,3 @@
+     pub open spec fn retirement_mint_reads_payload_rule(expected: &str, key: &str, read: bool) -> bool {
+-        read == (expected@ == key@)
++        expected@ == key@ ==> read
+     }

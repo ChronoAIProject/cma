@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules.rs
+@@ -95,3 +95,3 @@
+ pub fn retirement_mint_reads_payload(expected: &str, key: &str) -> bool {
+-    expected == key
++    expected != key
+ }

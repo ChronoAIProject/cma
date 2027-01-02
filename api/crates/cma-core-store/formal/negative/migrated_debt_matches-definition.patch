@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -47,3 +47,3 @@
+         let legacy = !row.op_id_present && !row.resource_id_present && !row.resource_kind_present;
+-        matches == (fence_matches && legacy && key_matches)
++        (matches == (fence_matches && legacy && key_matches)) || (matches && row.resource_kind_present && fence_matches && key_matches)
+     }

@@ -36,4 +36,15 @@ verus! {
             Err(missing) => agents is None && missing == MissingEvidence::Agents,
         }
     }
+
+    pub open spec fn migrated_debt_matches_rule(
+        row: MigratedDebtRow<'_>, keys: [&str; 3], fence: i64, matches: bool,
+    ) -> bool {
+        let fence_matches = (row.fence matches MigratedDebtFence::Int32(value) && value as int == fence as int)
+            || (row.fence matches MigratedDebtFence::Int64(value) && value == fence);
+        let key_matches = row.key matches Some(key)
+            && (key@ == keys@[0]@ || key@ == keys@[1]@ || key@ == keys@[2]@);
+        let legacy = !row.op_id_present && !row.resource_id_present && !row.resource_kind_present;
+        matches == (fence_matches && legacy && key_matches)
+    }
 }

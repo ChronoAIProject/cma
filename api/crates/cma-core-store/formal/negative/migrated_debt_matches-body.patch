@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -109,3 +109,3 @@
+     };
+-    if !fence_matches || row.op_id_present || row.resource_id_present || row.resource_kind_present {
++    if !fence_matches || row.op_id_present || row.resource_id_present {
+         return false;

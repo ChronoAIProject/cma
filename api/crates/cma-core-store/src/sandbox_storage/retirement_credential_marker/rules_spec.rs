@@ -23,4 +23,35 @@ verus! {
         &&& (!inactive && !active ==> (result matches Err(message)
             && message@ == "invalid retirement credential issuance fence"@))
     }
+
+    pub open spec fn retirement_mint_retained_value_rule<T>(raw: Option<(bool, T)>, lease: Option<T>) -> bool {
+        let stored = raw matches Some((is_null, _)) && !is_null;
+        &&& ((lease is Some) <==> stored)
+        &&& (lease matches Some(value) ==> (raw matches Some((_, expected)) && value == expected))
+    }
+
+    pub open spec fn retirement_mint_predecessor_rule(
+        current: Option<LeaseObservation<'_>>, operation: &str, fence: u64,
+        plan: RetirementMintPredecessor,
+    ) -> bool {
+        let lease = current->0;
+        let matched = current is Some && lease.id@ == operation@
+            && (lease.kind is ProvisionSandbox || lease.kind is ClaimPreparedSandbox);
+        &&& (matched ==> plan.write_fence == lease.fence)
+        &&& (!matched ==> plan.write_fence == fence)
+        &&& (plan.origin_matches <==> (matched && lease.origin == fence))
+    }
+
+    pub open spec fn retirement_mint_reads_payload_rule(expected: &str, key: &str, read: bool) -> bool {
+        read == (expected@ == key@)
+    }
+
+    pub open spec fn retirement_mint_payload_rule(
+        stored: Option<&str>, expected: &str, origin_matches: bool, prepared_document: bool,
+        prepared: Option<bool>,
+    ) -> bool {
+        let matched = stored matches Some(key) && key@ == expected@;
+        &&& ((prepared is None) <==> !matched)
+        &&& (prepared matches Some(value) ==> (value <==> (origin_matches && prepared_document)))
+    }
 }

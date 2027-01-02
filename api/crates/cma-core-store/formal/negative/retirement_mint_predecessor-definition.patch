@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
+@@ -39,3 +39,3 @@
+             && (lease.kind is ProvisionSandbox || lease.kind is ClaimPreparedSandbox);
+-        &&& (matched ==> plan.write_fence == lease.fence)
++        &&& (matched ==> (plan.write_fence == lease.fence || plan.write_fence == fence))
+         &&& (!matched ==> plan.write_fence == fence)

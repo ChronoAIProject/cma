@@ -9,9 +9,30 @@ use layer2_core::sandbox::store::SandboxStoreError;
 pub mod rules;
 
 use rules::{
-    missing_evidence_text, prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence,
-    prefetch_batch_field, AgentField, BatchField, MissingEvidence,
+    migrated_debt_matches, missing_evidence_text, prefetch_agent_evidence, prefetch_agent_field,
+    prefetch_batch_evidence, prefetch_batch_field, AgentField, BatchField, MigratedDebtFence,
+    MigratedDebtRow, MissingEvidence,
 };
+
+// formal: no decision — Project the BSON integer width, field presence and string key into sandbox_storage::retirement_prefetch::rules::migrated_debt_matches.
+pub fn matches_migrated_debt(row: &Document, keys: &[String; 3], fence: i64) -> bool {
+    let stored_fence = match row.get("op_fence") {
+        Some(Bson::Int32(value)) => MigratedDebtFence::Int32(*value),
+        Some(Bson::Int64(value)) => MigratedDebtFence::Int64(*value),
+        _ => MigratedDebtFence::Other,
+    };
+    migrated_debt_matches(
+        MigratedDebtRow {
+            fence: stored_fence,
+            op_id_present: row.contains_key("op_id"),
+            resource_id_present: row.contains_key("resource_id"),
+            resource_kind_present: row.contains_key("resource_kind"),
+            key: row.get_str("_id").ok(),
+        },
+        keys.each_ref().map(String::as_str),
+        fence,
+    )
+}
 
 /// Strip creation and warm-pool fields unused by retirement. The full profile
 /// snapshot is needed to verify the original admission fingerprint.

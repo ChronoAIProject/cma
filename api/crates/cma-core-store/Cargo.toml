@@ -4200,6 +4200,33 @@ items = [
     "sandbox_storage::retirement_credential_marker::rules::IssuanceMarkerDecision::InvalidFence",
     "sandbox_storage::retirement_credential_marker::rules::validate_marker",
     "sandbox_storage::retirement_credential_marker::rules::require_original_issuance",
+    "sandbox_storage::retirement_credential_marker::rules::retirement_mint_retained_value",
+    "sandbox_storage::retirement_credential_marker::rules::retirement_mint_predecessor",
+    "sandbox_storage::retirement_credential_marker::rules::retirement_mint_reads_payload",
+    "sandbox_storage::retirement_credential_marker::rules::retirement_mint_payload",
+    "sandbox_storage::retirement_credential_marker::rules::RetirementMintPredecessor",
+    "sandbox_storage::retirement_credential_marker::rules::RetirementMintPredecessor::write_fence",
+    "sandbox_storage::retirement_credential_marker::rules::RetirementMintPredecessor::origin_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Match a migrated retirement debt to an exact original key and fence."
+items = [
+    "sandbox_storage::retirement_prefetch::matches_migrated_debt",
+    "sandbox_storage::retirement_prefetch::rules::migrated_debt_matches",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtFence",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtFence::Int32",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtFence::Int32::0",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtFence::Int64",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtFence::Int64::0",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtFence::Other",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtRow",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtRow::fence",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtRow::op_id_present",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtRow::resource_id_present",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtRow::resource_kind_present",
+    "sandbox_storage::retirement_prefetch::rules::MigratedDebtRow::key",
 ]
 
 [[package.metadata.cma.does]]

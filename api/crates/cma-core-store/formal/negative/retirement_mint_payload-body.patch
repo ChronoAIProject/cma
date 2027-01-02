@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules.rs
+@@ -107,3 +107,3 @@
+     match stored {
+-        Some(key) if key == expected => Some(origin_matches && prepared_document),
++        Some(key) if key == expected => Some(origin_matches || prepared_document),
+         _ => None,
