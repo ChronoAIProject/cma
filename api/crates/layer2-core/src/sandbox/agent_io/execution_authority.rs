@@ -2,7 +2,8 @@ use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use std::{sync::Arc, time::SystemTime};
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_authority, turn_readiness, AuthorityCheck, AuthorityStep, PolicyStamp, ReadinessProbe,
+    turn_authority, turn_lineage, turn_readiness, turn_scope, AuthorityCheck, AuthorityStep,
+    PolicyStamp, ReadinessProbe, TurnLineage, TurnOwner, TurnScope,
 };
 
 use crate::ids::AgentCommandId;
@@ -474,8 +475,10 @@ impl CommandExecutionFence {
         if turn_authority(policy) != AuthorityStep::ReadScope {
             return Err(ResourceAccessStoreError::Conflict.into());
         }
+        let observed_scope = snapshot.scope(&self.target())?;
+        let original_scope = original.scope(&self.target())?;
         let scope = AuthorityCheck::Scope {
-            exact: snapshot.scope(&self.target())? == original.scope(&self.target())?,
+            exact: turn_scope(scope_stamp(&original_scope), scope_stamp(&observed_scope)),
         };
         if turn_authority(scope) != AuthorityStep::CheckLineage {
             return Err(ResourceAccessStoreError::Conflict.into());
@@ -559,31 +562,47 @@ pub(in crate::sandbox) fn same_ancestry(
     original: &crate::resource_access::ResourceLineage,
     current: &crate::resource_access::ResourceLineage,
 ) -> bool {
-    let (Some(a), Some(b), Some(w), Some(x), Some(t), Some(u)) = (
-        &original.agent,
-        &current.agent,
-        &original.workspace,
-        &current.workspace,
-        &original.worktree,
-        &current.worktree,
-    ) else {
-        return false;
-    };
-    a.id == b.id
-        && a.created_at == b.created_at
-        && a.owner == b.owner
-        && a.sandbox_id == b.sandbox_id
-        && a.workspace_id == b.workspace_id
-        && a.worktree_id == b.worktree_id
-        && a.profile == b.profile
-        && b.revision >= a.revision
-        && w.id == x.id
-        && w.created_at == x.created_at
-        && x.revision >= w.revision
-        && t.id == u.id
-        && t.path == u.path
-        && t.branch == u.branch
-        && t.base_commit == u.base_commit
-        && t.agent_id == u.agent_id
-        && u.revision >= t.revision
+    let profiles = original.agent.as_ref().zip(current.agent.as_ref())
+        .is_some_and(|(left, right)| left.profile == right.profile);
+    turn_lineage(lineage_stamp(original), lineage_stamp(current), profiles)
+}
+
+
+// formal: no decision — Borrow the policy scope and carry its owner and isolation tags.
+fn scope_stamp(scope: &crate::resource_access::ResourceScope) -> TurnScope<'_> {
+    use crate::resource_access::{ResourceOwner, SharingIsolation};
+    TurnScope {
+        sandbox: scope.sandbox_id.as_str(),
+        agent: scope.agent_id.as_ref().map(|id| id.as_str()),
+        owner: match &scope.owner {
+            ResourceOwner::Person { subject } => TurnOwner::Person(subject.as_str()),
+            ResourceOwner::Organization { subject } => TurnOwner::Organization(subject.as_str()),
+        },
+        isolated: scope.sharing_isolation == SharingIsolation::IndependentlyIsolated,
+    }
+}
+
+// formal: no decision — Borrow the retained Agent and parent coordinates when present.
+fn lineage_stamp(lineage: &crate::resource_access::ResourceLineage) -> Option<TurnLineage<'_>> {
+    let agent = lineage.agent.as_ref()?;
+    let workspace = lineage.workspace.as_ref()?;
+    let worktree = lineage.worktree.as_ref()?;
+    Some(TurnLineage {
+        agent: agent.id.as_str(),
+        created: &agent.created_at,
+        owner: agent.owner.as_str(),
+        sandbox: agent.sandbox_id.as_str(),
+        workspace: agent.workspace_id.as_str(),
+        worktree: agent.worktree_id.as_str(),
+        agent_revision: agent.revision,
+        workspace_id: workspace.id.as_str(),
+        workspace_created: &workspace.created_at,
+        workspace_revision: workspace.revision,
+        worktree_id: worktree.id.as_str(),
+        path: &worktree.path,
+        branch: &worktree.branch,
+        base: &worktree.base_commit,
+        assigned: worktree.agent_id.as_ref().map(|id| id.as_str()),
+        worktree_revision: worktree.revision,
+    })
 }
