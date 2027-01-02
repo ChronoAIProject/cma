@@ -170,6 +170,7 @@ impl MongoSandboxStore {
         )
         .ok_or_else(conflict)?;
         let generation = terminal.generation;
+        let actual_image = terminal.image.to_owned();
         if let Some((_, cause)) = &publication.rollback {
             if !cause.applies_to(ctx) {
                 return Err(conflict());
@@ -186,7 +187,7 @@ impl MongoSandboxStore {
         let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
         fields.remove("pending_followup_update");
         let runtime = next.retained_runtime_binding().ok_or_else(conflict)?;
-        fields.insert("runtime_image", terminal.image);
+        fields.insert("runtime_image", actual_image.as_str());
         fields.insert(
             "runtime_generation",
             super::signed(generation, "image update terminal generation").map_err(corrupt)?,
@@ -197,7 +198,7 @@ impl MongoSandboxStore {
             "write_fence": super::signed(ctx.lease.op_fence, "image update write fence").map_err(corrupt)?,
             "target_image": &target.target_image,
             "original_image": &target.original.runtime_version,
-            "actual_image": terminal.image,
+            "actual_image": actual_image,
             "runtime_id": &runtime.runtime_id,
             "boot_id": &runtime.boot_id,
             "origin_fence": super::signed(ctx.lease.originating_fence(), "image update origin fence").map_err(corrupt)?,

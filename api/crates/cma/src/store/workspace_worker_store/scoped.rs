@@ -376,7 +376,8 @@ async fn claim_operation(
         return Ok(false);
     };
     hydration.ordinary.expires_at = hydration.expiry;
-    workspace.hydrate_operation_lease(Some(hydration.numbered));
+    let numbered = hydration.numbered;
+    workspace.hydrate_operation_lease(Some(numbered));
     Ok(true)
 }
 
