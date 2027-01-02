@@ -383,6 +383,20 @@ fn suggestion_headers_rule() {
 }
 
 #[test]
+fn sign_in_wake_requires_commit_and_preserves_sender_and_subject() {
+    use cma_sandbox_ops::sign_in_wake::committed_sign_in_wake;
+
+    let sender = "installed";
+    assert_eq!(
+        committed_sign_in_wake(true, Some(&sender), "owner"),
+        Some((&sender, "owner"))
+    );
+    assert_eq!(committed_sign_in_wake(false, Some(&sender), "owner"), None);
+    assert_eq!(committed_sign_in_wake(true, None::<&str>, "owner"), None);
+    assert_eq!(committed_sign_in_wake(false, None::<&str>, "owner"), None);
+}
+
+#[test]
 fn sign_in_wake_advances_only_a_matching_future_retry() {
     use cma_sandbox_ops::sign_in_wake::retry_after_sign_in;
 

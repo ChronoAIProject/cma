@@ -782,4 +782,4 @@ items = ["revive_acquisition", "revive_acquisition::admits_late_revive_acquisiti
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Decide when a browser sign-in can advance a waiting Agent creation."
-items = ["sign_in_wake", "sign_in_wake::CMA_CREDENTIALS", "sign_in_wake::WAITING_FOR_CONNECTION", "sign_in_wake::retry_after_sign_in"]
+items = ["sign_in_wake", "sign_in_wake::CMA_CREDENTIALS", "sign_in_wake::WAITING_FOR_CONNECTION", "sign_in_wake::committed_sign_in_wake", "sign_in_wake::retry_after_sign_in"]

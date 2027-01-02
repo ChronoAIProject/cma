@@ -1,0 +1,7 @@
+--- a/src/sign_in_wake.rs
++++ b/src/sign_in_wake.rs
+@@ -46,3 +46,3 @@
+     match (committed, sender) {
+-        (true, Some(sender)) => Some((sender, subject)),
++        (_, Some(sender)) => Some((sender, subject)),
+         _ => None,

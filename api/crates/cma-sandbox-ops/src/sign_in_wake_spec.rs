@@ -11,4 +11,11 @@ verus! {
                 && result == (if owner@ == subject@ && waiting && old > now { Some(now) } else { Some(old) }),
         }
     }
+
+    pub open spec fn committed_sign_in_wake_rule<S, T>(
+        committed: bool, sender: Option<S>, subject: T, result: Option<(S, T)>,
+    ) -> bool {
+        &&& (result is Some) == (committed && sender is Some)
+        &&& (result is Some ==> sender is Some && result->Some_0 == (sender->Some_0, subject))
+    }
 }
