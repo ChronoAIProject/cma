@@ -14,6 +14,7 @@ pub mod agent_worker {
     pub mod startup_timing;
 }
 pub mod credential_checks;
+pub mod credential_custody_error;
 pub mod credential_replay;
 pub mod live_agent_stopper;
 pub mod model_request_budget;

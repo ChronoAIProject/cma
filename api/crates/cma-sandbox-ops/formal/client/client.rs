@@ -533,3 +533,5 @@ mod revive_acquisition;
 mod sign_in_wake;
 
 mod credential_checks_client;
+
+mod credential_custody_error_client;

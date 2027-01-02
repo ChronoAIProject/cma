@@ -2259,3 +2259,6 @@ mod credential_replay;
 
 #[path = "boundary/credential_checks_cases.rs"]
 mod credential_checks_cases;
+
+#[path = "boundary/credential_custody_error_cases.rs"]
+mod credential_custody_error_cases;

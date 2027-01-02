@@ -131,15 +131,7 @@ pub(crate) struct CredentialRevocation {
     pub provider_key_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum CredentialCustodyError {
-    #[error("credential generation already exists")]
-    Duplicate,
-    #[error("credential custody unavailable: {0}")]
-    Unavailable(String),
-    #[error("stored credential custody is not usable: {0}")]
-    Corrupt(String),
-}
+pub(crate) use cma_sandbox_ops::credential_custody_error::CredentialCustodyError;
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxCredentialCustody: Send + Sync {

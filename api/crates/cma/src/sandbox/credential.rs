@@ -350,13 +350,12 @@ pub(in crate::sandbox) fn material_source(
     }
 }
 
+// formal: no decision — Render the exact disposition and detail from cma_sandbox_ops::credential_custody_error::credential_custody_error.
 fn custody_error(error: CredentialCustodyError) -> CredentialError {
-    match error {
-        CredentialCustodyError::Unavailable(detail) => CredentialError::Unavailable(detail),
-        CredentialCustodyError::Duplicate => {
-            CredentialError::Unavailable("credential generation conflict".into())
-        }
-        CredentialCustodyError::Corrupt(detail) => CredentialError::Security(detail),
+    use cma_sandbox_ops::credential_custody_error::{credential_custody_error, CustodyRefusal};
+    match credential_custody_error(error) {
+        CustodyRefusal::Unavailable(detail) => CredentialError::Unavailable(detail),
+        CustodyRefusal::Security(detail) => CredentialError::Security(detail),
     }
 }
 
