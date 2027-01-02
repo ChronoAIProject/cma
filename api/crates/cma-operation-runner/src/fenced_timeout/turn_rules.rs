@@ -1600,3 +1600,75 @@ pub fn turn_log_matches(log: BindLog<'_>) -> bool {
             approval == expected && decision == expected_decision,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct IntentFields<'a> {
+    pub kind: &'a str,
+    pub value: Option<&'a str>,
+    pub decision: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MetadataFields<'a> {
+    pub turn: u64,
+    pub items: &'a [(&'a str, &'a str)],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindPayload<'a> {
+    Intent { expected: IntentFields<'a>, observed: IntentFields<'a> },
+    Text { expected: Option<&'a str>, observed: &'a [&'a str] },
+    Metadata { expected: Option<MetadataFields<'a>>, observed: &'a [MetadataFields<'a>] },
+}
+
+// Rule — Compare the exact command intent, ordered text and metadata at the recorded turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_payload_result(payload, equal),
+))]
+pub fn turn_payload_matches(payload: BindPayload<'_>) -> bool {
+    match payload {
+        BindPayload::Intent { expected, observed } => {
+            expected.kind == observed.kind && expected.value == observed.value
+                && expected.decision == observed.decision
+        }
+        BindPayload::Text { expected, observed } => match expected {
+            None => observed.is_empty(),
+            Some(text) => observed.len() == 1 && observed[0] == text,
+        },
+        BindPayload::Metadata { expected, observed } => {
+            let Some(wanted) = expected else {
+                return observed.is_empty();
+            };
+            if observed.len() != 1 {
+                return false;
+            }
+            let actual = observed[0];
+            if wanted.turn != actual.turn || wanted.items.len() != actual.items.len() {
+                return false;
+            }
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    index <= wanted.items.len(),
+                    wanted.turn == actual.turn,
+                    wanted.items.len() == actual.items.len(),
+                    forall |i: int| 0 <= i < index ==> #[trigger] turn_metadata_at(wanted, actual, i),
+                decreases wanted.items.len() - index,
+            ))]
+            while index < wanted.items.len() {
+                let left = wanted.items[index];
+                let right = actual.items[index];
+                if left.0 != right.0 || left.1 != right.1 {
+                    return false;
+                }
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(turn_metadata_at(wanted, actual, index as int)); }
+                index += 1;
+            }
+            true
+        }
+    }
+}

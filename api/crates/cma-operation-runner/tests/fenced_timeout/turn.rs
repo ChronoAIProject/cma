@@ -1284,6 +1284,8 @@ fn lease_comparison_includes_all_identity_and_deadline_bytes() {
     }
     let changed = TurnLease { expires_at: "later", ..held };
     assert!(!turn_lease_matches(Some(held), Some(changed)));
+    let drift = TurnLease { expires_at: "ax", ..held };
+    assert!(!turn_lease_matches(Some(held), Some(drift)));
 }
 
 #[test]
@@ -1320,4 +1322,30 @@ fn log_binding_requires_the_exact_fence_origin_and_approval() {
     assert!(turn_log_matches(answer("approval", "allow")));
     assert!(!turn_log_matches(answer("other", "allow")));
     assert!(!turn_log_matches(answer("approval", "deny")));
+}
+
+#[test]
+fn payload_requires_exact_intent_text_and_ordered_metadata() {
+    let intent = IntentFields {
+        kind: "answer",
+        value: Some("id"),
+        decision: Some("allow"),
+    };
+    assert!(turn_payload_matches(BindPayload::Intent { expected: intent, observed: intent }));
+    assert!(!turn_payload_matches(BindPayload::Intent {
+        expected: intent,
+        observed: IntentFields { decision: Some("deny"), ..intent },
+    }));
+    assert!(turn_payload_matches(BindPayload::Text { expected: None, observed: &[] }));
+    assert!(turn_payload_matches(BindPayload::Text { expected: Some("text"), observed: &["text"] }));
+    assert!(!turn_payload_matches(BindPayload::Text { expected: Some("text"), observed: &["text", "text"] }));
+    let row = MetadataFields { turn: 3, items: &[("a", "1"), ("b", "2")] };
+    let check = |observed: &[MetadataFields<'_>]| {
+        turn_payload_matches(BindPayload::Metadata { expected: Some(row), observed })
+    };
+    assert!(check(&[row]));
+    assert!(!check(&[row, row]));
+    assert!(!check(&[MetadataFields { turn: 4, ..row }]));
+    assert!(!check(&[MetadataFields { items: &[("a", "1"), ("b", "3")], ..row }]));
+    assert!(!check(&[MetadataFields { items: &[("b", "2"), ("a", "1")], ..row }]));
 }

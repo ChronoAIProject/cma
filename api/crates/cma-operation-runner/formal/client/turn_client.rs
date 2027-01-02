@@ -522,16 +522,21 @@ pub fn check_turn_finish(
 
 pub fn check_turn_lease(lane: Option<TurnLease<'_>>, command: Option<TurnLease<'_>>) {
     let equal = turn_lease_matches(lane, command);
+    proof {
+        reveal_strlit("at");
+        reveal_strlit("ax");
+    }
     let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 3 };
     let held = TurnLease { claim, expires_at: "at" };
     let other = TurnLease { claim: TurnClaim { fence: 4, ..claim }, ..held };
     let changed = turn_lease_matches(Some(held), Some(other));
+    let drift = turn_lease_matches(Some(held), Some(TurnLease { expires_at: "ax", ..held }));
     let missing = turn_lease_matches(Some(held), None);
     let original = turn_lease_matches(Some(held), Some(held));
     let ghost exact = (equal && lane is Some ==> command is Some
         && lane.unwrap().claim.fence == command.unwrap().claim.fence
         && lane.unwrap().expires_at@ == command.unwrap().expires_at@)
-        && !changed && !missing && original;
+        && !changed && !drift && !missing && original;
     assert(exact); // checks turn_lease_result with turn_client::check_turn_lease in fenced_timeout::turn::lease_comparison_includes_all_identity_and_deadline_bytes
 }
 
@@ -557,5 +562,27 @@ pub fn check_turn_log(log: BindLog<'_>) {
             approval@ == expected@ && decision@ == expected_decision@,
     }) && !stamp && !missing && answer;
     assert(exact); // checks turn_log_result with turn_client::check_turn_log in fenced_timeout::turn::log_binding_requires_the_exact_fence_origin_and_approval
+}
+
+pub fn check_turn_payload(payload: BindPayload<'_>) {
+    let equal = turn_payload_matches(payload);
+    let intent = IntentFields { kind: "answer", value: Some("id"), decision: Some("allow") };
+    let different = turn_payload_matches(BindPayload::Intent {
+        expected: intent, observed: IntentFields { decision: Some("deny"), ..intent },
+    });
+    let repeated = turn_payload_matches(BindPayload::Text { expected: Some("text"), observed: &["text", "text"] });
+    let extra = turn_payload_matches(BindPayload::Metadata {
+        expected: None, observed: &[MetadataFields { turn: 3, items: &[] }],
+    });
+    let ghost exact = (equal ==> match payload {
+        BindPayload::Intent { expected, observed } => expected.kind@ == observed.kind@
+            && expected.value == observed.value && expected.decision == observed.decision,
+        BindPayload::Text { expected, observed } => (expected is None && observed@.len() == 0)
+            || (expected matches Some(value) && observed@.len() == 1 && observed@[0]@ == value@),
+        BindPayload::Metadata { expected, observed } => (expected is None && observed@.len() == 0)
+            || (expected matches Some(row) && observed@.len() == 1 && row.turn == observed@[0].turn
+                && row.items@.len() == observed@[0].items@.len()),
+    }) && !different && !repeated && !extra;
+    assert(exact); // checks turn_payload_result with turn_client::check_turn_payload in fenced_timeout::turn::payload_requires_exact_intent_text_and_ordered_metadata
 }
 }

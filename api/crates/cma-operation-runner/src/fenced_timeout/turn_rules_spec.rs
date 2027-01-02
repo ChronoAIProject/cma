@@ -517,11 +517,12 @@ pub open spec fn turn_finish_result(
 pub open spec fn turn_lease_result(
     lane: Option<TurnLease<'_>>, command: Option<TurnLease<'_>>, equal: bool,
 ) -> bool {
-    equal <==> (lane is None && command is None)
-        || (lane matches Some(left) && command matches Some(right)
-            && left.claim.agent@ == right.claim.agent@ && left.claim.command@ == right.claim.command@
-            && left.claim.holder@ == right.claim.holder@ && left.claim.fence == right.claim.fence
-            && left.expires_at@ == right.expires_at@)
+    let absent = lane is None && command is None;
+    let identity = lane matches Some(left) && command matches Some(right)
+        && left.claim.agent@ == right.claim.agent@ && left.claim.command@ == right.claim.command@
+        && left.claim.holder@ == right.claim.holder@ && left.claim.fence == right.claim.fence;
+    let exact = absent || (identity && lane.unwrap().expires_at@ == command.unwrap().expires_at@);
+    (exact ==> equal) && (equal ==> exact)
 }
 
 pub open spec fn turn_log_result(log: BindLog<'_>, equal: bool) -> bool {
@@ -534,6 +535,27 @@ pub open spec fn turn_log_result(log: BindLog<'_>, equal: bool) -> bool {
                 && (origin matches Some(value) && value@ == expected_origin@),
         BindLog::Answer { approval, expected, decision, expected_decision } =>
             equal <==> expected@ == approval@ && expected_decision@ == decision@,
+    }
+}
+
+pub open spec fn turn_metadata_at(left: MetadataFields<'_>, right: MetadataFields<'_>, i: int) -> bool {
+    left.items@[i].0@ == right.items@[i].0@ && left.items@[i].1@ == right.items@[i].1@
+}
+
+pub open spec fn turn_payload_result(payload: BindPayload<'_>, equal: bool) -> bool {
+    match payload {
+        BindPayload::Intent { expected, observed } =>
+            equal <==> expected.kind@ == observed.kind@ && expected.value == observed.value
+                && expected.decision == observed.decision,
+        BindPayload::Text { expected, observed } =>
+            equal <==> (expected is None && observed@.len() == 0)
+                || (expected matches Some(text) && observed@.len() == 1 && observed@[0]@ == text@),
+        BindPayload::Metadata { expected, observed } =>
+            equal <==> (expected is None && observed@.len() == 0)
+                || (expected matches Some(wanted) && observed@.len() == 1
+                    && wanted.turn == observed@[0].turn && wanted.items@.len() == observed@[0].items@.len()
+                    && (forall |i: int| 0 <= i < wanted.items@.len() ==>
+                        #[trigger] turn_metadata_at(wanted, observed@[0], i))),
     }
 }
 }
