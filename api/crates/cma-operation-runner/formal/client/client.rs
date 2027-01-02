@@ -826,3 +826,6 @@ mod turn_delivery_client;
 
 #[path = "turn_delivery_recovery_client.rs"]
 mod turn_delivery_recovery_client;
+
+#[path = "turn_delivery_publication_client.rs"]
+mod turn_delivery_publication_client;
