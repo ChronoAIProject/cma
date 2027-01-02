@@ -1,0 +1,8 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -422,4 +422,5 @@
+             equal(expected_value, proposed_value)
+         }
++        (None, None) => true,
+         _ => false,
+     }

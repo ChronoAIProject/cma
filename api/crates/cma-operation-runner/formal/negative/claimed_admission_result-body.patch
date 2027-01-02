@@ -1,0 +1,8 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -157,5 +157,4 @@
+     let admission = observed.skill_admission || observed.title_changed || observed.input;
+     if observed.settings
+-        || (observed.execution && observed.trigger)
+         || ((observed.execution || observed.trigger) && (!observed.guard || !admission))
+     {

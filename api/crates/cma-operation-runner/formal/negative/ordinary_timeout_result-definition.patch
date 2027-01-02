@@ -1,0 +1,8 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -91,4 +91,4 @@
+     (step is Accept && equal && !external)
+         || (step is Supersede && !equal && close)
+-        || (step is Conflict && ((equal && external) || (!equal && !close)))
++        || (step is Conflict && ((equal && external) || !equal))
+ }

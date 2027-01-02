@@ -1,3 +1,8 @@
+use cma_operation_runner::turn_publication::{
+    claimed_position, timeout_settlement, ClaimedPosition, ClaimedPositionStep,
+    PublicationPosition, RetainedTimeout, TimeoutSettlementStep,
+};
+
 use super::*;
 use crate::sandbox::store::{
     validate_agent_conversation_admission, AgentConversationMutation, AgentConversationStore,
@@ -14,6 +19,7 @@ impl InMemorySandboxStore {
 
 #[async_trait]
 impl AgentConversationStore for InMemorySandboxStore {
+    // formal: open — Route replay, command drift and the original lane read using the two locked rows. The subsequent candidate checkpoint and lane publication still use the shared writer. | cma_operation_runner::turn_publication::timeout_settlement
     async fn commit_turn_timeout(
         &self,
         settlement: &crate::sandbox::turn_timeout::TurnTimeoutSettlement,
@@ -26,20 +32,25 @@ impl AgentConversationStore for InMemorySandboxStore {
             .agent_commands
             .get(command_id)
             .ok_or(SandboxStoreError::NotFound)?;
-        if actual
+        let timeout = actual
             .conversation
             .turn_timeout
             .as_ref()
-            .is_some_and(|timeout| {
-                timeout.blocks_dispatch()
-                    && timeout.action_id() == settlement.checkpoint().update_id
-            })
-            && command.status == crate::sandbox::agent_io::AgentResponseStatus::Failed
-        {
-            return Ok(());
-        }
-        if command != settlement.command() {
-            return Err(SandboxStoreError::Conflict);
+            .map(|timeout| RetainedTimeout {
+                action: timeout.action_id(),
+                blocks_dispatch: timeout.blocks_dispatch(),
+            });
+        match timeout_settlement(
+            timeout,
+            &settlement.checkpoint().update_id,
+            command.status == crate::sandbox::agent_io::AgentResponseStatus::Failed,
+            command,
+            settlement.command(),
+            PartialEq::eq,
+        ) {
+            TimeoutSettlementStep::Replay => return Ok(()),
+            TimeoutSettlementStep::Conflict => return Err(SandboxStoreError::Conflict),
+            TimeoutSettlementStep::ReadLane => {}
         }
         let mut candidate = state.clone();
         let mut lane = candidate
@@ -248,6 +259,9 @@ fn validate_mutation(
         .get(&mutation.agent.id)
         .and_then(|entries| entries.last())
         .map_or(0, |entry| entry.seq);
+    if mutation.command_claim.is_some() {
+        return validate_claimed_position(current, actual_last_seq, mutation);
+    }
     if actual_last_seq != current.conversation.last_seq {
         return Err(SandboxStoreError::SequenceConflict);
     }
@@ -280,6 +294,44 @@ fn validate_mutation(
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
+}
+
+// formal: open — Use the locked tail and both complete positions before checking the original Agent fields and model validity. | cma_operation_runner::turn_publication::claimed_position
+fn validate_claimed_position(
+    current: &Agent,
+    actual_last_seq: u64,
+    mutation: &AgentConversationMutation,
+) -> Result<(), SandboxStoreError> {
+    fn position(agent: &Agent) -> PublicationPosition<'_> {
+        PublicationPosition {
+            status: agent.status,
+            revision: agent.revision,
+            sequence: agent.conversation.last_seq,
+            conversation: agent.conversation.conversation_id.as_deref(),
+            generation: agent.conversation.runtime_generation,
+        }
+    }
+    match claimed_position(ClaimedPosition {
+        current: position(current),
+        next: position(&mutation.agent),
+        log_tail: actual_last_seq,
+        expected_revision: mutation.expected_agent_revision,
+        expected_sequence: mutation.expected_last_seq,
+        count: u64::try_from(mutation.agent_logs.len()).ok(),
+        timestamp: seconds_from_rfc3339(&mutation.appended_at),
+        generation: mutation.runtime_generation,
+    }) {
+        ClaimedPositionStep::SequenceConflict => Err(SandboxStoreError::SequenceConflict),
+        ClaimedPositionStep::Conflict => Err(SandboxStoreError::Conflict),
+        ClaimedPositionStep::CheckAgent => {
+            if immutable_fields_changed(current, &mutation.agent)
+                || mutation.agent.validate_conversation().is_err()
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            Ok(())
+        }
+    }
 }
 
 fn immutable_fields_changed(current: &Agent, next: &Agent) -> bool {

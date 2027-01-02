@@ -1,0 +1,9 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -437,5 +437,5 @@
+ ) -> bool {
+     if expected.len() != recorded.len() {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

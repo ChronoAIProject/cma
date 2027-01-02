@@ -1,0 +1,9 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -67,5 +67,5 @@
+             let related = (admission || parent.queue_recovery)
+                 && scope_matches(parent.scope, current) && scope_matches(parent.scope, proposed);
+-            (step is CheckpointInProgress && related && parent.checkpoint_capture)
++            (related && parent.checkpoint_capture)
+                 || (step is CheckGuard && related && !parent.checkpoint_capture && parent.status is Active)
+                 || (step is Conflict && (!related || (!parent.checkpoint_capture && !(parent.status is Active))))

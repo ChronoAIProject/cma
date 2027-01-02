@@ -1,0 +1,9 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -217,5 +217,5 @@
+     expected: &'a [&'a T], recorded: &'a [&'a T], equal: Eq, matches: bool,
+ ) -> bool {
+-    matches <==> (expected.len() == recorded.len()
++    matches ==> (expected.len() == recorded.len()
+         && approval_prefix(expected, recorded, equal, expected.len() as int))
+ }

@@ -1,0 +1,9 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -276,5 +276,5 @@
+     while index < logs.len() {
+         if let PublicationLog::TurnEnd(sequence) = logs[index] {
+-            if sequence == turn {
++            if sequence <= turn {
+                 return Supersede;
+             }

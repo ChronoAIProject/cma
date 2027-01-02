@@ -1,0 +1,9 @@
+--- a/src/turn_publication.rs
++++ b/src/turn_publication.rs
+@@ -217,5 +217,5 @@
+     {
+         Conflict
+-    } else if parent.checkpoint_capture {
++    } else if parent.checkpoint_capture && matches!(parent.status, SandboxStatus::Active) {
+         CheckpointInProgress
+     } else if matches!(parent.status, SandboxStatus::Active) {

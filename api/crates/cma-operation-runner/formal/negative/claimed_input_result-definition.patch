@@ -1,0 +1,8 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -15,4 +15,4 @@
+ pub open spec fn claimed_input_result(change: InputChange<'_>, input: bool) -> bool {
+-    input <==> (
++    input ==> (
+         log_admits_input(change.logs)
+         || operation_admits_input(change.old_operation, change.new_operation)

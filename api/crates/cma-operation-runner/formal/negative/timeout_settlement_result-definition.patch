@@ -1,0 +1,9 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -126,5 +126,5 @@
+ ) -> bool {
+     let replay = timeout_is_replay(timeout, action, failed);
+-    (step is Replay && replay)
++    (step is Replay)
+         || (step is ReadLane && !replay && equal.ensures((recorded, expected), true))
+         || (step is Conflict && !replay && equal.ensures((recorded, expected), false))

@@ -1,3 +1,5 @@
+mod claimed;
+
 use async_trait::async_trait;
 
 use crate::ids::AgentId;
@@ -123,6 +125,9 @@ pub fn validate_agent_conversation_admission(
     parent: Option<&Sandbox>,
     mutation: &AgentConversationMutation,
 ) -> Result<(), SandboxStoreError> {
+    if mutation.command_claim.is_some() {
+        return claimed::validate(current, parent, mutation);
+    }
     if current
         .conversation
         .turn_timeout

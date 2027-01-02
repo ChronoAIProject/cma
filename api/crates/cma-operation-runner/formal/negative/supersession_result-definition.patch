@@ -1,0 +1,9 @@
+--- a/src/turn_publication_spec.rs
++++ b/src/turn_publication_spec.rs
+@@ -190,5 +190,5 @@
+     expected: Option<&'a T>, proposed: Option<&'a T>, equal: Eq, matches: bool,
+ ) -> bool {
+-    matches <==> (expected matches Some(a) && proposed matches Some(b)
++    matches ==> (expected matches Some(a) && proposed matches Some(b)
+         && equal.ensures((a, b), true))
+ }

@@ -426,13 +426,61 @@ fn hex(value: &str, len: usize) -> bool {
     value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+pub(super) fn publication_log(
+    kind: &super::AgentLogKind,
+) -> cma_operation_runner::turn_publication::PublicationLog {
+    use super::AgentLogKind;
+    use cma_operation_runner::turn_publication::PublicationLog;
+    match kind {
+        AgentLogKind::OwnerMessage { .. } | AgentLogKind::TurnStarted { .. } => {
+            PublicationLog::Input
+        }
+        AgentLogKind::TurnCompleted { turn_sequence }
+        | AgentLogKind::TurnInterrupted { turn_sequence }
+        | AgentLogKind::TurnFailed { turn_sequence, .. } => PublicationLog::TurnEnd(*turn_sequence),
+        AgentLogKind::ExternalApprovalRequested { .. }
+        | AgentLogKind::ExternalApprovalResolved { .. } => PublicationLog::ExternalApproval,
+        _ => PublicationLog::Other,
+    }
+}
+
 /// Ordinary output can close its original turn, but cannot admit or settle a
 /// policy without the command/lane transaction that owns that decision.
+// formal: open — Select unchanged policy or exact turn closure before verifying the actual supersession and approval events. | cma_operation_runner::turn_publication::ordinary_timeout
 pub fn validate_ordinary_publication(
     current: &Agent,
     mutation: &super::store::AgentConversationMutation,
 ) -> Result<(), super::store::SandboxStoreError> {
+    use cma_operation_runner::turn_publication::{
+        approval_publication_matches, ordinary_timeout, supersession_matches, OrdinaryTimeoutStep,
+    };
+
     use super::{store::SandboxStoreError, AgentLogKind};
+
+    let previous = current.conversation.turn_timeout.as_ref();
+    let next = mutation.agent.conversation.turn_timeout.as_ref();
+    let logs: Vec<_> = mutation.agent_logs.iter().map(publication_log).collect();
+    match ordinary_timeout(
+        previous == next,
+        previous.map(|policy| policy.binding().turn_sequence),
+        current.conversation.active_turn,
+        mutation.agent.conversation.active_turn,
+        &logs,
+    ) {
+        OrdinaryTimeoutStep::Accept => return Ok(()),
+        OrdinaryTimeoutStep::Conflict => return Err(SandboxStoreError::Conflict),
+        OrdinaryTimeoutStep::Supersede => {}
+    }
+    let previous = previous.ok_or(SandboxStoreError::Conflict)?;
+    let expected = previous.supersede(previous.revision()).ok();
+    if !supersession_matches(expected.as_ref(), next, PartialEq::eq) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let next = next.ok_or(SandboxStoreError::Conflict)?;
+    let events = next
+        .approval_events_since(previous)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    let expected: Vec<_> = events.iter().collect();
     let external: Vec<_> = mutation
         .agent_logs
         .iter()
@@ -443,47 +491,9 @@ pub fn validate_ordinary_publication(
                     | AgentLogKind::ExternalApprovalResolved { .. }
             )
         })
-        .cloned()
         .collect();
-    if current.conversation.turn_timeout == mutation.agent.conversation.turn_timeout {
-        return if external.is_empty() {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Conflict)
-        };
-    }
-    let Some(previous) = &current.conversation.turn_timeout else {
-        return Err(SandboxStoreError::Conflict);
-    };
-    let closing = mutation.agent_logs.iter().any(|kind| match kind {
-        AgentLogKind::TurnCompleted { turn_sequence }
-        | AgentLogKind::TurnInterrupted { turn_sequence }
-        | AgentLogKind::TurnFailed { turn_sequence, .. } => {
-            *turn_sequence == previous.binding().turn_sequence
-        }
-        _ => false,
-    });
-    if closing
-        && current.conversation.active_turn == Some(previous.binding().turn_sequence)
-        && mutation.agent.conversation.active_turn.is_none()
-        && previous.supersede(previous.revision()).ok().as_ref()
-            == mutation.agent.conversation.turn_timeout.as_ref()
-    {
-        let next = mutation
-            .agent
-            .conversation
-            .turn_timeout
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if next
-            .approval_events_since(previous)
-            .map_err(|_| SandboxStoreError::Conflict)?
-            == external
-        {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Conflict)
-        }
+    if approval_publication_matches(&expected, &external, PartialEq::eq) {
+        Ok(())
     } else {
         Err(SandboxStoreError::Conflict)
     }

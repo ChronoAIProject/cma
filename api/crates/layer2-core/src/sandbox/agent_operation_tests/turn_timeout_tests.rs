@@ -365,3 +365,57 @@ async fn command_status_uses_the_same_external_wait_without_native_approval_acti
         AgentResponseStatus::InProgress
     );
 }
+
+#[tokio::test]
+async fn claimed_conversation_keeps_timeout_and_parent_refusal_order() {
+    let (store, current, command, at) = armed().await;
+    let parent = store
+        .get_sandbox(&current.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let claim = command.work.dispatch.as_ref().unwrap().claim.clone();
+    let mut mutation = AgentConversationMutation {
+        settings_fence: None,
+        command_claim: Some(claim),
+        execution_fence: None,
+        trigger_execution_fence: None,
+        admission_guard: Some(SandboxMutationGuard::capture(&parent)),
+        expected_agent_revision: current.revision,
+        expected_last_seq: current.conversation.last_seq,
+        runtime_generation: current.conversation.runtime_generation.unwrap(),
+        agent: current.clone(),
+        appended_at: at,
+        agent_logs: vec![AgentLogKind::OwnerMessage {
+            content: "next input".into(),
+        }],
+    };
+    assert_eq!(
+        validate_agent_conversation_admission(&current, Some(&parent), &mutation),
+        Ok(())
+    );
+    let mut foreign = parent.clone();
+    foreign.owner = crate::ids::SubjectId::new("foreign");
+    assert_eq!(
+        validate_agent_conversation_admission(&current, Some(&foreign), &mutation),
+        Err(SandboxStoreError::Conflict)
+    );
+    let policy = current.conversation.turn_timeout.as_ref().unwrap();
+    let mut terminal = current.clone();
+    terminal.conversation.turn_timeout = Some(
+        policy
+            .expire(policy.revision(), policy.deadline_at_ms())
+            .unwrap(),
+    );
+    mutation.agent = terminal.clone();
+    assert_eq!(
+        validate_agent_conversation_admission(&terminal, None, &mutation),
+        Err(SandboxStoreError::Conflict)
+    );
+    mutation.agent_logs.clear();
+    mutation.admission_guard = None;
+    assert_eq!(
+        validate_agent_conversation_admission(&terminal, None, &mutation),
+        Ok(())
+    );
+}
