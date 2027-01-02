@@ -1152,10 +1152,12 @@ pub fn check_turn_memory_bind(check: MemoryBind) {
     let step = turn_memory_bind(check);
     let no_claim = turn_memory_bind(MemoryBind::Start { claim: false });
     let claim = turn_memory_bind(MemoryBind::Start { claim: true });
+    let absent_custody = turn_memory_bind(MemoryBind::Custody { lane: false, agent: false });
     let missing_lane = turn_memory_bind(MemoryBind::Custody { lane: false, agent: true });
     let missing_agent = turn_memory_bind(MemoryBind::Custody { lane: true, agent: false });
     let observed = turn_memory_bind(MemoryBind::Custody { lane: true, agent: true });
     let fenced = turn_memory_bind(MemoryBind::Policy { execution: true, policy: true });
+    let resource = turn_memory_bind(MemoryBind::Policy { execution: true, policy: false });
     let policy = turn_memory_bind(MemoryBind::Policy { execution: false, policy: true });
     let ordinary = turn_memory_bind(MemoryBind::Policy { execution: false, policy: false });
     let missing = turn_memory_bind(MemoryBind::Personal { sandbox: false, personal: None });
@@ -1168,8 +1170,8 @@ pub fn check_turn_memory_bind(check: MemoryBind) {
     let audit = turn_memory_bind(MemoryBind::Bound { execution: true });
     let done = turn_memory_bind(MemoryBind::Bound { execution: false });
     let ghost exact = (step is Audit ==> (check matches MemoryBind::Bound { execution } && execution))
-        && no_claim is Done && claim is ReadCustody && missing_lane is Conflict && missing_agent is Conflict
-        && observed is ReadPolicy && fenced is ValidateExecution && policy is ReadPersonal && ordinary is ReadCommand
+        && no_claim is Done && claim is ReadCustody && absent_custody is Conflict && missing_lane is Conflict && missing_agent is Conflict
+        && observed is ReadPolicy && fenced is ValidateExecution && resource is ValidateExecution && policy is ReadPersonal && ordinary is ReadCommand
         && missing is Conflict && broken is Corrupt && foreign is Conflict && owner is ReadCommand
         && absent is Bind && parent is ValidateParent && orphan is Conflict && audit is Audit && done is Done;
     assert(exact); // checks turn_memory_bind_result with turn_client::check_turn_memory_bind in fenced_timeout::turn::memory_dispatch_checks_policy_and_parent_before_audit
