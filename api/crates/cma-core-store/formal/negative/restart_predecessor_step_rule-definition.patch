@@ -8,4 +8,4 @@
 +    &&& (step is ReadActive ==> current && active is None)
 +    &&& (step is Consistent ==> revision is None || current && active is None
          || qualified && standing == Some(PredecessorStanding::Consistent)
-         || current && active == Some(true))
+         || current && (active matches Some(answer) && answer))

@@ -2,7 +2,7 @@
 +++ b/src/operation_rules/restart_pin_rules_spec.rs
 @@ -20,5 +20,5 @@
      &&& (plan matches PinEffect::Decode(row) ==> stored == Some(row))
-     &&& (plan is Confirm <==> runtime && qualified == Some(true))
+     &&& (plan is Confirm <==> runtime && (qualified matches Some(answer) && answer))
 -    &&& (plan matches PinEffect::Confirm { fence, stream } ==> fence == writer && stream is None)
 +    &&& (plan matches PinEffect::Confirm { fence, stream } ==> fence == writer)
  }

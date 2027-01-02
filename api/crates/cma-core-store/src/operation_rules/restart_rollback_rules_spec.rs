@@ -56,22 +56,22 @@ pub open spec fn rollback_check_rule(
     stopped: Option<bool>, step: RollbackCheck,
 ) -> bool {
     let accepted = reserved && (acceptance matches Some(Ok(_)));
-    let eligible = accepted && source == Some(true);
+    let eligible = accepted && (source matches Some(answer) && answer);
     &&& (step is ReadAcceptance <==> reserved && acceptance is None)
     &&& (step is Corrupt <==> reserved && acceptance == Some(Err(true)))
     &&& (step is Conflict <==> !reserved || reserved && acceptance == Some(Err(false))
-        || accepted && source == Some(false) || eligible && stopped == Some(false))
+        || accepted && (source matches Some(answer) && !answer) || eligible && (stopped matches Some(answer) && !answer))
     &&& (step is CheckSource <==> accepted && source is None)
     &&& (step is CheckStop <==> eligible && stopped is None)
-    &&& (step is Confirmed <==> eligible && stopped == Some(true))
+    &&& (step is Confirmed <==> eligible && (stopped matches Some(answer) && answer))
 }
 
 pub open spec fn rollback_read_rule<T>(
     agent: &str, authority: i64, operation: &T, finality: &T, found: Option<bool>, step: RollbackRead<'_, T>,
 ) -> bool {
     &&& (step is Read <==> found is None)
-    &&& (step is Unconfirmed <==> found == Some(false))
-    &&& (step is Applied <==> found == Some(true))
+    &&& (step is Unconfirmed <==> (found matches Some(answer) && !answer))
+    &&& (step is Applied <==> (found matches Some(answer) && answer))
     &&& (step matches RollbackRead::Read { agent: id, fence, status, operation: settled, finality: receipt } ==>
         id@ == agent@ && fence == authority && status@ == "stopped"@
         && settled == operation && receipt == finality)

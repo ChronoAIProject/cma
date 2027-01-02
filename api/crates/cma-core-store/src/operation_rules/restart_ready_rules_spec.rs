@@ -6,7 +6,7 @@ pub open spec fn restart_settle_step_rule<R, W, H>(
     let live = facts.fence == Some(ReadyFence::Current);
     let running = live && facts.running matches Some(Some(_));
     let prepared = running && facts.prepared is Some;
-    let matched = prepared && facts.matched == Some(true);
+    let matched = prepared && (facts.matched matches Some(answer) && answer);
     let recorded = matched && facts.history matches Some(Some(_));
     let fenced = recorded && facts.effect_fenced && facts.lineage_fenced;
     let written = fenced && facts.settled == Some(ReadyFence::Current);
@@ -15,7 +15,7 @@ pub open spec fn restart_settle_step_rule<R, W, H>(
         || fenced && facts.settled == Some(ReadyFence::Stale))
     &&& (step is Superseded <==> facts.fence == Some(ReadyFence::Superseded)
         || live && facts.running == Some(None)
-        || prepared && facts.matched == Some(false)
+        || prepared && (facts.matched matches Some(answer) && !answer)
         || fenced && facts.settled == Some(ReadyFence::Superseded))
     &&& (step is ReadRunning <==> live && facts.running is None)
     &&& (step is Prepare <==> running && facts.prepared is None)
@@ -62,9 +62,9 @@ pub open spec fn restart_ready_readback_rule<T>(
     witness: ReadyWitness<'_, T>, found: Option<bool>, history_verified: bool, step: ReadyReadback<'_, T>,
 ) -> bool {
     &&& (step is Read <==> found is None)
-    &&& (step is Unconfirmed <==> found == Some(false))
-    &&& (step is VerifyHistory <==> found == Some(true) && !history_verified)
-    &&& (step is Applied <==> found == Some(true) && history_verified)
+    &&& (step is Unconfirmed <==> (found matches Some(answer) && !answer))
+    &&& (step is VerifyHistory <==> (found matches Some(answer) && answer) && !history_verified)
+    &&& (step is Applied <==> (found matches Some(answer) && answer) && history_verified)
     &&& (step matches ReadyReadback::Read { agent, status, operation, finality, attachment, dispatch } ==>
         agent@ == witness.agent@ && status@ == "ready"@
         && operation == witness.operation && finality == witness.finality
