@@ -3,8 +3,11 @@ use super::execution::SandboxOperationEffects;
 use super::fenced_timeout::{ExecError, OperationContext, Outcome};
 use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
+use crate::sandbox::native_retire::RetirementPublication;
 use crate::store::MongoSandboxStore;
+use cma_operation_runner::fenced_timeout::{
+    retire_sandbox::execute_retire_sandbox, retire_sandbox_rules::retirement_progress,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -414,6 +417,7 @@ impl SandboxWorker {
         first_error.map_or(Ok(completed), Err)
     }
 
+    // formal: blocked — Page current retirement rows and execute their store calls under placement and the local slot. | MongoDB, policy read and async store calls | execute_retire_sandbox selects seal and publication effects; retirement_progress classifies their contribution and keeps the first error. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_remains_discoverable_at_deadline_and_publishes_once
     async fn run_sealed_retirements(
         &self,
         routing: &DispatchRouting,
@@ -443,6 +447,11 @@ impl SandboxWorker {
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .retention_grace;
+        let effects = super::retirement::RetirementEffects {
+            store: &retirements.store,
+            now_ms,
+            retention,
+        };
         let mut completed = 0;
         let mut first_error = None;
         for row in rows {
@@ -458,37 +467,23 @@ impl SandboxWorker {
             let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
                 continue;
             };
-            // Reconcile the original admission before checking its cleanup debts.
-            let target = RetireTarget {
-                sandbox_id: &candidate.sandbox_id,
-                owner: &row.owner,
-                op_id: &row.op_lease.op_id,
-                write_fence: row.op_lease.op_fence,
-            };
-            if row.needs_operator_seal {
-                if let Err(error) = retirements
-                    .store
-                    .seal_operator_retirement(&target, now_ms)
-                    .await
-                {
-                    first_error.get_or_insert(error);
-                    continue;
-                }
-            }
-            match super::retirement::resume_retirement(
-                &retirements.store,
-                &target,
-                now_ms,
-                retention,
+            let publication = execute_retire_sandbox(
+                &effects,
+                &candidate.sandbox_id,
+                &row.owner,
+                &row.op_lease,
+                row.needs_operator_seal,
             )
             .await
-            {
-                Ok(RetirementPublication::Retired { .. }) => completed += 1,
-                Ok(_) => {}
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
+            .map(|result| match result {
+                RetirementPublication::Retired { purge_after } => Some(purge_after),
+                RetirementPublication::Pending
+                | RetirementPublication::StaleFence
+                | RetirementPublication::Superseded => None,
+            });
+            let (count, error) = retirement_progress(first_error, publication);
+            completed += count;
+            first_error = error;
         }
         first_error.map_or(Ok(completed), Err)
     }

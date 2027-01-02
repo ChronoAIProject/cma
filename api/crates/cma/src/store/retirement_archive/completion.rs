@@ -7,9 +7,13 @@ use crate::store::MongoSandboxStore;
 use cma_core_store::retirement_archive::evidence::{
     check_receipt, pending, read_verification, verify_receipt,
 };
+use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+    retirement_readback_matches, RetirementIdentity,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxHome};
 
 impl MongoSandboxStore {
+    // formal: blocked — Run publication and read the exact committed parent after an unknown reply. | MongoDB transaction and majority read | retirement_readback_matches checks the decoded terminal postimage before returning the original result. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_wake_requires_an_exact_seal_after_an_unknown_commit
     pub(crate) async fn publish_retirement(
         &self,
         target: &RetireTarget<'_>,
@@ -56,13 +60,23 @@ impl MongoSandboxStore {
                     .await?;
                 let Some(row) = row else { return Ok(None) };
                 let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
-                if sandbox.id != verify_id
-                    || sandbox.owner != verify_owner
-                    || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
-                    || sandbox.purge_after.as_deref() != Some(purge_after)
-                    || lease.op_id != verify_op_id
-                    || lease.op_fence != fence
-                {
+                if !retirement_readback_matches(
+                    RetirementIdentity {
+                        sandbox: verify_id.as_str(),
+                        owner: verify_owner.as_str(),
+                        operation: &verify_op_id,
+                        write_fence: fence,
+                    },
+                    purge_after,
+                    RetirementIdentity {
+                        sandbox: sandbox.id.as_str(),
+                        owner: sandbox.owner.as_str(),
+                        operation: &lease.op_id,
+                        write_fence: lease.op_fence,
+                    },
+                    sandbox.status,
+                    sandbox.purge_after.as_deref(),
+                ) {
                     return Err(SandboxStoreError::Corrupt(
                         "retirement publication disagrees with the committed parent".into(),
                     ));

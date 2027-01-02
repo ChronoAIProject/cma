@@ -39,6 +39,16 @@ async fn seed_prepared_mint(database: &mongodb::Database, parent: &Sandbox, op_i
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_reads_current_policy_when_it_sets_the_purge_deadline() {
+    exercise_retirement_policy(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_remains_discoverable_at_deadline_and_publishes_once() {
+    exercise_retirement_policy(true).await;
+}
+
+async fn exercise_retirement_policy(at_deadline: bool) {
     use crate::agent_manager::shard_router::DispatchRouting;
 
     let (database, store) = mongo().await;
@@ -62,6 +72,12 @@ async fn retirement_reads_current_policy_when_it_sets_the_purge_deadline() {
     );
     assert_eq!(sealed.status, SandboxStatus::Retiring);
     assert!(sealed.purge_after.is_none());
+    let publication_time = if at_deadline {
+        let deadline_ms = sealed.operation_lease().unwrap().deadline_at_ms;
+        SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(deadline_ms).unwrap())
+    } else {
+        now
+    };
 
     let source = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
     let worker = harness.worker_with_policy_source(
@@ -76,19 +92,26 @@ async fn retirement_reads_current_policy_when_it_sets_the_purge_deadline() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .retention_grace = Duration::from_secs(120);
+    // The attempt's numbered deadline must leave the sealed retirement discoverable.
+    let routing = DispatchRouting::fixture();
     assert_eq!(
-        worker
-            .run_due_in(now, &DispatchRouting::fixture())
-            .await
-            .unwrap(),
+        worker.run_due_in(publication_time, &routing).await.unwrap(),
         1
     );
     let retired = store.get_sandbox(&created.id).await.unwrap().unwrap();
     assert_eq!(retired.status, SandboxStatus::Retired);
     assert_eq!(
         retired.purge_after,
-        Some(rfc3339_at(now + Duration::from_secs(120)))
+        Some(rfc3339_at(publication_time + Duration::from_secs(120)))
     );
+    assert_eq!(
+        worker
+            .run_due_in(publication_time + Duration::from_millis(1), &routing)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(store.get_sandbox(&created.id).await.unwrap(), Some(retired));
     database.drop().await.unwrap();
 }
 

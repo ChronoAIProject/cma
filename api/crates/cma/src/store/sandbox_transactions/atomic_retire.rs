@@ -6,6 +6,10 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
+use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+    retirement_finality_action, retirement_publication_source, RetirementFence, RetirementFinality,
+    RetirementFinalityAction, RetirementPublicationSource,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
@@ -222,6 +226,7 @@ pub(in crate::store) use retire_prefetch::RetirePrefetch;
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable
 /// exact home release settlement qualifies as physical finality.
+// formal: blocked — Carry the parent through its seal and finality reads on one transaction. | MongoDB driver and BSON | retirement_publication_source classifies the stored fence, lease and status. retirement_finality_action orders the finality reads before the existing guarded publication. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retired_and_erasure_require_settled_debts_and_physical_finality
 pub(in crate::store) async fn publish_in_transaction(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
@@ -233,49 +238,50 @@ pub(in crate::store) async fn publish_in_transaction(
     let Some(parent) = Parent::load(store, tx, target.sandbox_id, target.owner).await? else {
         return Ok(Superseded);
     };
-    match check_fence(
+    let stored_fence = check_fence(
         &store.sandboxes,
         tx,
         target.sandbox_id.as_str(),
         target.write_fence,
     )
     .await
-    .map_err(guard_error)?
-    {
-        FenceCheck::Current => {}
-        FenceCheck::StaleFence => return Ok(StaleFence),
-        FenceCheck::Superseded => return Ok(Superseded),
-    }
-    let Some(lease) = parent
-        .lease
-        .as_ref()
-        .filter(|lease| lease.op_kind == MajorOpKind::RetireSandbox && lease.op_id == target.op_id)
-    else {
-        return Ok(Superseded);
+    .map_err(guard_error)?;
+    let fence = match stored_fence {
+        FenceCheck::Current => RetirementFence::Current,
+        FenceCheck::StaleFence => RetirementFence::Stale,
+        FenceCheck::Superseded => RetirementFence::Superseded,
     };
-    if !matches!(
-        parent.status,
-        SandboxStatus::Retiring | SandboxStatus::Retired
-    ) {
-        return Ok(Superseded);
-    }
+    let source =
+        retirement_publication_source(fence, parent.lease.as_ref(), parent.status, target.op_id);
+    let (lease, replay) = match source {
+        RetirementPublicationSource::StaleFence => return Ok(StaleFence),
+        RetirementPublicationSource::Superseded => return Ok(Superseded),
+        RetirementPublicationSource::Retired(lease) => (lease, true),
+        RetirementPublicationSource::Retiring(lease) => (lease, false),
+    };
     let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
-    if parent.status == SandboxStatus::Retired {
-        return Ok(Retired {
-            purge_after: parent
-                .aggregate
-                .purge_after
-                .ok_or_else(|| corrupt("retirement deadline is missing"))?,
-        });
+    if replay {
+        let purge_after = parent
+            .aggregate
+            .purge_after
+            .ok_or_else(|| corrupt("retirement deadline is missing"))?;
+        return Ok(Retired { purge_after });
     }
-    if !seal.is_settled(store, tx, target.write_fence).await? {
-        return Ok(Pending);
-    }
-    if has_unsettled_pool_claim_cleanup(store, tx, target.sandbox_id, target.owner).await? {
-        return Ok(Pending);
-    }
-    if parent.archive_pending()? {
-        return Ok(Pending);
+
+    let mut observed =
+        RetirementFinality::DebtsClosed(seal.is_settled(store, tx, target.write_fence).await?);
+    loop {
+        observed = match retirement_finality_action(observed) {
+            RetirementFinalityAction::Pending => return Ok(Pending),
+            RetirementFinalityAction::ReadPoolCleanup => RetirementFinality::PoolCleanupPending(
+                has_unsettled_pool_claim_cleanup(store, tx, target.sandbox_id, target.owner)
+                    .await?,
+            ),
+            RetirementFinalityAction::ReadArchive => {
+                RetirementFinality::ArchivePending(parent.archive_pending()?)
+            }
+            RetirementFinalityAction::WriteRetired => break,
+        };
     }
 
     let at = retirement_time(now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
