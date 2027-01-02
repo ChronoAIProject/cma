@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules_spec.rs
++++ b/src/fenced_timeout/turn_delivery_rules_spec.rs
+@@ -86,3 +86,3 @@
+             #[trigger] turn_queued_first(records, sequence->0, i)
+-                && !turn_queued_allowed(records[i], write),
++                && (!turn_queued_allowed(records[i], write) || records[i].state is RecoveryRequired),
+         TurnQueuedDelivery::Apply(index) => sequence is Some

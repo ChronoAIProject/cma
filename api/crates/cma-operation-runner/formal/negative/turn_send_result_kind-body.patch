@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -89,3 +89,3 @@
+         TurnRuntimeWrite::Confirmed => TurnSendResult::Confirmed,
+-        TurnRuntimeWrite::AuthorityUnavailable => TurnSendResult::SourceDeferred,
++        TurnRuntimeWrite::AuthorityUnavailable => TurnSendResult::PreWrite,
+         TurnRuntimeWrite::Unsupported if !matches!(kind, TurnInputKind::Other) => {

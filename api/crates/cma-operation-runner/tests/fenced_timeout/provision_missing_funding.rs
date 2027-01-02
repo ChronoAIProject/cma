@@ -161,3 +161,30 @@ fn missing_parent_lookup_attempt_and_evidence_cas_have_distinct_retry_updates() 
         Action::Refuse("read failed".into())
     );
 }
+
+#[test]
+fn unresolved_marker_stays_while_windows_or_pending_remain() {
+    use cma_operation_runner::fenced_timeout::provision_missing_funding_rules::provision_missing_funding_unresolved;
+
+    let marker = 7u8;
+    assert_eq!(
+        provision_missing_funding_unresolved(1, false, marker),
+        Some(marker)
+    );
+    assert_ne!(
+        provision_missing_funding_unresolved(1, false, marker),
+        Some(4u8)
+    );
+    assert_eq!(
+        provision_missing_funding_unresolved(0, true, marker),
+        Some(marker)
+    );
+    assert_eq!(
+        provision_missing_funding_unresolved(2, true, marker),
+        Some(marker)
+    );
+    assert_eq!(
+        provision_missing_funding_unresolved::<u8>(0, false, marker),
+        None
+    );
+}

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules_spec.rs
++++ b/src/fenced_timeout/turn_delivery_rules_spec.rs
+@@ -40,3 +40,3 @@
+     match step {
+-        TurnDeliveryStep::FenceReplaced => !matches,
++        TurnDeliveryStep::FenceReplaced => !matches || received,
+         TurnDeliveryStep::RetainedReceipt => matches && received,

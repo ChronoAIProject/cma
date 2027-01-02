@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_live_funding_rules.rs
++++ b/src/fenced_timeout/provision_live_funding_rules.rs
+@@ -323,1 +323,1 @@
+-    let attempts = attempts.saturating_add(1);
++    let attempts = attempts.saturating_add(2);

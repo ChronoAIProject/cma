@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules_spec.rs
++++ b/src/fenced_timeout/turn_delivery_rules_spec.rs
+@@ -10,3 +10,3 @@
+         TurnWriter::Settings => !funded && kind is Configure,
+-        TurnWriter::Command => !funded && kind is Other && command,
++        TurnWriter::Command => !funded && kind is Other,
+         TurnWriter::Trigger => !funded && kind is Other && !command && trigger,

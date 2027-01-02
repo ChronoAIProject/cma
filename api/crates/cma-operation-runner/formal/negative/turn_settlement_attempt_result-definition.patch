@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_recovery_spec.rs
++++ b/src/fenced_timeout/turn_delivery_recovery_spec.rs
+@@ -19,3 +19,3 @@
+         None => remaining == 0,
+-        Some(left) => left as int + 1 == remaining as int,
++        Some(left) => left as int == remaining as int || left as int + 1 == remaining as int,
+     }

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_funding_identity_rules_spec.rs
++++ b/src/fenced_timeout/provision_funding_identity_rules_spec.rs
+@@ -44,1 +44,1 @@
+-    (exact && result == Some(until)) || (!exact && result is None)
++    (exact && (result == Some(until) || result is None)) || (!exact && result is None)

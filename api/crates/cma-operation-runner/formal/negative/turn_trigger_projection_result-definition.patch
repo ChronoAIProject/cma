@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_publication_spec.rs
++++ b/src/fenced_timeout/turn_delivery_publication_spec.rs
+@@ -23,3 +23,3 @@
+         TurnTriggerProjection::Skip => !eligible || (evidence && state is Fenced),
+-        TurnTriggerProjection::Conflict => eligible && !evidence,
++        TurnTriggerProjection::Conflict => eligible,
+         TurnTriggerProjection::ConfirmWrite => eligible && evidence && state is Confirmed,

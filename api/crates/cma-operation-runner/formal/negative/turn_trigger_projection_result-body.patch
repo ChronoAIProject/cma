@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_publication.rs
++++ b/src/fenced_timeout/turn_delivery_publication.rs
+@@ -98,3 +98,3 @@
+     };
+-    if operation.sequence != sequence || first.turn != Some(operation.turn) {
++    if operation.sequence != sequence {
+         return TurnTriggerProjection::Conflict;

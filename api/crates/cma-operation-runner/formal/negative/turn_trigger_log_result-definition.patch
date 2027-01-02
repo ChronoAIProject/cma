@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_publication_spec.rs
++++ b/src/fenced_timeout/turn_delivery_publication_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    append <==> previous != current
++    append ==> previous != current
+ }

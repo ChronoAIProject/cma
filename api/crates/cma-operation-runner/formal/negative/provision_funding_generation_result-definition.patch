@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_funding_identity_rules_spec.rs
++++ b/src/fenced_timeout/provision_funding_identity_rules_spec.rs
+@@ -8,1 +8,1 @@
+-            && generation >= 1 && generation >= high_water
++            && generation >= 0 && generation >= high_water

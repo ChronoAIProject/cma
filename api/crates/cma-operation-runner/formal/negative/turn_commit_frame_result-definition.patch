@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules_spec.rs
++++ b/src/fenced_timeout/turn_delivery_rules_spec.rs
+@@ -121,3 +121,3 @@
+         Err(TurnFrameRefusal::LogOverflow) => revision_fits && !log_fits,
+-        Ok(frame) => revision_fits && log_fits && frame.last_sequence as int == sequence
++        Ok(frame) => revision_fits && log_fits && frame.last_sequence as int <= sequence
+             && (if current == submitted {

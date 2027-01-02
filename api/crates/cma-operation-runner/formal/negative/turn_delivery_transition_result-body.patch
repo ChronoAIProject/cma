@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -255,3 +255,3 @@
+         {
+-            Err(TurnDeliveryRefusal::Write)
++            Ok(())
+         }

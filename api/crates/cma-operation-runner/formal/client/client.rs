@@ -964,3 +964,12 @@ mod turn_input_client;
 
 #[path = "restart_receiver_client.rs"]
 mod restart_receiver_client;
+
+#[path = "turn_delivery_client.rs"]
+mod turn_delivery_client;
+#[path = "turn_delivery_recovery_client.rs"]
+mod turn_delivery_recovery_client;
+#[path = "turn_delivery_publication_client.rs"]
+mod turn_delivery_publication_client;
+
+mod provision_funding_identity_client;

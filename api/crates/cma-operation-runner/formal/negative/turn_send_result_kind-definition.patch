@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules_spec.rs
++++ b/src/fenced_timeout/turn_delivery_rules_spec.rs
+@@ -24,3 +24,3 @@
+         TurnSendResult::SourceDeferred => reply is AuthorityUnavailable,
+-        TurnSendResult::PreWrite => reply is NotWritten || (reply is Unsupported && kind is Other),
++        TurnSendResult::PreWrite => reply is NotWritten || reply is AuthorityUnavailable || (reply is Unsupported && kind is Other),
+         TurnSendResult::Ambiguous => reply is Ambiguous,

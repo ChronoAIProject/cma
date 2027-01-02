@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -313,3 +313,3 @@
+     match commit {
+-        TurnDeliveryCommit::Conflict => TurnDeliveryFinish::Reread,
++        TurnDeliveryCommit::Conflict => TurnDeliveryFinish::Failed,
+         TurnDeliveryCommit::Failed => TurnDeliveryFinish::Failed,

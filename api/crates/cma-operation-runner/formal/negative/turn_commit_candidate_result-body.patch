@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -397,3 +397,3 @@
+     match validation {
+-        Err(error) => Err(TurnCandidateRefusal::InvalidConversation(error)),
++        Err(_) => Err(TurnCandidateRefusal::MissingGeneration),
+         Ok(()) => match generation {

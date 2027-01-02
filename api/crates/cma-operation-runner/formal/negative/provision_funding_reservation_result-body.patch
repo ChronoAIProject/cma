@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_funding_identity_rules.rs
++++ b/src/fenced_timeout/provision_funding_identity_rules.rs
+@@ -52,1 +52,1 @@
+-        None => (source.funding_operation, 1),
++        None => (source.funding_operation, 2),

@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::provision_live_funding_rules::{
-    provision_live_coverage, provision_live_funding, LiveCoverageAction, LiveCoverageObservation,
-    LiveFundingAction, LiveFundingAllocation, LiveFundingEntry, LiveFundingObservation,
-    LiveFundingQuoteAnswer, LiveFundingSelection, LiveFundingWindow,
+    provision_funding_jitter, provision_live_coverage, provision_live_funding,
+    provision_live_funding_failure, LiveCoverageAction, LiveCoverageObservation, LiveFundingAction,
+    LiveFundingAllocation, LiveFundingEntry, LiveFundingFailure, LiveFundingFailureAction,
+    LiveFundingObservation, LiveFundingQuoteAnswer, LiveFundingSelection, LiveFundingWindow,
 };
 
 fn allocation(cpu_millis: u32, memory_mib: u32, disk_gib: u32) -> LiveFundingAllocation {
@@ -415,4 +416,44 @@ fn post_fund_keeps_the_original_failure_then_the_retained_window() {
         provision_live_coverage::<u8, u8, u8>(LiveCoverageObservation::Deadline(700, Ok(()))),
         LiveCoverageAction::ReturnCutoff(700)
     );
+}
+
+#[test]
+fn funding_conflict_skips_and_other_failures_save_one_attempt() {
+    let error = 7u8;
+    assert_eq!(
+        provision_live_funding_failure(LiveFundingFailure::<u8>::Conflict, 0, 3, 100),
+        LiveFundingFailureAction::Skip
+    );
+    assert_eq!(
+        provision_live_funding_failure(LiveFundingFailure::RateLimited(&error, 9), 0, 3, 100),
+        LiveFundingFailureAction::Save {
+            error: &error,
+            attempts: 1,
+            retry_at: 109
+        }
+    );
+    assert_eq!(
+        provision_live_funding_failure(LiveFundingFailure::Other(&error), 0, 3, 100),
+        LiveFundingFailureAction::Save {
+            error: &error,
+            attempts: 1,
+            retry_at: 105
+        }
+    );
+    assert_eq!(
+        provision_live_funding_failure(LiveFundingFailure::Other(&error), u32::MAX, 0, 100),
+        LiveFundingFailureAction::Save {
+            error: &error,
+            attempts: u32::MAX,
+            retry_at: 160
+        }
+    );
+}
+
+#[test]
+fn funding_jitter_is_the_operation_bytes_mod_three() {
+    assert_eq!(provision_funding_jitter(&[]), 0);
+    assert_eq!(provision_funding_jitter(&[5]), 2);
+    assert_eq!(provision_funding_jitter(&[1, 1]), 2);
 }

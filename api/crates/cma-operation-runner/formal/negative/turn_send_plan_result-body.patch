@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -53,3 +53,3 @@
+             Configure => Settings,
+-            Other if command => Command,
++            Other if command && !trigger => Command,
+             Other if trigger => Trigger,

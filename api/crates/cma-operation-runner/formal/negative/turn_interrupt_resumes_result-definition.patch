@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules_spec.rs
++++ b/src/fenced_timeout/turn_delivery_rules_spec.rs
+@@ -107,3 +107,3 @@
+ pub open spec fn turn_interrupt_resumes_result(status: cma_sandbox_domain::status::AgentStatus, resume: bool) -> bool {
+-    resume <==> status is WaitingApproval
++    resume ==> status is WaitingApproval
+ }

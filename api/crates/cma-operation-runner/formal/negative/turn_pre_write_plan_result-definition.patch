@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_recovery_spec.rs
++++ b/src/fenced_timeout/turn_delivery_recovery_spec.rs
+@@ -34,3 +34,3 @@
+         TurnRollbackPlan::RestoreSettings => kind is Settings,
+-        TurnRollbackPlan::FailTurn { source_deferred } => can_fail && source_deferred == deferred,
++        TurnRollbackPlan::FailTurn { .. } => can_fail,
+         TurnRollbackPlan::Approval { answer } =>

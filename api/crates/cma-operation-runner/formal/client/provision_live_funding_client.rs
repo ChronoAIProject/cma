@@ -2,9 +2,12 @@ use cma_operation_runner::fenced_timeout::provision_live_funding_rules::{
     live_funding_allocation_fits, live_funding_entry_matches, live_funding_past_margin,
     live_funding_prior_blocks, live_funding_ready_to_reserve, live_funding_retry_scheduled,
     live_funding_same_generation, live_funding_selection_result, live_funding_stops,
-    live_generation_replaced, provision_live_coverage, provision_live_funding,
-    provision_live_funding_result, LiveCoverageAction, LiveCoverageObservation,
-    LiveFundingAction, LiveFundingAllocation,
+    live_funding_backoff, live_funding_saturated, live_generation_replaced,
+    funding_jitter_prefix, provision_funding_jitter, provision_funding_jitter_result,
+    provision_live_coverage, provision_live_funding, provision_live_funding_failure,
+    provision_live_funding_failure_result, provision_live_funding_result, LiveCoverageAction,
+    LiveCoverageObservation, LiveFundingAction, LiveFundingAllocation, LiveFundingFailure,
+    LiveFundingFailureAction,
     LiveFundingEntry, LiveFundingObservation, LiveFundingQuoteAnswer, LiveFundingSelection,
     LiveFundingWindow,
 };
@@ -426,6 +429,33 @@ pub fn check_bound_runtime_deadline_before_the_original_cutoff() {
     assert(runtime != LiveCoverageAction::Refuse(4u8));
     assert(refused == LiveCoverageAction::Refuse(7u8));
     assert(released == LiveCoverageAction::ReturnCutoff(700));
+}
+
+pub fn check_provision_live_funding_failure() {
+    let error = 7u8;
+    let skipped = provision_live_funding_failure(LiveFundingFailure::<u8>::Conflict, 0, 3, 100);
+    let limited = provision_live_funding_failure(LiveFundingFailure::RateLimited(&error, 9), 0, 3, 100);
+    let other = provision_live_funding_failure(LiveFundingFailure::Other(&error), 0, 3, 100);
+    let capped = provision_live_funding_failure(LiveFundingFailure::Other(&error), u32::MAX, 0, 100);
+    proof! {
+        reveal(provision_live_funding_failure_result);
+        reveal(live_funding_backoff);
+        reveal(live_funding_saturated);
+    }
+    assert(limited matches LiveFundingFailureAction::Save { error: saved, attempts, retry_at } && saved == &error && attempts == 1 && retry_at == 109);
+    assert(other matches LiveFundingFailureAction::Save { error: saved, attempts, retry_at } && saved == &error && attempts == 1 && retry_at == 105);
+    assert(capped matches LiveFundingFailureAction::Save { error: saved, attempts, retry_at } && saved == &error && attempts == u32::MAX && retry_at == 160);
+    assert(skipped is Skip); // checks provision_live_funding_failure_result with provision_live_funding_client::check_provision_live_funding_failure in fenced_timeout::provision_live_funding::funding_conflict_skips_and_other_failures_save_one_attempt
+}
+
+pub fn check_provision_funding_jitter() {
+    proof! {
+        reveal_with_fuel(funding_jitter_prefix, 2);
+        reveal(provision_funding_jitter_result);
+    }
+    let empty = provision_funding_jitter(&[]);
+    let one = provision_funding_jitter(&[5]);
+    assert(empty == 0 && one == 2); // checks provision_funding_jitter_result with provision_live_funding_client::check_provision_funding_jitter in fenced_timeout::provision_live_funding::funding_jitter_is_the_operation_bytes_mod_three
 }
 
 }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -278,3 +278,3 @@
+                 || (matches!(write, TurnQueuedWrite::Deliver)
+-                    && matches!(record.state, TurnQueuedState::RecoveryRequired))
++                    && matches!(record.state, TurnQueuedState::RecoveryRequired | TurnQueuedState::Other))
+             {
