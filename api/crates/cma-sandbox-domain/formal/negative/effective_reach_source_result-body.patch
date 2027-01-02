@@ -1,0 +1,5 @@
+--- a/src/credential_reaches.rs
++++ b/src/credential_reaches.rs
+@@ -23,1 +23,1 @@
+-        Some(services) => EffectiveReachSource::Scope(services),
++        Some(_) => EffectiveReachSource::CanonicalUnion,

@@ -979,3 +979,6 @@ fn only_a_covered_credential_debt_names_the_single_key() {
     assert_eq!(covered_retirement_key(true, true, true, &[key, mint]), None);
     assert_eq!(covered_retirement_key(true, true, true, &[key, key]), None);
 }
+
+#[path = "boundary/credential_reaches_cases.rs"]
+mod credential_reaches_cases;
