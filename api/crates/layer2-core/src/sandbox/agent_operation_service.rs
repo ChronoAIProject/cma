@@ -1,5 +1,9 @@
 use std::sync::Arc;
 
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_bind_retry, turn_issued_target, BindRetry, TurnClock,
+};
+
 use crate::{AgentId, Caller, RuntimeCapability};
 
 use super::model_credit::{AgentTurnFunding, FundedAgentMessage};
@@ -314,11 +318,14 @@ impl AgentOperationService {
                 .execution_authority
                 .as_ref()?
                 .interrupt_readiness_target(&command.receipt.envelope)?;
-            (agent.id == *id
-                && agent.requested_stop_reason.is_none()
-                && command.target_turn.is_some()
-                && command.target_turn == agent.conversation.active_turn)
-                .then_some((agent, parent))
+            turn_issued_target(
+                id.as_str(),
+                agent.id.as_str(),
+                agent.requested_stop_reason.is_some(),
+                command.target_turn,
+                agent.conversation.active_turn,
+            )
+            .then_some((agent, parent))
         });
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let (current, parent_snapshot) = match issued.take() {
@@ -342,11 +349,22 @@ impl AgentOperationService {
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
             match self.fence_interrupt(current, parent, &mut timing).await {
                 Ok(prepared) => return self.dispatch_timed(prepared, Some(&mut timing)).await,
-                // A claimed Interrupt cannot bind once its original queue deadline passes.
-                Err(AgentOperationError::Conflict)
-                    if admitted
-                        .is_none_or(|command| !command.queue_expired(&crate::now_rfc3339())) => {}
-                Err(error) => return Err(error),
+                Err(error) => {
+                    let conflict = matches!(error, AgentOperationError::Conflict);
+                    let mut step = turn_bind_retry(conflict, admitted.is_some(), None);
+                    if step == BindRetry::ReadClock {
+                        let command = admitted.ok_or(AgentOperationError::Conflict)?;
+                        let now = crate::now_rfc3339();
+                        let clock = TurnClock {
+                            now: crate::seconds_from_rfc3339(&now),
+                            deadline: crate::seconds_from_rfc3339(&command.queue_deadline),
+                        };
+                        step = turn_bind_retry(conflict, true, Some(clock));
+                    }
+                    if step != BindRetry::Refresh {
+                        return Err(error);
+                    }
+                }
             }
         }
         Err(AgentOperationError::Conflict)
