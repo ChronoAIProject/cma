@@ -9,7 +9,7 @@ use cma_operation_runner::fenced_timeout::{
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus,
     RuntimeTransitionAction, RuntimeTransitionPermit,
