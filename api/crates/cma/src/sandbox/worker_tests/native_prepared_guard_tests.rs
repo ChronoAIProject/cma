@@ -609,6 +609,8 @@ async fn prepared_phase_r(original_engine: bool, takeover: bool, verify_handover
         &scope
     ));
     assert!(attachment.validate_for(parent.id.as_str()).is_ok());
+    // The prepared fixture starts with a bound Home, including the provider's disk.
+    assert!(pools.disk.lock().unwrap().replace(attachment).is_none());
     // Real admission upserts the owner's admission row; this fixture claims
     // its parent directly, and the rollback terminal fences that row.
     database
