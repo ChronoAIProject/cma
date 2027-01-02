@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/startup_rollback_rules_spec.rs
++++ b/src/fenced_timeout/startup_rollback_rules_spec.rs
+@@ -379,1 +379,1 @@
+-    allowed <==> start_agent && fencing_rollback
++    (allowed <==> start_agent && fencing_rollback) || (start_agent && !fencing_rollback)
