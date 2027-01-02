@@ -1280,4 +1280,28 @@ pub fn check_turn_reconcile_head(working: bool, external_wait: Option<bool>) {
         || (external_wait matches Some(waiting) && !waiting))) && no_policy && resolved && !pending && !idle;
     assert(exact); // checks turn_reconcile_head_result with turn_client::check_turn_reconcile_head in fenced_timeout::turn::reconcile_head_releases_streaming_only_after_external_approval
 }
+
+pub fn check_turn_acquisition(reply: AcquisitionReply, refusal: Option<&'static str>) {
+    use AcquisitionReply::*;
+    let step = turn_acquisition(reply, refusal);
+    let granted = turn_acquisition(Granted, Some("specific"));
+    let timeout = turn_acquisition(TimedOut, Some("specific"));
+    let missing = turn_acquisition(Missing, None);
+    let stale = turn_acquisition(Stale, None);
+    let incompatible = turn_acquisition(Incompatible, None);
+    let invalid = turn_acquisition(Invalid, None);
+    let unavailable = turn_acquisition(Unavailable, None);
+    let detailed = turn_acquisition(Missing, Some("specific"));
+    let reason = turn_acquisition(Stale, Some("specific"));
+    let ghost exact = (step is Owned <==> reply is Granted) && granted is Owned
+        && (timeout matches AcquisitionStep::Wait(code) && code@ == "ownership_timeout"@)
+        && (missing matches AcquisitionStep::Wait(code) && code@ == "no_local_owner"@)
+        && (stale matches AcquisitionStep::Wait(code) && code@ == "stale_authority"@)
+        && (incompatible matches AcquisitionStep::Wait(code) && code@ == "incompatible_protocol"@)
+        && (invalid matches AcquisitionStep::Wait(code) && code@ == "invalid_ownership_record"@)
+        && (unavailable matches AcquisitionStep::Wait(code) && code@ == "ownership_unavailable"@)
+        && (detailed matches AcquisitionStep::Wait(code) && code@ == "specific"@)
+        && (reason matches AcquisitionStep::Wait(code) && code@ == "specific"@);
+    assert(exact); // checks turn_acquisition_result with turn_client::check_turn_acquisition in fenced_timeout::turn::acquisition_preserves_timeout_and_the_specific_refusal
+}
 }

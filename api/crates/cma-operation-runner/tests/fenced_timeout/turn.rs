@@ -1743,3 +1743,21 @@ fn reconcile_head_releases_streaming_only_after_external_approval() {
         assert!(!turn_reconcile_head(false, wait));
     }
 }
+
+#[test]
+fn acquisition_preserves_timeout_and_the_specific_refusal() {
+    use AcquisitionReply::*;
+    use AcquisitionStep::*;
+    assert_eq!(turn_acquisition(Granted, Some("specific")), Owned);
+    assert_eq!(turn_acquisition(TimedOut, Some("specific")), Wait("ownership_timeout"));
+    for (reply, fallback) in [
+        (Missing, "no_local_owner"),
+        (Stale, "stale_authority"),
+        (Incompatible, "incompatible_protocol"),
+        (Invalid, "invalid_ownership_record"),
+        (Unavailable, "ownership_unavailable"),
+    ] {
+        assert_eq!(turn_acquisition(reply, None), Wait(fallback));
+        assert_eq!(turn_acquisition(reply, Some("specific")), Wait("specific"));
+    }
+}

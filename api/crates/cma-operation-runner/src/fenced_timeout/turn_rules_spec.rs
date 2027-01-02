@@ -861,4 +861,22 @@ pub open spec fn turn_reconcile_head_result(
 ) -> bool {
     open <==> working && (external_wait is None || (external_wait matches Some(waiting) && !waiting))
 }
+
+pub open spec fn turn_acquisition_result(
+    reply: AcquisitionReply, refusal: Option<&'static str>, step: AcquisitionStep,
+) -> bool {
+    let default = step matches AcquisitionStep::Wait(reason)
+        && ((reply is Missing && reason@ == "no_local_owner"@)
+            || (reply is Stale && reason@ == "stale_authority"@)
+            || (reply is Incompatible && reason@ == "incompatible_protocol"@)
+            || (reply is Invalid && reason@ == "invalid_ownership_record"@)
+            || (reply is Unavailable && reason@ == "ownership_unavailable"@));
+    (reply is Granted && step is Owned)
+        || (reply is TimedOut && (step matches AcquisitionStep::Wait(reason)
+            && reason@ == "ownership_timeout"@))
+        || (!(reply is Granted || reply is TimedOut)
+            && ((refusal is None && default)
+                || (refusal matches Some(code) && step matches AcquisitionStep::Wait(reason)
+                    && code@ == reason@)))
+}
 }

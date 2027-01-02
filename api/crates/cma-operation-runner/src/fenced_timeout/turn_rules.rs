@@ -2685,3 +2685,39 @@ pub fn turn_ownership(check: OwnershipCheck) -> OwnershipStep {
 pub fn turn_reconcile_head(working: bool, external_wait: Option<bool>) -> bool {
     working && !matches!(external_wait, Some(true))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AcquisitionReply {
+    Granted,
+    TimedOut,
+    Missing,
+    Stale,
+    Incompatible,
+    Invalid,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcquisitionStep {
+    Owned,
+    Wait(&'static str),
+}
+
+// Rule — Keep the precise acquisition diagnostic unless the coordinator supplied a more specific refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_acquisition_result(reply, refusal, step),
+))]
+pub fn turn_acquisition(reply: AcquisitionReply, refusal: Option<&'static str>) -> AcquisitionStep {
+    let reason = match reply {
+        AcquisitionReply::Granted => return AcquisitionStep::Owned,
+        AcquisitionReply::TimedOut => return AcquisitionStep::Wait("ownership_timeout"),
+        AcquisitionReply::Missing => "no_local_owner",
+        AcquisitionReply::Stale => "stale_authority",
+        AcquisitionReply::Incompatible => "incompatible_protocol",
+        AcquisitionReply::Invalid => "invalid_ownership_record",
+        AcquisitionReply::Unavailable => "ownership_unavailable",
+    };
+    AcquisitionStep::Wait(refusal.unwrap_or(reason))
+}
