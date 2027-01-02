@@ -502,16 +502,22 @@ async fn workspace_target_pin_classifies_stale_fence_and_preserves_companions() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
-    uncertain_workspace_commit_confirms_the_terminal_lease(false).await;
+    uncertain_workspace_commit_confirms_the_terminal_lease(WorkspaceStatus::Failed).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn uncertain_removal_commit_confirms_the_numbered_lease_once() {
-    uncertain_workspace_commit_confirms_the_terminal_lease(true).await;
+    uncertain_workspace_commit_confirms_the_terminal_lease(WorkspaceStatus::Removed).await;
 }
 
-async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn uncertain_initialization_commit_reads_the_ready_workspace_at_the_original_time() {
+    uncertain_workspace_commit_confirms_the_terminal_lease(WorkspaceStatus::Ready).await;
+}
+
+async fn uncertain_workspace_commit_confirms_the_terminal_lease(terminal: WorkspaceStatus) {
     use crate::store::workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer2_core::sandbox::SandboxEventKind;
@@ -520,10 +526,11 @@ async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) 
     use tokio::sync::Notify;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let (terminal, lease_field) = if removing {
-        (WorkspaceStatus::Removed, "op_lease")
+    let removing = terminal == WorkspaceStatus::Removed;
+    let lease_field = if terminal == WorkspaceStatus::Failed {
+        DISCARDED_INITIALIZATION_LEASE
     } else {
-        (WorkspaceStatus::Failed, DISCARDED_INITIALIZATION_LEASE)
+        "op_lease"
     };
     let name = format!("workspace_effect_ack_{}", uuid::Uuid::new_v4().simple());
     let mut options = ClientOptions::parse(uri).await.unwrap();
@@ -531,6 +538,8 @@ async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) 
     options.app_name = Some(name.clone());
     let commands = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&commands);
+    let commit_times = Arc::new(Mutex::new(Vec::new()));
+    let observed_times = Arc::clone(&commit_times);
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
     let release = Arc::clone(&gate);
     let reached = Arc::new(Notify::new());
@@ -545,30 +554,29 @@ async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) 
                 .unwrap()
                 .push((event.command_name, event.command));
         }
-        CommandEvent::Succeeded(event)
-            if event.command_name == "commitTransaction"
-                && event.reply.contains_key("writeConcernError")
+        CommandEvent::Succeeded(event) if event.command_name == "commitTransaction" => {
+            if let Ok(at) = event.reply.get_timestamp("operationTime") {
+                observed_times.lock().unwrap().push(at);
+            }
+            if event.reply.contains_key("writeConcernError")
                 && observed
                     .lock()
                     .unwrap()
                     .iter()
                     .filter(|(command, _)| command == "commitTransaction")
-                    .count()
-                    == 5 =>
-        {
-            commit_replied.notify_one();
-            let (released, _) = release
-                .1
-                .wait_timeout_while(
-                    release.0.lock().unwrap(),
-                    Duration::from_secs(15),
-                    |released| !*released,
-                )
-                .unwrap();
-            assert!(
-                *released,
-                "release the commit reply after majority visibility"
-            );
+                    .count() == 5
+            {
+                commit_replied.notify_one();
+                let (released, _) = release
+                    .1
+                    .wait_timeout_while(
+                        release.0.lock().unwrap(),
+                        Duration::from_secs(15),
+                        |released| !*released,
+                    )
+                    .unwrap();
+                assert!(*released, "release the commit reply after majority visibility");
+            }
         }
         _ => {}
     }));
@@ -580,25 +588,31 @@ async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) 
         .pin_workspace_effect_target(&f.claimed, &f.lease, &f.parent, &[])
         .await
         .unwrap();
-    update(
-        &f.store.workspaces,
-        f.claimed.id.as_str(),
-        doc! {"$set": {
-            "op_lease.deadline_at_ms": 1_i64,
-            "workspace_operation_claim.deadline_at_ms": 1_i64,
-        }},
-    )
-    .await;
-    let (expired, _) = f.store.workspace_operation(&f.claimed).await.unwrap();
-    f.store
-        .fence_expired_workspace_effect(&f.claimed, &expired)
-        .await
-        .unwrap();
-    let (rollback, _) = f.store.workspace_operation(&f.claimed).await.unwrap();
-    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
+    let lease = if terminal == WorkspaceStatus::Ready {
+        f.lease.clone()
+    } else {
+        update(
+            &f.store.workspaces,
+            f.claimed.id.as_str(),
+            doc! {"$set": {
+                "op_lease.deadline_at_ms": 1_i64,
+                "workspace_operation_claim.deadline_at_ms": 1_i64,
+            }},
+        )
+        .await;
+        let (expired, _) = f.store.workspace_operation(&f.claimed).await.unwrap();
+        f.store
+            .fence_expired_workspace_effect(&f.claimed, &expired)
+            .await
+            .unwrap();
+        let (rollback, _) = f.store.workspace_operation(&f.claimed).await.unwrap();
+        assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
+        rollback
+    };
     let (before, _, _, previous_events) = f.snapshot().await;
 
     commands.lock().unwrap().clear();
+    commit_times.lock().unwrap().clear();
     let admin = f.client.database("admin");
     admin
         .run_command(doc! {
@@ -619,17 +633,24 @@ async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) 
     let claimed = f.claimed.clone();
     let child_id = claimed.id.clone();
     let parent = f.parent.clone();
-    let completed = rollback.clone();
+    let completed = lease.clone();
     let publish = tokio::spawn(async move {
         let now = layer2_core::now_rfc3339();
-        if removing {
-            store
-                .publish_workspace_removal(&claimed, &parent, &completed, &now)
-                .await
-        } else {
-            store
-                .publish_workspace_initialization_discard(&claimed, &parent, &completed, &now)
-                .await
+        match terminal {
+            WorkspaceStatus::Ready => {
+                let mut initialized = claimed.clone();
+                initialized.record_resolved_commit("b".repeat(40)).unwrap();
+                store
+                    .publish_workspace_initialization(&claimed, &parent, &completed, initialized, &now)
+                    .await
+            }
+            WorkspaceStatus::Removed => {
+                store.publish_workspace_removal(&claimed, &parent, &completed, &now).await
+            }
+            WorkspaceStatus::Failed => {
+                store.publish_workspace_initialization_discard(&claimed, &parent, &completed, &now).await
+            }
+            _ => unreachable!("the fixture publishes a terminal Workspace"),
         }
     });
     // An injected write-concern error can return before replication.
@@ -678,7 +699,11 @@ async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) 
     );
     assert_eq!(events.len(), previous_events.len() + 1);
     let event = &events.last().unwrap().kind;
-    if removing {
+    if terminal == WorkspaceStatus::Ready {
+        assert!(matches!(event, SandboxEventKind::WorkspaceReady { workspace_id, resolved_commit }
+            if workspace_id == &child_id && resolved_commit == &"b".repeat(40)));
+        assert!(!stored.contains_key(DISCARDED_INITIALIZATION_LEASE));
+    } else if removing {
         assert!(
             matches!(event, SandboxEventKind::WorkspaceRemoved { workspace_id }
             if workspace_id == &child_id)
@@ -723,15 +748,30 @@ async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) 
             .unwrap(),
         "majority"
     );
+    let commit_time = commit_times
+        .lock()
+        .unwrap()
+        .iter()
+        .copied()
+        .max_by_key(|at| (at.time, at.increment))
+        .expect("original Workspace commit operation time");
+    assert_eq!(
+        readback
+            .get_document("readConcern")
+            .unwrap()
+            .get_timestamp("afterClusterTime")
+            .unwrap(),
+        commit_time,
+    );
     let mut filter = doc! {"_id": child_id.as_str(), "status": terminal.name()};
-    filter.insert(format!("{lease_field}.op_id"), &rollback.op_id);
+    filter.insert(format!("{lease_field}.op_id"), &lease.op_id);
     filter.insert(
         format!("{lease_field}.op_fence"),
-        i64::try_from(rollback.op_fence).unwrap(),
+        i64::try_from(lease.op_fence).unwrap(),
     );
     filter.insert(
         format!("{lease_field}.owner_member"),
-        &rollback.owner_member,
+        &lease.owner_member,
     );
     assert_eq!(readback.get_document("filter").unwrap(), &filter);
 }

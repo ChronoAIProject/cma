@@ -30,7 +30,7 @@ use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Sandbox, SandboxEventKind, TypedFailure, Workspace, WorkspaceStatus,
 };
-use mongodb::{bson::doc, options::ReadConcern};
+use mongodb::bson::doc;
 
 use crate::store::sandbox_mongo::{
     commit_transaction, signed, start_transaction, CommitOutcome, MongoSandboxStore,
@@ -62,7 +62,7 @@ pub(in crate::store) fn effect_parent_status(
     .ok_or(SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Execute the transaction and exact terminal receipt readback selected by the Runner, decoding whole aggregate equality under majority read concern. | Mongo transaction, majority read, BSON and aggregate equality | Only confirmed commit or the exact terminal receipt and decoded aggregate can confirm publication. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::uncertain_discard_commit_confirms_the_retained_lease_once
+// formal: blocked — Execute the transaction and exact terminal receipt readback selected by the Runner, decoding whole aggregate equality through cma_kit_mongo::guarded::read_after_unknown_commit. | Mongo transaction, majority read, BSON and aggregate equality | Only confirmed commit or the exact terminal receipt and decoded aggregate can confirm publication. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::uncertain_initialization_commit_reads_the_ready_workspace_at_the_original_time
 pub(in crate::store) async fn commit_effect(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -115,13 +115,16 @@ pub(in crate::store) async fn commit_effect(
                     .map_err(SandboxStoreError::Corrupt)?,
             );
             filter.insert(format!("{lease_field}.owner_member"), lookup.member);
-            let readback = store
-                .workspaces
-                .find_one(filter)
-                .read_concern(ReadConcern::majority())
-                .await
-                .map_err(unavailable)
-                .and_then(|row| row.as_ref().map(crate::store::workspaces::read_workspace).transpose());
+            let readback = cma_kit_mongo::guarded::read_after_unknown_commit(
+                &store.client,
+                &store.workspaces,
+                tx.operation_time(),
+                filter,
+                std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+            )
+            .await
+            .map_err(unavailable)
+            .and_then(|row| row.as_ref().map(crate::store::workspaces::read_workspace).transpose());
             match workspace_commit_readback(readback, error) {
                 WorkspaceCommitReadback::ReadFailed(error) => return Err(error),
                 WorkspaceCommitReadback::Absent(error) => return Err(unavailable(error)),

@@ -1207,7 +1207,7 @@ pub(in crate::store) async fn reconcile(
     }
 }
 
-// formal: blocked — Commit the fenced Workspace and event together and read back the exact interruption after an unknown commit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Commit the fenced Workspace and event and read back the exact interruption at the original commit time. | MongoDB session and BSON | cma_kit_mongo::guarded::read_after_unknown_commit anchors the receipt read. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::unknown_displacement_commit_reads_the_interruption_at_the_original_time
 async fn publish(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -1216,6 +1216,13 @@ async fn publish(
     at: &str,
     fresh_stop: Option<(&Sandbox, Document)>,
 ) -> Result<(), SandboxStoreError> {
+    #[cfg(test)]
+    if let Ok(gate) = crate::store::WORKSPACE_PUBLICATION_GATE.try_with(Clone::clone) {
+        gate.entered.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(15), gate.released.notified())
+            .await
+            .expect("displacement publication gate must be released");
+    }
     let mut session = store.client.start_session().await.map_err(unavailable)?;
     start_transaction(&mut session).await.map_err(|error| {
         error
@@ -1237,7 +1244,16 @@ async fn publish(
     match commit_transaction(&mut session).await {
         CommitOutcome::Committed => Ok(()),
         CommitOutcome::Unknown(error) => {
-            if read_interruption(store, &workspace, &receipt).await? {
+            let row = cma_kit_mongo::guarded::read_after_unknown_commit(
+                &store.client,
+                &store.workspaces,
+                session.operation_time(),
+                interruption_filter(&workspace),
+                std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+            )
+            .await
+            .map_err(unavailable)?;
+            if interruption_matches(row.as_ref(), &workspace, &receipt)? {
                 Ok(())
             } else {
                 Err(unavailable(error))
@@ -1247,7 +1263,11 @@ async fn publish(
     }
 }
 
-// formal: blocked — Read the exact failed aggregate and its single interruption document from majority storage. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::interruption_readback_requires_one_exact_document
+fn interruption_filter(expected: &Workspace) -> Document {
+    doc! {"_id": expected.id.as_str(), "status": "failed"}
+}
+
+#[cfg(test)]
 pub(in crate::store) async fn read_interruption(
     store: &MongoSandboxStore,
     expected: &Workspace,
@@ -1255,14 +1275,22 @@ pub(in crate::store) async fn read_interruption(
 ) -> Result<bool, SandboxStoreError> {
     let row = store
         .workspaces
-        .find_one(doc! {"_id": expected.id.as_str(), "status": "failed"})
-        .read_concern(ReadConcern::majority())
+        .find_one(interruption_filter(expected))
+        .read_concern(mongodb::options::ReadConcern::majority())
         .await
         .map_err(unavailable)?;
+    interruption_matches(row.as_ref(), expected, receipt)
+}
+
+fn interruption_matches(
+    row: Option<&Document>,
+    expected: &Workspace,
+    receipt: &Document,
+) -> Result<bool, SandboxStoreError> {
     let Some(row) = row else {
         return Ok(false);
     };
-    let current = crate::store::workspaces::read_workspace(&row)?;
+    let current = crate::store::workspaces::read_workspace(row)?;
     Ok(interruption_readback(
         row.get_document(INTERRUPTED).ok() == Some(receipt),
         &current == expected,

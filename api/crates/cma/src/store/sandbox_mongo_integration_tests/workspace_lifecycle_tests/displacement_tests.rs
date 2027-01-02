@@ -15,6 +15,12 @@ async fn replaced_runtime_settles_its_pinned_workspace_once() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI and CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn unknown_displacement_commit_reads_the_interruption_at_the_original_time() {
+    exercise_replacement(StopFixture::PauseWithUnknownCommit).await;
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn legacy_initialization_uses_the_pause_retained_by_revive() {
     exercise_replacement(StopFixture::LegacyPause).await;
@@ -227,6 +233,7 @@ async fn native_initialization_pins_the_pod_before_sending() {
 #[derive(Clone, Copy)]
 enum StopFixture {
     Pause,
+    PauseWithUnknownCommit,
     LegacyPause,
     LegacyUnknown,
     RuntimeLoss,
@@ -241,7 +248,13 @@ enum StopFixture {
 
 async fn exercise_replacement(fixture: StopFixture) {
     let (client, name) = database("workspace_stopped_initialization").await;
-    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let unknown = if matches!(fixture, StopFixture::PauseWithUnknownCommit) {
+        Some(UnknownDisplacementCommit::new(&name).await)
+    } else {
+        None
+    };
+    let store_client = unknown.as_ref().map_or(&client, |unknown| &unknown.client);
+    let store = Arc::new(MongoSandboxStore::open(store_client, &name).await.unwrap());
     let parent = retained_sandbox("sbx_pinned_workspace_runtime");
     store.create_sandbox(parent.clone()).await.unwrap();
     place_sandbox(&store, &parent).await;
@@ -512,10 +525,13 @@ async fn exercise_replacement(fixture: StopFixture) {
         client.database(&name).drop().await.unwrap();
         return;
     }
-    assert!(replacement
-        .run_one(&candidate.id, SystemTime::now())
-        .await
-        .unwrap());
+    let publish = replacement.run_one(&candidate.id, SystemTime::now());
+    let settled = if let Some(unknown) = unknown {
+        unknown.publish(publish, &candidate.id).await
+    } else {
+        publish.await
+    };
+    assert!(settled.unwrap());
     let failed = store.get_workspace(&candidate.id).await.unwrap().unwrap();
     assert_eq!(failed.status, WorkspaceStatus::Failed);
     let owner = Caller::new(
@@ -612,6 +628,113 @@ async fn exercise_replacement(fixture: StopFixture) {
         SandboxEventKind::WorkspaceReady { workspace_id, .. } if workspace_id == &candidate.id
     )));
     client.database(&name).drop().await.unwrap();
+}
+
+#[derive(Default)]
+struct DisplacementCommitTrace {
+    commits: Vec<Document>,
+    operation_times: Vec<mongodb::bson::Timestamp>,
+    workspace_reads: Vec<Document>,
+}
+
+struct UnknownDisplacementCommit {
+    client: Client,
+    app: String,
+    trace: Arc<std::sync::Mutex<DisplacementCommitTrace>>,
+}
+
+impl UnknownDisplacementCommit {
+    async fn new(database: &str) -> Self {
+        use mongodb::event::{command::CommandEvent, EventHandler};
+        let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+        let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+        let app = format!("{database}-lost-displacement-commit");
+        options.app_name = Some(app.clone());
+        let trace = Arc::new(std::sync::Mutex::new(DisplacementCommitTrace::default()));
+        let observed = Arc::clone(&trace);
+        options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+            CommandEvent::Started(event) if event.command_name == "commitTransaction" => {
+                observed.lock().unwrap().commits.push(event.command);
+            }
+            CommandEvent::Succeeded(event)
+                if event.command_name == "commitTransaction"
+                    && event.reply.contains_key("writeConcernError") =>
+            {
+                if let Ok(at) = event.reply.get_timestamp("operationTime") {
+                    observed.lock().unwrap().operation_times.push(at);
+                }
+            }
+            CommandEvent::Started(event)
+                if event.command.get_str("find").ok() == Some("workspaces") =>
+            {
+                let mut trace = observed.lock().unwrap();
+                if !trace.commits.is_empty() {
+                    trace.workspace_reads.push(event.command);
+                }
+            }
+            _ => {}
+        }));
+        Self {
+            client: Client::with_options(options).unwrap(),
+            app,
+            trace,
+        }
+    }
+
+    async fn publish(
+        self,
+        publish: impl std::future::Future<Output = Result<bool, SandboxStoreError>>,
+        id: &WorkspaceId,
+    ) -> Result<bool, SandboxStoreError> {
+        use crate::store::{WorkspacePublicationGate, WORKSPACE_PUBLICATION_GATE};
+        use std::time::Duration;
+
+        let admin = self.client.database("admin");
+        let gate = Arc::new(WorkspacePublicationGate::default());
+        let arm = async {
+            tokio::time::timeout(Duration::from_secs(15), gate.entered.notified())
+                .await.expect("reconciliation must enter displacement publication");
+            *self.trace.lock().unwrap() = DisplacementCommitTrace::default();
+            admin.run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": {"times": 5_i32},
+                "data": {
+                    "appName": &self.app, "failCommands": ["commitTransaction"],
+                    "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                        "errmsg": "fixture displacement commit acknowledgement loss"},
+                },
+            }).await.unwrap();
+            gate.released.notify_one();
+        };
+        let (outcome, ()) = tokio::join!(WORKSPACE_PUBLICATION_GATE.scope(gate.clone(), publish), arm);
+        admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+            .await.unwrap();
+
+        let trace = self.trace.lock().unwrap();
+        assert_eq!(trace.commits.len(), 5);
+        for commit in &trace.commits {
+            assert_eq!(commit.get("lsid"), trace.commits[0].get("lsid"));
+            assert_eq!(commit.get("txnNumber"), trace.commits[0].get("txnNumber"));
+        }
+        let [read] = trace.workspace_reads.as_slice() else {
+            panic!("expected one scoped displacement readback");
+        };
+        assert_eq!(
+            read.get_document("filter").unwrap(),
+            &doc! {"_id": id.as_str(), "status": "failed"},
+        );
+        let concern = read.get_document("readConcern").unwrap();
+        assert_eq!(concern.get_str("level").unwrap(), "majority");
+        assert_eq!(
+            concern.get_timestamp("afterClusterTime").unwrap(),
+            trace
+                .operation_times
+                .iter()
+                .copied()
+                .max_by_key(|at| (at.time, at.increment))
+                .expect("original displacement commit operation time"),
+        );
+        outcome
+    }
 }
 
 async fn pause_and_admit_revive(store: &MongoSandboxStore, parent: &Sandbox) -> Sandbox {
