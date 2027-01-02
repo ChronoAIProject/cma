@@ -162,8 +162,9 @@ impl MongoSandboxStore {
             lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
         use cma_core_store::operation_rules::restart_ready_rules::{
-            ready_hierarchy, ready_plan, ready_readback, ready_receipt, ready_snapshot, ready_step,
-            running_step, ReadyAuthority, ReadyDispatch, ReadyFacts, ReadyFence, ReadyHierarchy,
+            ready_capture_source, ready_hierarchy, ready_plan, ready_readback, ready_receipt,
+            ready_snapshot, ready_step, running_step, ReadyAuthority, ReadyDispatch, ReadyFacts,
+            ReadyFence, ReadyHierarchy,
             ReadyLease, ReadyPlan, ReadyReadback, ReadyReceipt, ReadySnapshot, ReadyStep,
             ReadyWitness, RunningStep,
         };
@@ -324,9 +325,12 @@ impl MongoSandboxStore {
                             updated: layer2_core::seconds_from_rfc3339(&snapshot.agent.updated_at),
                             published: layer2_core::seconds_from_rfc3339(at),
                         };
-                        if !matches!(running_step(true, hierarchy, hierarchy, Some(held)), RunningStep::Running) {
+                        let Some(capture_agent) = ready_capture_source(
+                            running_step(true, hierarchy, hierarchy, Some(held)),
+                            &snapshot.agent,
+                        ) else {
                             return Err(SandboxStoreError::Conflict.into());
-                        }
+                        };
                         facts.running = Some(Some(&accepted));
                         let ReadyStep::Prepare(accepted) = ready_step(&facts) else {
                             return Err(SandboxStoreError::Conflict.into());
@@ -455,7 +459,7 @@ impl MongoSandboxStore {
                             &snapshot.row,
                             PublicationInput {
                                 operation: &operation,
-                                current: agent,
+                                current: capture_agent,
                                 next: &ready,
                                 logs: &logs,
                                 capacity: AppendCapacity::Normal,
