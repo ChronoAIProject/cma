@@ -158,7 +158,7 @@ pub fn check_workspace_replacement_stop() {
         reveal_strlit("member");
         reveal_strlit("foreign");
         reveal_strlit("version");
-        reveal_strlit("pod");
+        reveal_strlit("pod"); reveal_strlit("old-pod");
     }
     let pin = WorkspaceRuntimePin {
         sandbox_id: "parent", runtime_id: "runtime", generation: 4, boot_id: "original", home_identity: "home",
@@ -168,13 +168,16 @@ pub fn check_workspace_replacement_stop() {
         member_uid: "member", provider_version: "version", pod_uid: "pod",
         generation: 5, boot_id: "successor", home_identity: "home",
     };
-    let exact = workspace_replacement_stop(pin, current, "member", observed);
+    let exact = workspace_replacement_stop(pin, current, "member", ("member", "old-pod"), observed);
     let foreign = workspace_replacement_stop(
-        pin, current, "member", WorkspaceReplacementObservation { member_uid: "foreign", ..observed },
+        pin, current, "member", ("member", "old-pod"), WorkspaceReplacementObservation { member_uid: "foreign", ..observed },
     );
     let earlier_boot = workspace_replacement_stop(
-        pin, current, "member", WorkspaceReplacementObservation { boot_id: "original", ..observed },
+        pin, current, "member", ("member", "old-pod"), WorkspaceReplacementObservation { boot_id: "original", ..observed },
     );
+    let repeated_pod = workspace_replacement_stop(pin, current, "member", ("member", "pod"), observed);
+    let wrong_predecessor = workspace_replacement_stop(pin, current, "member", ("foreign", "old-pod"), observed);
+    assert(!repeated_pod && !wrong_predecessor);
     assert(exact && !foreign && !earlier_boot); // checks workspace_replacement_stop_rule with workspace_displacement_client::check_workspace_replacement_stop in workspace_displacement::replacement_stop_matches_the_live_successor
 }
 

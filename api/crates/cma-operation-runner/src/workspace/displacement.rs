@@ -242,12 +242,13 @@ pub struct WorkspaceReplacementObservation<'a> {
     pub home_identity: &'a str,
 }
 
-// Rule — A replacement observation must name the current successor of the exact pinned Runtime and retained Home.
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_replacement_stop_rule(pinned, current, member_uid, observed, accepted)))]
+// Rule — A replacement must name the current successor Pod, distinct from the captured Pod on the same retained member and Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_replacement_stop_rule(pinned, current, member_uid, predecessor, observed, accepted)))]
 pub fn workspace_replacement_stop(
     pinned: WorkspaceRuntimePin<'_>,
     current: WorkspaceRuntimePin<'_>,
     member_uid: &str,
+    predecessor: (&str, &str),
     observed: WorkspaceReplacementObservation<'_>,
 ) -> bool {
     pinned.sandbox_id == current.sandbox_id
@@ -259,7 +260,10 @@ pub fn workspace_replacement_stop(
         && !current.boot_id.is_empty()
         && current.boot_id != pinned.boot_id
         && !member_uid.is_empty()
+        && predecessor.0 == member_uid
         && observed.member_uid == member_uid
+        && !predecessor.1.is_empty()
+        && predecessor.1 != observed.pod_uid
         && !observed.provider_version.is_empty()
         && !observed.pod_uid.is_empty()
         && observed.generation == current.generation

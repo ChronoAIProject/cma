@@ -116,7 +116,7 @@ pub open spec fn workspace_runtime_loss_predecessor_rule(
 
 pub open spec fn workspace_replacement_stop_rule(
     pinned: WorkspaceRuntimePin<'_>, current: WorkspaceRuntimePin<'_>, member_uid: &str,
-    observed: WorkspaceReplacementObservation<'_>, accepted: bool,
+    predecessor: (&str, &str), observed: WorkspaceReplacementObservation<'_>, accepted: bool,
 ) -> bool {
     accepted <==> {
         &&& (pinned.sandbox_id@, pinned.runtime_id@, pinned.home_identity@)
@@ -124,7 +124,8 @@ pub open spec fn workspace_replacement_stop_rule(
         &&& 0 < pinned.generation < current.generation
         &&& pinned.boot_id@.len() > 0 && current.boot_id@.len() > 0
         &&& pinned.boot_id@ != current.boot_id@
-        &&& member_uid@.len() > 0 && observed.member_uid@ == member_uid@
+        &&& member_uid@.len() > 0 && (predecessor.0@, observed.member_uid@) == (member_uid@, member_uid@)
+        &&& predecessor.1@.len() > 0 && predecessor.1@ != observed.pod_uid@
         &&& observed.provider_version@.len() > 0 && observed.pod_uid@.len() > 0
         &&& (observed.generation, observed.boot_id@, observed.home_identity@)
             == (current.generation, current.boot_id@, current.home_identity@)

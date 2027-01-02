@@ -231,6 +231,7 @@ fn recorded_pause_matches(pinned: WorkspaceRuntimePin<'_>, proof: &RevivePausePr
 fn recorded_replacement_matches(
     pinned: WorkspaceRuntimePin<'_>,
     parent: &Sandbox,
+    captured: &layer3_adapter::RetainedRuntimePod,
     observed: &layer3_adapter::RetainedRuntimeReplacement,
 ) -> Result<bool, SandboxStoreError> {
     let Some(binding) = parent
@@ -267,6 +268,7 @@ fn recorded_replacement_matches(
             home_identity: &home_identity,
         },
         &native.sandbox_uid,
+        (&captured.member_uid, &captured.pod_uid),
         WorkspaceReplacementObservation {
             member_uid: &observed.member_uid,
             provider_version: &observed.resource_version,
@@ -624,7 +626,12 @@ fn observe(
     lease: &ActiveOpLease,
     parent: &Sandbox,
 ) -> Result<WorkspaceDisplacement, SandboxStoreError> {
-    if parent.id != workspace.sandbox_id || parent.owner != workspace.owner {
+    if !cma_core_store::workspace_effect_target::rules::effect_parent_matches(
+        workspace.sandbox_id.as_str(),
+        parent.id.as_str(),
+        workspace.owner.as_str(),
+        parent.owner.as_str(),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     if matches!(
@@ -681,9 +688,7 @@ fn observe(
                 PhysicalStop::Replacement { captured, observed } => {
                     if read_captured_pod(row, &target.operation, pinned, parent)?.as_ref()
                         != Some(captured)
-                        || captured.member_uid != observed.member_uid
-                        || captured.pod_uid == observed.pod_uid
-                        || !recorded_replacement_matches(pinned, parent, observed)?
+                        || !recorded_replacement_matches(pinned, parent, captured, observed)?
                     {
                         return Err(SandboxStoreError::Conflict);
                     }
@@ -811,8 +816,12 @@ async fn observe_replacement(
             return Ok(None);
         }
     };
-    if !recorded_replacement_matches(target.runtime.borrow(parent.id.as_str()), parent, &observed)?
-    {
+    if !recorded_replacement_matches(
+        target.runtime.borrow(parent.id.as_str()),
+        parent,
+        &captured,
+        &observed,
+    )? {
         return Ok(None);
     }
     Ok(Some(RuntimeStop {

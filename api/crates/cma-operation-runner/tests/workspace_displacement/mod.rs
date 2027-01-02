@@ -328,7 +328,13 @@ fn replacement_stop_matches_the_live_successor() {
         boot_id: "successor",
         home_identity: "home",
     };
-    assert!(workspace_replacement_stop(pin, current, "member", observed));
+    assert!(workspace_replacement_stop(
+        pin,
+        current,
+        "member",
+        ("member", "old-pod"),
+        observed
+    ));
     for wrong in [
         WorkspaceReplacementObservation {
             member_uid: "foreign",
@@ -355,13 +361,34 @@ fn replacement_stop_matches_the_live_successor() {
             ..observed
         },
     ] {
-        assert!(!workspace_replacement_stop(pin, current, "member", wrong));
+        assert!(!workspace_replacement_stop(
+            pin,
+            current,
+            "member",
+            ("member", "old-pod"),
+            wrong
+        ));
+    }
+    for predecessor in [("foreign", "old-pod"), ("member", "pod"), ("member", "")] {
+        assert!(!workspace_replacement_stop(
+            pin,
+            current,
+            "member",
+            predecessor,
+            observed
+        ));
     }
     let moved = WorkspaceRuntimePin {
         runtime_id: "elsewhere",
         ..current
     };
-    assert!(!workspace_replacement_stop(pin, moved, "member", observed));
+    assert!(!workspace_replacement_stop(
+        pin,
+        moved,
+        "member",
+        ("member", "old-pod"),
+        observed
+    ));
 }
 
 #[test]

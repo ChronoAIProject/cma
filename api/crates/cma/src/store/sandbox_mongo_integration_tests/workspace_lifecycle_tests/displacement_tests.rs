@@ -46,6 +46,12 @@ async fn recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace()
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn freshly_observed_replacement_requires_a_different_pod() {
+    exercise_replacement(StopFixture::RepeatedPod).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn freshly_observed_replacement_settles_only_against_the_locked_parent() {
     exercise_replacement(StopFixture::FreshReplacement).await;
     exercise_replacement(StopFixture::ChangedParent).await;
@@ -123,6 +129,7 @@ enum StopFixture {
     ForeignOwner,
     ForeignResume,
     FreshReplacement,
+    RepeatedPod,
     ChangedParent,
 }
 
@@ -231,7 +238,7 @@ async fn exercise_replacement(fixture: StopFixture) {
 
     let fresh = matches!(
         fixture,
-        StopFixture::FreshReplacement | StopFixture::ChangedParent
+        StopFixture::FreshReplacement | StopFixture::RepeatedPod | StopFixture::ChangedParent
     );
     let (replacement, replacement_calls, replacement_reads) = if fresh {
         let clear = store
@@ -247,7 +254,11 @@ async fn exercise_replacement(fixture: StopFixture) {
         let observed = layer3_adapter::RetainedRuntimeReplacement {
             member_uid: captured.member_uid.clone(),
             resource_version: "fixture-provider-version".into(),
-            pod_uid: "fixture-replacement-pod".into(),
+            pod_uid: if matches!(fixture, StopFixture::RepeatedPod) {
+                captured.pod_uid.clone()
+            } else {
+                "fixture-replacement-pod".into()
+            },
             generation: binding.provision_generation.unwrap(),
             boot_id: binding.boot_id.clone().unwrap(),
             home_identity: captured.home_identity.clone(),
@@ -359,6 +370,7 @@ async fn exercise_replacement(fixture: StopFixture) {
             | StopFixture::ForeignOwner
             | StopFixture::ForeignResume
             | StopFixture::ChangedParent
+            | StopFixture::RepeatedPod
     ) {
         assert_eq!(
             replacement.run_one(&candidate.id, SystemTime::now()).await,
@@ -370,7 +382,8 @@ async fn exercise_replacement(fixture: StopFixture) {
         if let Some(reads) = replacement_reads {
             assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
             let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-            assert_eq!(parent.revision, successor.revision + 1);
+            let expected = successor.revision + u64::from(matches!(fixture, StopFixture::ChangedParent));
+            assert_eq!(parent.revision, expected);
         }
         let row = store
             .workspaces
