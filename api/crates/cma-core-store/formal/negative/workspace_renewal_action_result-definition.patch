@@ -1,9 +1,7 @@
 --- a/src/operation_rules/workspace_renewal_rules_spec.rs
 +++ b/src/operation_rules/workspace_renewal_rules_spec.rs
-@@ -14,5 +14,5 @@
-         WorkspaceRenewalAction::RenewLegacyGrant(identity) => observed == (WorkspaceRenewalObservation::Claim { identity: Ok(identity), numbered: None, short: true }),
-         WorkspaceRenewalAction::RenewLegacyExpiry(identity) => observed == (WorkspaceRenewalObservation::Claim { identity: Ok(identity), numbered: None, short: false }),
--        WorkspaceRenewalAction::Commit(grant) => observed == WorkspaceRenewalObservation::Write(Ok(Some(grant))),
-+        WorkspaceRenewalAction::Commit(grant) => observed == WorkspaceRenewalObservation::Write(Ok(Some(grant))) || observed == WorkspaceRenewalObservation::Write(Ok(None)),
-         WorkspaceRenewalAction::Abort(answer) => {
-             ||| answer == Ok(None) && (observed == WorkspaceRenewalObservation::ParentFence(Ok(false))
+@@ -29,3 +29,3 @@
+             Ok(Some(grant)) => action == Action::Commit(grant),
+-            Ok(None) => action == Action::Abort(Ok(None)),
++            Ok(None) => action == Action::Abort(Ok(None)) || action is Commit,
+             Err(error) => action == Action::Abort(Err(error)),

@@ -4,32 +4,37 @@ pub open spec fn workspace_renewal_action_result<L, I, G, E, C>(
     observed: WorkspaceRenewalObservation<L, I, G, E, C>,
     action: WorkspaceRenewalAction<L, I, G, E, C>,
 ) -> bool {
-    match action {
-        WorkspaceRenewalAction::FenceParent => observed is ParentCoverage && observed != WorkspaceRenewalObservation::ParentCoverage(true),
-        WorkspaceRenewalAction::VerifyScopedAuthority => observed == WorkspaceRenewalObservation::ParentCoverage(true),
-        WorkspaceRenewalAction::ReadClaim => observed == WorkspaceRenewalObservation::ParentFence(Ok(true))
-            || observed == WorkspaceRenewalObservation::ScopedAuthority(Ok(())),
-        WorkspaceRenewalAction::RenewNumbered(lease, identity) => observed matches WorkspaceRenewalObservation::Claim { identity: Ok(held), numbered: Some(current), short: _ }
-            && lease == current && identity == held,
-        WorkspaceRenewalAction::RenewLegacyGrant(identity) => observed == (WorkspaceRenewalObservation::Claim { identity: Ok(identity), numbered: None, short: true }),
-        WorkspaceRenewalAction::RenewLegacyExpiry(identity) => observed == (WorkspaceRenewalObservation::Claim { identity: Ok(identity), numbered: None, short: false }),
-        WorkspaceRenewalAction::Commit(grant) => observed == WorkspaceRenewalObservation::Write(Ok(Some(grant))),
-        WorkspaceRenewalAction::Abort(answer) => {
-            ||| answer == Ok(None) && (observed == WorkspaceRenewalObservation::ParentFence(Ok(false))
-                || observed == WorkspaceRenewalObservation::Write(Ok(None)))
-            ||| answer matches Err(error) && {
-                ||| observed == WorkspaceRenewalObservation::ParentFence(Err(error))
-                ||| observed == WorkspaceRenewalObservation::ScopedAuthority(Err(error))
-                ||| observed == WorkspaceRenewalObservation::Write(Err(error))
-                ||| observed matches WorkspaceRenewalObservation::Claim { identity: Err(cause), numbered: _, short: _ } && cause == error
-            }
+    use WorkspaceRenewalAction as Action;
+    use WorkspaceRenewalObservation as Observation;
+
+    match observed {
+        Observation::ParentCoverage(covered) =>
+            action == if covered { Action::VerifyScopedAuthority } else { Action::FenceParent },
+        Observation::ParentFence(fenced) => match fenced {
+            Ok(current) => action == if current { Action::ReadClaim } else { Action::Abort(Ok(None)) },
+            Err(error) => action == Action::Abort(Err(error)),
         },
-        WorkspaceRenewalAction::Grant(grant) => observed == (WorkspaceRenewalObservation::Commit { grant, outcome: CommitResolution::Committed }),
-        WorkspaceRenewalAction::Retry(error) => observed matches WorkspaceRenewalObservation::Commit { grant: _, outcome: CommitResolution::Retry(cause) }
-            && error == cause,
-        WorkspaceRenewalAction::Unavailable(error) => {
-            ||| observed matches WorkspaceRenewalObservation::Commit { grant: _, outcome: CommitResolution::Unknown(cause) } && error == cause
-            ||| observed matches WorkspaceRenewalObservation::Commit { grant: _, outcome: CommitResolution::Failed(cause) } && error == cause
+        Observation::ScopedAuthority(authority) => match authority {
+            Ok(()) => action == Action::ReadClaim,
+            Err(error) => action == Action::Abort(Err(error)),
+        },
+        Observation::Claim { identity, numbered, short } => match identity {
+            Err(error) => action == Action::Abort(Err(error)),
+            Ok(identity) => match numbered {
+                Some(lease) => action == Action::RenewNumbered(lease, identity),
+                None => action == if short { Action::RenewLegacyGrant(identity) } else { Action::RenewLegacyExpiry(identity) },
+            },
+        },
+        Observation::Write(write) => match write {
+            Ok(Some(grant)) => action == Action::Commit(grant),
+            Ok(None) => action == Action::Abort(Ok(None)),
+            Err(error) => action == Action::Abort(Err(error)),
+        },
+        Observation::Commit { grant, outcome } => match outcome {
+            CommitResolution::Committed => action == Action::Grant(grant),
+            CommitResolution::Retry(error) => action == Action::Retry(error),
+            CommitResolution::Unknown(error) => action == Action::Unavailable(error),
+            CommitResolution::Failed(error) => action == Action::Unavailable(error),
         },
     }
 }
