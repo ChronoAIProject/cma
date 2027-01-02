@@ -2003,3 +2003,29 @@ instead = ["layer3-adapter", "layer4-runtime"]
 check = "person"
 text = "Use cma-resource-execution-protocol directly when implementing its service-neutral receipt contract and your crate is allowed to call it."
 instead = ["cma-resource-execution-protocol"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original Home volume policy and request."
+items = [
+    "home_volume_validation",
+    "home_volume_validation::HomeRequestAction",
+    "home_volume_validation::HomeRequestAction::InvalidIdentity",
+    "home_volume_validation::HomeRequestAction::Ready",
+    "home_volume_validation::HomeRequestAction::Refuse",
+    "home_volume_validation::HomeRequestAction::Refuse::0",
+    "home_volume_validation::HomeRequestAction::ValidateIdentity",
+    "home_volume_validation::HomeRequestAction::ValidateScope",
+    "home_volume_validation::HomeRequestAction::ValidateScope::0",
+    "home_volume_validation::HomeRequestObservation",
+    "home_volume_validation::HomeRequestObservation::Identity",
+    "home_volume_validation::HomeRequestObservation::Identity::sandbox",
+    "home_volume_validation::HomeRequestObservation::Identity::volume",
+    "home_volume_validation::HomeRequestObservation::Policy",
+    "home_volume_validation::HomeRequestObservation::Policy::0",
+    "home_volume_validation::HomeRequestObservation::Policy::1",
+    "home_volume_validation::HomeRequestObservation::Scope",
+    "home_volume_validation::HomeRequestObservation::Scope::0",
+    "home_volume_validation::home_volume_policy_valid",
+    "home_volume_validation::home_volume_request",
+]

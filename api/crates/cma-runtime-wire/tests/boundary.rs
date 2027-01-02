@@ -183,3 +183,6 @@ mod recovery_proof;
 
 #[path = "boundary/sandbox_receiver_lease.rs"]
 mod sandbox_receiver_lease;
+
+#[path = "boundary/home_volume_validation.rs"]
+mod home_volume_validation;
