@@ -445,4 +445,6 @@ mod provision_store;
 mod stop_agent;
 mod stop_local;
 mod stop_settlement;
+mod restart_agent;
+mod restart_custody;
 mod retained_revive;

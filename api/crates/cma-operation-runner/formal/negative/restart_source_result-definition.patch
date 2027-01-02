@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_custody_rules_spec.rs
++++ b/src/fenced_timeout/restart_custody_rules_spec.rs
+@@ -20,3 +20,3 @@
+         && accepted.stop_operation@.len() > 0 && accepted.stop_operation@ == accepted.predecessor@
+-        && 0 < accepted.stop_fence < current.original_fence <= current.write_fence;
++        && 0 < accepted.stop_fence <= current.original_fence <= current.write_fence;
+     result <==> same_agent && lineage && retained && same_conversation && next

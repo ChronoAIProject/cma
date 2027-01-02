@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules_spec.rs
++++ b/src/fenced_timeout/restart_agent_rules_spec.rs
+@@ -30,3 +30,3 @@
+     &&& (sample matches Ok(now) ==> {
+-        &&& (result == Ok(RestartRecovery::Rollback) <==> now >= cutoff_ms)
++        &&& (result == Ok(RestartRecovery::Rollback) ==> now >= cutoff_ms)
+         &&& (result == Ok(RestartRecovery::StaleFence) <==> now < cutoff_ms && withdrawn)

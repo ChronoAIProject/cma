@@ -22,6 +22,9 @@ pub mod stop_agent;
 pub mod stop_agent_rules;
 pub mod stop_local_rules;
 pub mod stop_settlement_rules;
+pub mod restart_agent;
+pub mod restart_agent_rules;
+pub mod restart_custody_rules;
 pub mod revive;
 pub mod revive_rules;
 

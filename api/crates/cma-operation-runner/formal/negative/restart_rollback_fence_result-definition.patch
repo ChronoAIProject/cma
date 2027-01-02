@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_custody_rules_spec.rs
++++ b/src/fenced_timeout/restart_custody_rules_spec.rs
+@@ -34,3 +34,3 @@
+     &&& (result is None <==> writer == u64::MAX)
+-    &&& (result matches Some(fence) ==> fence as int == writer as int + 1)
++    &&& (result matches Some(fence) ==> fence as int > writer as int)
+ }

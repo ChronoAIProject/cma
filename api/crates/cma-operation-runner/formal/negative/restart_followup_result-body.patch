@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -163,3 +163,3 @@
+ pub fn restart_followup<E>(activation: Result<(), E>) -> RestartFollowup {
+-    if activation.is_ok() {
++    if activation.is_err() {
+         RestartFollowup::RecordChoices

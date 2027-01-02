@@ -51,6 +51,12 @@ mod stop_local_client;
 #[path = "stop_settlement_client.rs"]
 mod stop_settlement_client;
 
+#[path = "restart_agent_client.rs"]
+mod restart_agent_client;
+
+#[path = "restart_custody_client.rs"]
+mod restart_custody_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");
