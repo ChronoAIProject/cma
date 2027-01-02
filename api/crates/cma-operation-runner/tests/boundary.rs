@@ -295,3 +295,17 @@ mod agent_create_end;
 mod workspace_attempt;
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
+
+mod create_workspace;
+
+mod create_workspace_runtime;
+
+mod create_workspace_publication;
+
+mod create_workspace_prepared;
+
+mod create_workspace_guarded_publication;
+
+mod create_workspace_setup;
+
+mod create_workspace_readiness;
