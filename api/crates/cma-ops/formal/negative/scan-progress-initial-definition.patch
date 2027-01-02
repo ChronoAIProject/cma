@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -150,3 +150,3 @@
+     &&& progress.cursor.is_none()
+-    &&& progress.pages == 0
++    &&& true
+     &&& progress.tokens.deep_view() == Set::<Seq<char>>::empty()

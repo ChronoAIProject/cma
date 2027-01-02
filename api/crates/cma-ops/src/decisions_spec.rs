@@ -1,5 +1,5 @@
 use vstd::laws_eq::obeys_deep_eq;
-use vstd::std_specs::hash::{hash_set_inv, lemma_hash_set_contains_ensures_if_obeys_deep_eq};
+use vstd::std_specs::hash::{hash_map_inv, hash_set_inv, lemma_hash_set_contains_ensures_if_obeys_deep_eq};
 
 verus! {
 
@@ -59,8 +59,32 @@ pub open spec fn scan_request_rule(cursor: Option<&str>, request: ScanRequest<'_
     request.cursor == cursor && request.limit == 20
 }
 
+pub open spec fn scan_empty_history_rule(values: Set<Seq<char>>, valid: bool) -> bool {
+    valid && values == Set::<Seq<char>>::empty()
+}
+
 pub open spec fn scan_history_contains_rule(history: Set<Seq<char>>, value: Seq<char>, found: bool) -> bool {
     found == history.contains(value)
+}
+
+pub open spec fn scan_empty_page_rule(values: Set<Seq<char>>, valid: bool) -> bool {
+    valid && values =~= Set::<Seq<char>>::empty()
+}
+
+pub open spec fn scan_pending_ids(entries: Seq<(String, ())>) -> Set<Seq<char>> {
+    entries.to_set().map(|entry: (String, ())| entry.0@)
+}
+
+pub open spec fn scan_merge_history_rule(
+    before: Set<Seq<char>>, accepted: Set<Seq<char>>, after: Set<Seq<char>>,
+) -> bool {
+    after =~= before.union(accepted)
+}
+
+pub open spec fn scan_record_history_rule(
+    before: Set<Seq<char>>, value: Seq<char>, after: Set<Seq<char>>,
+) -> bool {
+    after =~= before.insert(value)
 }
 
 pub open spec fn scan_control_char(ch: char) -> bool {
@@ -117,6 +141,41 @@ pub open spec fn scan_checkpoint_rule<T, E>(
     }
 }
 
+pub open spec fn scan_progress_invariant(progress: ScanProgress) -> bool {
+    hash_set_inv(&progress.tokens) && hash_set_inv(&progress.identities)
+}
+
+pub open spec fn scan_progress_initial_rule(progress: ScanProgress) -> bool {
+    &&& scan_progress_invariant(progress)
+    &&& progress.cursor.is_none()
+    &&& progress.pages == 0
+    &&& progress.tokens.deep_view() == Set::<Seq<char>>::empty()
+    &&& progress.identities.deep_view() == Set::<Seq<char>>::empty()
+}
+
+pub open spec fn scan_progress_checkpoint_rule(
+    before: ScanProgress,
+    checkpoint: ScanCheckpoint,
+    accepted: Set<Seq<char>>,
+    after: ScanProgress,
+    count: usize,
+) -> bool {
+    match checkpoint {
+        ScanCheckpoint::Advance { count: admitted, cursor, pages } => {
+            &&& scan_progress_invariant(after)
+            &&& count == admitted
+            &&& after.cursor.is_some()
+            &&& after.cursor->Some_0@ == cursor@
+            &&& after.pages == pages
+            &&& after.tokens.deep_view() =~= before.tokens.deep_view().insert(cursor@)
+            &&& after.identities.deep_view() =~= before.identities.deep_view().union(accepted)
+        }
+        ScanCheckpoint::Reset { count: admitted } => {
+            count == admitted && scan_progress_initial_rule(after)
+        }
+    }
+}
+
 pub open spec fn scan_page_rule(pages: usize, next: Option<usize>) -> bool {
     match next {
         Some(next) => pages < 4096 && next as int == pages + 1,
@@ -128,8 +187,10 @@ pub open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {
     allowed == (entries <= 20)
 }
 
-pub open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, allowed: bool) -> bool {
-    allowed == (1 <= bytes <= 4096 && !has_control && !replayed)
+pub open spec fn token_rule(history: Set<Seq<char>>, token: Seq<char>, allowed: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(token).len();
+    let has_control = exists |i: int| 0 <= i < token.len() && scan_control_char(#[trigger] token[i]);
+    allowed == (1 <= bytes <= 4096 && !has_control && !history.contains(token))
 }
 
 pub open spec fn effect_budget_rule<E>(
@@ -157,12 +218,14 @@ pub open spec fn token_length_rule(bytes: usize, allowed: bool) -> bool {
     allowed == (1 <= bytes <= 4096)
 }
 
-pub open spec fn worker_registration_rule(
-    enabled: bool, has_provider: bool, blank_deployment: bool, nil_incarnation: bool,
+pub open spec fn worker_registration_rule<P>(
+    enabled: bool, provider: Option<P>, deployment: &str, incarnation: u128,
     registration: WorkerRegistration,
 ) -> bool {
-    let provider_ready = !enabled || has_provider;
-    let identity_ready = !blank_deployment && !nil_incarnation;
+    let provider_ready = !enabled || provider is Some;
+    let nonblank = exists |index: int| 0 <= index < deployment@.len()
+        && !(#[trigger] deployment@[index]).is_whitespace();
+    let identity_ready = nonblank && incarnation != 0;
     &&& (registration is Ready) == (provider_ready && identity_ready)
     &&& (registration is MissingProvider) == !provider_ready
     &&& (registration is InvalidIncarnation) == (provider_ready && !identity_ready)
@@ -210,8 +273,11 @@ pub open spec fn complete_index_rule(
     allowed == !(second_match || sparse != Some(false) || hidden != Some(false) || !unique_valid || unknown_field)
 }
 
-pub open spec fn orphan_identity_rule(prior: bool, current: bool, unique: bool) -> bool {
-    unique == (!prior && !current)
+pub open spec fn orphan_identity_rule(
+    prior: Set<Seq<char>>, current: Set<Seq<char>>, id: Seq<char>, after: Set<Seq<char>>, unique: bool,
+) -> bool {
+    &&& unique == !prior.union(current).contains(id)
+    &&& after =~= if unique { current.insert(id) } else { current }
 }
 
 pub open spec fn catalog_grant_rule(collection: bool, actions: CatalogGrantActions) -> bool {
@@ -225,10 +291,6 @@ pub open spec fn index_field_rule(field: &str, allowed: bool) -> bool {
     let identity = set!["v"@, "key"@, "name"@, "ns"@];
     let options = set!["unique"@, "hidden"@, "background"@, "sparse"@];
     allowed == identity.union(options).contains(field@)
-}
-
-pub open spec fn inventory_reset_rule(kind: InventoryErrorKind, reset: bool) -> bool {
-    reset == !(kind is Other)
 }
 
 pub open spec fn ledger_destination_rule(
