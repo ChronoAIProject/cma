@@ -69,6 +69,7 @@ fn invalid_proof_key_never_enters_diagnostics() {
         let key = SecretValue::new(bad.into());
         let endpoint = Url::parse("https://issuer.example.test/oauth/token").unwrap();
         let err = sign(&key, &Method::POST, &endpoint).unwrap_err();
+        assert!(matches!(err, StoreError::Malformed(_)));
         assert!(!format!("{err:?} {err} {key:?}").contains(bad));
     }
 }

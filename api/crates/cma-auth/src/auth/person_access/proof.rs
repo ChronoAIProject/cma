@@ -35,8 +35,21 @@ pub(in crate::auth) fn sign(
     let rng = SystemRandom::new();
     let malformed = || StoreError::Malformed("invalid binding signing key".into());
     let der = Zeroizing::new(BASE64.decode(key.expose()).map_err(|_| malformed())?);
-    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &rng)
-        .map_err(|_| malformed())?;
+    // ring also reports a failed RNG as KeyRejected. Only known decoding
+    // errors establish permanent damage. Retry unknown or operational errors.
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &rng).map_err(
+        |error| match error.to_string().as_str() {
+            "InvalidEncoding"
+            | "InconsistentComponents"
+            | "InvalidComponent"
+            | "PublicKeyIsMissing"
+            | "VersionNotSupported"
+            | "WrongAlgorithm"
+            | "TooSmall"
+            | "TooLarge" => malformed(),
+            _ => unavailable(),
+        },
+    )?;
     // ring exports the uncompressed P-256 point as 0x04 followed by X and Y.
     let point = pair.public_key().as_ref();
     let header = json!({
