@@ -8,7 +8,7 @@ use std::{
     },
 };
 mod evidence;
-mod fixture;
+pub(super) mod fixture;
 mod http;
 mod missing_http_tests;
 mod missing_tests;
@@ -267,35 +267,6 @@ impl Harness {
     async fn fund(&self, now: u64) -> Result<Option<u64>, FundingError> {
         self.adapter.ensure_coverage(&self.sandbox, at(now)).await
     }
-}
-
-#[test]
-fn funding_state_keeps_originating_operation_and_home_capacity() {
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-
-    let mut sandbox = sandbox();
-    assert_eq!(maximum_allocation(&sandbox).disk_gib, 64);
-    let initial = SandboxBillingState::new(&sandbox, 1);
-    assert_eq!(initial.source_operation, format!("{}:initial", sandbox.id));
-    assert_eq!(initial.source_fence, Some(1));
-    sandbox.lifecycle.home = None;
-    assert_eq!(maximum_allocation(&sandbox).disk_gib, 0);
-    let mut lease = ActiveOpLease::successor(
-        None,
-        "cold-funding-fixture".into(),
-        MajorOpKind::ProvisionSandbox,
-        "fixture-worker".into(),
-        100,
-    )
-    .unwrap();
-    let origin = lease.originating_fence();
-    lease.op_fence += 1;
-    sandbox.hydrate_operation_lease(Some(lease));
-    let mut replacement = initial;
-    replacement.start_generation(&sandbox, 2);
-    assert_eq!(replacement.source_operation, "cold-funding-fixture");
-    assert_eq!(replacement.source_fence, Some(origin));
-    assert_eq!(replacement.runtime_generation, 2);
 }
 
 #[tokio::test]

@@ -192,7 +192,7 @@ pub(super) fn seconds(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
-// formal: blocked — Carry the original funding operation through new state and generation replacement. | Sandbox lease and initial key formatting | provision_funding_source preserves the retained operation and origin or selects the original initial marker. | sandbox::funding::tests::funding_state_keeps_originating_operation_and_home_capacity
+// formal: blocked — Carry the original funding operation through new state and generation replacement. | Sandbox lease and initial key formatting | provision_funding_source preserves the retained operation and origin or selects the original initial marker. | sandbox::funding::model::tests::funding_state_keeps_originating_operation_and_home_capacity
 fn source_operation(sandbox: &Sandbox) -> (String, u64) {
     let lease = sandbox
         .operation_lease()
@@ -230,7 +230,7 @@ pub(super) fn generation(sandbox: &Sandbox) -> u64 {
     )
 }
 
-// formal: blocked — Borrow admitted capacity and actual optional Home from the original Sandbox. | Concrete Sandbox model | provision_funding_maximum preserves compute and disk for the original quote. | sandbox::funding::tests::funding_state_keeps_originating_operation_and_home_capacity
+// formal: blocked — Borrow admitted capacity and actual optional Home from the original Sandbox. | Concrete Sandbox model | provision_funding_maximum preserves compute and disk for the original quote. | sandbox::funding::model::tests::funding_state_keeps_originating_operation_and_home_capacity
 pub(super) fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
     let maximum = provision_funding_maximum(
         sandbox.profile.content.cpu_millis,
@@ -279,6 +279,38 @@ pub(super) fn validate_receipt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn funding_state_keeps_originating_operation_and_home_capacity() {
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+        let mut sandbox = super::super::tests::fixture::sandbox();
+        assert_eq!(maximum_allocation(&sandbox).disk_gib, 64);
+        let initial = SandboxBillingState::new(&sandbox, 1);
+        assert_eq!(initial.source_operation, format!("{}:initial", sandbox.id));
+        assert_eq!(initial.source_fence, Some(1));
+        sandbox.lifecycle.home = None;
+        assert_eq!(maximum_allocation(&sandbox).disk_gib, 0);
+        let lease = ActiveOpLease::successor(
+            None,
+            "cold-funding-fixture".into(),
+            MajorOpKind::ProvisionSandbox,
+            "fixture-worker".into(),
+            100,
+        )
+        .unwrap();
+        let origin = lease.originating_fence();
+        let successor = lease
+            .take_over("fixture-successor".into(), lease.lease_until_ms)
+            .unwrap();
+        assert!(successor.op_fence > origin);
+        sandbox.hydrate_operation_lease(Some(successor));
+        let mut replacement = initial;
+        replacement.start_generation(&sandbox, 2);
+        assert_eq!(replacement.source_operation, "cold-funding-fixture");
+        assert_eq!(replacement.source_fence, Some(origin));
+        assert_eq!(replacement.runtime_generation, 2);
+    }
 
     #[test]
     fn reservation_slot_is_stable_after_reload_and_preserves_legacy_operation() {
