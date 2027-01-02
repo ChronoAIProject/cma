@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_publication.rs
++++ b/src/fenced_timeout/create_workspace_publication.rs
+@@ -62,3 +62,3 @@
+             if !matches!(lease.phase, OpExecPhase::Executing)
+-                || now >= lease.deadline_ms
++                || now > lease.deadline_ms
+                 || claimed.id != candidate.id

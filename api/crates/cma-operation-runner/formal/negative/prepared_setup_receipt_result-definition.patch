@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -98,3 +98,3 @@
+ pub open spec fn prepared_setup_receipt_result(request: PreparedSetupRequest<'_>, observed: PreparedSetupReceipt<'_>, valid: bool) -> bool {
+-    valid <==> prepared_setup_receipt_valid(request, observed)
++    valid ==> prepared_setup_receipt_valid(request, observed)
+ }

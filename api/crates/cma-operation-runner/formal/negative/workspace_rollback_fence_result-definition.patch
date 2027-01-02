@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
+@@ -27,3 +27,3 @@
+         &&& (p.operation@, p.member@, p.fence, p.deadline_at_ms) == (fields.0, fields.4, fields.2, fields.6)
+-        &&& (p.phase@, p.rollback_phase@, p.deadline_comparison@) == ("executing"@, "fencing_rollback"@, "$lte"@)
++        &&& (p.phase@, p.rollback_phase@) == ("executing"@, "fencing_rollback"@)
+     })
