@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -531,4 +531,3 @@
+         Some(first) => {
+-            matches!(first.state, FirstMessageDelivery::Failed)
+-                && first.attempt == 0
++            first.attempt == 0
+                 && first.is_valid

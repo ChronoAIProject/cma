@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -219,3 +219,3 @@
+ pub open spec fn failed_agent_rule(agent: FailedAgent<'_>, first: Option<FailedMessage<'_>>, unsent: bool) -> bool {
+-    unsent <==> {
++    unsent ==> {
+         &&& agent.status is Failed && agent.has_failure && !agent.was_ready

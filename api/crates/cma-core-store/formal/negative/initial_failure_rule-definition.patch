@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn initial_failure_rule(failed: FailedPreparation<'_>, initial: bool) -> bool {
+-    exists|named: bool| #[trigger] repository_class_rule(failed.class, named) && (initial <==> {
++    exists|named: bool| #[trigger] repository_class_rule(failed.class, named) && (initial ==> {
+         &&& failed.before is Preparing && failed.after is Failed

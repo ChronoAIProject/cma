@@ -1620,3 +1620,6 @@ mod startup_ready_rules;
 
 #[path = "boundary/delete_settlement_rules.rs"]
 mod delete_settlement_rules;
+
+#[path = "boundary/workspace_repository_failure_rules.rs"]
+mod workspace_repository_failure_rules;

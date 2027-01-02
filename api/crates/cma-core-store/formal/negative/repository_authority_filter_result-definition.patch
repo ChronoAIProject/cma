@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -315,3 +315,3 @@
+         } && named@ == sandbox@ && excluded@ == workspace@
+-            && sandbox_field@ == "sandbox_id"@ && id_field@ == "_id"@,
++            && sandbox_field@ == "sandbox_id"@,
+         OtherAuthorityCollection::ProviderBindings => filter matches OtherAuthorityFilter::BindingEither {

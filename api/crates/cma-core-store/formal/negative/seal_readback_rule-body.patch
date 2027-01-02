@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -651,3 +651,3 @@
+         (SandboxStatus::Retired, Some(stored), SealAnswer::Retired(answered)) => {
+-            if stored == answered {
++            if true {
+                 SealReadback::Retired(stored)

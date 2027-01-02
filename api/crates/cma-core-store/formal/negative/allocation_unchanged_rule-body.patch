@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -171,3 +171,2 @@
+         && in_creation
+-        && !stored.provision_reserved
+         && failed.generation > 0

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -240,3 +240,3 @@
+     } else {
+-        !own
++        !own || owner@ != sandbox_owner@
+     }

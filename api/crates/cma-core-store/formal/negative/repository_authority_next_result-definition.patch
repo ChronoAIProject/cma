@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -350,3 +350,3 @@
+         Err(error) => next == OtherAuthorityNext::Failed(error),
+-        Ok(Some(_)) => next is Veto,
++        Ok(Some(_)) => next is Veto || next is Clear,
+         Ok(None) => match repository_authority_successor(collection) {

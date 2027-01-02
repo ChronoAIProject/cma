@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -771,3 +771,3 @@
+         Err(error) => OtherAuthorityNext::Failed(error),
+-        Ok(Some(_)) => OtherAuthorityNext::Veto,
++        Ok(Some(_)) => OtherAuthorityNext::Clear,
+         Ok(None) => match collection {

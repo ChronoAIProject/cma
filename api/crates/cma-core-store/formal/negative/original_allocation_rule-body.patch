@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -191,3 +191,3 @@
+         Some(recorded) => recorded == sandbox_id,
+-        None => matches!(other, Some(false)),
++        None => true,
+     }

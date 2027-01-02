@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -273,3 +273,3 @@
+ ) -> bool {
+-    ||| same_receipt.ensures((receipts.0, receipts.1), true) && readback == held_seal(status, purge_after, answer)
++    ||| same_receipt.ensures((receipts.0, receipts.1), true)
+     ||| same_receipt.ensures((receipts.0, receipts.1), false) && readback is Corrupt

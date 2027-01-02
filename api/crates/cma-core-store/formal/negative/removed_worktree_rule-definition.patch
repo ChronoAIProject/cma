@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -200,3 +200,3 @@
+ pub open spec fn removed_worktree_rule(worktree: ChildWorktree<'_>, removed: bool) -> bool {
+-    removed <==> worktree_is_child(worktree) && worktree.status is Removed
++    removed ==> worktree_is_child(worktree) && worktree.status is Removed
+ }

@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -574,3 +574,2 @@
+         && !parent.has_operation
+-        && !parent.provision_reserved
+         && parent.workspace_profiles == 1

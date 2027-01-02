@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -170,3 +170,3 @@
+ pub open spec fn starting_agent_rule(agent: StartingAgent<'_>, own: bool) -> bool {
+-    own <==> {
++    own ==> {
+         &&& agent.status is Starting && !agent.stop_requested && agent.has_no_effects

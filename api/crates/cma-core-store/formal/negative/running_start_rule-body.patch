@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -308,3 +308,3 @@
+ pub fn start_is_running(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+-    matches!(kind, MajorOpKind::StartAgent) && matches!(phase, OpExecPhase::Executing)
++    matches!(kind, MajorOpKind::StartAgent)
+ }

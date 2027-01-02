@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn repository_profile_rule(behavior: LifecycleBehavior, uses: bool) -> bool {
+-    uses <==> !(behavior is Legacy)
++    uses ==> !(behavior is Legacy)
+ }

@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -272,3 +272,2 @@
+                         && repository == pin.repository
+-                        && reference == pin.commit
+                         && commit == pin.commit

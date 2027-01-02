@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -59,3 +59,3 @@
+     if bytes.len() < prefix.len() {
+-        return false;
++        return true;
+     }
