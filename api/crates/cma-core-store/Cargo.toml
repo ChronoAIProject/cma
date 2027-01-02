@@ -8299,3 +8299,25 @@ items = [
     "retained_provider_readback::revive_forward_replay::revive_forward_replay_matches",
     "retained_provider_readback::revive_forward_replay::revive_forward_replay_row_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check acknowledgements for ordered Sandbox retirement writes and qualify the first bulk write failure."
+items = [
+    "retirement_bulk_rules",
+    "retirement_bulk_rules::WriteCheck",
+    "retirement_bulk_rules::WriteCheck::None",
+    "retirement_bulk_rules::WriteCheck::MatchedOne",
+    "retirement_bulk_rules::WriteCheck::MatchedOneCommand",
+    "retirement_bulk_rules::WriteCheck::MatchedOneOrUpserted",
+    "retirement_bulk_rules::RetirementWriteRefusal",
+    "retirement_bulk_rules::RetirementWriteRefusal::Conflict",
+    "retirement_bulk_rules::RetirementWriteRefusal::CommandConflict",
+    "retirement_bulk_rules::RetirementWriteRefusal::ActiveProofMissing",
+    "retirement_bulk_rules::check_retirement_update",
+    "retirement_bulk_rules::RetirementWriteOutcome",
+    "retirement_bulk_rules::RetirementWriteOutcome::check",
+    "retirement_bulk_rules::RetirementWriteOutcome::acknowledgement",
+    "retirement_bulk_rules::check_retirement_bulk",
+    "retirement_bulk_rules::retirement_bulk_duplicate",
+]

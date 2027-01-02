@@ -1,0 +1,7 @@
+--- a/src/retirement_bulk_rules.rs
++++ b/src/retirement_bulk_rules.rs
+@@ -132,3 +132,3 @@
+     let (at, code) = errors[first];
+-    if code == 11_000 && at < planned {
++    if code == 11_000 && at <= planned {
+         Some(at)

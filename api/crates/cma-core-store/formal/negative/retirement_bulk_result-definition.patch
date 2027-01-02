@@ -1,0 +1,7 @@
+--- a/src/retirement_bulk_rules_spec.rs
++++ b/src/retirement_bulk_rules_spec.rs
+@@ -36,3 +36,3 @@
+     if writes.len() == 0 {
+-        result == Ok(())
++        result == Ok(()) || result == Err(RetirementWriteRefusal::Conflict)
+     } else {
