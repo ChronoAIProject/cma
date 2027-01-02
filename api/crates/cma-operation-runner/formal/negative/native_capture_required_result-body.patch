@@ -1,5 +1,7 @@
 --- a/src/workspace/native_pin.rs
 +++ b/src/workspace/native_pin.rs
-@@ -13 +13 @@
+@@ -12,3 +12,3 @@
+ pub fn native_capture_required(sends_initialization: bool, retained_member: Option<&str>) -> bool {
 -    sends_initialization && retained_member.is_some()
 +    retained_member.is_some()
+ }

@@ -1,7 +1,14 @@
 --- a/src/workspace/native_pin_spec.rs
 +++ b/src/workspace/native_pin_spec.rs
-@@ -12,2 +12,2 @@
--    &&& (stored.operation@, stored.member_uid@, stored.pod_uid@, stored.request_digest@)
--        == (fresh.operation@, fresh.member_uid@, fresh.pod_uid@, fresh.request_digest@)
-+    &&& (stored.operation@, stored.member_uid@, stored.request_digest@)
-+        == (fresh.operation@, fresh.member_uid@, fresh.request_digest@)
+@@ -30,6 +30,9 @@
+     let wait = stored is None && fresh is None;
++    let weak_reuse = (target matches Some(matched) && matched) && (stored matches Some(stored)
++        && (fresh is None || (fresh matches Some(fresh) && fresh.matches_target
++            && same_captured_pod(stored, WorkspaceCapturedPod { pod_uid: stored.pod_uid, ..fresh.pod }))));
+     &&& (result is SaveCapture <==> save)
+-    &&& (result is ReuseCapture <==> reuse)
++    &&& (result is ReuseCapture ==> weak_reuse)
+     &&& (result is WaitForCapture <==> wait)
+-    &&& (result is Refuse <==> !(save || reuse || wait))
++    &&& (result is Refuse ==> !(save || reuse || wait))
+ }
