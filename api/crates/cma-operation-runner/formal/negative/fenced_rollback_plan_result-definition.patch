@@ -1,4 +1,4 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -95 +94,0 @@
+@@ -95,1 +94,0 @@
 -    &&& (observed matches Confirmed::Replayed(cause) ==> result == Ok((current, OpExecPhase::FencingRollback, cause)))

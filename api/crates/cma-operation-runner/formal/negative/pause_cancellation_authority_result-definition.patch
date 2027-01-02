@@ -1,4 +1,4 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -82 +81,0 @@
+@@ -82,1 +81,0 @@
 -        && stored_cause_allowed(cause, ctx)

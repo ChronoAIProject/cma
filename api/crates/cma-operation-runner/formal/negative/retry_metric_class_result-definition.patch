@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -90 +90 @@
+@@ -90,1 +90,1 @@
 -    result == class
 +    result == class || result is None

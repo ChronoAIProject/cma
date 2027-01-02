@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -63 +63 @@
+@@ -63,1 +63,1 @@
 -        deadline_ms as int == deadline && remaining_ms as int == bounded_timestamp(deadline - now_ms->Some_0 as int))
 +        remaining_ms as int == bounded_timestamp(deadline - now_ms->Some_0 as int))

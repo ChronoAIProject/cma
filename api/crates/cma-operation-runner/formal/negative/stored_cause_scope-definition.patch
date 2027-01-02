@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -74 +74 @@
+@@ -74,1 +74,1 @@
 -    allowed <==> stored_cause_allowed(cause, ctx)
 +    lease_facts(&ctx.lease).1 is RemoveWorkspace || (allowed <==> stored_cause_allowed(cause, ctx))

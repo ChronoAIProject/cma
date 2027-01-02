@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/pause_rules_spec.rs
 +++ b/src/fenced_timeout/pause_rules_spec.rs
-@@ -52 +52 @@
+@@ -52,1 +52,1 @@
 -        && kind is PauseSandbox && phase is Executing && status is Pausing
 +        && kind is PauseSandbox && status is Pausing

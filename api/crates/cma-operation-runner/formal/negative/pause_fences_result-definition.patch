@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/pause_rules_spec.rs
 +++ b/src/fenced_timeout/pause_rules_spec.rs
-@@ -94 +94,4 @@
+@@ -94,1 +94,4 @@
 -    pause_fences_prefix(roster, roster.len() as int, selected)
 +    &&& forall|position: int| 0 <= position < selected.len() ==>
 +        (#[trigger] selected[position] < roster.len() && roster[selected[position] as int] is Paused)

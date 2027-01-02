@@ -1,4 +1,4 @@
 --- a/src/fenced_timeout/driver_rules_spec.rs
 +++ b/src/fenced_timeout/driver_rules_spec.rs
-@@ -13 +12,0 @@
+@@ -13,1 +12,0 @@
 -    &&& result.originating_fence == if lease.3 is Some { lease.3->Some_0 } else { lease.2 }

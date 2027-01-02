@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver_rules.rs
 +++ b/src/fenced_timeout/driver_rules.rs
-@@ -152 +152 @@
+@@ -152,1 +152,1 @@
 -            deadline_ms,
 +            deadline_ms: hard_deadline_ms,

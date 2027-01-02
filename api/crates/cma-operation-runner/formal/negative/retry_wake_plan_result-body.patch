@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver_rules.rs
 +++ b/src/fenced_timeout/driver_rules.rs
-@@ -214 +214 @@
+@@ -214,1 +214,1 @@
 -        Some(wake) => Some((wake, ready_at_ms)),
 +        Some(wake) => Some((wake, 0)),
