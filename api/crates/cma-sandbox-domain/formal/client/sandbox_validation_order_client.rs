@@ -1,4 +1,4 @@
-use cma_sandbox_domain::sandbox_validation_order::*;
+use cma_sandbox_domain::{sandbox_validation_order::*, validation_stage_order::stage_succeeded};
 use vstd::prelude::*;
 
 verus! {
@@ -38,7 +38,7 @@ pub fn check_sandbox_validation_order(refusal: u8) {
             if stop == 0 {
                 assert(check.ensures((SandboxValidationStage::Header,), Err::<(), u8>(error)));
             } else {
-                assert(check.ensures((SandboxValidationStage::Header,), Ok::<(), u8>(())));
+                assert(!stage_succeeded(check, SandboxValidationStage::Header));
             }
         }
     }
