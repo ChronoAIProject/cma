@@ -121,4 +121,47 @@ pub open spec fn revive_home_comparisons_one_answer<L, H, F: FnOnce(L, L) -> boo
     }
 }
 
+
+pub open spec fn observed_home_recovery_result<E>(
+    recorded: &str, attached: Option<Result<&str, E>>, source_generation: u64,
+    high_water: u64, notice: Option<&str>, valid: bool,
+) -> bool {
+    match attached {
+        Some(Ok(attached)) => home_recovery_rule(recorded, Some(attached), source_generation, high_water, notice, valid),
+        None | Some(Err(_)) => !valid,
+    }
+}
+
+pub open spec fn home_quiescence_result<E>(
+    recorded: Option<(Result<(), E>, bool)>, not_stopped: E, result: Result<(), E>,
+) -> bool {
+    match recorded {
+        None | Some((Ok(()), true)) => result == Ok::<(), E>(()),
+        Some((Ok(()), false)) => result == Err::<(), E>(not_stopped),
+        Some((Err(error), _)) => result == Err::<(), E>(error),
+    }
+}
+
+pub open spec fn received_home_claim_result<C, E>(
+    receipt: Option<&Result<(), E>>, authority: Option<Option<(C, &str, &str, &str, &str)>>,
+    request: Option<&Result<(), E>>, result: ReceivedHomeClaim<C>,
+) -> bool {
+    if !(receipt matches Some(value) && *value is Ok) {
+        result is Refused
+    } else {
+        match authority {
+            None => result is ReadAuthority,
+            Some(None) => result is Refused,
+            Some(Some((claim, name, uid, version, sandbox_uid))) => match request {
+                None => result == ReceivedHomeClaim::ReadRequest(claim),
+                Some(value) => if *value is Ok && name@.len() > 0 && uid@.len() > 0 && version@.len() > 0 && sandbox_uid@.len() > 0 {
+                    result == ReceivedHomeClaim::Accepted(claim)
+                } else {
+                    result is Refused
+                },
+            },
+        }
+    }
+}
+
 } // verus!

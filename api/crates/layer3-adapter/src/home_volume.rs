@@ -17,7 +17,7 @@ pub use cma_runtime_wire::home_request_equality::same_volume_request;
 pub use cma_runtime_wire::home_request_equality::volume_request_equal;
 
 use cma_sandbox_contract::home_receipt::{
-    home_receipt_decision, HomeAllocation, HomeReceiptIdentity, HomeReceiptRefusal,
+    home_receipt_decision, home_receipt_refusal_detail, HomeAllocation, HomeReceiptIdentity,
     NativeHomeIdentity,
 };
 
@@ -67,7 +67,7 @@ pub fn observe_prepared_volume_receipt(
 }
 
 impl HomeVolumeReceipt {
-    // formal: blocked — Validate the request, then compare its volume, digest and layout with this receipt and its claim. | cross-crate call | Sandbox Contract proves home_receipt_decision. This function computes the request digest and renders the refusal text of each check. | provider::home_volumes_tests::claim_validation_rejects_lineage_storage_and_ownership_changes
+    // formal: no decision — Preserve Wire home_volume_validation before the digest. Feed the exact identities and cma_runtime_wire::home_request_equality::same_volume_request to cma_sandbox_contract::home_receipt::home_receipt_decision and preserve its home_receipt_refusal_detail.
     pub fn validate_for(&self, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
         home_receipt_decision(
@@ -90,23 +90,9 @@ impl HomeVolumeReceipt {
                     pvc_uid: &origin.pvc_uid,
                     sandbox_name: origin.claim.sandbox_name.as_deref(),
                 }),
-            |claimed: &HomeVolumeRequest, requested| claimed == requested,
+            same_volume_request,
         )
-        .map_err(|refusal| {
-            invalid(match refusal {
-                HomeReceiptRefusal::Allocation => {
-                    "home storage receipt does not match its allocation"
-                }
-                HomeReceiptRefusal::MissingAuthority => "native home authority is missing",
-                HomeReceiptRefusal::Authority => {
-                    "native home authority does not match its allocation"
-                }
-                HomeReceiptRefusal::Unassigned => "native home has no assigned Sandbox",
-                HomeReceiptRefusal::LegacyAuthority => {
-                    "legacy home cannot change controller ownership mode"
-                }
-            })
-        })
+        .map_err(|refusal| invalid(home_receipt_refusal_detail(refusal)))
     }
 }
 

@@ -1,0 +1,5 @@
+--- a/src/native_pool_spec.rs
++++ b/src/native_pool_spec.rs
+@@ -120,1 +120,1 @@
+-            result matches NativePoolImage::BootstrapMismatch(detail) && detail@ == "recorded image does not support runtime pool assignment"@
++            result is BootstrapMismatch

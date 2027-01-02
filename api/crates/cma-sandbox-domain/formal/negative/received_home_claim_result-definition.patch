@@ -1,0 +1,5 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -158,1 +158,1 @@
+-                    result == ReceivedHomeClaim::Accepted(claim)
++                    result == ReceivedHomeClaim::Accepted(claim) || result is Refused

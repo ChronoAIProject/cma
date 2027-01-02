@@ -1,0 +1,5 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -215,1 +215,1 @@
+-        Some(Ok(())) if received_claim_named(name, uid, version, sandbox_uid) => Accepted(claim),
++        Some(Ok(())) if received_claim_named(name, uid, version, sandbox_uid) => Refused,

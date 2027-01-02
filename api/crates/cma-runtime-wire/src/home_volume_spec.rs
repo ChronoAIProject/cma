@@ -21,4 +21,8 @@ pub open spec fn volume_identifier_rule(value: &str) -> bool {
     &&& text.len() > 0 ==> !text.first().is_whitespace() && !text.last().is_whitespace()
 }
 
+pub open spec fn home_native_layout_result(mode: HomeVolumeMode, native: bool) -> bool {
+    native <==> mode is NativeVctEmptyV1 || mode is NativeVctFullHomeV2
+}
+
 }

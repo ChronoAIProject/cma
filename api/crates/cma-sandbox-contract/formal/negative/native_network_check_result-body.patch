@@ -1,0 +1,5 @@
+--- a/src/native_network.rs
++++ b/src/native_network.rs
+@@ -67,1 +67,1 @@
+-                && (outer.first != inner.first || outer.last != inner.last)
++                && outer.first <= inner.first

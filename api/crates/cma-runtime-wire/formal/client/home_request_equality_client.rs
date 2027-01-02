@@ -1,5 +1,5 @@
 use cma_runtime_wire::home_request_equality::same_volume_request;
-use cma_runtime_wire::home_volume::{volume_scope_text, HomeVolumeRequest, HomeVolumeScope};
+use cma_runtime_wire::home_volume::{volume_scope_text, HomeVolumePolicy, HomeVolumeRequest, HomeVolumeScope};
 use vstd::prelude::*;
 
 verus! {
@@ -22,6 +22,15 @@ pub fn check_volume_request(a: &HomeVolumeRequest, b: &HomeVolumeRequest) {
         || a.policy.template_name@ != b.policy.template_name@
         || a.policy.template_generation@ != b.policy.template_generation@ || different_scope;
     assert(same == !different); // checks volume_request_equal with check_volume_request in home_request_equality::keeps_provider_and_every_retained_identity_field
+}
+
+pub fn check_home_native_layout(legacy: &HomeVolumePolicy, empty: &HomeVolumePolicy, full: &HomeVolumePolicy)
+    requires legacy.mode is LegacySnapshot, empty.mode is NativeVctEmptyV1, full.mode is NativeVctFullHomeV2,
+{
+    let a = legacy.is_native_vct();
+    let b = empty.is_native_vct();
+    let c = full.is_native_vct();
+    assert(!a && b && c); // checks home_native_layout_result with home_request_equality_client::check_home_native_layout in home_request_equality::both_native_modes_keep_controller_storage
 }
 
 }

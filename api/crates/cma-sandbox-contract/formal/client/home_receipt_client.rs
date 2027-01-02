@@ -81,4 +81,15 @@ proof fn home_receipt_results_agree<H, F: FnOnce(H, H) -> bool>(
 {
 }
 
+
+pub fn check_home_receipt_refusal_text() {
+    use cma_sandbox_contract::home_receipt::home_receipt_refusal_detail;
+    let allocation = home_receipt_refusal_detail(HomeReceiptRefusal::Allocation);
+    let missing = home_receipt_refusal_detail(HomeReceiptRefusal::MissingAuthority);
+    let authority = home_receipt_refusal_detail(HomeReceiptRefusal::Authority);
+    let unassigned = home_receipt_refusal_detail(HomeReceiptRefusal::Unassigned);
+    let legacy = home_receipt_refusal_detail(HomeReceiptRefusal::LegacyAuthority);
+    assert(allocation@ == "home storage receipt does not match its allocation"@ && missing@ == "native home authority is missing"@ && authority@ == "native home authority does not match its allocation"@ && unassigned@ == "native home has no assigned Sandbox"@ && legacy@ == "legacy home cannot change controller ownership mode"@); // checks home_receipt_refusal_detail_result with home_receipt_client::check_home_receipt_refusal_text in boundary::home_receipt::each_receipt_refusal_keeps_its_original_text
+}
+
 }

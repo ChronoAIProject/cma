@@ -6,11 +6,13 @@ pub use equality::{same_native_home_pool, same_prepared_home_views, PreparedHome
 pub use equality::{prepared_home_equal, same_prepared_home_result};
 
 use cma_sandbox_domain::home_recovery::{
-    claim_is_retained, native_claim_source, received_claim_named,
+    claim_is_retained, native_claim_source, received_home_claim,
+    ReceivedHomeClaim,
 };
 use layer3_adapter::{
     agent_sandbox::{
-        retained_native_claim_fields, retained_native_cleanup_observation, retained_native_request_fields,
+        retained_native_claim_fields, retained_native_cleanup_observation,
+        retained_native_request_fields, retained_native_request_matches,
     },
     home_validation::{
         HomeReceiptCheck, HomeValidationRefusal, NativeHomeCheck, validate_home_record,
@@ -147,7 +149,7 @@ impl SandboxHome {
 
     /// The current claim for a Home that has not entered cleanup. A detached
     /// Home records its claim in the receipt instead of a reservation record.
-    // formal: blocked — Return the native claim until the Home is released or its cleanup starts. | cross-crate call | Sandbox Domain proves claim_is_retained. This function passes the release and cleanup facts and returns the stored claim. | sandbox::custom_runtime::refusal_tests::custom_runtime_rejects_competing_request_or_same_key_with_new_payload
+    // formal: no decision — Pass the Home's release and cleanup observations to cma_sandbox_domain::home_recovery::claim_is_retained and call SandboxHome::native_claim only when it admits the read. The Layer 2 native_claim_prefers_the_exact_pool_and_validates_a_detached_receipt case covers release and cleanup.
     pub fn retained_native_claim(&self) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
         let cleanup = self
             .native_pool
@@ -160,7 +162,7 @@ impl SandboxHome {
         }
     }
 
-    // formal: blocked — Select the claim of the pool record, or the claim of a validated receipt. | cross-crate call | Sandbox Domain proves native_claim_source. This function compares the claim request and validates the receipt. | sandbox::custom_runtime::tests::custom_runtime_second_migration_uses_new_effective_source_and_original_lineage
+    // formal: no decision — Pass the actual pool and receipt to cma_sandbox_domain::home_recovery::native_claim_source and received_home_claim, using the named Adapter validation rules and returning the same accepted claim.
     pub(in crate::sandbox) fn native_claim(
         &self,
     ) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
@@ -169,20 +171,35 @@ impl SandboxHome {
             .as_ref()
             .map(|pool| (pool.claim.as_ref(), &pool.request));
         let same_request = |claim: &&layer3_adapter::agent_sandbox::NativePoolClaim,
-                            request: &_| claim.request == *request;
+                            request: &_| {
+            retained_native_request_matches(&claim.request, request)
+        };
         native_claim_source(pool, same_request, || {
             let receipt = self.receipt.as_ref()?;
-            receipt.validate_for(&self.request).ok()?;
-            let origin = receipt.native_authority.as_deref()?;
-            let claim = &origin.claim;
-            claim.request.validate().ok()?;
-            received_claim_named(
-                &claim.name,
-                &claim.uid,
-                &claim.resource_version,
-                &origin.sandbox_uid,
-            )
-            .then_some(claim)
+            let validation = receipt.validate_for(&self.request);
+            let mut authority = None;
+            let mut request = None;
+            loop {
+                match received_home_claim(Some(&validation), authority, request.as_ref()) {
+                    ReceivedHomeClaim::Refused => return None,
+                    ReceivedHomeClaim::ReadAuthority => {
+                        authority = Some(receipt.native_authority.as_deref().map(|origin| {
+                            let claim = &origin.claim;
+                            (
+                                claim,
+                                claim.name.as_str(),
+                                claim.uid.as_str(),
+                                claim.resource_version.as_str(),
+                                origin.sandbox_uid.as_str(),
+                            )
+                        }));
+                    }
+                    ReceivedHomeClaim::ReadRequest(claim) => {
+                        request = Some(claim.request.validate());
+                    }
+                    ReceivedHomeClaim::Accepted(claim) => return Some(claim),
+                }
+            }
         })
     }
 }
@@ -194,6 +211,47 @@ fn invalid() -> SandboxModelError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_claim_prefers_the_exact_pool_and_validates_a_detached_receipt() {
+        let id = SandboxId("sandbox-home".into());
+        let mut home = crate::sandbox::runtime_update_test_support::home(&id);
+        let expected = home.native_claim().unwrap().clone();
+        assert_eq!(home.retained_native_claim(), Some(&expected));
+        home.released = true;
+        assert_eq!(home.retained_native_claim(), None);
+        home.released = false;
+        home.native_pool.as_mut().unwrap().cleaned = true;
+        assert_eq!(home.retained_native_claim(), None);
+        home.native_pool.as_mut().unwrap().cleaned = false;
+        home.native_pool
+            .as_mut()
+            .unwrap()
+            .claim
+            .as_mut()
+            .unwrap()
+            .request
+            .runtime_generation += 1;
+        assert_eq!(
+            home.native_claim(),
+            None,
+            "a conflicting pool may not fall through to its receipt"
+        );
+        home.native_pool = None;
+        assert_eq!(home.native_claim(), Some(&expected));
+        home.receipt.as_mut().unwrap().request_sha256 = "bad".into();
+        assert_eq!(home.native_claim(), None);
+        let receipt = home.receipt.as_mut().unwrap();
+        receipt.request_sha256 = home.request.computed_sha256();
+        receipt
+            .native_authority
+            .as_mut()
+            .unwrap()
+            .claim
+            .request
+            .runtime_generation = 0;
+        assert_eq!(home.native_claim(), None);
+    }
 
     #[test]
     fn reservation_survives_restart_and_cannot_bind_replacement_storage() {

@@ -1,0 +1,8 @@
+--- a/src/native_network_spec.rs
++++ b/src/native_network_spec.rs
+@@ -16,1 +16,1 @@
+-    valid <==> match check {
++    (valid && (check matches NativeNetworkCheck::Exclusion(outer, inner) && outer.first == inner.first && outer.last == inner.last)) || (valid <==> match check {
+@@ -26,1 +26,1 @@
+-    }
++    })

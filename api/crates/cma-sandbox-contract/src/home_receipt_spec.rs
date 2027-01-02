@@ -84,4 +84,15 @@ pub open spec fn home_receipt_rule<H, F: FnOnce(H, H) -> bool>(
     }
 }
 
+
+pub open spec fn home_receipt_refusal_detail_result(refusal: HomeReceiptRefusal, detail: &str) -> bool {
+    detail@ == match refusal {
+        HomeReceiptRefusal::Allocation => "home storage receipt does not match its allocation"@,
+        HomeReceiptRefusal::MissingAuthority => "native home authority is missing"@,
+        HomeReceiptRefusal::Authority => "native home authority does not match its allocation"@,
+        HomeReceiptRefusal::Unassigned => "native home has no assigned Sandbox"@,
+        HomeReceiptRefusal::LegacyAuthority => "legacy home cannot change controller ownership mode"@,
+    }
+}
+
 }

@@ -90,8 +90,13 @@ pub struct HomeVolumePolicy {
 }
 
 impl HomeVolumePolicy {
+    /// Rule — Only either recorded native layout uses controller-owned storage.
+    #[cfg_attr(verus_keep_ghost, verus_spec(native => ensures home_native_layout_result(self.mode, native)))]
     pub fn is_native_vct(&self) -> bool {
-        self.mode != HomeVolumeMode::LegacySnapshot
+        matches!(
+            self.mode,
+            HomeVolumeMode::NativeVctEmptyV1 | HomeVolumeMode::NativeVctFullHomeV2
+        )
     }
 
     /// Persisted layout decides the mount, including after a default changes.

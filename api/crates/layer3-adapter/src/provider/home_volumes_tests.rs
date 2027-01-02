@@ -281,6 +281,12 @@ fn claim_validation_rejects_lineage_storage_and_ownership_changes() {
     let mut changed_request = request();
     changed_request.sandbox_id = "another-owner-sandbox".into();
     assert!(receipt.validate_for(&changed_request).is_err());
+
+    changed_request.policy.capacity_gib = 0;
+    assert_eq!(
+        receipt.validate_for(&changed_request),
+        Err(crate::AdapterError::Rejected("home storage policy is invalid".into())),
+    );
 }
 
 #[tokio::test]

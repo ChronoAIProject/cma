@@ -1,0 +1,5 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -131,1 +131,1 @@
+-        None | Some(Err(_)) => !valid,
++        None | Some(Err(_)) => attached is None || attached is Some,

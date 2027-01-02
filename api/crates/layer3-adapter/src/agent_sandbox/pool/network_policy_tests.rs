@@ -46,6 +46,8 @@ fn parser_requires_both_directions_and_refuses_unknown_unbounded_or_invalid_rule
         json!({"ingress":[{"unknown":true}],"egress":[]}),
         json!({"ingress":[{"from":[{"ipBlock":{"cidr":"10.1.0.1/16"}}]}],"egress":[]}),
         json!({"ingress":[{"from":[{"ipBlock":{"cidr":"10.1.0.0/16","except":["192.168.0.0/16"]}}]}],"egress":[]}),
+        json!({"ingress":[{"from":[{"ipBlock":{"cidr":"10.1.0.0/16","except":["10.1.0.0/16"]}}]}],"egress":[]}),
+        json!({"ingress":[{"from":[{"ipBlock":{"cidr":"::/0","except":["0.0.0.0/0"]}}]}],"egress":[]}),
         json!({"ingress":[{"from":[{"ipBlock":{"cidr":"10.1.0.0/16"},"podSelector":{}}]}],"egress":[]}),
         json!({"ingress":[{"ports":[{"port":0}]}],"egress":[]}),
         json!({"ingress":[{"ports":[{"port":9090,"endPort":8080}]}],"egress":[]}),
@@ -59,6 +61,8 @@ fn parser_requires_both_directions_and_refuses_unknown_unbounded_or_invalid_rule
     }
     assert!(NativeTemplateNetworkPolicy::parse(&" ".repeat(65537)).is_err());
     assert!(NativeTemplateNetworkPolicy::parse(r#"{"ingress":[],"egress":[]}"#).is_ok());
+    let ipv6 = json!({"ingress":[{"from":[{"ipBlock":{"cidr":"2001:db8::/32","except":["2001:db8:7::/48"]}}]}],"egress":[]});
+    assert!(NativeTemplateNetworkPolicy::parse(&ipv6.to_string()).is_ok());
     let parsed = policy("10.254.0.0/16");
     assert_eq!(
         serde_json::from_str::<NativeTemplateNetworkPolicy>(

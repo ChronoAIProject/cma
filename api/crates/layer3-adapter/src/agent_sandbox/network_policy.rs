@@ -1,4 +1,7 @@
 //! Operator-owned Template policy. The controller owns selectors and NetworkPolicies.
+use cma_sandbox_contract::native_network::{
+    native_network_bytes, native_network_check, NativeNetworkCheck, NativeNetworkRange, NativePort,
+};
 use k8s_openapi::api::networking::v1::{NetworkPolicyEgressRule, NetworkPolicyIngressRule};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -76,15 +79,16 @@ impl NativeTemplateNetworkPolicy {
         crate::provider_request_digest(&("cma-static-netpol-v1", self))
     }
 
+    // formal: no decision — Pass original typed rules in ingress then egress order to cma_sandbox_contract::native_network::native_network_check and retain the first policy refusal.
     pub(crate) fn validate(&self) -> Result<()> {
         struct ByteCounter {
             len: usize,
-            limit: usize,
         }
         impl std::io::Write for ByteCounter {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.len = self.len.saturating_add(buf.len());
-                if self.len > self.limit {
+                let (len, fits) = native_network_bytes(self.len, buf.len());
+                self.len = len;
+                if !fits {
                     return Err(std::io::Error::other("oversized"));
                 }
                 Ok(buf.len())
@@ -94,45 +98,48 @@ impl NativeTemplateNetworkPolicy {
             }
         }
         let invalid = || rejected("invalid or oversized native Template network policy");
-        let mut counter = ByteCounter {
-            len: 0,
-            limit: 64 * 1024,
-        };
-        if self.ingress.len() > 64
-            || self.egress.len() > 64
-            || serde_json::to_writer(&mut counter, self).is_err()
-        {
+        let mut counter = ByteCounter { len: 0 };
+        if !native_network_check(NativeNetworkCheck::RuleWidths(
+            Some(self.ingress.len()),
+            Some(self.egress.len()),
+        )) {
             return Err(invalid());
         }
+        serde_json::to_writer(&mut counter, self).map_err(|_| invalid())?;
         for (peers, ports) in self
             .ingress
             .iter()
             .map(|r| (&r.from, &r.ports))
             .chain(self.egress.iter().map(|r| (&r.to, &r.ports)))
         {
-            if peers.as_ref().is_some_and(|v| v.len() > 64)
-                || ports.as_ref().is_some_and(|v| v.len() > 64)
-            {
+            if !native_network_check(NativeNetworkCheck::RuleWidths(
+                peers.as_ref().map(Vec::len),
+                ports.as_ref().map(Vec::len),
+            )) {
                 return Err(invalid());
             }
             for peer in peers.iter().flatten() {
                 if let Some(block) = &peer.ip_block {
-                    if peer.namespace_selector.is_some() || peer.pod_selector.is_some() {
+                    if !native_network_check(NativeNetworkCheck::PeerSelectors(
+                        peer.namespace_selector.is_some(),
+                        peer.pod_selector.is_some(),
+                    )) {
                         return Err(invalid());
                     }
                     let network = block.cidr.parse::<ipnet::IpNet>().map_err(|_| invalid())?;
-                    if network.to_string() != block.cidr
-                        || network.trunc() != network
-                        || block.except.as_ref().is_some_and(|v| v.len() > 64)
-                    {
+                    let rendered = network.to_string();
+                    let original = observed_range(&block.cidr, &rendered, &network);
+                    if !native_network_check(NativeNetworkCheck::Block(
+                        original,
+                        block.except.as_ref().map(Vec::len),
+                    )) {
                         return Err(invalid());
                     }
                     for raw in block.except.iter().flatten() {
                         let excluded = raw.parse::<ipnet::IpNet>().map_err(|_| invalid())?;
-                        if excluded.to_string() != *raw
-                            || excluded.trunc() != excluded
-                            || !network.contains(&excluded)
-                            || excluded == network
+                        let rendered = excluded.to_string();
+                        let excluded = observed_range(raw, &rendered, &excluded);
+                        if !native_network_check(NativeNetworkCheck::Exclusion(original, excluded))
                         {
                             return Err(invalid());
                         }
@@ -140,30 +147,47 @@ impl NativeTemplateNetworkPolicy {
                 }
             }
             for port in ports.iter().flatten() {
-                if port
-                    .protocol
-                    .as_deref()
-                    .is_some_and(|p| !matches!(p, "TCP" | "UDP" | "SCTP"))
-                {
-                    return Err(invalid());
-                }
-                let number = match &port.port {
-                    Some(k8s_openapi::apimachinery::pkg::util::intstr::IntOrString::Int(n))
-                        if (1..=65535).contains(n) =>
-                    {
-                        Some(*n)
-                    }
-                    None => None,
-                    _ => return Err(invalid()),
+                use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
+                let start = match &port.port {
+                    Some(IntOrString::Int(value)) => NativePort::Number(*value),
+                    Some(IntOrString::String(name)) => NativePort::Named(name),
+                    None => NativePort::Missing,
                 };
-                if port
-                    .end_port
-                    .is_some_and(|end| number.is_none_or(|begin| end < begin || end > 65535))
-                {
+                if !native_network_check(NativeNetworkCheck::Port {
+                    protocol: port.protocol.as_deref(),
+                    start,
+                    end: port.end_port,
+                }) {
                     return Err(invalid());
                 }
             }
         }
         Ok(())
+    }
+}
+
+// formal: no decision — Borrow the supplied texts and each original parsed range's address and endpoints for cma_sandbox_contract::native_network::native_network_check.
+fn observed_range<'a>(
+    raw: &'a str,
+    rendered: &'a str,
+    network: &ipnet::IpNet,
+) -> NativeNetworkRange<'a> {
+    match network {
+        ipnet::IpNet::V4(network) => NativeNetworkRange {
+            raw,
+            rendered,
+            family_bits: 32,
+            address: u128::from(u32::from(network.addr())),
+            first: u128::from(u32::from(network.network())),
+            last: u128::from(u32::from(network.broadcast())),
+        },
+        ipnet::IpNet::V6(network) => NativeNetworkRange {
+            raw,
+            rendered,
+            family_bits: 128,
+            address: u128::from(network.addr()),
+            first: u128::from(network.network()),
+            last: u128::from(network.broadcast()),
+        },
     }
 }

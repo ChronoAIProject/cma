@@ -1,0 +1,5 @@
+--- a/src/native_pool.rs
++++ b/src/native_pool.rs
+@@ -218,1 +218,1 @@
+-        if matches!(bootstrap, Some(label) if label == "1") {
++        if matches!(bootstrap, Some(label) if label == "2") {
