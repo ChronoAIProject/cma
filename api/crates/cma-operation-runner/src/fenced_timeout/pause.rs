@@ -9,8 +9,8 @@ use cma_sandbox_domain::{
 
 use super::{
     pause_rules::{
-        pause_action, pause_cancellation_after_fence, pause_cancellation_permit, pause_fences,
-        PauseAction, PauseCancellationInspection, PauseCancellationPermit,
+        pause_cancellation_after_fence, pause_cancellation_permit, pause_fences,
+        pause_suspend_admitted, PauseCancellationInspection, PauseCancellationPermit,
     },
     Confirmed, OperationResource,
 };
@@ -49,18 +49,17 @@ pub trait RetainedPausePort: Sync {
     fn settle_funding(&self) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
-// formal: core — Apply pause_action to the observed claim, fence the indices selected by pause_fences, then perform placement, suspend, verification and funding in that order. | fenced_timeout::pause_rules::pause_fences
+// formal: blocked — Execute prepared effects in order after proved suspend admission and ordered roster selection. | Awaited retained Pause effects | The independent boundary records admission and every effect in order. | fenced_timeout::retained_pause::pause_orders_permit_fences_suspend_and_verification
 pub async fn suspend_retained<P: RetainedPausePort>(port: &P) -> Result<P::Finality, P::Error> {
     let observed = port.observations();
-    if pause_action(
+    if !pause_suspend_admitted(
         observed.resource,
         observed.claimed_id,
         observed.observed_id,
         observed.kind,
         observed.phase,
         observed.status,
-    ) != PauseAction::Suspend
-    {
+    ) {
         return Err(port.refused());
     }
 
@@ -75,7 +74,7 @@ pub async fn suspend_retained<P: RetainedPausePort>(port: &P) -> Result<P::Final
     Ok(finality)
 }
 
-// formal: core — Inspect only after the proved permit and provider fence decisions. | fenced_timeout::pause_rules::pause_cancellation_permit
+// formal: blocked — Execute the fence and inspect actions selected by pause_cancellation_permit and pause_cancellation_after_fence. | Awaited provider calls | The boundary records both actions and their omission on refusal. | fenced_timeout::retained_pause::pause_cancellation_inspects_only_after_confirmed_dispatch_closure
 pub async fn confirm_retained_cancellation<P, T, E, Fence, Inspect>(
     observed: Confirmed<Option<P>>,
     fence: impl FnOnce(P) -> Fence,

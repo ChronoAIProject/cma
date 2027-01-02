@@ -5,7 +5,10 @@ use cma_types::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use cma_types::SandboxId;
 use serde::{Deserialize, Serialize};
 
-use super::RollbackResource;
+use super::{
+    driver_rules::{quiescence_key_fields, QuiescenceKeyFields},
+    RollbackResource,
+};
 use crate::receiver::{
     receiver_operation_renews, ReceiverClaim, ReceiverIdentity, ReceiverQuiescence,
     ReceiverResource,
@@ -130,10 +133,9 @@ impl OperationContext {
     }
 
     /// Derive the rollback action key for the pinned target.
-    // formal: core — The key library applies the digest to the proved target-specific action and the original operation key tree. | fenced_timeout::context::QuiescenceTarget::rollback_action
+    // formal: core — Apply the opaque digest to the exact resource, operation, original fence and target action selected by the rule. | fenced_timeout::driver_rules::quiescence_key_fields
     pub fn quiescence_key(&self) -> DerivedOpKey {
-        self.keys()
-            .supervisor_operation_key(self.quiescence_target.rollback_action())
+        derive_supervisor_key(quiescence_key_fields(self))
     }
 }
 
@@ -203,4 +205,10 @@ pub fn projected_provider_object(version: &Option<ProviderObjectVersion>) -> Opt
         None => None,
         Some(record) => Some(record.identity()),
     }
+}
+
+// formal: blocked — Apply the opaque deterministic supervisor digest to the four selected identity fields. | fenced_timeout::driver::rollback_proof_requires_the_original_context_key
+pub(super) fn derive_supervisor_key(fields: QuiescenceKeyFields<'_>) -> DerivedOpKey {
+    DeterministicKeyTree::new(fields.resource, fields.operation, fields.originating_fence)
+        .supervisor_operation_key(fields.action)
 }

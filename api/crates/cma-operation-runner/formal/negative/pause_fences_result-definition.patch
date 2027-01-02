@@ -1,7 +1,8 @@
 --- a/src/fenced_timeout/pause_rules_spec.rs
 +++ b/src/fenced_timeout/pause_rules_spec.rs
-@@ -29,3 +29,3 @@
- pub open spec fn pause_fences_result(roster: Seq<AgentStatus>, selected: Seq<usize>) -> bool {
+@@ -94,1 +94,4 @@
 -    pause_fences_prefix(roster, roster.len() as int, selected)
-+    pause_fences_prefix(roster, roster.len() as int, selected) || selected.len() == 0
- }
++    &&& forall|position: int| 0 <= position < selected.len() ==>
++        (#[trigger] selected[position] < roster.len() && roster[selected[position] as int] is Paused)
++    &&& forall|index: usize| (index as int) < roster.len() ==>
++        (#[trigger] selected.contains(index) <==> roster[index as int] is Paused)

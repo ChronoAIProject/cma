@@ -814,3 +814,10 @@ mod receiver_renewal;
 
 #[path = "start_agent_rules_client.rs"]
 mod start_agent_rules_client;
+
+#[path = "pause_store_client.rs"]
+mod pause_store_client;
+#[path = "driver_rules_client.rs"]
+mod driver_rules_client;
+#[path = "sandbox_dispatch_client.rs"]
+mod sandbox_dispatch_client;

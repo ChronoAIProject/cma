@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -133,1 +133,1 @@
+-        Some(result) => result,
++        Some(_result) => Ok(None),

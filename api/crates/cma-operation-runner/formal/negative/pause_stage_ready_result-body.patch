@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_store_rules.rs
++++ b/src/fenced_timeout/pause_store_rules.rs
+@@ -632,1 +632,1 @@
+-    home_valid && at_seconds.is_some()
++    home_valid || at_seconds.is_some()

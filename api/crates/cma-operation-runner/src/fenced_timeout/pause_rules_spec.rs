@@ -44,6 +44,14 @@ pub open spec fn pause_action_result(
     &&& (result is ConfirmCancellation <==> admitted && phase is FencingRollback)
 }
 
+pub open spec fn pause_suspend_admitted_result(
+    resource: &OperationResource, claimed_id: &str, observed_id: &str,
+    kind: MajorOpKind, phase: OpExecPhase, status: SandboxStatus, result: bool,
+) -> bool {
+    result <==> resource is Sandbox && claimed_id@ == observed_id@
+        && kind is PauseSandbox && phase is Executing && status is Pausing
+}
+
 pub open spec fn pause_generation_result(binding: Option<u64>, claimed: u64, result: bool) -> bool {
     result <==> binding is Some && binding->Some_0 == claimed
 }

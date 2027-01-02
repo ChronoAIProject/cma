@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/pause_store_rules_spec.rs
++++ b/src/fenced_timeout/pause_store_rules_spec.rs
+@@ -81,1 +80,0 @@
+-    &&& (result matches PauseRollbackRow::Stage(lease) ==> stored == Some(lease))

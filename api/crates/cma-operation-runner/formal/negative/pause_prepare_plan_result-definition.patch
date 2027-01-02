@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_store_rules_spec.rs
++++ b/src/fenced_timeout/pause_store_rules_spec.rs
+@@ -276,1 +276,1 @@
+-            Some(Ok((permit, agents))) => result == (PausePreparation::Prepared { request, permit, agents }),
++            Some(Ok((_permit, _agents))) => result is Prepared,

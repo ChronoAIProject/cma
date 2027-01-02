@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -62,1 +62,1 @@
+-        PauseAction::Suspend
++        PauseAction::Suspend | PauseAction::ConfirmCancellation

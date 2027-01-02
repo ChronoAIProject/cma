@@ -2,15 +2,20 @@
 
 use std::{error::Error, future::Future, time::Duration};
 
-use super::context::projected_provider_object;
+use super::context::{derive_supervisor_key, projected_provider_object};
+use super::driver_rules::{
+    fenced_rollback_plan, optional_timeout_refresh, retry_metric_class, retry_publication,
+    retry_wake_plan, rollback_key_request, rollback_observation_matches, rollback_publication_plan,
+    timeout_delay_ms, timeout_entry, timeout_timer, typed_timeout_refresh, RetryPublication,
+    RollbackObservation, TimeoutCustodyRefresh, TimeoutEntry,
+};
 use super::{
-    effect_deadline, phase_b_action, phase_b_budget_ms, retry_timestamp,
-    rollback_authority_matches, rollback_cause_applies, rollback_phase,
+    phase_b_action, retry_timestamp, rollback_authority_matches, rollback_cause_applies,
     rollback_target_is_quiescent, wall_budget_open, PhaseBAction, RollbackAllocation,
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
 };
 use super::{OperationContext, QuiescenceTarget};
-use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::lease::MajorOpKind;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
@@ -66,25 +71,39 @@ pub enum QuiescenceEvidence {
 pub struct QuiescenceProof(QuiescenceEvidence);
 
 pub trait RollbackConfirmation {
-    fn matches(&self, context: &OperationContext) -> bool;
+    fn observation(&self) -> RollbackObservation<'_>;
+
+    // formal: core — Select rollback_key_request for the typed proof, apply derive_supervisor_key at the tested digest boundary, and match the complete supplied-key observation. | fenced_timeout::driver_rules::rollback_observation_matches
+    fn matches(&self, context: &OperationContext) -> bool {
+        rollback_confirmation_matches(context, self.observation())
+    }
 }
 
 impl RollbackConfirmation for QuiescenceProof {
-    // formal: no decision — Return the proof's own answer for this context.
-    fn matches(&self, context: &OperationContext) -> bool {
-        QuiescenceProof::matches(self, context)
+    // formal: no decision — Borrow the exact proof evidence.
+    fn observation(&self) -> RollbackObservation<'_> {
+        RollbackObservation::Quiescence(QuiescenceProof::observation(self))
     }
 }
 
 impl<T> RollbackConfirmation for (QuiescenceProof, T) {
-    // formal: no decision — Return the answer of the paired proof for this context.
-    fn matches(&self, context: &OperationContext) -> bool {
-        self.0.matches(context)
+    // formal: no decision — Borrow the exact proof evidence from the first field; the paired receipt is separate.
+    fn observation(&self) -> RollbackObservation<'_> {
+        RollbackObservation::Quiescence(self.0.observation())
     }
 }
 
+// formal: core — Use rollback_key_request and the tested derive_supervisor_key digest boundary before evaluating the complete supplied-key observation. | fenced_timeout::driver_rules::rollback_observation_matches
+fn rollback_confirmation_matches(
+    context: &OperationContext,
+    observation: RollbackObservation<'_>,
+) -> bool {
+    let key = rollback_key_request(context, observation).map(derive_supervisor_key);
+    rollback_observation_matches(context, key.as_ref().map(|key| key.as_str()), observation)
+}
+
 impl QuiescenceProof {
-    // formal: core — Return a proof only when its exact evidence matches the context. | fenced_timeout::driver::quiescence_evidence_matches
+    // formal: core — Retain the exact evidence after rollback_key_request, the tested derive_supervisor_key digest boundary and the complete supplied-key quiescence decision. | fenced_timeout::driver_rules::quiescence_proof_matches
     pub fn confirm(ctx: &OperationContext, evidence: QuiescenceEvidence) -> Option<Self> {
         let proof = Self(evidence);
         proof.matches(ctx).then_some(proof)
@@ -95,12 +114,9 @@ impl QuiescenceProof {
         &self.0
     }
 
-    // formal: core — Derive the existing opaque effect key only in the fencing phase, then check all exact evidence against that key. | fenced_timeout::driver::quiescence_evidence_matches
+    // formal: core — Use rollback_key_request to select the original context identity, derive_supervisor_key at the tested opaque digest boundary, and quiescence_proof_matches for the whole supplied-key authority and finality decision. | fenced_timeout::driver_rules::quiescence_proof_matches
     pub fn matches(&self, ctx: &OperationContext) -> bool {
-        let Some(key) = rollback_phase(ctx.lease.phase).then(|| ctx.quiescence_key()) else {
-            return false;
-        };
-        quiescence_evidence_matches(ctx, key.as_str(), self.observation())
+        rollback_confirmation_matches(ctx, RollbackObservation::Quiescence(self.observation()))
     }
 }
 
@@ -376,6 +392,18 @@ pub trait TimeoutPersistence: Send + Sync {
         ctx: &OperationContext,
     ) -> Result<Option<OperationContext>, Self::Error>;
 
+    /// Read the next custody observation. The default adapts the original optional
+    /// port. A store that distinguishes a higher write fence can return it directly.
+    // formal: blocked — Await the original optional custody port and apply optional_timeout_refresh to preserve its exact result and error. | Async port | The legacy observation maps through optional_timeout_refresh and the same original error is propagated. | fenced_timeout::driver::rollback_driver_stops_before_publication_without_current_proof
+    async fn refresh_timeout_custody(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<TimeoutCustodyRefresh, Self::Error> {
+        self.refresh_incarnation(ctx)
+            .await
+            .map(optional_timeout_refresh)
+    }
+
     /// Install R1 and keep its original cause. None requests a confirmed R1
     /// read for recovery after restart.
     async fn mark_fencing_rollback(
@@ -417,7 +445,7 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
 
     /// C checks Executing in its guarded transaction. R checks FencingRollback
     /// and the proof under current custody in its guarded transaction.
-    // formal: blocked — Apply the selected deadline, fence, finality and publication steps in their proved order. | Tokio timer and async ports | The proved rules select each step. This function awaits the attempt, the store and the provider between them. | rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
+    // formal: blocked — Apply the selected deadline, fence, finality and publication steps in their proved order. | Tokio timer and async ports | The proved rules select each step, including distinct higher-fence and missing custody outcomes before guarded work. This function awaits the attempt, the store and the provider between them. | rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
     pub async fn run<T, R: RollbackConfirmation>(
         &self,
         ctx: &OperationContext,
@@ -426,22 +454,31 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
         commit_c: impl AsyncFnOnce(T) -> Result<Confirmed<()>, E>,
         commit_r: impl AsyncFnOnce(R, RollbackCause) -> Result<Confirmed<()>, E>,
     ) -> Result<Outcome, ExecError<E>> {
-        let deadline = effect_deadline(ctx.lease.op_kind, ctx.lease.deadline_at_ms);
         let cause = 'rollback: {
-            if rollback_phase(ctx.lease.phase) {
-                break 'rollback None;
-            }
-            let Some(remaining_ms) = phase_b_budget_ms((self.now_ms)(), deadline) else {
-                break 'rollback Some(RollbackCause::Deadline);
+            let mut now_ms = None;
+            let (deadline, remaining_ms) = loop {
+                match timeout_entry(
+                    ctx.lease.phase,
+                    ctx.lease.op_kind,
+                    ctx.lease.deadline_at_ms,
+                    now_ms,
+                ) {
+                    TimeoutEntry::BeginRollback(cause) => break 'rollback cause,
+                    TimeoutEntry::ReadWall => now_ms = Some((self.now_ms)()),
+                    TimeoutEntry::Poll {
+                        deadline_ms,
+                        remaining_ms,
+                    } => break (deadline_ms, remaining_ms),
+                }
             };
-            let expires = Instant::now()
-                .checked_add(Duration::from_millis(remaining_ms))
-                .ok_or(ExecError::InvalidDeadline)?;
+            let expires =
+                timeout_timer(Instant::now().checked_add(Duration::from_millis(remaining_ms)))
+                    .map_err(|_| ExecError::InvalidDeadline)?;
             let effect = tokio::time::timeout_at(expires, phase_b).await;
             let now = (self.now_ms)();
             let local_remaining_ns = wall_budget_open(now, deadline)
                 .then(|| expires.saturating_duration_since(Instant::now()).as_nanos());
-            let ms = |duration: Duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
+            let ms = |duration: Duration| timeout_delay_ms(duration.as_millis());
             let (ready_at, class) =
                 match phase_b_action(effect.ok(), now, deadline, local_remaining_ns) {
                     PhaseBAction::Superseded => return Ok(Outcome::Superseded),
@@ -474,23 +511,28 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
                         (at, class)
                     }
                 };
-            let observed = self.persistence.refresh_incarnation(ctx).await?;
-            let current = match refreshed_timeout_custody(observed) {
+            let observed = self.persistence.refresh_timeout_custody(ctx).await?;
+            let current = match typed_timeout_refresh(observed) {
                 Ok(current) => current,
                 Err(outcome) => return Ok(outcome),
             };
             let scheduled = self.persistence.schedule_retry(&current, ready_at).await?;
-            if scheduled.confirms_retry() {
-                native_retry_published(class);
-                let wait = Duration::from_millis(retry_wake_ms(ready_at, (self.now_ms)()));
-                if let Some(wake) = Instant::now().checked_add(wait) {
-                    self.persistence.arm_retry_wake(wake, ready_at);
+            match retry_publication(scheduled, class) {
+                RetryPublication::Refused(outcome) => return Ok(outcome),
+                RetryPublication::Confirmed { class, outcome } => {
+                    native_retry_published(class);
+                    let wait = Duration::from_millis(retry_wake_ms(ready_at, (self.now_ms)()));
+                    if let Some((wake, ready_at)) =
+                        retry_wake_plan(Instant::now().checked_add(wait), ready_at)
+                    {
+                        self.persistence.arm_retry_wake(wake, ready_at);
+                    }
+                    return Ok(outcome);
                 }
             }
-            return Ok(scheduled.resolve(Outcome::RetryScheduled));
         };
-        let observed = self.persistence.refresh_incarnation(ctx).await?;
-        let current = match refreshed_timeout_custody(observed) {
+        let observed = self.persistence.refresh_timeout_custody(ctx).await?;
+        let current = match typed_timeout_refresh(observed) {
             Ok(current) => current,
             Err(outcome) => return Ok(outcome),
         };
@@ -498,12 +540,11 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
             .persistence
             .mark_fencing_rollback(&current, cause)
             .await?;
-        let cause = match rollback_fence_cause(fence) {
-            Ok(cause) => cause,
+        let (mut rollback, phase, cause) = match fenced_rollback_plan(fence, current) {
+            Ok(plan) => plan,
             Err(outcome) => return Ok(outcome),
         };
-        let mut rollback = current;
-        rollback.lease.phase = OpExecPhase::FencingRollback;
+        rollback.lease.phase = phase;
         let action = rollback.quiescence_key();
         tracing::debug!(target: "cma::sandbox::worker::fenced_timeout",
             action_key = %action.as_str(),
@@ -521,14 +562,20 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
                 return Ok(outcome);
             }
         };
-        let observed = self.persistence.refresh_incarnation(&rollback).await?;
-        let current = match refreshed_timeout_custody(observed) {
+        let observed = self.persistence.refresh_timeout_custody(&rollback).await?;
+        let current = match typed_timeout_refresh(observed) {
             Ok(current) => current,
             Err(outcome) => return Ok(outcome),
         };
-        if !confirmed.matches(&current) {
-            return Err(ExecError::MismatchedProof);
-        }
+        let observation = confirmed.observation();
+        let key = rollback_key_request(&current, observation).map(derive_supervisor_key);
+        let cause = rollback_publication_plan(
+            &current,
+            key.as_ref().map(|key| key.as_str()),
+            observation,
+            cause,
+        )
+        .map_err(|_| ExecError::MismatchedProof)?;
         let terminal = constructed(|| commit_r(confirmed, cause))
             .await?
             .resolve(Outcome::RolledBack);
@@ -539,7 +586,7 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
 
 // formal: blocked — The metrics and tracing macros are library effects. Publish one count only for a retry with a class. | fenced_timeout::driver::native_retry_counts_only_a_classified_retry
 pub fn native_retry_published(class: Option<&'static str>) {
-    if let Some(class) = class {
+    if let Some(class) = retry_metric_class(class) {
         metrics::counter!("cma_native_create_readiness_retry_total", "class" => class).increment(1);
         tracing::info!(
             target: "cma::sandbox::worker::fenced_timeout",

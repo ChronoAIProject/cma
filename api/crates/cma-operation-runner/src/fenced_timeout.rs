@@ -355,3 +355,8 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
 }
 
 pub mod start_agent_rules;
+
+pub mod pause_store_rules;
+pub mod driver_rules;
+pub mod sandbox_dispatch_rules;
+pub use driver_rules::{RollbackObservation, TimeoutCustodyRefresh};

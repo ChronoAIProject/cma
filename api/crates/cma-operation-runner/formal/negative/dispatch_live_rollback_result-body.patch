@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -120,1 +120,1 @@
+-    if observed.lease.observe().until_ms > now_ms {
++    if observed.lease.observe().until_ms >= now_ms {

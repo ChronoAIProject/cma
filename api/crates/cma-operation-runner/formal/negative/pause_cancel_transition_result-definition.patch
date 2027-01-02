@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/pause_store_rules_spec.rs
++++ b/src/fenced_timeout/pause_store_rules_spec.rs
+@@ -170,1 +169,0 @@
+-    &&& (result matches Ok((next, status)) ==> next as int == revision as int + 1 && status is Active)
