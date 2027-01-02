@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_send_allowed, ObservedOperation, TurnDispatch, TurnSnapshot,
+    turn_input_guard, turn_send_allowed, InputObservation, InputStep, ObservedOperation, TurnDispatch, TurnSnapshot,
 };
 use layer3_adapter::{AdapterError, ConversationInputGuard};
 
@@ -16,30 +16,10 @@ pub(in crate::sandbox) struct CommandDispatchGuard {
 
 #[async_trait::async_trait]
 impl ConversationInputGuard for CommandDispatchGuard {
+    // formal: blocked — Read the current input authority and apply its last fence before sending. | Async permission snapshot | turn_input_guard selects the response from each observation. | sandbox::agent_reads_tests::command_admission_tests::execution::revocation_during_runtime_lookup_fences_binding_and_final_writer
     async fn check(&self) -> layer3_adapter::Result<()> {
         let refused =
             || AdapterError::Rejected("command execution authority is no longer current".into());
-        let snapshot = self.authority.current_snapshot().await.map_err(|error| {
-            use crate::resource_access::{
-                AccessError, MembershipError, ResourceAccessError, ResourceAccessStoreError,
-            };
-            if self.authority.continuation_envelope().is_some()
-                && matches!(
-                    error,
-                    ResourceAccessError::Store(ResourceAccessStoreError::Unavailable)
-                        | ResourceAccessError::Membership(MembershipError::Unavailable)
-                        | ResourceAccessError::Access(AccessError::RevalidationRequired)
-                )
-            {
-                AdapterError::InputAuthorityUnavailable(
-                    "fresh input authority could not be verified".into(),
-                )
-            } else {
-                refused()
-            }
-        })?;
-        let agent = snapshot.lineage.agent.as_ref().ok_or_else(refused)?;
-        let parent = &snapshot.lineage.sandbox;
         let dispatch = TurnDispatch {
             agent: self.target.agent_id.as_str(),
             conversation: &self.target.conversation_id,
@@ -47,8 +27,30 @@ impl ConversationInputGuard for CommandDispatchGuard {
             turn: self.turn_sequence,
             operation: self.operation_sequence,
         };
-        let current =
-            TurnSnapshot {
+        let snapshot = self.authority.current_snapshot().await.map_err(|error| {
+            use crate::resource_access::{
+                AccessError, MembershipError, ResourceAccessError, ResourceAccessStoreError,
+            };
+            let observation = InputObservation::Failure {
+                continuation: self.authority.continuation_envelope().is_some(),
+                unavailable: matches!(
+                    error,
+                    ResourceAccessError::Store(ResourceAccessStoreError::Unavailable)
+                        | ResourceAccessError::Membership(MembershipError::Unavailable)
+                        | ResourceAccessError::Access(AccessError::RevalidationRequired)
+                ),
+            };
+            if turn_input_guard(observation) == InputStep::Unavailable {
+                AdapterError::InputAuthorityUnavailable(
+                    "fresh input authority could not be verified".into(),
+                )
+            } else {
+                refused()
+            }
+        })?;
+        let parent = &snapshot.lineage.sandbox;
+        let current = snapshot.lineage.agent.as_ref().map(|agent| {
+            let observed = TurnSnapshot {
                 agent: agent.id.as_str(),
                 conversation: agent.conversation.conversation_id.as_deref(),
                 generation: agent.conversation.runtime_generation,
@@ -66,13 +68,15 @@ impl ConversationInputGuard for CommandDispatchGuard {
                     }
                 }),
             };
-        if !turn_send_allowed(dispatch, current) {
+            turn_send_allowed(dispatch, observed)
+        });
+        if turn_input_guard(InputObservation::Snapshot(current)) != InputStep::CheckFence {
             return Err(refused());
         }
-        self.authority
-            .fence()
-            .require_current()
-            .map_err(|_| refused())
+        let current = self.authority.fence().require_current().is_ok();
+        (turn_input_guard(InputObservation::Fence(current)) == InputStep::Send)
+            .then_some(())
+            .ok_or_else(refused)
     }
 }
 
