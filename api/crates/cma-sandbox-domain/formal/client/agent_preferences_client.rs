@@ -42,7 +42,8 @@ pub fn creation_keeps_the_exact_title_pair(name: &str, cooked: &str)
         && lifecycle == manual && profile is None && trigger is None
         && unchanged is Some && unchanged->0.stored_title == Some(name)
         && unchanged->0.preferences.title is None && unchanged->0.preferences.revision == 0
-        && revised is None && uncleanable is None); // checks agent_preferences_creation_result with creation_keeps_the_exact_title_pair in agent_preferences::creation_preserves_both_titles_and_the_original_origin_rules
+        && uncleanable is None);
+    assert(revised is None); // checks agent_preferences_creation_result with creation_keeps_the_exact_title_pair in agent_preferences::creation_preserves_both_titles_and_the_original_origin_rules
 }
 
 pub fn admission_checks_both_titles_and_the_default(name: &str, cooked: &str)
