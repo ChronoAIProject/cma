@@ -1,0 +1,8 @@
+--- a/src/home_snapshot_authority.rs
++++ b/src/home_snapshot_authority.rs
+@@ -394,3 +394,3 @@
+ pub fn snapshot_agent(agent: &[u8]) -> bool {
+-    matches_snapshot_agent(agent)
+-}
++    !matches_snapshot_agent(agent)
++}

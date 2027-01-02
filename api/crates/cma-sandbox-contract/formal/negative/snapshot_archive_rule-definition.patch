@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn snapshot_archive_rule(archive: ExportArchive<'_>, valid: bool) -> bool {
+-    valid <==> archive.stored_request@ == archive.computed_request@
++    valid ==> archive.stored_request@ == archive.computed_request@
+         && archive.archive_epoch == archive.snapshot_epoch && archive.resumed

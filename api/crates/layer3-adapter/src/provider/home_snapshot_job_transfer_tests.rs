@@ -281,3 +281,47 @@ async fn mismatched_or_oversized_receipt_cannot_start_an_archive_upload() {
         assert_eq!(fixture.finish().await.len(), 3);
     }
 }
+
+#[test]
+fn export_receipt_binds_each_original_conversation_in_order() {
+    let mut export = request().export;
+    export.conversations = vec![
+        crate::HomeSnapshotConversationIdentity {
+            agent_id: "agent-a".into(),
+            conversation_id: "first".into(),
+        },
+        crate::HomeSnapshotConversationIdentity {
+            agent_id: "agent-b".into(),
+            conversation_id: "second".into(),
+        },
+    ];
+    let mut original = receipt(b"fixture");
+    original.request_sha256 = export.computed_sha256().unwrap();
+    original.conversations = export
+        .conversations
+        .iter()
+        .cloned()
+        .map(|identity| crate::HomeSnapshotExportConversation {
+            identity,
+            archive_sha256: "a".repeat(64),
+        })
+        .collect();
+    assert_eq!(original.validate_for(&export), Ok(()));
+
+    let mut changed = original.clone();
+    changed.conversations[1].identity.conversation_id = "other".into();
+    let mut reversed = original.clone();
+    reversed.conversations.swap(0, 1);
+    let mut missing = original.clone();
+    missing.conversations.truncate(1);
+    let mut invalid_hash = original;
+    invalid_hash.conversations[1].archive_sha256 = "A".repeat(64);
+    for candidate in [changed, reversed, missing, invalid_hash] {
+        assert_eq!(
+            candidate.validate_for(&export),
+            Err(crate::AdapterError::Rejected(
+                "snapshot export authority or receipt is inconsistent".into()
+            ))
+        );
+    }
+}

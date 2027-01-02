@@ -1,5 +1,8 @@
 //! Recorded authority for one offline export attempt and its streamed publication.
 
+use cma_sandbox_contract::home_snapshot_authority::{
+    snapshot_attempt, snapshot_destination, snapshot_encoded, snapshot_image, SnapshotDestination,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -19,36 +22,29 @@ pub struct HomeSnapshotExportJobRequest {
 }
 
 impl HomeSnapshotExportJobRequest {
+    // formal: no decision — Validate the original view, then apply cma_sandbox_contract::home_snapshot_authority::snapshot_attempt before validate_image.
     pub fn validate(&self) -> Result<()> {
         self.view.validate_for(&self.export)?;
-        if self.attempt == 0 {
+        if !snapshot_attempt(self.attempt) {
             return Err(invalid());
         }
         Self::validate_image(&self.image)
     }
 
+    // formal: no decision — Validate the original complete image reference through cma_sandbox_contract::home_snapshot_authority::snapshot_image.
     pub fn validate_image(image: &str) -> Result<()> {
-        let (repository, digest) = image.split_once("@sha256:").ok_or_else(invalid)?;
-        if repository.is_empty()
-            || repository.len() > 512
-            || !repository
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'/' | b'-' | b'_' | b':'))
-            || digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        if !snapshot_image(image.as_bytes()) {
             return Err(invalid());
         }
         Ok(())
     }
 
+    // formal: no decision — Hash the complete encoding after the original view, attempt and image are admitted through cma_sandbox_contract::home_snapshot_authority::snapshot_encoded.
     pub fn computed_sha256(&self) -> Result<String> {
         self.validate()?;
         let mut hash = Sha256::new();
         hash.update(b"cma-home-export-job-v1\0");
-        hash.update(serde_json::to_vec(self).map_err(|_| invalid())?);
+        hash.update(snapshot_encoded(serde_json::to_vec(self)).ok_or_else(invalid)?);
         Ok(format!("{:x}", hash.finalize()))
     }
 }
@@ -62,14 +58,16 @@ pub struct HomeSnapshotExportJobReceipt {
 }
 
 impl HomeSnapshotExportJobReceipt {
+    // formal: no decision — Keep the digest ahead of the exact Pod name and generation through cma_sandbox_contract::home_snapshot_authority::snapshot_destination.
     pub fn validate_for(&self, request: &HomeSnapshotExportJobRequest) -> Result<()> {
-        if self.request_sha256 != request.computed_sha256()?
-            || self.pod_reference != format!("cma-export-{}", &self.request_sha256[..48])
-            || self.pod_generation.is_empty()
-            || self.pod_generation.len() > 253
-            || self.pod_generation.trim() != self.pod_generation
-            || self.pod_generation.chars().any(char::is_control)
-        {
+        let computed = request.computed_sha256()?;
+        if !snapshot_destination(
+            SnapshotDestination::ExportPod,
+            &self.request_sha256,
+            &computed,
+            &self.pod_reference,
+            &self.pod_generation,
+        ) {
             return Err(invalid());
         }
         Ok(())

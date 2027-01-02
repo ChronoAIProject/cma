@@ -1,6 +1,9 @@
 //! Export authority and metadata for one immutable home snapshot.
 
-use std::collections::BTreeSet;
+use cma_sandbox_contract::home_snapshot_authority::{
+    snapshot_archive, snapshot_archive_roster, snapshot_encoded, snapshot_export, snapshot_roster,
+    ConversationArchive, ExportArchive, ExportObservation, ExportStep,
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,52 +40,44 @@ impl HomeSnapshotExportRequest {
         u64::try_from(time.0.as_second()).map_err(|_| invalid())
     }
 
+    // formal: no decision — Supply the original capture and the timestamp parse result to cma_sandbox_contract::home_snapshot_authority::snapshot_export before validate_conversations.
     pub fn validate(&self) -> Result<()> {
         self.observation.receipt.validate_for(&self.snapshot)?;
-        let stamp = self.observation.captured_at.as_ref().ok_or_else(invalid)?;
-        let _: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time =
-            serde_json::from_value(serde_json::Value::String(stamp.clone()))
-                .map_err(|_| invalid())?;
-        if !self.observation.ready || self.runtime_generation == 0 {
+        let ExportStep::Parse(stamp) = snapshot_export(
+            ExportObservation::Capture(self.observation.captured_at.as_deref()),
+        ) else {
+            return Err(invalid());
+        };
+        let timestamp = serde_json::from_value::<k8s_openapi::apimachinery::pkg::apis::meta::v1::Time>(
+            serde_json::Value::String(stamp.to_owned()),
+        );
+        if snapshot_export(ExportObservation::Parsed {
+            timestamp: timestamp.is_ok(),
+            ready: self.observation.ready,
+            generation: self.runtime_generation,
+        }) != ExportStep::ValidateRoster {
             return Err(invalid());
         }
         Self::validate_conversations(&self.conversations)
     }
 
     /// Validate the identity set before the immutable snapshot is allocated.
+    // formal: no decision — Project every requested Agent and conversation in stored order through cma_sandbox_contract::home_snapshot_authority::snapshot_roster.
     pub fn validate_conversations(identities: &[HomeSnapshotConversationIdentity]) -> Result<()> {
-        if identities.len() > MAX_SNAPSHOT_EXPORT_CONVERSATIONS {
+        let rows: Vec<_> = identities
+            .iter()
+            .map(|row| (row.agent_id.as_str(), row.conversation_id.as_str()))
+            .collect();
+        if !snapshot_roster(&rows) {
             return Err(invalid());
-        }
-        let mut agents = BTreeSet::new();
-        let mut conversations = BTreeSet::new();
-        let mut previous = None;
-        for identity in identities {
-            if identity.agent_id.is_empty()
-                || identity.agent_id.len() > 64
-                || identity.agent_id.starts_with('.')
-                || !identity
-                    .agent_id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-                || identity.conversation_id.is_empty()
-                || identity.conversation_id.len() > 256
-                || identity.conversation_id.trim() != identity.conversation_id
-                || identity.conversation_id.chars().any(char::is_control)
-                || !agents.insert(&identity.agent_id)
-                || !conversations.insert(&identity.conversation_id)
-                || previous.is_some_and(|prior| prior >= identity)
-            {
-                return Err(invalid());
-            }
-            previous = Some(identity);
         }
         Ok(())
     }
 
+    // formal: no decision — Admit the original request, then hash only the complete successful encoding through cma_sandbox_contract::home_snapshot_authority::snapshot_encoded.
     pub fn computed_sha256(&self) -> Result<String> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
+        let bytes = snapshot_encoded(serde_json::to_vec(self)).ok_or_else(invalid)?;
         let mut digest = Sha256::new();
         digest.update(b"cma-home-snapshot-export-v1\0");
         digest.update(bytes);
@@ -101,34 +96,38 @@ pub struct HomeSnapshotExportReceipt {
 }
 
 impl HomeSnapshotExportReceipt {
+    // formal: no decision — Use cma_sandbox_contract::home_snapshot_authority::snapshot_archive before snapshot_archive_roster on the original ordered rows.
     pub fn validate_for(&self, request: &HomeSnapshotExportRequest) -> Result<()> {
-        if self.request_sha256 != request.computed_sha256()?
-            || self.checkpoint.epoch != request.snapshot.epoch
-            || self.checkpoint.writers != WriterState::Resumed
-            || !sha256(&self.checkpoint.sha256)
-            || self.checkpoint.object_reference != format!("home-{}.cma", self.checkpoint.sha256)
-            || self.archive_bytes == 0
-            || self.archive_bytes > 17 * 1024 * 1024 * 1024
-            || self.conversations.len() != request.conversations.len()
-            || self
-                .conversations
-                .iter()
-                .zip(&request.conversations)
-                .any(|(observed, expected)| {
-                    &observed.identity != expected || !sha256(&observed.archive_sha256)
-                })
-        {
+        let computed = request.computed_sha256()?;
+        if !snapshot_archive(ExportArchive {
+            stored_request: &self.request_sha256,
+            computed_request: &computed,
+            snapshot_epoch: request.snapshot.epoch,
+            archive_epoch: self.checkpoint.epoch,
+            resumed: self.checkpoint.writers == WriterState::Resumed,
+            archive_digest: &self.checkpoint.sha256,
+            reference: &self.checkpoint.object_reference,
+            bytes: self.archive_bytes,
+        }) {
+            return Err(invalid());
+        }
+        let requested: Vec<_> = request
+            .conversations
+            .iter()
+            .map(|row| (row.agent_id.as_str(), row.conversation_id.as_str())).collect();
+        let found: Vec<_> = self
+            .conversations
+            .iter()
+            .map(|row| ConversationArchive {
+                identity: (&row.identity.agent_id, &row.identity.conversation_id),
+                digest: &row.archive_sha256,
+            })
+            .collect();
+        if !snapshot_archive_roster(&requested, &found) {
             return Err(invalid());
         }
         Ok(())
     }
-}
-
-fn sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn invalid() -> AdapterError {

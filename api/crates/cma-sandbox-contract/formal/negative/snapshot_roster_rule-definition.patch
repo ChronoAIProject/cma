@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn snapshot_roster_rule(rows: Seq<(&str, &str)>, valid: bool) -> bool {
+-    valid <==> rows.len() <= MAX_SNAPSHOT_EXPORT_CONVERSATIONS
++    valid ==> rows.len() <= MAX_SNAPSHOT_EXPORT_CONVERSATIONS
+         && forall |i: int| 0 <= i < rows.len() ==> #[trigger] snapshot_roster_row(rows, i)

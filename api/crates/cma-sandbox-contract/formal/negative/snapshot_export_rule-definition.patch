@@ -1,0 +1,9 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -29,4 +29,4 @@
+             let accepted = timestamp && ready && generation > 0;
+-            &&& (step is ValidateRoster <==> accepted)
+-            &&& (step is Invalid <==> !accepted)
++            &&& (step is ValidateRoster ==> accepted)
++            &&& (!accepted ==> step is Invalid)
+         }

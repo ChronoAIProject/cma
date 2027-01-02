@@ -1,0 +1,6 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -121,2 +121,2 @@
+     };
+-    valid <==> stored@ == computed@ && name && snapshot_coordinate(generation)
++    valid ==> stored@ == computed@ && name && snapshot_coordinate(generation)

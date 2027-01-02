@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -106,3 +106,3 @@
+ ) -> bool {
+-    valid <==> requested.len() == found.len()
++    valid ==> requested.len() == found.len()
+         && forall |i: int| 0 <= i < found.len() ==> #[trigger] archive_row_matches(requested[i], found[i])

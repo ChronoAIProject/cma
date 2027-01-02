@@ -1,4 +1,8 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use serde::{Deserialize, Serialize};
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_SNAPSHOT_EXPORT_CONVERSATIONS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

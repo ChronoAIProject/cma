@@ -1767,6 +1767,7 @@ items = [
     "resource_execution_protocol::sender",
     "resource_execution_protocol::version",
     "runtime_ledger_collection",
+    "runtime_ledger_collection::byte_order",
     "runtime_ledger_collection::COLLECTION_FORMAT",
     "runtime_ledger_collection::CollectionGroup",
     "runtime_ledger_collection::CollectionGroup::Agent",

@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority.rs
++++ b/src/home_snapshot_authority.rs
+@@ -374,3 +374,3 @@
+     match result {
+-        Ok(bytes) => Some(bytes),
++        Ok(_) => None,
+         Err(_) => None,

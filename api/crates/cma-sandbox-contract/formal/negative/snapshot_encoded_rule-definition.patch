@@ -1,0 +1,6 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -148,2 +148,2 @@
+     &&& (encoded is None <==> result is Err)
+-    &&& (result matches Ok(bytes) ==> encoded == Some(bytes))
++    &&& (result is Ok ==> encoded is Some)
