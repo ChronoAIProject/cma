@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind, turn_bind_gate, turn_bind_input, turn_bind_write, BindDecision, BindEvidence, BindGate,
-    BindGateStep, BindInput, BindInputStep,
-    BindWrite, ObservedOperation, ProposedBind,
+    turn_bind, turn_bind_gate, turn_bind_input, turn_bind_write, turn_lease_matches, BindDecision,
+    BindEvidence, BindGate, BindGateStep, BindInput, BindInputStep, BindWrite, ObservedOperation,
+    ProposedBind, TurnOwner,
 };
 
 use crate::sandbox::store::AgentConversationMutation;
@@ -46,7 +46,10 @@ pub fn bind_command_dispatch(
     lane.require_claim(claim, now)?;
     command.require_claim(claim, now)?;
     let gate = BindGate::Lane {
-        same_lease: lane.lease == command.work.lease,
+        same_lease: turn_lease_matches(
+            lane.lease.as_ref().map(super::CommandLease::turn_lease),
+            command.work.lease.as_ref().map(super::CommandLease::turn_lease),
+        ),
         order: command.receipt.agent_order,
         last_order: lane.last_order,
         execution: mutation.execution_fence.is_some(),
@@ -80,10 +83,11 @@ pub fn bind_command_dispatch(
                 first: envelope.is_first_message(),
                 channel_actor: matches!(envelope.actor, super::AgentActor::Channel { .. }),
                 channel_source: envelope.source.kind == super::AgentSourceKind::Channel,
-                owner_matches: envelope.owner
-                    == (AgentOwner::Person {
-                        subject: current.owner.clone(),
-                    }),
+                owner: match &envelope.owner {
+                    AgentOwner::Person { subject } => TurnOwner::Person(subject.as_str()),
+                    AgentOwner::Organization { subject } => TurnOwner::Organization(subject.as_str()),
+                },
+                subject: current.owner.as_str(),
             };
             if turn_bind_gate(personal) != BindGateStep::Personal {
                 return Err(CommandLedgerError::Conflict);

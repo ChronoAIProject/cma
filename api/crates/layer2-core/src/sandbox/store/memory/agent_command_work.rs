@@ -4,8 +4,8 @@ use cma_operation_runner::fenced_timeout::turn_claim_rules::{
     turn_queue_entry, TurnQueueAgent, TurnQueueFacts,
 };
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_memory_scan, turn_memory_work, turn_renewal, turn_selection, MemoryScan, MemoryWork,
-    MemoryWorkStep, Renewal, SelectedCommand,
+    turn_lease_matches, turn_memory_scan, turn_memory_work, turn_renewal, turn_selection,
+    MemoryScan, MemoryWork, MemoryWorkStep, Renewal, SelectedCommand,
 };
 
 use crate::sandbox::agent_io::{
@@ -365,7 +365,10 @@ fn change(
     lane.require_claim(claim, now)?;
     command.require_claim(claim, now)?;
     let mutation = MemoryWork::Mutation {
-        same_lease: lane.lease == command.work.lease,
+        same_lease: turn_lease_matches(
+            lane.lease.as_ref().map(crate::sandbox::agent_io::CommandLease::turn_lease),
+            command.work.lease.as_ref().map(crate::sandbox::agent_io::CommandLease::turn_lease),
+        ),
     };
     if turn_memory_work(mutation) != MemoryWorkStep::Update {
         return Err(CommandLedgerError::Corrupt);
