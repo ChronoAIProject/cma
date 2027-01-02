@@ -1031,4 +1031,35 @@ pub open spec fn turn_worker_result<C>(check: WorkerCheck<'_, C>, step: WorkerSt
         WorkerCheck::Scope { available } => (step is Drive && available) || (step is Cooldown && !available),
     }
 }
+
+#[verifier::prophetic]
+pub open spec fn turn_readback_single_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: ReadbackPair<'a, T>, equal: F,
+) -> bool {
+    let values = match pair {
+        ReadbackPair::Receipt { original, observed, .. } => (original, observed),
+        ReadbackPair::Command { original, observed, .. } => (original, observed),
+    };
+    equal.requires(values) && (equal.ensures(values, true) != equal.ensures(values, false))
+}
+
+#[verifier::prophetic]
+pub open spec fn turn_readback_result<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: ReadbackPair<'a, T>, equal: F, matches: bool,
+) -> bool {
+    match pair {
+        ReadbackPair::Receipt {
+            original, observed, admitted, actual_admission, order, actual_order, cursor, actual_cursor,
+        } => {
+            let same = admitted@ == actual_admission@ && order == actual_order && cursor == actual_cursor;
+            (same && equal.ensures((original, observed), matches)) || (!same && !matches)
+        }
+        ReadbackPair::Command {
+            original, observed, key, actual_key, revision, actual_revision, target, actual_target,
+        } => {
+            let same = key@ == actual_key@ && revision == actual_revision && target == actual_target;
+            (same && equal.ensures((original, observed), matches)) || (!same && !matches)
+        }
+    }
+}
 }

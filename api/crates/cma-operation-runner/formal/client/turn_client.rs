@@ -1583,7 +1583,31 @@ pub fn check_turn_worker(code: u8) {
     let execute = turn_worker::<u8>(Authority { revival: false });
     let scope = turn_worker::<u8>(Scope { available: true });
     let blocked = turn_worker::<u8>(Scope { available: false });
+    let foreign = turn_worker::<u8>(Identity { expected: "a", observed: "b" });
+    let nonqueued = turn_worker::<u8>(Pickup { interrupt: true, status: FinishStatus::Failed,
+        dispatch: false, lease: None, clock });
+    let published = turn_worker::<u8>(Pickup { interrupt: true, status: FinishStatus::Queued,
+        dispatch: true, lease: None, clock });
+    let no_time = turn_worker::<u8>(Pickup { interrupt: true, status: FinishStatus::Queued,
+        dispatch: false, lease: Some(11), clock: TurnClock { now: None, deadline: Some(10) } });
+    let no_deadline = turn_worker::<u8>(Pickup { interrupt: true, status: FinishStatus::Queued,
+        dispatch: false, lease: None, clock: TurnClock { now: Some(10), deadline: None } });
+    let failed = turn_worker::<u8>(Retained { status: FinishStatus::Failed, dispatch: true });
+    let cancelled = turn_worker::<u8>(Retained { status: FinishStatus::Cancelled, dispatch: false });
+    let immediate = turn_worker::<u8>(Deferred { delay: 0, expired: false });
+    let closed = turn_worker::<u8>(Awaiting { status: FinishStatus::Cancelled, dispatch: false,
+        lease: None, now: Some(10) });
+    let sent = turn_worker::<u8>(Awaiting { status: FinishStatus::Queued, dispatch: true,
+        lease: None, now: Some(10) });
+    let followup = turn_worker::<u8>(Owner { followup: true, interrupt: false, expired: false, configured: true });
+    let expired_owner = turn_worker::<u8>(Owner { followup: true, interrupt: false, expired: true, configured: true });
+    let unavailable = turn_worker::<u8>(Adoption { ready: false, deferred: false });
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
     let ghost exact = pickup is UsePickup && stale is Read && expired is Read && ordinary is Read
+        && foreign is Corrupt && nonqueued is Read && published is Read
+        && no_time is UsePickup && no_deadline is UsePickup && failed is Terminal && cancelled is Terminal
+        && immediate is CheckClaim && closed is Stop && sent is Stop && followup is InspectOwner
+        && expired_owner is CheckReadiness && unavailable is Cooldown
         && missing is RecheckFunding && absent is Stop && same is Funding
         && terminal is Terminal && dispatched is Reconcile && queued is CheckDelay
         && delay == Wait(2) && due is CheckClaim && eligible is CheckOwner && held is Stop
@@ -1592,5 +1616,25 @@ pub fn check_turn_worker(code: u8) {
         && wait is WaitForTurn && attach is WaitForTurn && retry is Retry && reject == Reject(code)
         && revival is Corrupt && execute is Acquire && scope is Drive && blocked is Cooldown;
     assert(exact); // checks turn_worker_result with turn_client::check_turn_worker in fenced_timeout::turn::worker_rechecks_pickup_custody_and_preserves_readiness_order
+}
+
+pub fn check_turn_readback<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: ReadbackPair<'a, T>, equal: F,
+)
+    requires turn_readback_single_answer(pair, equal),
+{
+    let ghost original_pair = pair;
+    let matches = turn_readback(pair, equal);
+    let ghost exact = match original_pair {
+        ReadbackPair::Receipt {
+            original, observed, admitted, actual_admission, order, actual_order, cursor, actual_cursor,
+        } => matches <==> order == actual_order && cursor == actual_cursor && admitted@ == actual_admission@
+            && equal.ensures((original, observed), true),
+        ReadbackPair::Command {
+            original, observed, key, actual_key, revision, actual_revision, target, actual_target,
+        } => matches <==> revision == actual_revision && target == actual_target && key@ == actual_key@
+            && equal.ensures((original, observed), true),
+    };
+    assert(exact); // checks turn_readback_result with turn_client::check_turn_readback in fenced_timeout::turn::readback_requires_the_original_receipt_and_entire_command
 }
 }

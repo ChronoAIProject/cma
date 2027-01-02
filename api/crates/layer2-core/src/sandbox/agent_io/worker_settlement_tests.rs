@@ -186,6 +186,23 @@ async fn changed_receipt_and_changed_inline_row_cannot_publish_a_refusal() {
     assert_eq!(store.state.lock().unwrap().command, changed);
 
     let mut changed = original.clone();
+    changed.receipt.envelope.correlation_id.push('x');
+    changed.validate().unwrap();
+    store.state.lock().unwrap().command = changed.clone();
+    assert_eq!(
+        worker.settle(&original, Some(&claim), reject).await,
+        Err(CommandLedgerError::Corrupt)
+    );
+    assert_eq!(store.state.lock().unwrap().command, changed);
+
+    let mut changed = original.clone();
+    changed.work.lease.as_mut().unwrap().expires_at = rfc3339_at(SystemTime::now() + secs(45));
+    changed.validate().unwrap();
+    store.state.lock().unwrap().command = changed.clone();
+    assert_eq!(worker.settle(&original, None, reject).await, Ok(Duration::ZERO));
+    assert_eq!(store.state.lock().unwrap().command, changed);
+
+    let mut changed = original.clone();
     changed.revision += 1;
     changed.validate().unwrap();
     store.state.lock().unwrap().command = changed.clone();

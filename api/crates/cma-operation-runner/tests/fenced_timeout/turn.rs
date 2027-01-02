@@ -1910,3 +1910,35 @@ fn worker_rechecks_pickup_custody_and_preserves_readiness_order() {
     assert_eq!(turn_worker::<u8>(Scope { available: false }), Cooldown);
     assert_eq!(turn_worker::<u8>(Scope { available: true }), Drive);
 }
+
+#[test]
+fn readback_requires_the_original_receipt_and_entire_command() {
+    let original = (7, "envelope", Some("edited"));
+    let changed = (7, "changed", Some("edited"));
+    let receipt = |observed, actual_admission, actual_order, actual_cursor| turn_readback(
+        ReadbackPair::Receipt {
+            original: &original, observed, admitted: "at", actual_admission,
+            order: 8, actual_order, cursor: 4, actual_cursor,
+        },
+        |a, b| a == b,
+    );
+    assert!(receipt(&original, "at", 8, 4));
+    assert!(!receipt(&changed, "at", 8, 4));
+    assert!(!receipt(&original, "later", 8, 4));
+    assert!(!receipt(&original, "at", 7, 4));
+    assert!(!receipt(&original, "at", 8, 5));
+    let row = |observed, actual_key, actual_revision, actual_target| turn_readback(
+        ReadbackPair::Command {
+            original: &original, observed, key: "key", actual_key, revision: 9, actual_revision,
+            target: Some(3), actual_target,
+        },
+        |a, b| a == b,
+    );
+    assert!(row(&original, "key", 9, Some(3)));
+    assert!(!row(&changed, "key", 9, Some(3)));
+    assert!(!row(&original, "other", 9, Some(3)));
+    assert!(!row(&original, "key", 10, Some(3)));
+    assert!(!row(&original, "key", 9, None));
+    assert!(!row(&original, "key", 9, Some(4)));
+    assert!(!row(&(7, "envelope", None), "key", 9, Some(3)));
+}

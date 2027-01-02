@@ -582,7 +582,7 @@ impl CommandEvidence {
             next.defer_source_attempt(agent, retry_authority_current, *cursor, at)?;
         }
         let publish = FoldEvidence::Publish {
-            unchanged: &next == command,
+            unchanged: next.same_command_as(command),
             revision: command.revision,
         };
         match turn_evidence(publish) {

@@ -548,7 +548,7 @@ impl AgentCommandWorker {
                 .ok_or(CommandLedgerError::NotFound)?;
             current.validate()?;
             let mut read = MissedClaim {
-                unchanged: current == candidate,
+                unchanged: current.same_command_as(&candidate),
                 followup: None,
                 recovery: None,
                 ready_append: None,
@@ -665,7 +665,7 @@ impl AgentCommandWorker {
             dispatched: command.work.dispatch.is_some(),
             lease_until: crate::seconds_from_rfc3339(&lease.expires_at),
         };
-        let same_receipt = command.receipt == candidate.receipt;
+        let same_receipt = command.same_receipt_as(&candidate);
         let mut step = turn_claim_receipt(expected, observed, same_receipt, None);
         if step == ClaimReceipt::ReadClock {
             let clock = TurnClock {
@@ -721,7 +721,7 @@ impl AgentCommandWorker {
         let authorization = PreparationCheck::Authority {
             supplied: authority.is_some(),
             exact_revival: matches!(&authority, Some(QueuedCommandAuthorization::Revive(proof))
-                if proof.command() == &current),
+                if proof.command().same_command_as(&current)),
         };
         let prepare = match (turn_preparation::<CommandFailureCode>(authorization), authority) {
             (PreparationStep::PrepareRevival, Some(QueuedCommandAuthorization::Revive(proof))) => {
@@ -813,7 +813,7 @@ impl AgentCommandWorker {
             .ok_or(CommandLedgerError::NotFound)?;
         current.validate()?;
         let mut read = TurnReadback {
-            same_receipt: current.receipt == original.receipt,
+            same_receipt: current.same_receipt_as(original),
             expected_key: &original.key_sha256,
             key: &current.key_sha256,
             expected_turn: original.target_turn,
@@ -832,7 +832,7 @@ impl AgentCommandWorker {
                 )
             }),
             clock: None,
-            unchanged_record: current == *original,
+            unchanged_record: current.same_command_as(original),
             queued: current.status == AgentResponseStatus::Queued,
             interrupt: matches!(original.receipt.envelope.command, AgentCommand::Interrupt),
         };

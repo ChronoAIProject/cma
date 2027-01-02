@@ -3133,3 +3133,48 @@ pub fn turn_worker<C: Copy>(check: WorkerCheck<'_, C>) -> WorkerStep<C> {
         WorkerCheck::Scope { available } => if available { Drive } else { Cooldown },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReadbackPair<'a, T> {
+    Receipt {
+        original: &'a T,
+        observed: &'a T,
+        admitted: &'a str,
+        actual_admission: &'a str,
+        order: u64,
+        actual_order: u64,
+        cursor: u64,
+        actual_cursor: u64,
+    },
+    Command {
+        original: &'a T,
+        observed: &'a T,
+        key: &'a str,
+        actual_key: &'a str,
+        revision: u64,
+        actual_revision: u64,
+        target: Option<u64>,
+        actual_target: Option<u64>,
+    },
+}
+
+// Rule — Compare readback coordinates and the original complete receipt or command without encoding it.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    requires turn_readback_single_answer(pair, equal),
+    ensures turn_readback_result(pair, equal, matches),
+))]
+pub fn turn_readback<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: ReadbackPair<'a, T>,
+    equal: F,
+) -> bool {
+    match pair {
+        ReadbackPair::Receipt {
+            original, observed, admitted, actual_admission, order, actual_order, cursor, actual_cursor,
+        } => admitted == actual_admission && order == actual_order && cursor == actual_cursor
+            && equal(original, observed),
+        ReadbackPair::Command {
+            original, observed, key, actual_key, revision, actual_revision, target, actual_target,
+        } => key == actual_key && revision == actual_revision && target == actual_target
+            && equal(original, observed),
+    }
+}

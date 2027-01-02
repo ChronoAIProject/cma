@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_held, turn_refusal, HeldCommand, RefusalFacts, RefusalStep, TurnLease,
+    turn_held, turn_readback, turn_refusal, HeldCommand, ReadbackPair, RefusalFacts, RefusalStep, TurnLease,
 };
 use serde::{Deserialize, Serialize};
 
@@ -166,6 +166,42 @@ impl CommandLease {
 }
 
 impl AdmittedAgentCommand {
+    // formal: blocked — Compare the entire observed admission receipt under the original identity. | Serde envelope and immutable receipt | turn_readback checks original coordinates and the exact typed receipt comparison. | sandbox::agent_io::worker::renew::renew_tests::settlement::changed_receipt_and_changed_inline_row_cannot_publish_a_refusal
+    pub(super) fn same_receipt_as(&self, original: &Self) -> bool {
+        let observed = &self.receipt;
+        let expected = &original.receipt;
+        turn_readback(
+            ReadbackPair::Receipt {
+                original: expected,
+                observed,
+                admitted: &expected.admitted_at,
+                actual_admission: &observed.admitted_at,
+                order: expected.agent_order,
+                actual_order: observed.agent_order,
+                cursor: expected.event_cursor,
+                actual_cursor: observed.event_cursor,
+            },
+            |left, right| left == right,
+        )
+    }
+
+    // formal: blocked — Compare the full command including queued edits, custody and observations. | Serde command, work and retained input | turn_readback checks key, target and revision before the exact typed comparison. | sandbox::agent_io::worker::renew::renew_tests::settlement::changed_receipt_and_changed_inline_row_cannot_publish_a_refusal
+    pub(super) fn same_command_as(&self, original: &Self) -> bool {
+        turn_readback(
+            ReadbackPair::Command {
+                original,
+                observed: self,
+                key: &original.key_sha256,
+                actual_key: &self.key_sha256,
+                revision: original.revision,
+                actual_revision: self.revision,
+                target: original.target_turn,
+                actual_target: self.target_turn,
+            },
+            |left, right| left == right,
+        )
+    }
+
     pub fn queue_expired(&self, now: &str) -> bool {
         seconds_from_rfc3339(now)
             .zip(seconds_from_rfc3339(&self.queue_deadline))
