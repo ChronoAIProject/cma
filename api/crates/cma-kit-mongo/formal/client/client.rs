@@ -12,6 +12,7 @@ use cma_kit_mongo::transactions::{
 use vstd::prelude::*;
 
 include!("driver_boundaries_client.rs");
+mod guarded_client;
 include!("index_inventory_client.rs");
 include!("record_version_client.rs");
 include!("retry_session_client.rs");

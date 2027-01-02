@@ -122,7 +122,7 @@ items = ["session", "session::bind", "session::open", "session::start_snapshot_t
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Keep ownership of collections, record envelopes, lifecycle predicates, service diagnostics, and migration policy with their callers."
+text = "Keep ownership of collections, record envelopes, operation-specific predicates, service diagnostics, and migration policy with their callers."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
@@ -140,7 +140,7 @@ instead = ["cma-am-mongo-primitives", "cmaeg-storage", "cma-service-migrations"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Use cma-am-mongo-primitives for Agent Manager fences and record envelopes, and cma for Agent Manager collection and session wiring."
+text = "Use cma-am-mongo-primitives for Agent Manager record envelopes, and cma for Agent Manager collection and session wiring."
 instead = ["cma-am-mongo-primitives", "cma"]
 
 [[package.metadata.cma.does]]
@@ -172,4 +172,85 @@ items = [
     "guarded_write_rules::LifecyclePreemption::current",
     "guarded_write_rules::LifecyclePreemption::next",
     "guarded_write_rules::LifecyclePreemption::create_set",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply guarded lifecycle writes in the caller's MongoDB session."
+items = [
+    "guarded",
+    "guarded::FenceCheck",
+    "guarded::FenceCheck::Current",
+    "guarded::FenceCheck::StaleFence",
+    "guarded::FenceCheck::Superseded",
+    "guarded::GuardedWriteError",
+    "guarded::GuardedWriteError::Invalid",
+    "guarded::GuardedWriteError::Invalid::0",
+    "guarded::GuardedWriteError::Mongo",
+    "guarded::GuardedWriteError::Mongo::0",
+    "guarded::PreemptionOutcome",
+    "guarded::PreemptionOutcome::Applied",
+    "guarded::PreemptionOutcome::Applied::fence",
+    "guarded::PreemptionOutcome::StaleFence",
+    "guarded::PreemptionOutcome::Superseded",
+    "guarded::RuntimeGenerationField",
+    "guarded::RuntimeGenerationField::AgentConversation",
+    "guarded::RuntimeGenerationField::SandboxProvision",
+    "guarded::TransitionOutcome",
+    "guarded::TransitionOutcome::Applied",
+    "guarded::TransitionOutcome::StaleFence",
+    "guarded::TransitionOutcome::Superseded",
+    "guarded::check_fence",
+    "guarded::lifecycle_admission_filter",
+    "guarded::preempt_with_fence",
+    "guarded::preempt_with_known_fence",
+    "guarded::side_write_generation_filter",
+    "guarded::side_write_on_terminal",
+    "guarded::side_write_with_generation",
+    "guarded::side_write_with_generation_where",
+    "guarded::transition_with_fence",
+    "guarded::transition_with_fence_where",
+    "guarded::rules",
+    "guarded::rules::FenceCheck",
+    "guarded::rules::FenceCheck::Current",
+    "guarded::rules::FenceCheck::StaleFence",
+    "guarded::rules::FenceCheck::Superseded",
+    "guarded::rules::FenceRefusal",
+    "guarded::rules::FenceRefusal::Exhausted",
+    "guarded::rules::FenceRefusal::InvalidFence",
+    "guarded::rules::FenceRefusal::InvalidLease",
+    "guarded::rules::MutationRefusal",
+    "guarded::rules::MutationRefusal::DocumentRequired",
+    "guarded::rules::MutationRefusal::OperatorRequired",
+    "guarded::rules::MutationRefusal::ProtectedField",
+    "guarded::rules::RetirementCondition",
+    "guarded::rules::RetirementCondition::closed",
+    "guarded::rules::RetirementCondition::fence",
+    "guarded::rules::RetirementFence",
+    "guarded::rules::RetirementFence::current",
+    "guarded::rules::RetirementFence::next",
+    "guarded::rules::StoredLease",
+    "guarded::rules::StoredLease::Absent",
+    "guarded::rules::StoredLease::Fence",
+    "guarded::rules::StoredLease::Fence::0",
+    "guarded::rules::StoredLease::Other",
+    "guarded::rules::StoredLease::Unfenced",
+    "guarded::rules::UnmatchedWrite",
+    "guarded::rules::UnmatchedWrite::StaleFence",
+    "guarded::rules::UnmatchedWrite::Superseded",
+    "guarded::rules::additional_lifecycle_predicate",
+    "guarded::rules::descendant_path",
+    "guarded::rules::fence_diagnostic",
+    "guarded::rules::mutation_path",
+    "guarded::rules::mutation_diagnostic",
+    "guarded::rules::preemption_row",
+    "guarded::rules::protected_path",
+    "guarded::rules::readable_fence",
+    "guarded::rules::retired_status",
+    "guarded::rules::retirement_condition",
+    "guarded::rules::retirement_fence",
+    "guarded::rules::unmatched_write",
+    "guarded::rules::update_fields",
+    "guarded::rules::update_matched",
+    "guarded_update",
 ]

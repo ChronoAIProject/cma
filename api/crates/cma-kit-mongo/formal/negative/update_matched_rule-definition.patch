@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn update_matched_rule(matched: u64, confirmed: bool) -> bool {
+-    confirmed == (matched > 0)
++    confirmed ==> matched > 0
+ }

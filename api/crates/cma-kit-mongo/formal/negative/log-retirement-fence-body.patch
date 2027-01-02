@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -53,3 +53,3 @@
+             current: plan.current,
+-            next: plan.next,
++            next: 0,
+         }),

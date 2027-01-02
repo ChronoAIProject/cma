@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn protected_path_rule(path: &str, protected: &str, overlap: bool) -> bool {
+-    overlap <==> path@ == protected@
++    overlap ==> path@ == protected@
+         || path_descendant(path.spec_bytes(), protected.spec_bytes())

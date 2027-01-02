@@ -41,7 +41,7 @@ verus! {
         let confirmed = palette_update_confirmed(matched);
         let empty = palette_update_confirmed(0);
         let multiple = palette_update_confirmed(2);
-        assert(confirmed == (matched >= 1) && !empty && multiple); // checks palette_update_rule with sandbox_colors_client::linked_palette_update in sandbox_colors::palette_update_and_assignment_acknowledgements_are_exact
+        assert(confirmed == (matched >= 1) && !empty && multiple);
     }
 
     pub fn linked_palette_header(schema: i64, revision: i64, stored: &str, owner: &str) {

@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -152,3 +152,3 @@
+     ::vstd::prelude::proof! { assert(parent@ =~= path@.take(parent.len() as int)); }
+-    true
++    false
+ }

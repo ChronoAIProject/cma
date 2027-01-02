@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -221,3 +221,3 @@
+     match (refusal, stored) {
+-        (FenceRefusal::InvalidFence, StoredLease::Fence(_)) => "op_fence must not be negative",
++        (FenceRefusal::InvalidFence, StoredLease::Fence(_)) => "invalid stored op_fence",
+         (FenceRefusal::InvalidFence, _) => "invalid stored op_fence",

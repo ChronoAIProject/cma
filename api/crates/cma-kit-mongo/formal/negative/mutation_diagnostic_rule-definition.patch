@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -120,3 +120,3 @@
+         MutationRefusal::DocumentRequired => message@ == "expected an update document"@,
+-        MutationRefusal::OperatorRequired => message@ == "expected an update operator"@,
++        MutationRefusal::OperatorRequired => message@.len() > 0,
+         MutationRefusal::ProtectedField => message@ == "guarded mutation touches a protected lifecycle field"@,

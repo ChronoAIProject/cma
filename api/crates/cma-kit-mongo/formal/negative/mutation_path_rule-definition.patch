@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -97,3 +97,3 @@
+     &&& (denied ==> result == Err(MutationRefusal::ProtectedField))
+-    &&& (!denied ==> result == Ok(()))
++    &&& (!denied ==> result != Err(MutationRefusal::DocumentRequired))
+ }

@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -117,3 +117,3 @@
+     match readback {
+-        FenceCheck::StaleFence => UnmatchedWrite::StaleFence,
++        FenceCheck::StaleFence => UnmatchedWrite::Superseded,
+         FenceCheck::Current | FenceCheck::Superseded => UnmatchedWrite::Superseded,

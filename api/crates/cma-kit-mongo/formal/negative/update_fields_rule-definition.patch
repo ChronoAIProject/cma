@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -79,3 +79,3 @@
+     match fields {
+-        None => result == Err(MutationRefusal::DocumentRequired),
++        None => result is Err,
+         Some(fields) => {

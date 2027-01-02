@@ -1,0 +1,6 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -102,3 +102,2 @@
+     &&& (empty ==> additional is None)
+-    &&& (!empty ==> additional == Some(predicate))
+ }

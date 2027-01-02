@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -84,3 +84,3 @@
+ pub fn update_matched(matched: u64) -> bool {
+-    matched != 0
++    matched == 1
+ }

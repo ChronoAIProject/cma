@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -36,3 +36,3 @@
+     match stored {
+-        StoredLease::Absent => value == Ok(None),
++        StoredLease::Absent => value is Ok,
+         StoredLease::Fence(fence) => {
