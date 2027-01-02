@@ -249,33 +249,6 @@ pub(super) fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
     }
 }
 
-pub(super) fn validate_receipt(
-    request: &ReserveRequest,
-    receipt: &FundingWindow,
-    previous: Option<&FundingWindow>,
-) -> Result<(), FundingError> {
-    let duration = receipt.covered_until.checked_sub(receipt.covered_from);
-    if receipt.request_id != request.request_id
-        || receipt.quote_id != request.quote_id
-        || receipt.owner_id != request.owner_id
-        || receipt.sandbox_id != request.sandbox_id
-        || receipt.runtime_generation != request.runtime_generation
-        || receipt.allocation != request.allocation
-        || receipt.window_id.is_empty()
-        || duration.is_none_or(|d| d == 0 || d > request.seconds)
-        || previous.is_some_and(|p| {
-            receipt.covered_from < p.covered_until
-                || (p.runtime_generation == request.runtime_generation
-                    && receipt.covered_from != p.covered_until)
-        })
-    {
-        return Err(FundingError::Invalid(
-            "receipt differs from persisted request or coverage".into(),
-        ));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

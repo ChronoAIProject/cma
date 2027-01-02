@@ -5,37 +5,77 @@ use cma_operation_runner::fenced_timeout::provision_missing_funding_rules::{
     MissingFundingIdentity, MissingFundingObservation, MissingFundingPending,
     MissingFundingPredecessor, MissingFundingQuote, MissingFundingRetry, MissingFundingRetryAction,
 };
+use cma_operation_runner::fenced_timeout::provision_pending_recovery_rules::{
+    provision_window_admission, AdmissionAction, LiveWindow, PendingRequest, RetainedKey,
+    WindowAdmission,
+};
+
+// formal: no decision — Borrow each persisted request coordinate and its exact allocation.
+pub(super) fn pending_view(request: &ReserveRequest) -> PendingRequest<'_> {
+    PendingRequest {
+        request_id: &request.request_id,
+        quote_id: &request.quote_id,
+        owner_id: &request.owner_id,
+        sandbox_id: &request.sandbox_id,
+        runtime_generation: request.runtime_generation,
+        operation_id: &request.operation_id,
+        previous_window_id: request.previous_window_id.as_deref(),
+        seconds: request.seconds,
+        running: request.allocation.running,
+        cpu_millis: request.allocation.cpu_millis,
+        memory_mib: request.allocation.memory_mib,
+        disk_gib: request.allocation.disk_gib,
+    }
+}
+
+// formal: no decision — Borrow each provider window coordinate and the original receipt JSON.
+pub(super) fn window_view(receipt: &FundingWindow) -> LiveWindow<'_, serde_json::Value> {
+    LiveWindow {
+        request_id: &receipt.request_id,
+        quote_id: &receipt.quote_id,
+        window_id: &receipt.window_id,
+        owner_id: &receipt.owner_id,
+        sandbox_id: &receipt.sandbox_id,
+        runtime_generation: receipt.runtime_generation,
+        running: receipt.allocation.running,
+        cpu_millis: receipt.allocation.cpu_millis,
+        memory_mib: receipt.allocation.memory_mib,
+        disk_gib: receipt.allocation.disk_gib,
+        covered_from: receipt.covered_from,
+        covered_until: receipt.covered_until,
+        receipt: &receipt.receipt,
+    }
+}
 
 impl ProviderFundingAdapter {
+    // formal: blocked — Admit the exact live or recovered funding window through the guarded Store save. | Retained funding aggregate, provider JSON and Store CAS | Pending mismatch or duplicate window refuses before receipt validation. The original owned window and selected coverage start publish together, and the caller changes only after the save succeeds. | sandbox::funding::tests::evidence::malformed_evidence_and_receipts_are_rejected_without_send, sandbox::funding::tests::missing_tests::failed_adoption_does_not_replace_the_callers_saved_state
     pub(super) async fn adopt_pending(
         &self,
         state: &mut SandboxBillingState,
         request: &ReserveRequest,
         receipt: FundingWindow,
     ) -> Result<(), FundingError> {
-        if state.pending.as_ref() != Some(request)
-            || state
-                .current
-                .as_ref()
-                .is_some_and(|current| current.window_id == receipt.window_id)
-            || state.windows.iter().any(|retained| {
-                retained.window.request_id == receipt.request_id
-                    || retained.window.window_id == receipt.window_id
+        let retained: Vec<_> = state
+            .windows
+            .iter()
+            .map(|retained| RetainedKey {
+                request_id: &retained.window.request_id,
+                window_id: &retained.window.window_id,
             })
-        {
-            return Err(FundingError::Invalid(
-                "pending receipt is not a new retained window".into(),
-            ));
-        }
-        validate_receipt(request, &receipt, state.current.as_ref())?;
+            .collect();
+        let coverage_start = match provision_window_admission(WindowAdmission {
+            request: pending_view(request),
+            receipt: window_view(&receipt),
+            pending: state.pending.as_ref().map(pending_view),
+            current: state.current.as_ref().map(window_view),
+            retained: &retained,
+            coverage_start: state.coverage_start,
+        }) {
+            AdmissionAction::Invalid(detail) => return Err(FundingError::Invalid(detail.into())),
+            AdmissionAction::Adopt { coverage_start, .. } => coverage_start,
+        };
         let mut next = state.clone();
-        if next
-            .current
-            .as_ref()
-            .is_none_or(|previous| previous.runtime_generation != receipt.runtime_generation)
-        {
-            next.coverage_start = receipt.covered_from;
-        }
+        next.coverage_start = coverage_start;
         next.current = Some(receipt.clone());
         next.windows.push(RetainedWindow {
             window: receipt,

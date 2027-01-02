@@ -1,4 +1,5 @@
 //! Persist the funding decision before a lifecycle effect or reservation.
+use super::recovery::{pending_view, window_view};
 use super::*;
 use cma_operation_runner::fenced_timeout::provision_coverage_quote_rules::{
     provision_quote_save, QuoteAction, QuoteContext, QuoteOffer,
@@ -7,19 +8,60 @@ use cma_operation_runner::fenced_timeout::provision_live_funding_rules::{
     provision_live_funding, LiveFundingAction, LiveFundingAllocation, LiveFundingObservation,
     LiveFundingQuoteAnswer, LiveFundingSelection, LiveFundingWindow,
 };
+use cma_operation_runner::fenced_timeout::provision_pending_recovery_rules::{
+    provision_pending_lookup, LookupAction, PendingLookup,
+};
 
 impl ProviderFundingAdapter {
+    // formal: blocked — Resolve a live pending reservation through the provider and adopt its original window. | Durable funding record, provider recovery/reserve and Store effects | A missing pending request does not call the provider; an absent receipt may reserve only the same persisted request, and every error or present receipt retains the original provider payload. | sandbox::funding::tests::absent_receipt_replays_exact_request_and_transport_failure_does_not, sandbox::funding::tests::lost_reservation_recovers_after_restart_without_another_charge
     pub(super) async fn recover_pending(
         &self,
         state: &mut SandboxBillingState,
     ) -> Result<(), FundingError> {
         let Some(request) = state.pending.clone() else {
-            return Ok(());
+            return match provision_pending_lookup::<serde_json::Value, FundingError>(
+                PendingLookup::NoPending,
+            ) {
+                LookupAction::Settled => Ok(()),
+                _ => unreachable!("absent pending custody can only settle"),
+            };
         };
-        // A 404 is not proof of non-commit: reserve replays the identical durable payload.
-        let receipt = match self.provider.recover(&request.request_id).await? {
-            Some(receipt) => receipt,
-            None => self.provider.reserve(request.clone()).await?,
+        let recovered = self.provider.recover(&request.request_id).await;
+        let found = match &recovered {
+            Ok(found) => Ok(found.as_ref().map(window_view)),
+            Err(error) => Err(error),
+        };
+        let receipt = match provision_pending_lookup(PendingLookup::Recovered {
+            pending: pending_view(&request),
+            found,
+        }) {
+            LookupAction::Failed(_) => {
+                return Err(recovered.expect_err("the selected recovery failed"))
+            }
+            LookupAction::Admit { .. } => recovered
+                .expect("the selected recovery succeeded")
+                .expect("the selected recovery returned a window"),
+            LookupAction::Reserve(_) => {
+                // A 404 is not proof of non-commit: reserve replays the identical durable payload.
+                let reserved = self.provider.reserve(request.clone()).await;
+                let observed = match &reserved {
+                    Ok(receipt) => Ok(window_view(receipt)),
+                    Err(error) => Err(error),
+                };
+                match provision_pending_lookup(PendingLookup::Reserved {
+                    pending: pending_view(&request),
+                    reserved: observed,
+                }) {
+                    LookupAction::Admit { .. } => {
+                        reserved.expect("the selected reservation succeeded")
+                    }
+                    LookupAction::Failed(_) => {
+                        return Err(reserved.expect_err("the selected reservation failed"))
+                    }
+                    _ => unreachable!("a reservation only returns its window or its error"),
+                }
+            }
+            _ => unreachable!("a live lookup with pending custody cannot settle without a receipt"),
         };
         self.adopt_pending(state, &request, receipt).await
     }

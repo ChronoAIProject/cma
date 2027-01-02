@@ -6,19 +6,16 @@ pub open spec fn provision_missing_funding_result<Request, Receipt, Error>(
 ) -> bool {
     use MissingFundingAction as Action;
     use MissingFundingObservation as Observation;
-    match action {
-        Action::CheckPending => observed == Observation::Evidence(Ok(())),
-        Action::LookUp(request) => observed == Observation::CheckedPending(Ok(Some(request))),
-        Action::SaveRemaining => observed == Observation::CheckedPending(Ok(None)),
-        Action::Adopt(request, receipt) =>
-            observed matches Observation::Lookup { request: saved, reply: Ok(Some(original)), .. }
-                && saved == request && original == receipt,
-        Action::Refuse(error) => observed == Observation::Evidence(Err((error, None)))
-            || observed == Observation::CheckedPending(Err(error)),
-        Action::ExtendEvidenceRetry(error, delay) => observed == Observation::Evidence(Err((error, Some(delay)))),
-        Action::RecordFailure(error) =>
-            (observed matches Observation::Lookup { reply: Err(original), .. } && original == error)
-            || (observed matches Observation::Lookup { reply: Ok(None), not_found, .. } && not_found == error),
+    match observed {
+        Observation::Evidence(Ok(())) => action is CheckPending,
+        Observation::Evidence(Err((error, None))) => action == Action::Refuse(error),
+        Observation::Evidence(Err((error, Some(delay)))) => action == Action::ExtendEvidenceRetry(error, delay),
+        Observation::CheckedPending(Err(error)) => action == Action::Refuse(error),
+        Observation::CheckedPending(Ok(Some(request))) => action == Action::LookUp(request),
+        Observation::CheckedPending(Ok(None)) => action is SaveRemaining,
+        Observation::Lookup { request, reply: Ok(Some(receipt)), .. } => action == Action::Adopt(request, receipt),
+        Observation::Lookup { reply: Ok(None), not_found, .. } => action == Action::RecordFailure(not_found),
+        Observation::Lookup { reply: Err(error), .. } => action == Action::RecordFailure(error),
     }
 }
 

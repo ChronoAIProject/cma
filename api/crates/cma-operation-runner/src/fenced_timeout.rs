@@ -416,3 +416,7 @@ pub mod provision_live_funding_rules;
 pub mod provision_missing_funding_rules;
 
 pub mod provision_pending_recovery_rules;
+
+pub mod provision_cold_entry_rules;
+
+pub mod provision_pre_post_rules;

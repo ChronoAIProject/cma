@@ -907,3 +907,9 @@ mod provision_missing_funding_client;
 
 mod provision_live_funding_client;
 mod provision_pending_recovery_client;
+
+#[path = "provision_cold_entry_client.rs"]
+mod provision_cold_entry_client;
+
+#[path = "provision_pre_post_client.rs"]
+mod provision_pre_post_client;
