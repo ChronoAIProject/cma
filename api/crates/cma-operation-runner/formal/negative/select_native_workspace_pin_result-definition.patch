@@ -1,0 +1,7 @@
+--- a/src/workspace/native_pin_spec.rs
++++ b/src/workspace/native_pin_spec.rs
+@@ -12,2 +12,2 @@
+-    &&& (stored.operation@, stored.member_uid@, stored.pod_uid@, stored.request_digest@)
+-        == (fresh.operation@, fresh.member_uid@, fresh.pod_uid@, fresh.request_digest@)
++    &&& (stored.operation@, stored.member_uid@, stored.request_digest@)
++        == (fresh.operation@, fresh.member_uid@, fresh.request_digest@)

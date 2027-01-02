@@ -1,0 +1,5 @@
+--- a/src/workspace/native_pin.rs
++++ b/src/workspace/native_pin.rs
+@@ -13 +13 @@
+-    sends_initialization && retained_member.is_some()
++    retained_member.is_some()

@@ -742,6 +742,7 @@ include!("fenced_driver_client.rs");
 mod workspace_parent_client;
 #[path = "workspace_displacement_client.rs"]
 mod workspace_displacement_client;
+mod workspace_native_pin_client;
 
 include!("agent_create_end_client.rs");
 

@@ -1,0 +1,4 @@
+--- a/src/workspace/native_pin.rs
++++ b/src/workspace/native_pin.rs
+@@ -42 +41,0 @@
+-                && stored.pod_uid == pod.pod_uid
