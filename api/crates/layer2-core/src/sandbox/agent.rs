@@ -487,3 +487,92 @@ impl Agent {
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fail_writes_the_starting_class_and_detail_and_refuses_other_inputs() {
+        let mut ready = crate::sandbox::tests::agent();
+        ready.status = AgentStatus::Ready;
+        let updated_at = ready.updated_at.clone();
+        let revision = ready.revision;
+        assert!(ready
+            .fail(
+                TypedFailure {
+                    class: "startup".into(),
+                    detail: "blocked".into(),
+                },
+                "2026-01-02T00:00:00Z".into(),
+            )
+            .is_err());
+        assert_eq!(ready.status, AgentStatus::Ready);
+        assert_eq!(ready.revision, revision);
+        assert!(ready.failure.is_none());
+        assert_eq!(ready.updated_at, updated_at);
+
+        let mut blank_class = crate::sandbox::tests::agent();
+        assert!(blank_class
+            .fail(
+                TypedFailure {
+                    class: " ".into(),
+                    detail: "blocked".into(),
+                },
+                "2026-01-02T00:00:00Z".into(),
+            )
+            .is_err());
+        assert_eq!(blank_class.status, AgentStatus::Starting);
+        assert_eq!(blank_class.revision, 1);
+        assert!(blank_class.failure.is_none());
+
+        let mut blank_detail = crate::sandbox::tests::agent();
+        assert!(blank_detail
+            .fail(
+                TypedFailure {
+                    class: "startup".into(),
+                    detail: "\n".into(),
+                },
+                "2026-01-02T00:00:00Z".into(),
+            )
+            .is_err());
+        assert_eq!(blank_detail.status, AgentStatus::Starting);
+        assert!(blank_detail.failure.is_none());
+
+        let mut starting = crate::sandbox::tests::agent();
+        starting.revision = 4;
+        assert!(starting
+            .fail(
+                TypedFailure {
+                    class: "startup".into(),
+                    detail: "blocked".into(),
+                },
+                "2026-01-02T00:00:01Z".into(),
+            )
+            .is_ok());
+        assert_eq!(starting.status, AgentStatus::Failed);
+        assert_eq!(starting.revision, 5);
+        let failure = starting.failure.as_ref().unwrap();
+        assert_eq!(failure.class, "startup");
+        assert_eq!(failure.detail, "blocked");
+        assert_eq!(starting.updated_at, "2026-01-02T00:00:01Z");
+
+        let mut last = crate::sandbox::tests::agent();
+        last.revision = u64::MAX;
+        assert!(last
+            .fail(
+                TypedFailure {
+                    class: "startup".into(),
+                    detail: "blocked".into(),
+                },
+                "2026-01-02T00:00:02Z".into(),
+            )
+            .is_err());
+        assert_eq!(last.revision, u64::MAX);
+        assert_eq!(last.status, AgentStatus::Failed);
+        let written = last.failure.as_ref().unwrap();
+        assert_eq!(written.class, "startup");
+        assert_eq!(written.detail, "blocked");
+        assert_eq!(last.updated_at, "2026-01-02T00:00:02Z");
+    }
+}
