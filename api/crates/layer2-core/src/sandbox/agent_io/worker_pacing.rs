@@ -1,3 +1,5 @@
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_pacing, PacingInput, PacingStep};
+
 use super::{
     now_rfc3339, AdmittedAgentCommand, AgentActor, AgentCommand, AgentCommandEnvelope,
     AgentSourceKind, Duration, UNCLAIMED_RECHECK_DELAY,
@@ -47,25 +49,20 @@ pub(super) fn api_message_recheck_delay(
     deadline: &str,
     now: &str,
 ) -> Duration {
-    if !matches!(
-        envelope.source.kind,
-        AgentSourceKind::Api | AgentSourceKind::UserInterface
-    ) || !matches!(
-        envelope.actor,
-        AgentActor::Human { .. } | AgentActor::Api { .. }
-    ) || !matches!(envelope.command, AgentCommand::Message { .. })
-    {
-        return UNCLAIMED_RECHECK_DELAY;
-    }
-    let observed = crate::seconds_from_rfc3339(now);
-    let age = observed
-        .zip(crate::seconds_from_rfc3339(deadline))
-        .filter(|(now, deadline)| now < deadline)
-        .zip(crate::seconds_from_rfc3339(admitted_at))
-        .and_then(|((now, _), admitted)| now.checked_sub(admitted));
-    match age {
-        Some(0..30) => Duration::from_secs(1),
-        Some(30..120) => Duration::from_secs(5),
+    let input = PacingInput::Append {
+        interactive_source: matches!(
+            envelope.source.kind,
+            AgentSourceKind::Api | AgentSourceKind::UserInterface
+        ),
+        ordinary_actor: matches!(envelope.actor, AgentActor::Human { .. } | AgentActor::Api { .. }),
+        message: matches!(envelope.command, AgentCommand::Message { .. }),
+        now: crate::seconds_from_rfc3339(now),
+        deadline: crate::seconds_from_rfc3339(deadline),
+        admitted: crate::seconds_from_rfc3339(admitted_at),
+    };
+    match turn_pacing(input) {
+        PacingStep::OneSecond => Duration::from_secs(1),
+        PacingStep::FiveSeconds => Duration::from_secs(5),
         _ => UNCLAIMED_RECHECK_DELAY,
     }
 }
@@ -79,10 +76,17 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
         .and_then(|deadline| deadline.duration_since(std::time::SystemTime::now()).ok())
         .unwrap_or_default();
     // A transient check must not defer the only eligible worker until expiry.
-    if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) && delay >= remaining {
-        return remaining.min(super::CONTROL_RETRY_DELAY);
+    let input = PacingInput::Cooldown {
+        interrupt: matches!(command.receipt.envelope.command, AgentCommand::Interrupt),
+        requested: delay.as_nanos(),
+        remaining: remaining.as_nanos(),
+        control: super::CONTROL_RETRY_DELAY.as_nanos(),
+    };
+    match turn_pacing(input) {
+        PacingStep::Requested => delay,
+        PacingStep::Control => super::CONTROL_RETRY_DELAY,
+        _ => remaining,
     }
-    delay.min(remaining)
 }
 
 pub(super) fn prepare_recheck_delay(current: &AdmittedAgentCommand) -> Duration {
